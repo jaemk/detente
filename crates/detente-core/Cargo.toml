@@ -1,0 +1,15 @@
+[package]
+name = "detente-core"
+description = "Conflict parsing, diffing, and repository access for detente"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["git", "merge", "conflict", "diff"]
+categories = ["development-tools"]
+
+[lints]
+workspace = true

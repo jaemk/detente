@@ -1,0 +1,5 @@
+/target
+/local
+!/local/.gitkeep
+/scripts/probe.sh
+/.claude/worktrees
