@@ -1478,6 +1478,7 @@ dependencies = [
  "detente-core",
  "gpui-kit",
  "log",
+ "lsp-types",
  "tempfile",
 ]
 
