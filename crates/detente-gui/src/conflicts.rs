@@ -8,10 +8,16 @@ use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState, Escape};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
+use std::ops::Range;
+
+use detente_core::navigate::{Location, is_word};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, ListAlignment,
-    ListOffset, ListState, SharedString, Window, div, list, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveText, IntoElement,
+    ListAlignment, ListOffset, ListState, SharedString, StyledText, WeakEntity, Window, div, list,
+    prelude::*, px,
 };
+
+use crate::code::CodeView;
 
 use crate::{
     AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs, AcceptTheirsThenOurs, ApplyEdit,
@@ -49,6 +55,65 @@ fn cell(text: String, bg: Option<Hsla>) -> gpui::Div {
         .child(SharedString::from(text))
 }
 
+/// A column of the conflict view, and so the revision its code comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// `HEAD`.
+    Ours,
+    /// The work tree.
+    Result,
+    /// The ref of the operation in progress (`Repo::their_head`).
+    Theirs,
+}
+
+/// The byte ranges of the identifiers in `text`.
+pub fn identifiers(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (start, is_word(c)) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                if !text[s..i].starts_with(|c: char| c.is_numeric()) {
+                    found.push(s..i);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// A column of a row whose identifiers open their definitions on secondary-click (CONFLI-6).
+fn code_cell(
+    id: (&'static str, usize),
+    text: String,
+    bg: Option<Hsla>,
+    side: Side,
+    view: WeakEntity<ConflictView>,
+) -> gpui::Div {
+    let ranges = identifiers(&text);
+    let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
+    let text =
+        InteractiveText::new(id, StyledText::new(text)).on_click(ranges, move |ix, window, cx| {
+            if !window.modifiers().secondary(cx) {
+                return;
+            }
+            let Some(name) = names.get(ix).cloned() else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| view.open_definition(side, name, cx));
+        });
+    div()
+        .flex_1()
+        .min_w_0()
+        .px_2()
+        .overflow_hidden()
+        .when_some(bg, |d, bg| d.bg(bg))
+        .child(text)
+}
+
 /// Pixels of rows laid out beyond each edge of the viewport.
 const OVERDRAW: f32 = 400.0;
 
@@ -69,6 +134,8 @@ pub struct ConflictView {
     pub rows_built: usize,
     /// The conflict being edited and its editor.
     pub editing: Option<(Cursor, Entity<EditorState>)>,
+    /// The code view last opened by `open_definition`.
+    pub code: Option<Entity<CodeView>>,
 }
 
 impl ConflictView {
@@ -96,6 +163,7 @@ impl ConflictView {
             rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
             rows_built: 0,
             editing: None,
+            code: None,
         };
         view.go(cursor);
         view.status = view.summary();
@@ -219,6 +287,62 @@ impl ConflictView {
             self.go(Some(next));
         }
         self.status = self.summary();
+    }
+
+    /// Looks up `name` in `side`'s revision and opens the first definition, preferring the shown
+    /// file, in a code view window (CONFLI-6). The search runs off the UI thread.
+    pub fn open_definition(&mut self, side: Side, name: String, cx: &mut Context<Self>) {
+        let Some(repo) = self.repo.clone() else {
+            self.status = format!("{name}: no repository to search");
+            cx.notify();
+            return;
+        };
+        let rev = match side {
+            Side::Ours => Some("HEAD"),
+            Side::Result => None,
+            Side::Theirs => repo.their_head(),
+        }
+        .map(str::to_owned);
+        if side == Side::Theirs && rev.is_none() {
+            self.status = "no merge, rebase, cherry-pick, or revert in progress".into();
+            cx.notify();
+            return;
+        }
+        let here = self.session.files.get(self.file).map(|f| f.path.clone());
+        let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
+        let found =
+            cx.background_spawn(async move { search.definitions(wanted.as_deref(), &query) });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                let shown = rev.as_deref().unwrap_or("the work tree");
+                let mut found = match found {
+                    Ok(found) => found,
+                    Err(error) => {
+                        this.status = error.to_string();
+                        cx.notify();
+                        return;
+                    }
+                };
+                found.sort_by_key(|l| Some(&l.path) != here.as_ref());
+                let Some(to) = found.into_iter().next() else {
+                    this.status = format!("no definition of {name} in {shown}");
+                    cx.notify();
+                    return;
+                };
+                this.status = format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1);
+                this.show_code(repo, rev, to, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show_code(&mut self, repo: Repo, rev: Option<String>, to: Location, cx: &mut App) {
+        match crate::code::open(repo, rev, to, cx) {
+            Ok((_, code)) => self.code = Some(code),
+            Err(error) => self.status = format!("could not open a window: {error:#}"),
+        }
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
@@ -443,6 +567,7 @@ impl ConflictView {
             }
         };
         let collapse = matches!(region, Region::Unchanged(_));
+        let view = cx.entity().downgrade();
         let row = h_flex()
             .id(("region", i))
             .items_start()
@@ -452,9 +577,27 @@ impl ConflictView {
             } else {
                 gpui::transparent_black()
             })
-            .child(cell(display(region.ours(), collapse), side_bg))
-            .child(cell(display(&result, collapse), result_bg))
-            .child(cell(display(region.theirs(), collapse), side_bg));
+            .child(code_cell(
+                ("ours", i),
+                display(region.ours(), collapse),
+                side_bg,
+                Side::Ours,
+                view.clone(),
+            ))
+            .child(code_cell(
+                ("result", i),
+                display(&result, collapse),
+                result_bg,
+                Side::Result,
+                view.clone(),
+            ))
+            .child(code_cell(
+                ("theirs", i),
+                display(region.theirs(), collapse),
+                side_bg,
+                Side::Theirs,
+                view,
+            ));
         if matches!(region, Region::Conflict { .. }) {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.select_region(i);
@@ -600,6 +743,15 @@ pub fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifiers_skip_numbers_and_punctuation() {
+        let text = "let x_1 = f(2, y);";
+        let words: Vec<&str> = identifiers(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(words, ["let", "x_1", "f", "y"]);
+        assert_eq!(identifiers("é1 z"), [0..3, 4..5]);
+        assert!(identifiers("").is_empty());
+    }
 
     #[test]
     fn display_collapses_long_unchanged_text() {

@@ -5,7 +5,7 @@ use std::process::Command;
 
 use detente_core::git::Repo;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
-use detente_gui::conflicts::{self, ConflictView};
+use detente_gui::conflicts::{self, ConflictView, Side};
 use detente_gui::{EditResult, MagicWand, MarkResolved};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -247,6 +247,82 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .output()
         .unwrap();
     String::from_utf8(out.stdout).unwrap()
+}
+
+#[gpui::test]
+fn definitions_open_in_each_side_revision(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("main.rs"), "x = helper();\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("main.rs"), "x = theirs_fn();\n").unwrap();
+    std::fs::write(d.join("theirs.rs"), "fn theirs_fn() {}\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("main.rs"), "x = ours_fn();\n").unwrap();
+    std::fs::write(d.join("ours.rs"), "fn ours_fn() {}\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let code = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let code = v.code.as_ref().expect("a code view").read(cx);
+            (code.location.path.clone(), code.rev.clone())
+        })
+    };
+
+    view.update(cx, |v, cx| {
+        v.open_definition(Side::Ours, "ours_fn".into(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(code(&view, cx), ("ours.rs".into(), Some("HEAD".into())));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "ours_fn: ours.rs:1 in HEAD")
+    });
+
+    view.update(cx, |v, cx| {
+        v.open_definition(Side::Theirs, "theirs_fn".into(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        code(&view, cx),
+        ("theirs.rs".into(), Some("MERGE_HEAD".into()))
+    );
+
+    view.update(cx, |v, cx| {
+        v.open_definition(Side::Result, "theirs_fn".into(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        code(&view, cx),
+        ("theirs.rs".into(), None),
+        "merged into the work tree"
+    );
+
+    view.update(cx, |v, cx| {
+        v.open_definition(Side::Ours, "theirs_fn".into(), cx)
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "no definition of theirs_fn in HEAD")
+    });
+}
+
+#[gpui::test]
+fn definitions_need_a_repository(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    view.update(cx, |v, cx| v.open_definition(Side::Ours, "x".into(), cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "x: no repository to search");
+        assert!(v.code.is_none());
+    });
 }
 
 #[gpui::test]
