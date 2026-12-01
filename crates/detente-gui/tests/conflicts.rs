@@ -6,7 +6,7 @@ use std::process::Command;
 use detente_core::git::Repo;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use detente_gui::conflicts::{self, ConflictView};
-use detente_gui::{MagicWand, MarkResolved};
+use detente_gui::{EditResult, MagicWand, MarkResolved};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 fn open(
@@ -133,6 +133,71 @@ fn mark_resolved_needs_a_resolved_file(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(v.status, "one: no repository to write to");
         assert!(v.staged.is_empty());
+    });
+}
+
+fn state(v: &ConflictView, file: usize, region: usize) -> State {
+    match &v.session.files[file].regions[region] {
+        Region::Conflict { state, .. } => state.clone(),
+        other => panic!("not a conflict: {other:?}"),
+    }
+}
+
+#[gpui::test]
+fn edit_and_apply_the_result(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| assert!(v.editing.is_some()));
+
+    cx.simulate_keystrokes("alt-b alt-right");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Open, "keys go to the editor");
+    });
+    cx.simulate_input("z");
+    cx.simulate_keystrokes("alt-enter");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none());
+        let State::Chosen(Choice::Custom(text)) = state(v, 0, 0) else {
+            panic!("not custom: {:?}", state(v, 0, 0));
+        };
+        assert!(text.contains('z') && text.ends_with('\n'), "{text:?}");
+        assert_eq!(v.cursor, at(0, 2), "on to the next conflict");
+    });
+
+    cx.simulate_keystrokes("alt-right");
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            state(v, 0, 2),
+            State::Chosen(Choice::Theirs),
+            "view has focus"
+        );
+    });
+}
+
+#[gpui::test]
+fn escape_cancels_the_edit(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(EditResult);
+    cx.simulate_input("q");
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none());
+        assert_eq!(state(v, 0, 0), State::Open);
+        assert_eq!(v.status, "4 conflicts left");
+    });
+    cx.simulate_keystrokes("alt-left");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+    });
+}
+
+#[gpui::test]
+fn edit_needs_a_conflict(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    view.update(cx, |v, _| v.select_region(1));
+    cx.dispatch_action(EditResult);
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none(), "region 1 is unchanged")
     });
 }
 
