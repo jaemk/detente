@@ -1,0 +1,342 @@
+//! The state of resolving a set of unmerged files: each conflict's choice, magic wand results
+//! that can be reverted, and stepping through what is left (CONFLI-3, CONFLI-4).
+
+use std::path::PathBuf;
+
+use crate::git::{self, Repo};
+use crate::merge::{Chunk, Conflict, How, Merge};
+
+/// How a conflict was settled by hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    Ours,
+    Theirs,
+    OursThenTheirs,
+    TheirsThenOurs,
+    Base,
+    /// Text typed into the result.
+    Custom(String),
+}
+
+impl Choice {
+    /// The result text for `c` under this choice.
+    pub fn apply(&self, c: &Conflict) -> String {
+        match self {
+            Choice::Ours => c.ours.clone(),
+            Choice::Theirs => c.theirs.clone(),
+            Choice::OursThenTheirs => joined(&c.ours, &c.theirs),
+            Choice::TheirsThenOurs => joined(&c.theirs, &c.ours),
+            Choice::Base => c.base.clone(),
+            Choice::Custom(text) => text.clone(),
+        }
+    }
+}
+
+/// `a` then `b`, with a line break between them when `a` lacks one.
+fn joined(a: &str, b: &str) -> String {
+    let mut out = a.to_owned();
+    if !out.is_empty() && !b.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(b);
+    out
+}
+
+/// Where a conflict stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Open,
+    /// Settled by the magic wand's word-level merge, with that text.
+    Auto(String),
+    Chosen(Choice),
+}
+
+/// One region of a file being resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Region {
+    /// Text neither side changed.
+    Unchanged(String),
+    /// A change from one side, or the same change from both: never a conflict.
+    Merged {
+        text: String,
+        how: How,
+    },
+    Conflict {
+        conflict: Conflict,
+        state: State,
+    },
+}
+
+/// One unmerged file's regions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileResolution {
+    /// Relative to the repository root.
+    pub path: PathBuf,
+    pub regions: Vec<Region>,
+}
+
+impl FileResolution {
+    /// The line-level merge of the three versions, every conflict open.
+    pub fn new(path: PathBuf, base: &str, ours: &str, theirs: &str) -> FileResolution {
+        let regions = Merge::lines(base, ours, theirs)
+            .chunks
+            .into_iter()
+            .map(|chunk| match chunk {
+                Chunk::Unchanged(text) => Region::Unchanged(text),
+                Chunk::Resolved { text, how } => Region::Merged { text, how },
+                Chunk::Conflict(conflict) => Region::Conflict {
+                    conflict,
+                    state: State::Open,
+                },
+            })
+            .collect();
+        FileResolution { path, regions }
+    }
+
+    /// Settles the open conflicts that merge cleanly word by word; returns how many.
+    pub fn magic_wand(&mut self) -> usize {
+        let mut settled = 0;
+        for region in &mut self.regions {
+            if let Region::Conflict { conflict, state } = region
+                && *state == State::Open
+                && let Some(text) = conflict.combine()
+            {
+                *state = State::Auto(text);
+                settled += 1;
+            }
+        }
+        settled
+    }
+
+    /// Sets conflict region `index`'s state; false when it is not a conflict.
+    pub fn set(&mut self, index: usize, new: State) -> bool {
+        match self.regions.get_mut(index) {
+            Some(Region::Conflict { state, .. }) => {
+                *state = new;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Indexes of the conflict regions, in order.
+    pub fn conflicts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.regions
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, Region::Conflict { .. }))
+            .map(|(i, _)| i)
+    }
+
+    /// Indexes of the open conflict regions, in order.
+    pub fn open(&self) -> impl Iterator<Item = usize> + '_ {
+        self.regions
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                matches!(
+                    r,
+                    Region::Conflict {
+                        state: State::Open,
+                        ..
+                    }
+                )
+            })
+            .map(|(i, _)| i)
+    }
+
+    pub fn is_resolved(&self) -> bool {
+        self.open().next().is_none()
+    }
+
+    /// The result text, with each open conflict as diff3-style markers.
+    pub fn result(&self) -> String {
+        let mut merge = Merge { chunks: Vec::new() };
+        for region in &self.regions {
+            merge.chunks.push(match region {
+                Region::Unchanged(text) => Chunk::Unchanged(text.clone()),
+                Region::Merged { text, how } => Chunk::Resolved {
+                    text: text.clone(),
+                    how: *how,
+                },
+                Region::Conflict { conflict, state } => match state {
+                    State::Open => Chunk::Conflict(conflict.clone()),
+                    State::Auto(text) => Chunk::Resolved {
+                        text: text.clone(),
+                        how: How::Combined,
+                    },
+                    State::Chosen(choice) => Chunk::Unchanged(choice.apply(conflict)),
+                },
+            });
+        }
+        merge.text_with_markers("ours", "theirs")
+    }
+}
+
+/// A conflict's position: a file of the session and a region of that file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cursor {
+    pub file: usize,
+    pub region: usize,
+}
+
+/// Every unmerged file of a merge, rebase, cherry-pick, or revert.
+#[derive(Debug, Clone, Default)]
+pub struct Session {
+    pub files: Vec<FileResolution>,
+    /// Unmerged files that are not a three-way text merge (CONFLI-7), with the reason.
+    pub other: Vec<(PathBuf, git::Error)>,
+}
+
+impl Session {
+    /// The repository's unmerged files, from their index stages.
+    pub fn load(repo: &Repo) -> Result<Session, git::Error> {
+        let mut session = Session::default();
+        for path in repo.unmerged()? {
+            match repo.stages(&path) {
+                Ok(s) => session
+                    .files
+                    .push(FileResolution::new(path, &s.base, &s.ours, &s.theirs)),
+                Err(error) => session.other.push((path, error)),
+            }
+        }
+        Ok(session)
+    }
+
+    /// The magic wand over every file; returns how many conflicts it settled.
+    pub fn magic_wand(&mut self) -> usize {
+        self.files.iter_mut().map(FileResolution::magic_wand).sum()
+    }
+
+    pub fn open_count(&self) -> usize {
+        self.files.iter().map(|f| f.open().count()).sum()
+    }
+
+    fn open_cursors(&self) -> impl DoubleEndedIterator<Item = Cursor> + '_ {
+        self.files.iter().enumerate().flat_map(|(file, f)| {
+            f.open()
+                .map(move |region| Cursor { file, region })
+                .collect::<Vec<_>>()
+        })
+    }
+
+    /// The first open conflict after `from` (from the start when `None`), wrapping around.
+    pub fn next_open(&self, from: Option<Cursor>) -> Option<Cursor> {
+        let first = self.open_cursors().next();
+        match from {
+            None => first,
+            Some(from) => self.open_cursors().find(|c| *c > from).or(first),
+        }
+    }
+
+    /// The last open conflict before `from` (from the end when `None`), wrapping around.
+    pub fn previous_open(&self, from: Option<Cursor>) -> Option<Cursor> {
+        let last = self.open_cursors().next_back();
+        match from {
+            None => last,
+            Some(from) => self.open_cursors().rev().find(|c| *c < from).or(last),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conflict() -> Conflict {
+        Conflict {
+            base: "b\n".into(),
+            ours: "o\n".into(),
+            theirs: "t\n".into(),
+        }
+    }
+
+    #[test]
+    fn choices_apply() {
+        let c = conflict();
+        assert_eq!(Choice::Ours.apply(&c), "o\n");
+        assert_eq!(Choice::Theirs.apply(&c), "t\n");
+        assert_eq!(Choice::OursThenTheirs.apply(&c), "o\nt\n");
+        assert_eq!(Choice::TheirsThenOurs.apply(&c), "t\no\n");
+        assert_eq!(Choice::Base.apply(&c), "b\n");
+        assert_eq!(Choice::Custom("x\n".into()).apply(&c), "x\n");
+        // At the end of a file without a final newline, both sides stay on their own lines.
+        let c = Conflict {
+            base: String::new(),
+            ours: "o".into(),
+            theirs: "t".into(),
+        };
+        assert_eq!(Choice::OursThenTheirs.apply(&c), "o\nt");
+        assert_eq!(joined("", "t"), "t");
+    }
+
+    #[test]
+    fn wand_choose_and_revert() {
+        let mut f = FileResolution::new(
+            "f".into(),
+            "a b c\nx = 1\nend\n",
+            "A b c\nx = 2\nend\n",
+            "a b C\nx = 3\nend\n",
+        );
+        assert_eq!(f.conflicts().count(), 1);
+        // The word-level change and the real conflict touch, so they are one line region:
+        // the wand can't settle it.
+        assert_eq!(f.magic_wand(), 0);
+
+        let mut f = FileResolution::new(
+            "f".into(),
+            "a b c\nkeep\nx = 1\n",
+            "A b c\nkeep\nx = 2\n",
+            "a b C\nkeep\nx = 3\n",
+        );
+        assert_eq!(f.open().count(), 2);
+        assert_eq!(f.magic_wand(), 1);
+        assert_eq!(f.open().count(), 1);
+        assert!(!f.is_resolved());
+        assert_eq!(
+            f.result(),
+            "A b C\nkeep\n<<<<<<< ours\nx = 2\n||||||| base\nx = 1\n=======\nx = 3\n>>>>>>> theirs\n"
+        );
+
+        let open = f.open().next().unwrap();
+        assert!(f.set(open, State::Chosen(Choice::Theirs)));
+        assert!(f.is_resolved());
+        assert_eq!(f.result(), "A b C\nkeep\nx = 3\n");
+
+        // Reverting the wand's result reopens the conflict.
+        let first = f.conflicts().next().unwrap();
+        assert!(f.set(first, State::Open));
+        assert_eq!(f.open().count(), 1);
+        assert!(!f.set(1, State::Open), "region 1 is unchanged text");
+    }
+
+    #[test]
+    fn session_steps_through_open_conflicts_across_files() {
+        let file =
+            |name: &str| FileResolution::new(name.into(), "1\n-\n2\n", "a\n-\nb\n", "c\n-\nd\n");
+        let mut s = Session {
+            files: vec![file("x"), file("y")],
+            other: Vec::new(),
+        };
+        assert_eq!(s.open_count(), 4);
+        let at = |file, region| Some(Cursor { file, region });
+        assert_eq!(s.next_open(None), at(0, 0));
+        assert_eq!(s.next_open(at(0, 0)), at(0, 2));
+        assert_eq!(s.next_open(at(0, 2)), at(1, 0));
+        assert_eq!(s.next_open(at(1, 2)), at(0, 0), "wraps to the start");
+        assert_eq!(s.previous_open(None), at(1, 2));
+        assert_eq!(s.previous_open(at(1, 0)), at(0, 2));
+        assert_eq!(s.previous_open(at(0, 0)), at(1, 2), "wraps to the end");
+
+        s.files[0].set(2, State::Chosen(Choice::Ours));
+        assert_eq!(s.next_open(at(0, 0)), at(1, 0), "skips settled conflicts");
+        assert_eq!(s.magic_wand(), 0);
+        for f in &mut s.files {
+            for i in f.conflicts().collect::<Vec<_>>() {
+                f.set(i, State::Chosen(Choice::Base));
+            }
+        }
+        assert_eq!(s.next_open(None), None);
+        assert_eq!(s.previous_open(at(0, 0)), None);
+    }
+}
