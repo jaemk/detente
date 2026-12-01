@@ -53,7 +53,7 @@ enum Command {
 
 fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
     use detente_core::git::Repo;
-    use detente_core::merge::Merge;
+    use detente_core::resolution::Session;
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let repo = match Repo::discover(&cwd) {
@@ -63,8 +63,8 @@ fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut unmerged = match repo.unmerged() {
-        Ok(paths) => paths,
+    let mut session = match Session::load(&repo) {
+        Ok(session) => session,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::from(2);
@@ -78,38 +78,45 @@ fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
             let rel = std::fs::canonicalize(file)
                 .ok()
                 .and_then(|p| p.strip_prefix(&root).ok().map(PathBuf::from));
+            let unmerged = |rel: &PathBuf| {
+                session.files.iter().any(|f| &f.path == rel)
+                    || session.other.iter().any(|(p, _)| p == rel)
+            };
             match rel {
-                Some(rel) if unmerged.contains(&rel) => wanted.push(rel),
+                Some(rel) if unmerged(&rel) => wanted.push(rel),
                 _ => {
                     eprintln!("error: {}: not an unmerged file", file.display());
                     failed = true;
                 }
             }
         }
-        unmerged = wanted;
+        session.files.retain(|f| wanted.contains(&f.path));
+        session.other.retain(|(p, _)| wanted.contains(p));
+    }
+    for (path, error) in &session.other {
+        eprintln!("error: {}: {error}", path.display());
+        failed = true;
     }
     let mut out = std::io::stdout().lock();
     let mut remaining = false;
-    for path in &unmerged {
-        let result = repo.stages(path).and_then(|s| {
-            let merge = Merge::lines(&s.base, &s.ours, &s.theirs).magic_wand();
-            let left = merge.conflicts().count();
-            if !dry_run {
-                let text = merge
-                    .text()
-                    .unwrap_or_else(|| merge.text_with_markers("ours", "theirs"));
-                std::fs::write(repo.root().join(path), text).map_err(|e| {
-                    detente_core::git::Error {
-                        command: "write".into(),
-                        message: e.to_string(),
-                    }
-                })?;
-                if left == 0 {
-                    repo.add(path)?;
-                }
-            }
+    for file in &mut session.files {
+        file.magic_wand();
+        let path = &file.path;
+        let left = file.open().count();
+        let result = if dry_run {
             Ok(left)
-        });
+        } else {
+            std::fs::write(repo.root().join(path), file.result())
+                .map_err(|e| e.to_string())
+                .and_then(|()| {
+                    if left == 0 {
+                        repo.add(path).map_err(|e| e.to_string())
+                    } else {
+                        Ok(())
+                    }
+                })
+                .map(|()| left)
+        };
         match result {
             Ok(0) => {
                 let _ = writeln!(out, "{}: resolved", path.display());

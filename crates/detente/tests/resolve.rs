@@ -108,6 +108,28 @@ fn dry_run_writes_nothing() {
 }
 
 #[test]
+fn reports_delete_modify_conflicts() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("file"), "a\n").unwrap();
+    git(d, &["add", "file"]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("file"), "b\n").unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    git(d, &["rm", "-q", "file"]);
+    git(d, &["commit", "-qm", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+    detente(d)
+        .arg("resolve")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::starts_with("error: file: git show :2:file"));
+}
+
+#[test]
 fn rejects_files_that_are_not_unmerged() {
     let dir = conflicted("x = 1\n", "x = 2\n", "x = 3\n");
     let d = dir.path();

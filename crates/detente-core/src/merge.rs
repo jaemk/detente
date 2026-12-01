@@ -35,6 +35,13 @@ pub struct Conflict {
     pub theirs: String,
 }
 
+impl Conflict {
+    /// The word-level merge of the three versions, when it has no conflicts (CONFLI-3).
+    pub fn combine(&self) -> Option<String> {
+        merge(&words(&self.base), &words(&self.ours), &words(&self.theirs)).text()
+    }
+}
+
 /// A merge result: the file as a sequence of chunks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merge {
@@ -53,16 +60,13 @@ impl Merge {
             .chunks
             .into_iter()
             .map(|chunk| match chunk {
-                Chunk::Conflict(c) => {
-                    let finer = merge(&words(&c.base), &words(&c.ours), &words(&c.theirs));
-                    match finer.text() {
-                        Some(text) => Chunk::Resolved {
-                            text,
-                            how: How::Combined,
-                        },
-                        None => Chunk::Conflict(c),
-                    }
-                }
+                Chunk::Conflict(c) => match c.combine() {
+                    Some(text) => Chunk::Resolved {
+                        text,
+                        how: How::Combined,
+                    },
+                    None => Chunk::Conflict(c),
+                },
                 other => other,
             })
             .collect();
