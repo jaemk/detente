@@ -9,7 +9,10 @@ Early development; nothing usable yet.
 ```sh
 detente                     # open the GUI
 detente conflicts FILE...   # list the conflict hunks in files with git conflict markers
+detente resolve             # apply every obvious resolution to the unmerged files
 ```
+
+See `spec/` for what is built and planned.
 
 ## License
 
