@@ -72,11 +72,16 @@ waits on NAVIGA-9.
 A file whose result has no conflicts left is saved and staged (`git add`). Saving a result that
 still contains conflict markers (CONFLI-8) asks first.
 
-## CONFLI-6 Exploring while resolving *(planned)*
+## CONFLI-6 Exploring while resolving
 
 Every pane supports click-through navigation (NAVIGA-1 to NAVIGA-6). Ours and theirs navigate
 within their own revision's tree (NAVIGA-8), so a definition can be compared on both sides.
 Navigating away and back keeps the resolution state of every file.
+
+Secondary-clicking an identifier in a row opens its definition in a code view window
+(`ConflictView::open_definition`): ours searches `HEAD`, theirs `Repo::their_head` (e.g.
+`MERGE_HEAD`), and the result the work tree. The conflict view stays as it was. References,
+peek, and find *(planned)*.
 
 ## CONFLI-7 Non-text conflicts *(planned)*
 
