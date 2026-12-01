@@ -31,11 +31,16 @@ In the GUI *(planned)* one action applies the wand to every unmerged file and re
 conflicts it settled and how many remain. Each settled region stays marked as automatically
 resolved, shows which rule settled it (`How`), and can be reverted to a conflict.
 
-## CONFLI-4 Stepping through conflicts *(planned)*
+## CONFLI-4 Stepping through conflicts
 
-Next/previous conflict moves through the remaining conflicts across all files. For the current
-conflict: accept ours, accept theirs, accept both (ours first or theirs first), accept base, or
-edit the result directly. Each choice is undoable.
+Next/previous conflict moves through the open conflicts across all files, wrapping around. For
+the current conflict: accept ours, accept theirs, accept both (ours first or theirs first),
+accept base, or edit the result directly. Each choice is undoable, and a settled conflict
+(including one the magic wand settled) can be reopened.
+
+The model is `resolution::Session` (files, regions, `State`, `Choice`, `next_open`/
+`previous_open`), tested in `crates/detente-core/src/resolution.rs`. The GUI over it is
+*(planned)*.
 
 ## CONFLI-5 Marking resolved *(planned)*
 
