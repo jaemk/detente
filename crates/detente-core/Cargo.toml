@@ -11,5 +11,11 @@ homepage.workspace = true
 keywords = ["git", "merge", "conflict", "diff"]
 categories = ["development-tools"]
 
+[dependencies]
+similar = "2.7.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
 [lints]
 workspace = true

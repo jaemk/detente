@@ -1310,6 +1310,10 @@ dependencies = [
 [[package]]
 name = "detente-core"
 version = "0.0.0"
+dependencies = [
+ "similar",
+ "tempfile",
+]
 
 [[package]]
 name = "detente-gui"

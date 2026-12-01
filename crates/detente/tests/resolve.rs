@@ -1,0 +1,120 @@
+//! `detente resolve` against real merges in throwaway repositories, with the user's and the
+//! system's git config ignored.
+
+use std::path::Path;
+use std::process::Command as Std;
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Std::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "merge.conflictStyle=merge",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// A repository mid-merge: `topic` and `main` each changed `file` from `base`.
+fn conflicted(base: &str, ours: &str, theirs: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("file"), base).unwrap();
+    git(d, &["add", "file"]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("file"), theirs).unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("file"), ours).unwrap();
+    git(d, &["commit", "-qam", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+    assert_eq!(
+        git(d, &["diff", "--name-only", "--diff-filter=U"]),
+        "file\n"
+    );
+    dir
+}
+
+fn detente(dir: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("detente").unwrap();
+    cmd.current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    cmd
+}
+
+#[test]
+fn resolves_word_level_changes_and_stages() {
+    let dir = conflicted(
+        "fn f(a: u32) -> u32 {}\n",
+        "fn f(a: u64) -> u32 {}\n",
+        "fn f(a: u32) -> u64 {}\n",
+    );
+    let d = dir.path();
+    detente(d)
+        .arg("resolve")
+        .assert()
+        .success()
+        .stdout("file: resolved\n");
+    assert_eq!(
+        std::fs::read_to_string(d.join("file")).unwrap(),
+        "fn f(a: u64) -> u64 {}\n"
+    );
+    assert_eq!(git(d, &["diff", "--name-only", "--diff-filter=U"]), "");
+}
+
+#[test]
+fn leaves_real_conflicts_as_diff3_markers() {
+    let dir = conflicted("x = 1\n", "x = 2\n", "x = 3\n");
+    let d = dir.path();
+    detente(d)
+        .args(["resolve", "file"])
+        .assert()
+        .code(1)
+        .stdout("file: 1 conflicts left\n");
+    assert_eq!(
+        std::fs::read_to_string(d.join("file")).unwrap(),
+        "<<<<<<< ours\nx = 2\n||||||| base\nx = 1\n=======\nx = 3\n>>>>>>> theirs\n"
+    );
+    assert_eq!(
+        git(d, &["diff", "--name-only", "--diff-filter=U"]),
+        "file\n"
+    );
+}
+
+#[test]
+fn dry_run_writes_nothing() {
+    let dir = conflicted("a b c\n", "A b c\n", "a b C\n");
+    let d = dir.path();
+    let before = std::fs::read_to_string(d.join("file")).unwrap();
+    detente(d)
+        .args(["resolve", "--dry-run"])
+        .assert()
+        .success()
+        .stdout("file: resolved\n");
+    assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), before);
+}
+
+#[test]
+fn rejects_files_that_are_not_unmerged() {
+    let dir = conflicted("x = 1\n", "x = 2\n", "x = 3\n");
+    let d = dir.path();
+    std::fs::write(d.join("other"), "").unwrap();
+    detente(d)
+        .args(["resolve", "other"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("other: not an unmerged file"));
+}
