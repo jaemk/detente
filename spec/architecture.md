@@ -1,0 +1,39 @@
+# Architecture
+
+## ARCH-1 Crates
+
+- `detente-core`: everything that is not drawing. Conflict parsing and merging, git and GitHub
+  access, code intelligence. No gpui dependency; all logic is tested here.
+- `detente-gui`: the gpui window (GPUI Kit, as in sirene). Views over `detente-core` state.
+- `detente`: the binary. With no command it opens the GUI (feature `gui`, on by default);
+  commands (CLI-*) run headless.
+
+## ARCH-2 Git access
+
+Git operations run the `git` executable (`detente_core::git`), so hooks, config, credential
+helpers, signing, and every merge/rebase/stash behavior match what the user gets in a terminal.
+Reads that run often (status, blobs at a revision, diffs of large trees) may move to `gix`
+*(planned)* where profiling shows process spawning matters; writes stay on `git`.
+
+## ARCH-3 GitHub access *(planned)*
+
+GitHub only; no other hosts. The GraphQL API covers pull requests, review threads (including
+resolve/unresolve), reviews, and the timeline; REST fills gaps (e.g. file viewed state if not in
+GraphQL, check runs). The token comes from `gh auth token`, else `GITHUB_TOKEN`, else a device
+flow login stored in the platform keychain. The remote's `github.com` URL picks the repository.
+
+## ARCH-4 Code intelligence *(planned)*
+
+- Syntax highlighting and outlines from tree-sitter grammars.
+- Go to definition, references, and hover from language servers (LSP) when one is installed
+  for the language, started per work tree.
+- Without a language server, a tree-sitter symbol index of the work tree answers definition
+  and reference queries by name.
+- Any revision is browsable without a checkout: files are read from git objects, so the base,
+  ours, theirs, and PR head trees can be explored while the work tree is mid-merge (NAVIGA-8).
+
+## ARCH-5 Scale *(planned)*
+
+Built for pull requests of thousands of files and files of 100k+ lines: file lists and diff
+views are virtualized, diffs are computed per file on demand and off the UI thread, and GitHub
+data is paged and cached per pull request.

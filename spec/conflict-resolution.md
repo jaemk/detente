@@ -1,0 +1,61 @@
+# Conflict Resolution
+
+Resolving the unmerged files of a merge, rebase, cherry-pick, or revert. Tests:
+`crates/detente-core/src/merge.rs`, `crates/detente-core/src/conflict.rs`,
+`crates/detente/tests/resolve.rs`.
+
+## CONFLI-1 Conflict list *(planned)*
+
+The window lists the unmerged files with each one's state (conflicts left, resolved, or a
+non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
+actions (GITOPS-6). The list updates when the index changes on disk.
+
+## CONFLI-2 Three-way view *(planned)*
+
+A file opens as three panes: ours, the result, and theirs, with changes against the base
+highlighted in each. The base can be shown as a fourth pane. The result pane is editable
+(NAVIGA-9). Conflicting regions are linked across panes and scroll together.
+
+## CONFLI-3 Magic wand
+
+`Merge::lines(base, ours, theirs)` merges the three index stages by lines. A region only one
+side changed takes that side; a region both sides changed identically takes the change; a
+region both changed differently is a conflict. Changes from different sides that touch (no
+unchanged line between them) are one region, as in git.
+
+`Merge::magic_wand` then re-merges each conflict by words (runs of word characters, runs of
+whitespace, and single other characters) and settles it when the finer merge has no conflicts,
+e.g. ours changes a parameter's type and theirs changes the return type on the same line.
+
+In the GUI *(planned)* one action applies the wand to every unmerged file and reports how many
+conflicts it settled and how many remain. Each settled region stays marked as automatically
+resolved, shows which rule settled it (`How`), and can be reverted to a conflict.
+
+## CONFLI-4 Stepping through conflicts *(planned)*
+
+Next/previous conflict moves through the remaining conflicts across all files. For the current
+conflict: accept ours, accept theirs, accept both (ours first or theirs first), accept base, or
+edit the result directly. Each choice is undoable.
+
+## CONFLI-5 Marking resolved *(planned)*
+
+A file whose result has no conflicts left is saved and staged (`git add`). Saving a result that
+still contains conflict markers (CONFLI-8) asks first.
+
+## CONFLI-6 Exploring while resolving *(planned)*
+
+Every pane supports click-through navigation (NAVIGA-1 to NAVIGA-6). Ours and theirs navigate
+within their own revision's tree (NAVIGA-8), so a definition can be compared on both sides.
+Navigating away and back keeps the resolution state of every file.
+
+## CONFLI-7 Non-text conflicts *(planned)*
+
+Delete/modify, rename/rename, binary, and submodule conflicts offer a choice of side (and,
+for delete/modify, the modified content) instead of a three-way view.
+
+## CONFLI-8 Conflict markers
+
+`conflict::parse` reads git's markers in the `merge`, `diff3`, and `zdiff3` styles: each hunk's
+line range, labels, ours, optional base, and theirs. A marker is exactly seven marker
+characters, then end of line or a space and label; a lone `=======` outside a hunk is text.
+Markers out of order or an unclosed hunk are errors with the line number.

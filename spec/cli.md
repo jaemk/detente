@@ -1,0 +1,25 @@
+# CLI
+
+The `detente` binary (`crates/detente/src/main.rs`). Tests: `crates/detente/tests/`.
+
+## CLI-1 No command
+
+Opens the GUI. A build without the `gui` feature prints an error and exits 2.
+
+## CLI-2 `detente conflicts FILE...`
+
+Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS` (CONFLI-8). Exits
+0 when there are none, 1 when there are, 2 when a file can't be read or its markers are
+malformed.
+
+## CLI-3 `detente resolve [--dry-run] [FILE...]`
+
+Applies the magic wand (CONFLI-3) to the repository's unmerged files, or the given ones, from
+their index stages. A file with no conflicts left is written and staged and prints
+`PATH: resolved`; any other is rewritten with its remaining conflicts as diff3-style markers and
+prints `PATH: N conflicts left`. `--dry-run` writes and stages nothing. Exits 0 when everything
+resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unmerged).
+
+## CLI-4 `detente review PR` *(planned)*
+
+Opens the GUI on a pull request by number or URL (REVIEW-1).
