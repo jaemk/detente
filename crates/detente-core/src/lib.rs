@@ -12,3 +12,5 @@
 #![doc = include_str!("../README.md")]
 
 pub mod conflict;
+pub mod git;
+pub mod merge;

@@ -37,6 +37,100 @@ enum Command {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+    /// Apply every obvious resolution to the unmerged files of the current merge, rebase, or
+    /// cherry-pick (the magic wand, CONFLI-3).
+    ///
+    /// A file that resolves fully is written and staged. Any other is rewritten with only its
+    /// remaining conflicts, as diff3-style markers. Exits 1 when conflicts remain, 2 on errors.
+    Resolve {
+        /// Unmerged files to resolve; all of them when omitted.
+        files: Vec<PathBuf>,
+        /// Print what would be resolved without writing or staging anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
+    use detente_core::git::Repo;
+    use detente_core::merge::Merge;
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let repo = match Repo::discover(&cwd) {
+        Ok(repo) => repo,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut unmerged = match repo.unmerged() {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut failed = false;
+    if !files.is_empty() {
+        let root = std::fs::canonicalize(repo.root()).unwrap_or_else(|_| repo.root().into());
+        let mut wanted = Vec::new();
+        for file in files {
+            let rel = std::fs::canonicalize(file)
+                .ok()
+                .and_then(|p| p.strip_prefix(&root).ok().map(PathBuf::from));
+            match rel {
+                Some(rel) if unmerged.contains(&rel) => wanted.push(rel),
+                _ => {
+                    eprintln!("error: {}: not an unmerged file", file.display());
+                    failed = true;
+                }
+            }
+        }
+        unmerged = wanted;
+    }
+    let mut out = std::io::stdout().lock();
+    let mut remaining = false;
+    for path in &unmerged {
+        let result = repo.stages(path).and_then(|s| {
+            let merge = Merge::lines(&s.base, &s.ours, &s.theirs).magic_wand();
+            let left = merge.conflicts().count();
+            if !dry_run {
+                let text = merge
+                    .text()
+                    .unwrap_or_else(|| merge.text_with_markers("ours", "theirs"));
+                std::fs::write(repo.root().join(path), text).map_err(|e| {
+                    detente_core::git::Error {
+                        command: "write".into(),
+                        message: e.to_string(),
+                    }
+                })?;
+                if left == 0 {
+                    repo.add(path)?;
+                }
+            }
+            Ok(left)
+        });
+        match result {
+            Ok(0) => {
+                let _ = writeln!(out, "{}: resolved", path.display());
+            }
+            Ok(left) => {
+                remaining = true;
+                let _ = writeln!(out, "{}: {left} conflicts left", path.display());
+            }
+            Err(error) => {
+                eprintln!("error: {}: {error}", path.display());
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        ExitCode::from(2)
+    } else if remaining {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn conflicts(files: &[PathBuf]) -> ExitCode {
@@ -78,6 +172,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Conflicts { files }) => conflicts(&files),
+        Some(Command::Resolve { files, dry_run }) => resolve(&files, dry_run),
         None => open_gui(),
     }
 }

@@ -1,0 +1,112 @@
+//! Repository access through the `git` executable (ARCH-2).
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// A failed `git` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error {
+    /// The arguments after `git`.
+    pub command: String,
+    pub message: String,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "git {}: {}", self.command, self.message)
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A work tree.
+#[derive(Debug, Clone)]
+pub struct Repo {
+    root: PathBuf,
+}
+
+/// The three index stages of an unmerged text file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stages {
+    /// The merge base's version; empty when both sides added the file.
+    pub base: String,
+    pub ours: String,
+    pub theirs: String,
+}
+
+impl Repo {
+    /// The work tree containing `dir`.
+    pub fn discover(dir: &Path) -> Result<Repo, Error> {
+        let out = run(dir, &["rev-parse", "--show-toplevel"])?;
+        let root = String::from_utf8_lossy(&out).trim_end().to_owned();
+        Ok(Repo {
+            root: PathBuf::from(root),
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        run(&self.root, args)
+    }
+
+    /// Paths with unmerged index entries, relative to the root.
+    pub fn unmerged(&self) -> Result<Vec<PathBuf>, Error> {
+        let out = self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?;
+        Ok(out
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| PathBuf::from(String::from_utf8_lossy(p).into_owned()))
+            .collect())
+    }
+
+    /// The base, ours, and theirs versions of an unmerged file. Fails for a file one side
+    /// deleted or that is not UTF-8 text.
+    pub fn stages(&self, path: &Path) -> Result<Stages, Error> {
+        let path = path.to_string_lossy();
+        let stage = |n: u8, required: bool| -> Result<String, Error> {
+            let spec = format!(":{n}:{path}");
+            match self.git(&["show", &spec]) {
+                Ok(bytes) => String::from_utf8(bytes).map_err(|_| Error {
+                    command: format!("show {spec}"),
+                    message: "not UTF-8 text".into(),
+                }),
+                Err(_) if !required => Ok(String::new()),
+                Err(e) => Err(e),
+            }
+        };
+        Ok(Stages {
+            base: stage(1, false)?,
+            ours: stage(2, true)?,
+            theirs: stage(3, true)?,
+        })
+    }
+
+    /// Marks `path` resolved by staging its work tree contents.
+    pub fn add(&self, path: &Path) -> Result<(), Error> {
+        self.git(&["add", "--", &path.to_string_lossy()]).map(drop)
+    }
+}
+
+fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let command = args.join(" ");
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|e| Error {
+            command: command.clone(),
+            message: e.to_string(),
+        })?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(Error {
+            command,
+            message: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        })
+    }
+}
