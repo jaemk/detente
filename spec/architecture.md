@@ -32,8 +32,13 @@ flow login stored in the platform keychain. The remote's `github.com` URL picks 
 - Any revision is browsable without a checkout: files are read from git objects, so the base,
   ours, theirs, and PR head trees can be explored while the work tree is mid-merge (NAVIGA-8).
 
-## ARCH-5 Scale *(planned)*
+## ARCH-5 Scale
 
 Built for pull requests of thousands of files and files of 100k+ lines: file lists and diff
 views are virtualized, diffs are computed per file on demand and off the UI thread, and GitHub
 data is paged and cached per pull request.
+
+The conflict view's rows are a gpui `list`: only rows within the viewport plus 400px each side
+are built and measured, and moving to an off-screen conflict scrolls by row (test:
+`large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). The rest
+*(planned)*: the file lists, the PR diff views, background diffs, and GitHub paging.
