@@ -1,36 +1,45 @@
-# Code Navigation *(planned)*
+# Code Navigation
 
 Reading and exploring code anywhere a file is shown: the conflict panes, PR diffs, and the
 plain file view. Uses the code intelligence of ARCH-4.
 
+The code view (`detente_gui::code::CodeView`, tests: `crates/detente-gui/tests/code.rs`) shows
+one file of a revision in a read-only editor, titled with the path and revision.
+
 ## NAVIGA-1 Go to definition
 
 Secondary-click (Cmd on macOS, Ctrl elsewhere) on an identifier, or F12, opens its definition.
-With several candidates, a list to pick from.
+With several candidates, a list to pick from *(planned)*; for now the first, preferring the
+file shown.
 
-## NAVIGA-2 References
+Definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/navigate.rs`):
+`git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,
+`def`, `func`, `const`, ...), optionally past a generic list or a Go receiver.
+
+## NAVIGA-2 References *(planned)*
 
 Shift-F12 lists the references to the symbol under the cursor, grouped by file, with a preview.
 
 ## NAVIGA-3 History
 
-Back and forward (Alt-Left/Right, mouse buttons 4/5) move through visited locations across
-files and views, including in and out of conflict and PR views.
+Back and forward (secondary-alt-left/right; mouse buttons 4/5 *(planned)*) move through
+visited locations in the code view. Across views, including in and out of conflict and PR
+views *(planned)*.
 
-## NAVIGA-4 Peek
+## NAVIGA-4 Peek *(planned)*
 
 Alt-F12 shows a definition inline below the current line without leaving the view.
 
-## NAVIGA-5 Find
+## NAVIGA-5 Find *(planned)*
 
 Fuzzy file finder (secondary-p), symbol search (secondary-t), and text search across the tree
 (secondary-shift-f) respecting `.gitignore`.
 
-## NAVIGA-6 File tree and outline
+## NAVIGA-6 File tree and outline *(planned)*
 
 A collapsible file tree of the current tree and an outline of the current file's symbols.
 
-## NAVIGA-7 Hover
+## NAVIGA-7 Hover *(planned)*
 
 Hovering an identifier shows its type and docs from the language server.
 
@@ -40,7 +49,11 @@ Navigation works within any revision (the work tree, HEAD, the merge base, ours,
 base or head) by reading files from git objects. The current revision is shown in the view.
 Language servers run against the work tree; other revisions use the symbol index.
 
-## NAVIGA-9 Basic editing
+`Repo::read(rev, path)` and `Repo::definitions(rev, name)` take any tree-ish, or `None` for the
+work tree's tracked files, and the code view keeps its revision while navigating. Language
+servers *(planned)*.
+
+## NAVIGA-9 Basic editing *(planned)*
 
 Typing, selection, cut/copy/paste, undo/redo, find/replace in the file, and save. No
 refactorings, completion, or formatting.

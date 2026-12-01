@@ -49,8 +49,16 @@ impl Repo {
         &self.root
     }
 
-    fn git(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+    pub(crate) fn git(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
         run(&self.root, args)
+    }
+
+    /// Runs `git grep`-like `args`, where exit status 1 means no matches.
+    pub(crate) fn grep(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        match run(&self.root, args) {
+            Err(e) if e.message.is_empty() => Ok(Vec::new()),
+            other => other,
+        }
     }
 
     /// Paths with unmerged index entries, relative to the root.

@@ -11,7 +11,10 @@
 )]
 #![doc = include_str!("../README.md")]
 
+pub mod code;
 pub mod conflicts;
+
+use gpui::component::input::GoToDefinition;
 
 use std::path::Path;
 
@@ -51,8 +54,15 @@ actions!(
         EditResult,
         /// Resolve the current conflict with the edited result.
         ApplyEdit,
+        /// Go back to the previous location (NAVIGA-3).
+        GoBack,
+        /// Go forward to the location gone back from (NAVIGA-3).
+        GoForward,
     ]
 );
+
+/// Key context of the code view.
+pub const CODE_CONTEXT: &str = "Code";
 
 /// Key context of the conflict view, outside the result editor.
 pub const CONFLICTS_CONTEXT: &str = "Conflicts";
@@ -81,6 +91,17 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), MarkResolved, c),
         KeyBinding::new("enter", EditResult, c),
         KeyBinding::new("alt-enter", ApplyEdit, Some(RESULT_EDITOR_CONTEXT)),
+        KeyBinding::new("f12", GoToDefinition, Some(CODE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-alt-left", "ctrl-alt-left"),
+            GoBack,
+            Some(CODE_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-right", "ctrl-alt-right"),
+            GoForward,
+            Some(CODE_CONTEXT),
+        ),
     ]
 }
 
