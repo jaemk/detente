@@ -162,7 +162,11 @@ fn large_files_build_only_rows_in_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |v, _| {
         assert_eq!(v.cursor, at(0, regions - 1), "wrapped to the last conflict");
-        assert!(v.scroll_top() > regions - 100, "scrolled to {}", v.scroll_top());
+        assert!(
+            v.scroll_top() > regions - 100,
+            "scrolled to {}",
+            v.scroll_top()
+        );
         assert!(v.rows_built < 400, "built {} rows", v.rows_built);
     });
 }
