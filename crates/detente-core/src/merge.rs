@@ -21,8 +21,12 @@ pub enum How {
 pub enum Chunk {
     /// Text neither side changed.
     Unchanged(String),
-    /// Text one or both sides changed, merged without a conflict.
-    Resolved { text: String, how: How },
+    /// Text one or both sides changed, merged without a conflict; `base` is what it replaced.
+    Resolved {
+        text: String,
+        base: String,
+        how: How,
+    },
     /// Text both sides changed differently.
     Conflict(Conflict),
 }
@@ -63,6 +67,7 @@ impl Merge {
                 Chunk::Conflict(c) => match c.combine() {
                     Some(text) => Chunk::Resolved {
                         text,
+                        base: c.base,
                         how: How::Combined,
                     },
                     None => Chunk::Conflict(c),
@@ -258,24 +263,28 @@ fn merge(base: &[&str], ours: &[&str], theirs: &[&str]) -> Merge {
         }
         let ours_text = side_text(base, ours, &a[i0..i], start, end);
         let theirs_text = side_text(base, theirs, &b[j0..j], start, end);
+        let base_text = base[start..end].concat();
         chunks.push(if i0 == i {
             Chunk::Resolved {
                 text: theirs_text,
+                base: base_text,
                 how: How::Theirs,
             }
         } else if j0 == j {
             Chunk::Resolved {
                 text: ours_text,
+                base: base_text,
                 how: How::Ours,
             }
         } else if ours_text == theirs_text {
             Chunk::Resolved {
                 text: ours_text,
+                base: base_text,
                 how: How::Both,
             }
         } else {
             Chunk::Conflict(Conflict {
-                base: base[start..end].concat(),
+                base: base_text,
                 ours: ours_text,
                 theirs: theirs_text,
             })

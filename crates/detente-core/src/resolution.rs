@@ -56,15 +56,68 @@ pub enum State {
 pub enum Region {
     /// Text neither side changed.
     Unchanged(String),
-    /// A change from one side, or the same change from both: never a conflict.
+    /// A change from one side, or the same change from both: never a conflict. `base` is what
+    /// it replaced.
     Merged {
         text: String,
+        base: String,
         how: How,
     },
     Conflict {
         conflict: Conflict,
         state: State,
     },
+}
+
+impl Region {
+    /// The region's text in our version.
+    pub fn ours(&self) -> &str {
+        match self {
+            Region::Unchanged(text) => text,
+            Region::Merged {
+                base,
+                how: How::Theirs,
+                ..
+            } => base,
+            Region::Merged { text, .. } => text,
+            Region::Conflict { conflict, .. } => &conflict.ours,
+        }
+    }
+
+    /// The region's text in their version.
+    pub fn theirs(&self) -> &str {
+        match self {
+            Region::Unchanged(text) => text,
+            Region::Merged {
+                base,
+                how: How::Ours,
+                ..
+            } => base,
+            Region::Merged { text, .. } => text,
+            Region::Conflict { conflict, .. } => &conflict.theirs,
+        }
+    }
+
+    /// The region's text in the merge base.
+    pub fn base(&self) -> &str {
+        match self {
+            Region::Unchanged(text) => text,
+            Region::Merged { base, .. } => base,
+            Region::Conflict { conflict, .. } => &conflict.base,
+        }
+    }
+
+    /// The region's text in the result; `None` for an open conflict.
+    pub fn result(&self) -> Option<String> {
+        match self {
+            Region::Unchanged(text) | Region::Merged { text, .. } => Some(text.clone()),
+            Region::Conflict { conflict, state } => match state {
+                State::Open => None,
+                State::Auto(text) => Some(text.clone()),
+                State::Chosen(choice) => Some(choice.apply(conflict)),
+            },
+        }
+    }
 }
 
 /// One unmerged file's regions.
@@ -83,7 +136,7 @@ impl FileResolution {
             .into_iter()
             .map(|chunk| match chunk {
                 Chunk::Unchanged(text) => Region::Unchanged(text),
-                Chunk::Resolved { text, how } => Region::Merged { text, how },
+                Chunk::Resolved { text, base, how } => Region::Merged { text, base, how },
                 Chunk::Conflict(conflict) => Region::Conflict {
                     conflict,
                     state: State::Open,
@@ -151,25 +204,16 @@ impl FileResolution {
 
     /// The result text, with each open conflict as diff3-style markers.
     pub fn result(&self) -> String {
-        let mut merge = Merge { chunks: Vec::new() };
-        for region in &self.regions {
-            merge.chunks.push(match region {
-                Region::Unchanged(text) => Chunk::Unchanged(text.clone()),
-                Region::Merged { text, how } => Chunk::Resolved {
-                    text: text.clone(),
-                    how: *how,
-                },
-                Region::Conflict { conflict, state } => match state {
-                    State::Open => Chunk::Conflict(conflict.clone()),
-                    State::Auto(text) => Chunk::Resolved {
-                        text: text.clone(),
-                        how: How::Combined,
-                    },
-                    State::Chosen(choice) => Chunk::Unchanged(choice.apply(conflict)),
-                },
-            });
-        }
-        merge.text_with_markers("ours", "theirs")
+        let chunks = self
+            .regions
+            .iter()
+            .map(|region| match (region, region.result()) {
+                (_, Some(text)) => Chunk::Unchanged(text),
+                (Region::Conflict { conflict, .. }, None) => Chunk::Conflict(conflict.clone()),
+                (_, None) => Chunk::Unchanged(String::new()),
+            })
+            .collect();
+        Merge { chunks }.text_with_markers("ours", "theirs")
     }
 }
 
@@ -268,6 +312,26 @@ mod tests {
         };
         assert_eq!(Choice::OursThenTheirs.apply(&c), "o\nt");
         assert_eq!(joined("", "t"), "t");
+    }
+
+    #[test]
+    fn regions_show_each_version() {
+        let f = FileResolution::new("f".into(), "a\nb\nc\nd\n", "A\nb\nc\nX\n", "a\nb\nC\nY\n");
+        let panes: Vec<_> = f
+            .regions
+            .iter()
+            .map(|r| (r.ours(), r.base(), r.theirs(), r.result()))
+            .collect();
+        assert_eq!(
+            panes,
+            [
+                ("A\n", "a\n", "a\n", Some("A\n".into())),
+                ("b\n", "b\n", "b\n", Some("b\n".into())),
+                ("c\nX\n", "c\nd\n", "C\nY\n", None),
+            ]
+        );
+        let f = FileResolution::new("f".into(), "a\n", "a\n", "z\n");
+        assert_eq!((f.regions[0].ours(), f.regions[0].theirs()), ("a\n", "z\n"));
     }
 
     #[test]

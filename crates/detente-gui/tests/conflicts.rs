@@ -1,0 +1,183 @@
+//! The conflict view in gpui's headless test platform (CONFLI-1 to CONFLI-5).
+
+use std::path::Path;
+use std::process::Command;
+
+use detente_core::git::Repo;
+use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
+use detente_gui::conflicts::{self, ConflictView};
+use detente_gui::{MagicWand, MarkResolved};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+fn open(
+    cx: &mut TestAppContext,
+    session: Session,
+    repo: Option<Repo>,
+) -> (Entity<ConflictView>, &'static mut VisualTestContext) {
+    cx.update(detente_gui::init);
+    let (handle, view) = cx
+        .update(|cx| conflicts::open(session, repo, cx))
+        .expect("open a window");
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
+/// Two files, each with a word-level conflict the wand settles, unchanged text, and a real
+/// conflict.
+fn session() -> Session {
+    let file = |name: &str| {
+        FileResolution::new(
+            name.into(),
+            "a b c\nkeep\nx = 1\n",
+            "A b c\nkeep\nx = 2\n",
+            "a b C\nkeep\nx = 3\n",
+        )
+    };
+    Session {
+        files: vec![file("one"), file("two")],
+        other: Vec::new(),
+    }
+}
+
+fn at(file: usize, region: usize) -> Option<Cursor> {
+    Some(Cursor { file, region })
+}
+
+#[gpui::test]
+fn opens_at_the_first_conflict(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    assert_eq!(cx.window_title().as_deref(), Some("detente: conflicts"));
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.file, v.cursor), (0, at(0, 0)));
+        assert_eq!(v.status, "4 conflicts left");
+    });
+}
+
+#[gpui::test]
+fn wand_then_step_and_accept_with_keys(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(MagicWand);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.session.open_count(), 2);
+        assert_eq!(v.cursor, at(0, 2), "moved off the settled conflict");
+        assert_eq!(v.status, "magic wand settled 2; 2 conflicts left");
+    });
+
+    cx.simulate_keystrokes("alt-right");
+    view.read_with(cx, |v, _| {
+        assert!(matches!(
+            v.session.files[0].regions[2],
+            Region::Conflict {
+                state: State::Chosen(Choice::Theirs),
+                ..
+            }
+        ));
+        assert_eq!((v.file, v.cursor), (1, at(1, 2)), "on to the next file");
+        assert_eq!(v.session.files[0].result(), "A b C\nkeep\nx = 3\n");
+    });
+
+    cx.simulate_keystrokes("alt-up");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.cursor, at(1, 2), "the only open one")
+    });
+
+    cx.simulate_keystrokes("alt-shift-left");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.session.files[1].result(), "A b C\nkeep\nx = 2\nx = 3\n");
+        assert_eq!(v.status, "no conflicts left");
+    });
+
+    cx.simulate_keystrokes("alt-backspace");
+    view.read_with(cx, |v, _| assert_eq!(v.session.open_count(), 1));
+}
+
+#[gpui::test]
+fn selecting_files_and_regions(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    view.update(cx, |v, _| {
+        v.select_file(1);
+        assert_eq!((v.file, v.cursor), (1, at(1, 0)));
+        v.select_file(9);
+        assert_eq!(v.file, 1, "out of range is ignored");
+        v.select_region(2);
+        assert_eq!(v.cursor, at(1, 2));
+    });
+    cx.simulate_keystrokes("alt-b");
+    view.read_with(cx, |v, _| {
+        assert!(matches!(
+            v.session.files[1].regions[2],
+            Region::Conflict {
+                state: State::Chosen(Choice::Base),
+                ..
+            }
+        ));
+    });
+}
+
+#[gpui::test]
+fn mark_resolved_needs_a_resolved_file(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(MarkResolved);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "one still has open conflicts");
+    });
+    view.update(cx, |v, _| {
+        for i in [0, 2] {
+            v.select_region(i);
+            v.set(State::Chosen(Choice::Ours));
+        }
+        v.select_file(0);
+    });
+    cx.dispatch_action(MarkResolved);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "one: no repository to write to");
+        assert!(v.staged.is_empty());
+    });
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "init.defaultBranch=main"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[gpui::test]
+fn mark_resolved_writes_and_stages(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("file"), "x = 1\n").unwrap();
+    git(d, &["add", "file"]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("file"), "x = 3\n").unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("file"), "x = 2\n").unwrap();
+    git(d, &["commit", "-qam", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-left");
+    cx.dispatch_action(MarkResolved);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "file resolved and staged; no conflicts left");
+        assert!(v.staged.contains(&0));
+    });
+    assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), "x = 2\n");
+    assert_eq!(git(d, &["diff", "--name-only", "--diff-filter=U"]), "");
+    assert!(
+        detente_gui::load(d)
+            .unwrap_err()
+            .starts_with("no unmerged files in ")
+    );
+}
