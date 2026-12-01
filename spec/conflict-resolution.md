@@ -55,8 +55,17 @@ lines shows its first and last 3. Clicking a conflict row makes it current.
 | AcceptBase | alt-b |
 | Reopen | alt-backspace |
 | MarkResolved | secondary-s |
+| EditResult | enter |
+| ApplyEdit | alt-enter (in the editor) |
 
-Editing the result directly *(planned)* waits on the editor (NAVIGA-9).
+These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
+never resolve a conflict.
+
+EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
+extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit
+resolves the conflict with the edited text (`Choice::Custom`, ending in a line break) and moves
+on; escape closes the editor without a change. Editing the whole file's result *(planned)*
+waits on NAVIGA-9.
 
 ## CONFLI-5 Marking resolved *(planned)*
 

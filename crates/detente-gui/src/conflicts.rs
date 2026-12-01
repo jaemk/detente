@@ -6,15 +6,16 @@ use std::collections::BTreeSet;
 use detente_core::git::Repo;
 use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::{Editor, EditorState, Escape};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Hsla, IntoElement, ListAlignment, ListOffset, ListState,
-    SharedString, Window, div, list, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, ListAlignment,
+    ListOffset, ListState, SharedString, Window, div, list, prelude::*, px,
 };
 
 use crate::{
-    AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs, AcceptTheirsThenOurs, MagicWand,
-    MarkResolved, NextConflict, PreviousConflict, Reopen,
+    AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs, AcceptTheirsThenOurs, ApplyEdit,
+    EditResult, MagicWand, MarkResolved, NextConflict, PreviousConflict, Reopen,
 };
 
 /// Unchanged text longer than this many lines shows only its ends.
@@ -66,6 +67,8 @@ pub struct ConflictView {
     rows: ListState,
     /// Rows built since the view opened.
     pub rows_built: usize,
+    /// The conflict being edited and its editor.
+    pub editing: Option<(Cursor, Entity<EditorState>)>,
 }
 
 impl ConflictView {
@@ -92,6 +95,7 @@ impl ConflictView {
             focus,
             rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
             rows_built: 0,
+            editing: None,
         };
         view.go(cursor);
         view.status = view.summary();
@@ -217,6 +221,78 @@ impl ConflictView {
         self.status = self.summary();
     }
 
+    /// Opens the result editor on the current conflict: its result when settled, else ours.
+    pub fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.cursor else { return };
+        let Some(file) = self.session.files.get(c.file) else {
+            return;
+        };
+        let Some(region @ Region::Conflict { .. }) = file.regions.get(c.region) else {
+            return;
+        };
+        let text = region.result().unwrap_or_else(|| region.ours().to_owned());
+        let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
+        let language = crate::language_for(&file.path);
+        let editor = cx.new(|cx| {
+            let state = EditorState::new(window, cx);
+            let mut state = match language {
+                Some(language) => state.language(language),
+                None => state,
+            };
+            state.set_value(text, window, cx);
+            state
+        });
+        window.focus(&editor.focus_handle(cx), cx);
+        self.editing = Some((c, editor));
+        self.status = "editing the result: alt-enter applies, escape cancels".into();
+    }
+
+    /// Resolves the edited conflict with the editor's text and closes the editor.
+    pub fn apply_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((at, editor)) = self.editing.take() else {
+            return;
+        };
+        let mut text = editor.read(cx).value().to_string();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        self.cursor = Some(at);
+        self.show(at.file);
+        self.set(State::Chosen(Choice::Custom(text)));
+        window.focus(&self.focus, cx);
+    }
+
+    /// Closes the editor without changing the conflict.
+    pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.take().is_some() {
+            self.status = self.summary();
+        }
+        window.focus(&self.focus, cx);
+    }
+
+    fn editor_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (_, editor) = self.editing.as_ref()?;
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        Some(
+            v_flex()
+                .key_context(crate::RESULT_EDITOR_CONTEXT)
+                .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                    this.cancel_edit(window, cx);
+                    cx.notify();
+                }))
+                .border_t_1()
+                .border_color(border)
+                .child(
+                    div()
+                        .px_2()
+                        .text_color(muted)
+                        .child("Result (alt-enter applies, escape cancels)"),
+                )
+                .child(Editor::new(editor).h(px(240.0))),
+        )
+    }
+
     /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5).
     pub fn mark_resolved(&mut self) {
         let Some(f) = self.session.files.get(self.file) else {
@@ -272,6 +348,7 @@ impl ConflictView {
             ))
             .child(button("base", "Base", Box::new(AcceptBase)))
             .child(button("reopen", "Reopen", Box::new(Reopen)))
+            .child(button("edit", "Edit", Box::new(EditResult)))
             .child(button("resolved", "Mark resolved", Box::new(MarkResolved)))
     }
 
@@ -429,7 +506,14 @@ impl Render for ConflictView {
             .size_full()
             .bg(bg)
             .text_color(fg)
-            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &EditResult, window, cx| {
+                this.edit(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ApplyEdit, window, cx| {
+                this.apply_edit(window, cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(move |this, _: &MagicWand, _, cx| {
                 this.magic_wand();
                 updated(cx);
@@ -471,18 +555,26 @@ impl Render for ConflictView {
                 updated(cx);
             }))
             .child(
-                div()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(self.toolbar()),
-            )
-            .child(
-                h_flex()
+                v_flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.file_list(cx))
-                    .child(self.regions(cx)),
+                    .key_context(crate::CONFLICTS_CONTEXT)
+                    .track_focus(&self.focus)
+                    .child(
+                        div()
+                            .border_b_1()
+                            .border_color(border)
+                            .child(self.toolbar()),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.file_list(cx))
+                            .child(self.regions(cx)),
+                    ),
             )
+            .children(self.editor_panel(cx))
             .child(
                 div()
                     .px_2()

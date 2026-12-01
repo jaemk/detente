@@ -47,28 +47,65 @@ actions!(
         Reopen,
         /// Write and stage the shown file when it has no open conflicts.
         MarkResolved,
+        /// Edit the current conflict's result.
+        EditResult,
+        /// Resolve the current conflict with the edited result.
+        ApplyEdit,
     ]
 );
 
-/// The key bindings (CONFLI-4). `secondary` is Cmd on macOS and Ctrl elsewhere.
+/// Key context of the conflict view, outside the result editor.
+pub const CONFLICTS_CONTEXT: &str = "Conflicts";
+/// Key context of the result editor panel.
+pub const RESULT_EDITOR_CONTEXT: &str = "ResultEditor";
+
+/// The key bindings (CONFLI-4). `secondary` is Cmd on macOS and Ctrl elsewhere. The conflict
+/// bindings apply outside the result editor only, so they never take keys being typed.
 pub fn key_bindings() -> Vec<KeyBinding> {
     let mac = cfg!(target_os = "macos");
     let secondary = |cmd: &'static str, ctrl: &'static str| if mac { cmd } else { ctrl };
+    let c = Some(CONFLICTS_CONTEXT);
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
-        KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, None),
-        KeyBinding::new("f7", NextConflict, None),
-        KeyBinding::new("alt-down", NextConflict, None),
-        KeyBinding::new("shift-f7", PreviousConflict, None),
-        KeyBinding::new("alt-up", PreviousConflict, None),
-        KeyBinding::new("alt-left", AcceptOurs, None),
-        KeyBinding::new("alt-right", AcceptTheirs, None),
-        KeyBinding::new("alt-shift-left", AcceptOursThenTheirs, None),
-        KeyBinding::new("alt-shift-right", AcceptTheirsThenOurs, None),
-        KeyBinding::new("alt-b", AcceptBase, None),
-        KeyBinding::new("alt-backspace", Reopen, None),
-        KeyBinding::new(secondary("cmd-s", "ctrl-s"), MarkResolved, None),
+        KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, c),
+        KeyBinding::new("f7", NextConflict, c),
+        KeyBinding::new("alt-down", NextConflict, c),
+        KeyBinding::new("shift-f7", PreviousConflict, c),
+        KeyBinding::new("alt-up", PreviousConflict, c),
+        KeyBinding::new("alt-left", AcceptOurs, c),
+        KeyBinding::new("alt-right", AcceptTheirs, c),
+        KeyBinding::new("alt-shift-left", AcceptOursThenTheirs, c),
+        KeyBinding::new("alt-shift-right", AcceptTheirsThenOurs, c),
+        KeyBinding::new("alt-b", AcceptBase, c),
+        KeyBinding::new("alt-backspace", Reopen, c),
+        KeyBinding::new(secondary("cmd-s", "ctrl-s"), MarkResolved, c),
+        KeyBinding::new("enter", EditResult, c),
+        KeyBinding::new("alt-enter", ApplyEdit, Some(RESULT_EDITOR_CONTEXT)),
     ]
+}
+
+/// The highlighting language for `path`, by extension, when one is known.
+pub fn language_for(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?;
+    Some(match ext {
+        "rs" => "rust",
+        "py" => "python",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
+        "ts" | "tsx" => "typescript",
+        "go" => "go",
+        "c" | "h" => "c",
+        "cc" | "cpp" | "cxx" | "hpp" => "cpp",
+        "java" => "java",
+        "rb" => "ruby",
+        "sh" | "bash" => "bash",
+        "json" => "json",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "md" => "markdown",
+        "html" => "html",
+        "css" => "css",
+        _ => return None,
+    })
 }
 
 /// The platform's secondary modifier, as written in keystrokes.
