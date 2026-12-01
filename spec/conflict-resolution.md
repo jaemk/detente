@@ -39,8 +39,24 @@ accept base, or edit the result directly. Each choice is undoable, and a settled
 (including one the magic wand settled) can be reopened.
 
 The model is `resolution::Session` (files, regions, `State`, `Choice`, `next_open`/
-`previous_open`), tested in `crates/detente-core/src/resolution.rs`. The GUI over it is
-*(planned)*.
+`previous_open`), tested in `crates/detente-core/src/resolution.rs`. The view is
+`detente_gui::conflicts::ConflictView` (tests: `crates/detente-gui/tests/conflicts.rs`): a
+toolbar, the file list (open count, `resolved`, or `staged`), and the shown file's regions as
+rows of three aligned cells (ours, result, theirs) in one scroll. Unchanged text longer than 8
+lines shows its first and last 3. Clicking a conflict row makes it current.
+
+| Action | Keys |
+|--------|------|
+| MagicWand | secondary-shift-m |
+| NextConflict | f7, alt-down |
+| PreviousConflict | shift-f7, alt-up |
+| AcceptOurs / AcceptTheirs | alt-left / alt-right |
+| AcceptOursThenTheirs / AcceptTheirsThenOurs | alt-shift-left / alt-shift-right |
+| AcceptBase | alt-b |
+| Reopen | alt-backspace |
+| MarkResolved | secondary-s |
+
+Editing the result directly *(planned)* waits on the editor (NAVIGA-9).
 
 ## CONFLI-5 Marking resolved *(planned)*
 

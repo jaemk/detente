@@ -11,9 +11,15 @@
 )]
 #![doc = include_str!("../README.md")]
 
+pub mod conflicts;
+
+use std::path::Path;
+
+use detente_core::git::Repo;
+use detente_core::resolution::Session;
 use gpui::{
-    App, Bounds, Context, KeyBinding, QuitMode, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, QuitMode, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 
 actions!(
@@ -21,11 +27,61 @@ actions!(
     [
         /// Quit the application.
         Quit,
+        /// Settle every conflict that merges cleanly word by word (CONFLI-3).
+        MagicWand,
+        /// Go to the next open conflict, across files.
+        NextConflict,
+        /// Go to the previous open conflict, across files.
+        PreviousConflict,
+        /// Resolve the current conflict with our side.
+        AcceptOurs,
+        /// Resolve the current conflict with their side.
+        AcceptTheirs,
+        /// Resolve the current conflict with our side, then theirs.
+        AcceptOursThenTheirs,
+        /// Resolve the current conflict with their side, then ours.
+        AcceptTheirsThenOurs,
+        /// Resolve the current conflict with the merge base.
+        AcceptBase,
+        /// Reopen the current conflict.
+        Reopen,
+        /// Write and stage the shown file when it has no open conflicts.
+        MarkResolved,
     ]
 );
 
-/// The main window's root view.
-pub struct Home;
+/// The key bindings (CONFLI-4). `secondary` is Cmd on macOS and Ctrl elsewhere.
+pub fn key_bindings() -> Vec<KeyBinding> {
+    let mac = cfg!(target_os = "macos");
+    let secondary = |cmd: &'static str, ctrl: &'static str| if mac { cmd } else { ctrl };
+    vec![
+        KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
+        KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, None),
+        KeyBinding::new("f7", NextConflict, None),
+        KeyBinding::new("alt-down", NextConflict, None),
+        KeyBinding::new("shift-f7", PreviousConflict, None),
+        KeyBinding::new("alt-up", PreviousConflict, None),
+        KeyBinding::new("alt-left", AcceptOurs, None),
+        KeyBinding::new("alt-right", AcceptTheirs, None),
+        KeyBinding::new("alt-shift-left", AcceptOursThenTheirs, None),
+        KeyBinding::new("alt-shift-right", AcceptTheirsThenOurs, None),
+        KeyBinding::new("alt-b", AcceptBase, None),
+        KeyBinding::new("alt-backspace", Reopen, None),
+        KeyBinding::new(secondary("cmd-s", "ctrl-s"), MarkResolved, None),
+    ]
+}
+
+/// The platform's secondary modifier, as written in keystrokes.
+pub const SECONDARY: &str = if cfg!(target_os = "macos") {
+    "cmd"
+} else {
+    "ctrl"
+};
+
+/// A window showing only a message: no conflicts to resolve, or why none could be read.
+pub struct Home {
+    pub message: SharedString,
+}
 
 impl Render for Home {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -34,38 +90,62 @@ impl Render for Home {
             .size_full()
             .items_center()
             .justify_center()
-            .child("detente")
+            .child(self.message.clone())
     }
 }
 
 /// Initializes GPUI Kit and registers key bindings and app-wide actions.
 pub fn init(cx: &mut App) {
     gpui::init(cx);
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("ctrl-q", Quit, None),
-    ]);
+    cx.bind_keys(key_bindings());
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
-/// Runs the app with one main window until it is closed.
-pub fn run() {
+/// Opens a window titled `title` with the view `build` makes.
+pub fn open_window<V: Render>(
+    title: &str,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+) -> anyhow::Result<(AnyWindowHandle, Entity<V>)> {
+    let size = size(px(1400.0), px(860.0));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(title.to_owned())),
+            ..Default::default()
+        }),
+        app_id: Some("detente".into()),
+        ..Default::default()
+    };
+    gpui::open_window(options, cx, |window, cx| cx.new(|cx| build(window, cx)))
+}
+
+/// What to show for the repository containing `dir`: its unmerged files, or a message.
+pub fn load(dir: &Path) -> Result<(Session, Repo), String> {
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let session = Session::load(&repo).map_err(|e| e.to_string())?;
+    if session.files.is_empty() && session.other.is_empty() {
+        return Err(format!("no unmerged files in {}", repo.root().display()));
+    }
+    Ok((session, repo))
+}
+
+/// Runs the app on the repository containing `dir` until its window is closed.
+pub fn run(dir: &Path) {
+    let loaded = load(dir);
     let app = gpui::application()
         .with_assets(gpui::assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed);
-    app.run(|cx| {
+    app.run(move |cx| {
         init(cx);
-        let size = size(px(1200.0), px(760.0));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("detente".into()),
-                ..Default::default()
-            }),
-            app_id: Some("detente".into()),
-            ..Default::default()
+        let opened = match loaded {
+            Ok((session, repo)) => conflicts::open(session, Some(repo), cx).map(drop),
+            Err(message) => open_window("detente", cx, |_, _| Home {
+                message: message.into(),
+            })
+            .map(drop),
         };
-        if let Err(error) = gpui::open_window(options, cx, |_, cx| cx.new(|_| Home)) {
+        if let Err(error) = opened {
             log::error!("could not open a window: {error:#}");
             cx.quit();
         }

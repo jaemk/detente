@@ -186,7 +186,7 @@ fn main() -> ExitCode {
 
 #[cfg(feature = "gui")]
 fn open_gui() -> ExitCode {
-    detente_gui::run();
+    detente_gui::run(&std::env::current_dir().unwrap_or_default());
     ExitCode::SUCCESS
 }
 
