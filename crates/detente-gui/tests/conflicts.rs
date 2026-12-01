@@ -136,6 +136,41 @@ fn mark_resolved_needs_a_resolved_file(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn large_files_build_only_rows_in_view(cx: &mut TestAppContext) {
+    let n = 2000;
+    let text = |side: &str| -> String {
+        (0..n)
+            .map(|i| format!("keep {i}\nx{i} = {side}\n"))
+            .collect()
+    };
+    let file = FileResolution::new("big".into(), &text("1"), &text("2"), &text("3"));
+    let regions = file.regions.len();
+    assert_eq!(regions, 2 * n);
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    view.read_with(cx, |v, _| {
+        assert!(v.rows_built > 0);
+        assert!(v.rows_built < 200, "built {} rows", v.rows_built);
+        assert_eq!(v.scroll_top(), 0);
+    });
+
+    cx.simulate_keystrokes("alt-up");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.cursor, at(0, regions - 1), "wrapped to the last conflict");
+        assert!(
+            v.scroll_top() > regions - 100,
+            "scrolled to {}",
+            v.scroll_top()
+        );
+        assert!(v.rows_built < 400, "built {} rows", v.rows_built);
+    });
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])

@@ -8,7 +8,8 @@ use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
-    App, Context, FocusHandle, Hsla, IntoElement, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Context, FocusHandle, Hsla, IntoElement, ListAlignment, ListOffset, ListState,
+    SharedString, Window, div, list, prelude::*, px,
 };
 
 use crate::{
@@ -36,6 +37,20 @@ pub fn display(text: &str, collapse: bool) -> String {
     out
 }
 
+/// One column of a row.
+fn cell(text: String, bg: Option<Hsla>) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .px_2()
+        .overflow_hidden()
+        .when_some(bg, |d, bg| d.bg(bg))
+        .child(SharedString::from(text))
+}
+
+/// Pixels of rows laid out beyond each edge of the viewport.
+const OVERDRAW: f32 = 400.0;
+
 pub struct ConflictView {
     pub session: Session,
     repo: Option<Repo>,
@@ -47,6 +62,10 @@ pub struct ConflictView {
     pub staged: BTreeSet<usize>,
     pub status: String,
     focus: FocusHandle,
+    /// The shown file's rows: one per region.
+    rows: ListState,
+    /// Rows built since the view opened.
+    pub rows_built: usize,
 }
 
 impl ConflictView {
@@ -61,17 +80,36 @@ impl ConflictView {
         window.focus(&focus, cx);
         window.set_window_title("detente: conflicts");
         let cursor = session.next_open(None);
+        let file = cursor.map_or(0, |c| c.file);
+        let count = session.files.get(file).map_or(0, |f| f.regions.len());
         let mut view = ConflictView {
-            file: cursor.map_or(0, |c| c.file),
+            file,
             session,
             repo,
-            cursor,
+            cursor: None,
             staged: BTreeSet::new(),
             status: String::new(),
             focus,
+            rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
+            rows_built: 0,
         };
+        view.go(cursor);
         view.status = view.summary();
         view
+    }
+
+    /// The index of the first row at least partly in view.
+    pub fn scroll_top(&self) -> usize {
+        self.rows.logical_scroll_top().item_ix
+    }
+
+    /// Shows `file`, resetting the rows when it is not the one shown.
+    fn show(&mut self, file: usize) {
+        if file != self.file {
+            self.file = file;
+            let count = self.session.files.get(file).map_or(0, |f| f.regions.len());
+            self.rows.reset(count);
+        }
     }
 
     /// Open conflicts left, across files.
@@ -83,11 +121,29 @@ impl ConflictView {
         }
     }
 
+    /// Makes `to` current, showing its file and scrolling its row into view.
     fn go(&mut self, to: Option<Cursor>) {
         if let Some(c) = to {
-            self.file = c.file;
+            self.show(c.file);
+            self.reveal(c.region);
         }
         self.cursor = to;
+    }
+
+    /// Scrolls row `ix` to the top, below one row of context, unless it is fully in view. Rows
+    /// far off screen have no measured height, so this scrolls by row, not by pixels.
+    fn reveal(&self, ix: usize) {
+        let view = self.rows.viewport_bounds();
+        let shown = self
+            .rows
+            .bounds_for_item(ix)
+            .is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom());
+        if !shown {
+            self.rows.scroll_to(ListOffset {
+                item_ix: ix.saturating_sub(1),
+                offset_in_item: px(0.0),
+            });
+        }
     }
 
     /// Shows `file`, at its first open conflict.
@@ -95,11 +151,13 @@ impl ConflictView {
         if file >= self.session.files.len() {
             return;
         }
-        self.file = file;
-        self.cursor = self.session.files[file]
+        self.show(file);
+        let to = self.session.files[file]
             .open()
             .next()
             .map(|region| Cursor { file, region });
+        self.cursor = None;
+        self.go(to);
     }
 
     /// Makes conflict `region` of the shown file the current one.
@@ -122,6 +180,7 @@ impl ConflictView {
 
     pub fn magic_wand(&mut self) {
         let settled = self.session.magic_wand();
+        self.rows.remeasure();
         self.status = format!("magic wand settled {settled}; {}", self.summary());
         if !self.current_is_open() {
             let to = self.session.next_open(self.cursor);
@@ -149,6 +208,9 @@ impl ConflictView {
             return;
         }
         self.staged.remove(&c.file);
+        if c.file == self.file {
+            self.rows.remeasure_items(c.region..c.region + 1);
+        }
         if settles && let Some(next) = self.session.next_open(Some(c)) {
             self.go(Some(next));
         }
@@ -260,25 +322,78 @@ impl ConflictView {
             .children(other)
     }
 
-    fn regions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Row `i` of the shown file: region `i`'s ours, result, and theirs cells.
+    fn row(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        self.rows_built += 1;
+        let Some(region) = self
+            .session
+            .files
+            .get(self.file)
+            .and_then(|f| f.regions.get(i))
+        else {
+            return div().into_any_element();
+        };
         let theme = cx.theme();
-        let mono = theme.mono_font_family.clone();
-        let (border, muted, accent) = (theme.border, theme.muted_foreground, theme.accent);
+        let accent = theme.accent;
         let (open_bg, auto_bg, chosen_bg, merged_bg) = (
             theme.danger.opacity(0.15),
             theme.success.opacity(0.15),
             theme.info.opacity(0.15),
             theme.warning.opacity(0.10),
         );
-        let cell = |text: String, bg: Option<Hsla>| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .px_2()
-                .overflow_hidden()
-                .when_some(bg, |d, bg| d.bg(bg))
-                .child(SharedString::from(text))
+        let current = self.cursor
+            == Some(Cursor {
+                file: self.file,
+                region: i,
+            });
+        let (side_bg, result_bg, result) = match region {
+            Region::Unchanged(_) => (None, None, region.result().unwrap_or_default()),
+            Region::Merged { .. } => (
+                Some(merged_bg),
+                Some(merged_bg),
+                region.result().unwrap_or_default(),
+            ),
+            Region::Conflict { state, .. } => {
+                let bg = match state {
+                    State::Open => open_bg,
+                    State::Auto(_) => auto_bg,
+                    State::Chosen(_) => chosen_bg,
+                };
+                let result = region
+                    .result()
+                    .unwrap_or_else(|| "(unresolved)\n".to_owned());
+                (Some(open_bg), Some(bg), result)
+            }
         };
+        let collapse = matches!(region, Region::Unchanged(_));
+        let row = h_flex()
+            .id(("region", i))
+            .items_start()
+            .border_1()
+            .border_color(if current {
+                accent
+            } else {
+                gpui::transparent_black()
+            })
+            .child(cell(display(region.ours(), collapse), side_bg))
+            .child(cell(display(&result, collapse), result_bg))
+            .child(cell(display(region.theirs(), collapse), side_bg));
+        if matches!(region, Region::Conflict { .. }) {
+            row.on_click(cx.listener(move |this, _, _, cx| {
+                this.select_region(i);
+                cx.notify();
+            }))
+            .into_any_element()
+        } else {
+            row.into_any_element()
+        }
+    }
+
+    /// The shown file's rows, virtualized: only rows near the viewport are laid out (ARCH-5).
+    fn regions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let mono = theme.mono_font_family.clone();
+        let (border, muted) = (theme.border, theme.muted_foreground);
         let header = h_flex()
             .border_b_1()
             .border_color(border)
@@ -286,70 +401,22 @@ impl ConflictView {
             .child(cell("Ours".into(), None))
             .child(cell("Result".into(), None))
             .child(cell("Theirs".into(), None));
-        let rows = self
-            .session
-            .files
-            .get(self.file)
-            .into_iter()
-            .flat_map(|f| f.regions.iter().enumerate())
-            .map(|(i, region)| {
-                let current = self.cursor
-                    == Some(Cursor {
-                        file: self.file,
-                        region: i,
-                    });
-                let (side_bg, result_bg, result) = match region {
-                    Region::Unchanged(_) => (None, None, region.result().unwrap_or_default()),
-                    Region::Merged { .. } => (
-                        Some(merged_bg),
-                        Some(merged_bg),
-                        region.result().unwrap_or_default(),
-                    ),
-                    Region::Conflict { state, .. } => {
-                        let bg = match state {
-                            State::Open => open_bg,
-                            State::Auto(_) => auto_bg,
-                            State::Chosen(_) => chosen_bg,
-                        };
-                        let result = region
-                            .result()
-                            .unwrap_or_else(|| "(unresolved)\n".to_owned());
-                        (Some(open_bg), Some(bg), result)
-                    }
-                };
-                let collapse = matches!(region, Region::Unchanged(_));
-                let row = h_flex()
-                    .id(("region", i))
-                    .items_start()
-                    .border_1()
-                    .border_color(if current {
-                        accent
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .child(cell(display(region.ours(), collapse), side_bg))
-                    .child(cell(display(&result, collapse), result_bg))
-                    .child(cell(display(region.theirs(), collapse), side_bg));
-                if matches!(region, Region::Conflict { .. }) {
-                    row.on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_region(i);
-                        cx.notify();
-                    }))
-                } else {
-                    row
-                }
-            })
-            .collect::<Vec<_>>();
+        let view = cx.entity().downgrade();
+        let rows = list(self.rows.clone(), move |i, _, cx| {
+            view.upgrade().map_or_else(
+                || div().into_any_element(),
+                |view| view.update(cx, |this, cx| this.row(i, cx)),
+            )
+        })
+        .flex_1();
         v_flex()
-            .id("regions")
             .flex_1()
             .min_w_0()
             .h_full()
-            .overflow_y_scroll()
             .font_family(mono)
             .text_sm()
             .child(header)
-            .children(rows)
+            .child(rows)
     }
 }
 
