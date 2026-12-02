@@ -1,12 +1,15 @@
-//! The conflict view in gpui's headless test platform (CONFLI-1 to CONFLI-5).
+//! The conflict view in gpui's headless test platform (CONFLI-1 to CONFLI-6, GITOPS-6).
 
 use std::path::Path;
 use std::process::Command;
 
 use detente_core::git::Repo;
+use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use detente_gui::conflicts::{self, ConflictView, Side};
-use detente_gui::{EditResult, MagicWand, MarkResolved};
+use detente_gui::{
+    AbortOperation, ContinueOperation, EditResult, MagicWand, MarkResolved, SkipOperation,
+};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 fn open(
@@ -355,5 +358,131 @@ fn mark_resolved_writes_and_stages(cx: &mut TestAppContext) {
         detente_gui::load(d)
             .unwrap_err()
             .starts_with("no unmerged files in ")
+    );
+}
+
+/// A repository on `topic` whose two commits conflict with `main`, one in `f` and one in `g`.
+/// The identity is in the repository's config, so the view's git commands can commit.
+fn two_conflicting_commits() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    git(d, &["config", "user.name", "t"]);
+    git(d, &["config", "user.email", "t@example.com"]);
+    std::fs::write(d.join("f"), "base\n").unwrap();
+    std::fs::write(d.join("g"), "base\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("f"), "topic\n").unwrap();
+    git(d, &["commit", "-qam", "topic f"]);
+    std::fs::write(d.join("g"), "topic\n").unwrap();
+    git(d, &["commit", "-qam", "topic g"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("f"), "main\n").unwrap();
+    std::fs::write(d.join("g"), "main\n").unwrap();
+    git(d, &["commit", "-qam", "main"]);
+    dir
+}
+
+fn status(view: &Entity<ConflictView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, _| v.status.clone())
+}
+
+#[gpui::test]
+fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["rebase", "-q", "main"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Rebase)));
+
+    cx.dispatch_action(ContinueOperation);
+    assert_eq!(
+        status(&view, cx),
+        "1 conflict left; resolve them before continuing"
+    );
+
+    cx.simulate_keystrokes("alt-right");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert_eq!(
+        status(&view, cx),
+        "the rebase stopped again; 1 conflict left"
+    );
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.session.files.len(), 1);
+        assert_eq!(v.session.files[0].path, Path::new("g"));
+        assert_eq!((v.file, v.cursor), (0, at(0, 0)));
+        assert!(v.staged.is_empty());
+    });
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "topic\n");
+
+    cx.simulate_keystrokes("alt-right");
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "rebase finished");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.operation, None);
+        assert!(v.session.files.is_empty());
+    });
+    assert_eq!(std::fs::read_to_string(d.join("g")).unwrap(), "topic\n");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]), "topic g\n");
+}
+
+#[gpui::test]
+fn rebase_skips_a_commit(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["rebase", "-q", "main"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.dispatch_action(SkipOperation);
+    cx.run_until_parked();
+    assert_eq!(
+        status(&view, cx),
+        "the rebase stopped again; 1 conflict left"
+    );
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "main\n");
+}
+
+#[gpui::test]
+fn merge_aborts_after_asking(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+    cx.dispatch_action(SkipOperation);
+    assert_eq!(status(&view, cx), "a merge has no commit to skip");
+
+    cx.dispatch_action(AbortOperation);
+    assert_eq!(
+        status(&view, cx),
+        "abort the merge? resolutions are lost; abort again to confirm"
+    );
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+
+    cx.dispatch_action(AbortOperation);
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "merge aborted");
+    view.read_with(cx, |v, _| assert_eq!(v.operation, None));
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "main\n");
+}
+
+#[gpui::test]
+fn steps_need_an_operation(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(ContinueOperation);
+    assert_eq!(
+        status(&view, cx),
+        "no merge, rebase, cherry-pick, or revert in progress"
     );
 }

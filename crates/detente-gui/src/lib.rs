@@ -54,6 +54,12 @@ actions!(
         EditResult,
         /// Resolve the current conflict with the edited result.
         ApplyEdit,
+        /// Stage every resolved file and continue the operation in progress (GITOPS-6).
+        ContinueOperation,
+        /// Skip the commit the operation in progress stopped on.
+        SkipOperation,
+        /// Abort the operation in progress; the first press asks.
+        AbortOperation,
         /// Go back to the previous location (NAVIGA-3).
         GoBack,
         /// Go forward to the location gone back from (NAVIGA-3).
