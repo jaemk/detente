@@ -1,0 +1,229 @@
+name: release
+
+# Merging a version bump to main is the release. Every push to main runs
+# `decide`, which releases only when Cargo.toml carries a stable version that
+# has no GitHub release yet: a `-dev` version (main between releases) and an
+# already-released version both skip, so ordinary merges cost one short job.
+# The workflow creates the `v<version>` tag itself, through `gh release create`.
+#
+# `workflow_dispatch` re-runs a release that failed partway. Every publishing
+# step below is idempotent: an existing GitHub release is left as it is, and a
+# crate version already on crates.io is skipped.
+#
+# The workflow file name and the `release` environment are what the crates.io
+# trusted publishers for detente-core, detente-gui, and detente name.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  decide:
+    # A fork has no `release` environment and no publish credentials. Only main
+    # releases: a dispatch from another branch would publish that branch.
+    if: github.repository == 'jaemk/detente' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Every publishable crate must carry the root version and pin its
+      # siblings to it, or a release would publish a half-bumped workspace.
+      - name: check the workspace versions agree
+        run: bash scripts/check-versions.sh
+      - name: decide whether this commit is a release
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(grep '^version = ' Cargo.toml | head -n1 | cut -d'"' -f2)"
+          if [ -z "$version" ]; then
+            echo "could not read the version from Cargo.toml" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in
+            *-*)
+              echo "$version is a pre-release (main between releases); nothing to release"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          # A lookup failure other than "not found" must fail loudly rather
+          # than skip a real release.
+          if gh release view "v$version" --json tagName >/dev/null 2>err.txt; then
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+              # A re-run builds this checkout (main's HEAD). It must be the
+              # commit the tag names, or the publish would ship different code
+              # under the old tag.
+              git fetch --force --tags origin "refs/tags/v$version:refs/tags/v$version"
+              tagged="$(git rev-list -n1 "v$version")"
+              head="$(git rev-parse HEAD)"
+              if [ "$tagged" != "$head" ]; then
+                echo "v$version is tagged at $tagged but main is at $head; refusing to re-run its release from a different commit" >&2
+                exit 1
+              fi
+              echo "v$version exists; re-running its release steps"
+              echo "release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "v$version is already released; nothing to release"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif grep -q "release not found" err.txt; then
+            echo "v$version has no release yet; releasing"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            cat err.txt >&2
+            exit 1
+          fi
+      # The release notes come from CHANGELOG.md; fail now, not after the
+      # checks, when the section is missing.
+      - name: check the changelog has a section for the version
+        if: steps.decide.outputs.release == 'true'
+        run: bash scripts/changelog-section.sh "${{ steps.decide.outputs.version }}" > /dev/null
+
+  ci:
+    needs: decide
+    if: needs.decide.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install the gpui build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype-dev libvulkan-dev
+      # rust-toolchain.toml selects the channel and components.
+      - run: rustup show
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - run: bash scripts/ci.sh
+
+  # A release must not ship a tree with a known advisory.
+  audit:
+    needs: decide
+    if: needs.decide.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  # Package and build-check every crate, each against the packaged crates
+  # before it, so a crate that would fail its own verification fails here
+  # instead of after its dependencies are on crates.io. `publish` then skips
+  # verification, which would run build scripts beside the registry token.
+  verify:
+    needs: decide
+    if: needs.decide.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install the gpui build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev libfreetype-dev libvulkan-dev
+      - run: rustup show
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      - run: cargo package --workspace --locked
+
+  release:
+    needs: [decide, ci, audit, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: create the tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # `--target` creates the `v<version>` tag on the released commit.
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            echo "$tag exists; leaving it as it is"
+          else
+            bash scripts/changelog-section.sh "$VERSION" > notes.md
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md
+          fi
+
+  publish:
+    needs: [decide, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # The default checkout is the triggering commit, which `decide` has
+        # required to be the released commit (a re-run of an existing tag must
+        # sit at the tag). cargo publish --locked must run from it.
+        with:
+          fetch-depth: 0
+      - run: rustup show
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      # Exchanges the job's OIDC token for a short-lived crates.io token through
+      # the crates' trusted publishers, so no long-lived token exists.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # detente-core, detente-gui, then detente; a version already on
+      # crates.io is a skip.
+      - name: publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: bash scripts/publish.sh
+      - name: put main back on the next dev version
+        # Pushes straight to main with the job's default GITHUB_TOKEN. If branch
+        # protection is ever enabled on main, this push starts failing; either
+        # add github-actions[bot] as an allowed bypass actor, or switch this
+        # step to open a PR instead.
+        #
+        # Skipped when main has already moved off the released version. A push
+        # made with GITHUB_TOKEN starts no workflow run, so it does not re-enter
+        # this one (and `decide` would skip the `-dev` version if it did).
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout main
+          git pull --ff-only origin main
+          if grep -q "^version = \"${VERSION}\"$" Cargo.toml; then
+            next="$(bash scripts/bump-dev.sh "$VERSION")"
+            cargo update --workspace
+            git add Cargo.toml Cargo.lock
+            git commit -m "back to ${next}"
+            git push origin main
+          else
+            echo "main is no longer on ${VERSION}; nothing to bump"
+          fi

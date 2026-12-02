@@ -14,6 +14,14 @@ detente resolve             # apply every obvious resolution to the unmerged fil
 
 See `spec/` for what is built and planned.
 
+## Releasing
+
+Merging a version bump to `main` is the release: set `version` in `Cargo.toml` (and the
+`detente-*` pins under `[workspace.dependencies]`) to a stable version and add its
+`## [X.Y.Z]` section to `CHANGELOG.md`. `.github/workflows/release.yml` then runs the checks,
+creates the `vX.Y.Z` release, publishes the crates through crates.io trusted publishing, and
+moves `main` to the next `-dev` version.
+
 ## License
 
 MIT or Apache-2.0, at your option.
