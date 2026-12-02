@@ -20,7 +20,9 @@ Merging a version bump to `main` is the release: set `version` in `Cargo.toml` (
 `detente-*` pins under `[workspace.dependencies]`) to a stable version and add its
 `## [X.Y.Z]` section to `CHANGELOG.md`. `.github/workflows/release.yml` then runs the checks,
 creates the `vX.Y.Z` release, publishes the crates through crates.io trusted publishing, and
-moves `main` to the next `-dev` version.
+moves `main` to the next `-dev` version. The first release publishes with a
+`CARGO_REGISTRY_TOKEN` secret on the `release` environment instead; delete it once each crate
+has a trusted publisher.
 
 ## License
 
