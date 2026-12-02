@@ -1,6 +1,8 @@
 //! The code view (NAVIGA-1, NAVIGA-3, NAVIGA-8): one file of a revision in a read-only editor,
 //! with go to definition by secondary-click or F12 and back/forward history.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
@@ -9,10 +11,12 @@ use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
 use gpui::component::input::{DefinitionProvider, Editor, EditorState, Position, Rope};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
-use gpui::{App, Context, Entity, Task, WeakEntity, Window, div, prelude::*};
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, Task, WeakEntity, Window, div, prelude::*, px,
+};
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
-use crate::{GoBack, GoForward};
+use crate::{Cancel, Confirm, GoBack, GoForward, SelectNext, SelectPrevious};
 
 /// The URI scheme of locations within the view's revision.
 const SCHEME: &str = "detente";
@@ -31,7 +35,9 @@ struct Definitions {
     repo: Repo,
     rev: Option<String>,
     /// The file shown, ranked first among candidates.
-    path: Rc<std::cell::RefCell<PathBuf>>,
+    path: Rc<RefCell<PathBuf>>,
+    /// The candidates of the last request, ranked.
+    found: Rc<RefCell<Vec<Location>>>,
 }
 
 impl DefinitionProvider for Definitions {
@@ -52,16 +58,19 @@ impl DefinitionProvider for Definitions {
             self.rev.clone(),
             self.path.borrow().clone(),
         );
-        cx.background_spawn(async move {
-            let found = repo.definitions(rev.as_deref(), &name)?;
-            Ok(links(found, &here))
+        let search = cx.background_spawn(async move { repo.definitions(rev.as_deref(), &name) });
+        let shared = self.found.clone();
+        cx.spawn(async move |_| {
+            let mut found = search.await?;
+            found.sort_by_key(|l| l.path != here);
+            *shared.borrow_mut() = found.clone();
+            Ok(links(found))
         })
     }
 }
 
-/// `found` as links, those in `here` first.
-fn links(mut found: Vec<Location>, here: &Path) -> Vec<LocationLink> {
-    found.sort_by_key(|l| l.path != here);
+/// `found` as links, in order.
+fn links(found: Vec<Location>) -> Vec<LocationLink> {
     found
         .into_iter()
         .filter_map(|l| {
@@ -84,12 +93,19 @@ pub struct CodeView {
     /// Where the view is.
     pub location: Location,
     pub editor: Entity<EditorState>,
-    shown: Rc<std::cell::RefCell<PathBuf>>,
+    shown: Rc<RefCell<PathBuf>>,
     /// Locations to go back to, most recent last.
     pub back: Vec<Location>,
     /// Locations to go forward to, most recent last.
     pub forward: Vec<Location>,
     pub status: String,
+    /// Definitions to pick from, when a name has several (NAVIGA-1).
+    pub choices: Vec<Location>,
+    /// The highlighted choice.
+    pub chosen: usize,
+    /// Each choice's line, trimmed.
+    pub previews: Vec<String>,
+    picker: FocusHandle,
 }
 
 impl CodeView {
@@ -101,11 +117,13 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let shown = Rc::new(std::cell::RefCell::new(PathBuf::new()));
+        let shown = Rc::new(RefCell::new(PathBuf::new()));
+        let found = Rc::new(RefCell::new(Vec::new()));
         let provider = Rc::new(Definitions {
             repo: repo.clone(),
             rev: rev.clone(),
             path: shown.clone(),
+            found: found.clone(),
         });
         let view = cx.entity().downgrade();
         let editor = cx.new(|cx| {
@@ -113,7 +131,7 @@ impl CodeView {
             state.lsp_mut().definition_provider = Some(provider);
             state.lsp_mut().show_document = Some(Rc::new(
                 move |params: &ShowDocumentParams, window: &mut Window, cx: &mut App| {
-                    follow(view.clone(), params, window, cx)
+                    follow(view.clone(), &found.borrow(), params, window, cx)
                 },
             ));
             state
@@ -127,9 +145,111 @@ impl CodeView {
             back: Vec::new(),
             forward: Vec::new(),
             status: String::new(),
+            choices: Vec::new(),
+            chosen: 0,
+            previews: Vec::new(),
+            picker: cx.focus_handle(),
         };
         code.show(location, window, cx);
         code
+    }
+
+    /// Shows `choices` to pick a definition from.
+    pub fn choose(&mut self, choices: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut files: HashMap<PathBuf, Option<String>> = HashMap::new();
+        self.previews = choices
+            .iter()
+            .map(|l| {
+                let text = files
+                    .entry(l.path.clone())
+                    .or_insert_with(|| self.repo.read(self.rev.as_deref(), &l.path).ok());
+                text.as_deref()
+                    .and_then(|t| t.lines().nth(l.line))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            })
+            .collect();
+        self.status = format!("{} definitions", choices.len());
+        self.choices = choices;
+        self.chosen = 0;
+        window.focus(&self.picker, cx);
+    }
+
+    /// Moves the highlighted choice by `by`, wrapping around.
+    pub fn move_choice(&mut self, by: isize) {
+        let n = self.choices.len() as isize;
+        if n > 0 {
+            self.chosen = (self.chosen as isize + by).rem_euclid(n) as usize;
+        }
+    }
+
+    /// Goes to choice `ix` and closes the picker.
+    pub fn pick(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(to) = self.choices.get(ix).cloned() else {
+            return;
+        };
+        self.choices.clear();
+        self.navigate(to, window, cx);
+    }
+
+    /// Closes the picker without moving.
+    pub fn cancel_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choices.clear();
+        self.status = format!(
+            "{}:{}",
+            self.location.path.display(),
+            self.location.line + 1
+        );
+        let editor = self.editor.focus_handle(cx);
+        window.focus(&editor, cx);
+    }
+
+    fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (border, active, muted) = (theme.border, theme.list_active, theme.muted_foreground);
+        let rows = self.choices.iter().enumerate().map(|(i, l)| {
+            h_flex()
+                .id(("choice", i))
+                .gap_2()
+                .px_2()
+                .when(i == self.chosen, |d| d.bg(active))
+                .child(format!("{}:{}", l.path.display(), l.line + 1))
+                .child(
+                    div()
+                        .text_color(muted)
+                        .child(self.previews.get(i).cloned().unwrap_or_default()),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick(i, window, cx);
+                    cx.notify();
+                }))
+        });
+        v_flex()
+            .id("picker")
+            .key_context(crate::PICKER_CONTEXT)
+            .track_focus(&self.picker)
+            .max_h(px(240.0))
+            .overflow_y_scroll()
+            .border_b_1()
+            .border_color(border)
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+                this.move_choice(-1);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                this.move_choice(1);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                this.pick(this.chosen, window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                this.cancel_pick(window, cx);
+                cx.notify();
+            }))
+            .children(rows)
     }
 
     /// The window title for the view.
@@ -204,9 +324,11 @@ impl CodeView {
     }
 }
 
-/// Shows a definition the editor follows: in `view`, after the editor's update ends.
+/// Shows a definition the editor follows, or a picker when `found` has several: in `view`,
+/// after the editor's update ends.
 fn follow(
     view: WeakEntity<CodeView>,
+    found: &[Location],
     params: &ShowDocumentParams,
     window: &mut Window,
     cx: &mut App,
@@ -220,9 +342,18 @@ fn follow(
         line: at.line as usize,
         column: at.character as usize,
     };
+    let choices = if found.len() > 1 && found.first() == Some(&to) {
+        found.to_vec()
+    } else {
+        Vec::new()
+    };
     window.defer(cx, move |window, cx| {
         let _ = view.update(cx, |view, cx| {
-            view.navigate(to, window, cx);
+            if choices.is_empty() {
+                view.navigate(to, window, cx);
+            } else {
+                view.choose(choices, window, cx);
+            }
             cx.notify();
         });
     });
@@ -260,6 +391,7 @@ impl Render for CodeView {
                     .text_color(muted)
                     .child(self.title()),
             )
+            .when(!self.choices.is_empty(), |d| d.child(self.picker(cx)))
             .child(
                 div().flex_1().min_h_0().child(
                     Editor::new(&self.editor)
@@ -285,7 +417,28 @@ pub fn open(
     location: Location,
     cx: &mut App,
 ) -> anyhow::Result<(gpui::AnyWindowHandle, Entity<CodeView>)> {
+    open_choices(repo, rev, vec![location], cx)
+}
+
+/// Opens a window on the first of `choices`, with a picker when there are several.
+pub fn open_choices(
+    repo: Repo,
+    rev: Option<String>,
+    mut choices: Vec<Location>,
+    cx: &mut App,
+) -> anyhow::Result<(gpui::AnyWindowHandle, Entity<CodeView>)> {
+    let first = choices
+        .first()
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("no location to show"))?;
+    if choices.len() < 2 {
+        choices.clear();
+    }
     crate::open_window("detente", cx, move |window, cx| {
-        CodeView::new(repo, rev, location, window, cx)
+        let mut code = CodeView::new(repo, rev, first, window, cx);
+        if !choices.is_empty() {
+            code.choose(choices, window, cx);
+        }
+        code
     })
 }

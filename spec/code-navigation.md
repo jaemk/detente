@@ -9,8 +9,9 @@ one file of a revision in a read-only editor, titled with the path and revision.
 ## NAVIGA-1 Go to definition
 
 Secondary-click (Cmd on macOS, Ctrl elsewhere) on an identifier, or F12, opens its definition.
-With several candidates, a list to pick from *(planned)*; for now the first, preferring the
-file shown.
+With several candidates, a picker above the code lists each as `path:line` and its line,
+those in the file shown first: up/down move, enter goes, escape closes, and clicking a row
+goes. From the conflict view, the code view opens at the first candidate with the picker shown.
 
 Definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/navigate.rs`):
 `git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,

@@ -58,8 +58,19 @@ actions!(
         GoBack,
         /// Go forward to the location gone back from (NAVIGA-3).
         GoForward,
+        /// Highlight the previous item of a picker.
+        SelectPrevious,
+        /// Highlight the next item of a picker.
+        SelectNext,
+        /// Take the highlighted item of a picker.
+        Confirm,
+        /// Close a picker.
+        Cancel,
     ]
 );
+
+/// Key context of the definition picker.
+pub const PICKER_CONTEXT: &str = "Picker";
 
 /// Key context of the code view.
 pub const CODE_CONTEXT: &str = "Code";
@@ -102,6 +113,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             GoForward,
             Some(CODE_CONTEXT),
         ),
+        KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
+        KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
     ]
 }
 

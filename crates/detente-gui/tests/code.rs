@@ -101,6 +101,76 @@ fn go_to_definition_then_back_and_forward(cx: &mut TestAppContext) {
     });
 }
 
+/// `repo()` with a second definition of `helper`, in `util.rs`.
+fn two_definitions() -> (tempfile::TempDir, Repo) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("util.rs"), "// x\nfn helper(n: u8) {}\n").unwrap();
+    git(dir.path(), &["add", "."]);
+    (dir, repo)
+}
+
+#[gpui::test]
+fn several_definitions_open_a_picker(cx: &mut TestAppContext) {
+    let (_dir, repo) = two_definitions();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices, vec![at("lib.rs", 0, 7), at("util.rs", 1, 3)]);
+        assert_eq!(v.location, at("main.rs", 1, 6), "not moved yet");
+        assert_eq!(v.status, "2 definitions");
+        assert_eq!(v.previews, ["pub fn helper() {}", "fn helper(n: u8) {}"]);
+    });
+
+    cx.simulate_keystrokes("down");
+    view.read_with(cx, |v, _| assert_eq!(v.chosen, 1));
+    cx.simulate_keystrokes("down");
+    view.read_with(cx, |v, _| assert_eq!(v.chosen, 0, "wraps"));
+    cx.simulate_keystrokes("up enter");
+    view.read_with(cx, |v, _| {
+        assert!(v.choices.is_empty());
+        assert_eq!(v.location, at("util.rs", 1, 3));
+        assert_eq!(v.back, vec![at("main.rs", 1, 6)]);
+    });
+}
+
+#[gpui::test]
+fn escape_closes_the_picker(cx: &mut TestAppContext) {
+    let (_dir, repo) = two_definitions();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert!(v.choices.is_empty());
+        assert_eq!(v.location, at("main.rs", 1, 6));
+        assert_eq!(v.status, "main.rs:2");
+    });
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices.len(), 2, "editor has focus again")
+    });
+}
+
+#[gpui::test]
+fn open_choices_starts_with_the_picker(cx: &mut TestAppContext) {
+    let (_dir, repo) = two_definitions();
+    cx.update(detente_gui::init);
+    let choices = vec![at("lib.rs", 0, 7), at("util.rs", 1, 3)];
+    let (handle, view) = cx
+        .update(|cx| code::open_choices(repo, None, choices.clone(), cx))
+        .unwrap();
+    let cx = VisualTestContext::from_window(handle, cx).into_mut();
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("lib.rs", 0, 7));
+        assert_eq!(v.choices, choices);
+    });
+    cx.simulate_keystrokes("down enter");
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("util.rs", 1, 3)));
+}
+
 #[gpui::test]
 fn not_an_identifier_goes_nowhere(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
