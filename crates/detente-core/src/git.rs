@@ -99,11 +99,14 @@ impl Repo {
     }
 }
 
+/// Runs `git` in `dir`. Commands that would open an editor (a merge or rebase continuing)
+/// keep the message git prepared instead.
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let command = args.join(" ");
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
+        .env("GIT_EDITOR", "true")
         .output()
         .map_err(|e| Error {
             command: command.clone(),

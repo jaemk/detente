@@ -15,4 +15,5 @@ pub mod conflict;
 pub mod git;
 pub mod merge;
 pub mod navigate;
+pub mod operation;
 pub mod resolution;

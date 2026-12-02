@@ -1,7 +1,7 @@
-# Git Operations *(planned)*
+# Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails.
+error output when it fails. Only GITOPS-6 is built; the rest is *(planned)*.
 
 ## GITOPS-1 Status and staging
 
@@ -31,6 +31,19 @@ reorder, pick, reword, edit, squash, fixup, drop.
 
 A merge, rebase, cherry-pick, or revert that stops for conflicts opens the conflict list
 (CONFLI-1); Continue and Abort (and Skip for rebase) finish it.
+
+`Repo::operation` (`crates/detente-core/src/operation.rs`) finds the operation: a rebase by its
+`rebase-merge` or `rebase-apply` directory, the others by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, or
+`REVERT_HEAD`. `continue_operation`, `skip_operation`, and `abort_operation` run
+`git <op> --continue`, `--skip`, or `--abort` with `GIT_EDITOR=true`, so commits keep git's
+message. Skip applies to rebase, cherry-pick, and revert.
+
+The conflict view's toolbar shows Continue, Skip, and Abort while an operation is in progress
+(tests: `crates/detente-gui/tests/conflicts.rs`). Continue needs no open conflicts; it writes
+and stages every resolved file first. Abort asks once in the status bar and runs on the second
+press. The command runs off the UI thread, then the view reads the unmerged files again: a
+rebase or sequence that stops on a later commit shows its conflicts, otherwise the status says
+the operation finished or was aborted.
 
 ## GITOPS-7 Stash
 

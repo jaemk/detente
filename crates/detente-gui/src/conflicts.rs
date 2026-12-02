@@ -1,9 +1,11 @@
-//! The conflict view (CONFLI-1, CONFLI-2, CONFLI-4): the unmerged files beside one file's
-//! regions in three aligned columns (ours, result, theirs) under a toolbar.
+//! The conflict view (CONFLI-1, CONFLI-2, CONFLI-4, GITOPS-6): the unmerged files beside one
+//! file's regions in three aligned columns (ours, result, theirs) under a toolbar, which also
+//! continues, skips, or aborts the operation in progress.
 
 use std::collections::BTreeSet;
 
-use detente_core::git::Repo;
+use detente_core::git::{self, Repo};
+use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState, Escape};
@@ -20,9 +22,18 @@ use gpui::{
 use crate::code::CodeView;
 
 use crate::{
-    AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs, AcceptTheirsThenOurs, ApplyEdit,
-    EditResult, MagicWand, MarkResolved, NextConflict, PreviousConflict, Reopen,
+    AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
+    AcceptTheirsThenOurs, ApplyEdit, ContinueOperation, EditResult, MagicWand, MarkResolved,
+    NextConflict, PreviousConflict, Reopen, SkipOperation,
 };
+
+/// A way to end the step an operation stopped on (GITOPS-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Continue,
+    Skip,
+    Abort,
+}
 
 /// Unchanged text longer than this many lines shows only its ends.
 pub const COLLAPSE_LINES: usize = 8;
@@ -136,6 +147,12 @@ pub struct ConflictView {
     pub editing: Option<(Cursor, Entity<EditorState>)>,
     /// The code view last opened by `open_definition`.
     pub code: Option<Entity<CodeView>>,
+    /// The operation in progress in `repo`.
+    pub operation: Option<Operation>,
+    /// Whether the next abort runs: the first one asks.
+    confirm_abort: bool,
+    /// Whether a step is running.
+    pub busy: bool,
 }
 
 impl ConflictView {
@@ -152,7 +169,11 @@ impl ConflictView {
         let cursor = session.next_open(None);
         let file = cursor.map_or(0, |c| c.file);
         let count = session.files.get(file).map_or(0, |f| f.regions.len());
+        let operation = repo.as_ref().and_then(Repo::operation);
         let mut view = ConflictView {
+            operation,
+            confirm_abort: false,
+            busy: false,
             file,
             session,
             repo,
@@ -279,6 +300,7 @@ impl ConflictView {
         if !self.session.files[c.file].set(c.region, state) {
             return;
         }
+        self.confirm_abort = false;
         self.staged.remove(&c.file);
         if c.file == self.file {
             self.rows.remeasure_items(c.region..c.region + 1);
@@ -426,24 +448,129 @@ impl ConflictView {
             return;
         };
         let path = f.path.display().to_string();
+        self.status = match self.stage(self.file) {
+            Ok(()) => format!("{path} resolved and staged; {}", self.summary()),
+            Err(error) => error,
+        };
+    }
+
+    /// Writes file `i` and stages it, when it has no open conflicts.
+    fn stage(&mut self, i: usize) -> Result<(), String> {
+        let Some(f) = self.session.files.get(i) else {
+            return Ok(());
+        };
+        let path = f.path.display().to_string();
         if !f.is_resolved() {
-            self.status = format!("{path} still has open conflicts");
-            return;
+            return Err(format!("{path} still has open conflicts"));
         }
         let Some(repo) = &self.repo else {
-            self.status = format!("{path}: no repository to write to");
+            return Err(format!("{path}: no repository to write to"));
+        };
+        std::fs::write(repo.root().join(&f.path), f.result())
+            .map_err(|e| e.to_string())
+            .and_then(|()| repo.add(&f.path).map_err(|e| e.to_string()))
+            .map_err(|error| format!("{path}: {error}"))?;
+        self.staged.insert(i);
+        Ok(())
+    }
+
+    /// Ends the step the operation in progress stopped on (GITOPS-6). Continuing first writes
+    /// and stages every resolved file, and needs no open conflicts; aborting asks once. The git
+    /// command runs off the UI thread, then the unmerged files are read again: a rebase or
+    /// sequence that stops on a later commit shows its conflicts.
+    pub fn step(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let (Some(repo), Some(op)) = (self.repo.clone(), self.operation) else {
+            self.status = "no merge, rebase, cherry-pick, or revert in progress".into();
             return;
         };
-        let written = std::fs::write(repo.root().join(&f.path), f.result())
-            .map_err(|e| e.to_string())
-            .and_then(|()| repo.add(&f.path).map_err(|e| e.to_string()));
-        self.status = match written {
-            Ok(()) => {
-                self.staged.insert(self.file);
-                format!("{path} resolved and staged; {}", self.summary())
+        match step {
+            Step::Continue => {
+                if self.session.open_count() > 0 {
+                    self.status = format!("{}; resolve them before continuing", self.summary());
+                    return;
+                }
+                for i in 0..self.session.files.len() {
+                    if !self.staged.contains(&i)
+                        && let Err(error) = self.stage(i)
+                    {
+                        self.status = error;
+                        return;
+                    }
+                }
             }
-            Err(error) => format!("{path}: {error}"),
+            Step::Skip if !op.can_skip() => {
+                self.status = format!("a {op} has no commit to skip");
+                return;
+            }
+            Step::Abort if !self.confirm_abort => {
+                self.confirm_abort = true;
+                self.status =
+                    format!("abort the {op}? resolutions are lost; abort again to confirm");
+                return;
+            }
+            Step::Skip | Step::Abort => {}
+        }
+        self.confirm_abort = false;
+        self.busy = true;
+        self.status = format!("{op}: running...");
+        let task = cx.background_spawn(async move {
+            let done = match step {
+                Step::Continue => repo.continue_operation(op),
+                Step::Skip => repo.skip_operation(op),
+                Step::Abort => repo.abort_operation(op),
+            };
+            (done, Session::load(&repo), repo.operation())
+        });
+        cx.spawn(async move |this, cx| {
+            let (done, session, now) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.stepped(op, step, done, session, now);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn stepped(
+        &mut self,
+        op: Operation,
+        step: Step,
+        done: Result<(), git::Error>,
+        session: Result<Session, git::Error>,
+        now: Option<Operation>,
+    ) {
+        self.busy = false;
+        self.operation = now;
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => {
+                self.status = error.to_string();
+                return;
+            }
         };
+        let conflicts = !session.files.is_empty() || !session.other.is_empty();
+        self.replace(session);
+        self.status = match (done, now) {
+            _ if conflicts => format!("the {op} stopped again; {}", self.summary()),
+            (Err(error), _) => error.to_string(),
+            (Ok(()), Some(now)) => format!("the {now} stopped without conflicts"),
+            (Ok(()), None) if step == Step::Abort => format!("{op} aborted"),
+            (Ok(()), None) => format!("{op} finished"),
+        };
+    }
+
+    /// Shows `session` in place of the one shown.
+    fn replace(&mut self, session: Session) {
+        self.session = session;
+        self.staged.clear();
+        self.editing = None;
+        let cursor = self.session.next_open(None);
+        self.file = usize::MAX;
+        self.show(cursor.map_or(0, |c| c.file));
+        self.go(cursor);
     }
 
     fn toolbar(&self) -> impl IntoElement {
@@ -477,6 +604,14 @@ impl ConflictView {
             .child(button("reopen", "Reopen", Box::new(Reopen)))
             .child(button("edit", "Edit", Box::new(EditResult)))
             .child(button("resolved", "Mark resolved", Box::new(MarkResolved)))
+            .when_some(self.operation, |bar, op| {
+                bar.child(div().flex_1())
+                    .child(button("continue", "Continue", Box::new(ContinueOperation)))
+                    .when(op.can_skip(), |bar| {
+                        bar.child(button("skip", "Skip", Box::new(SkipOperation)))
+                    })
+                    .child(button("abort", "Abort", Box::new(AbortOperation)))
+            })
     }
 
     fn file_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -699,6 +834,18 @@ impl Render for ConflictView {
             .on_action(cx.listener(move |this, _: &MarkResolved, _, cx| {
                 this.mark_resolved();
                 updated(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ContinueOperation, _, cx| {
+                this.step(Step::Continue, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SkipOperation, _, cx| {
+                this.step(Step::Skip, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &AbortOperation, _, cx| {
+                this.step(Step::Abort, cx);
+                cx.notify();
             }))
             .child(
                 v_flex()
