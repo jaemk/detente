@@ -172,6 +172,36 @@ fn open_choices_starts_with_the_picker(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn references_open_in_the_picker(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 9));
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.word_at_cursor(cx).as_deref(), Some("helper"))
+    });
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices, vec![at("lib.rs", 0, 7), at("main.rs", 1, 4)]);
+        assert_eq!(v.previews, ["pub fn helper() {}", "helper();"]);
+        assert_eq!(v.status, "2 references to helper");
+    });
+    cx.simulate_keystrokes("down enter");
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 4)));
+}
+
+#[gpui::test]
+fn references_need_an_identifier(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 16));
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.choices.is_empty());
+        assert_eq!(v.status, "no identifier at the cursor");
+    });
+}
+
+#[gpui::test]
 fn not_an_identifier_goes_nowhere(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 0));
