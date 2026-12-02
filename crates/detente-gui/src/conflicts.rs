@@ -325,21 +325,24 @@ impl ConflictView {
                     }
                 };
                 found.sort_by_key(|l| Some(&l.path) != here.as_ref());
-                let Some(to) = found.into_iter().next() else {
-                    this.status = format!("no definition of {name} in {shown}");
-                    cx.notify();
-                    return;
+                this.status = match found.as_slice() {
+                    [] => {
+                        this.status = format!("no definition of {name} in {shown}");
+                        cx.notify();
+                        return;
+                    }
+                    [to] => format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1),
+                    many => format!("{name}: {} definitions in {shown}", many.len()),
                 };
-                this.status = format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1);
-                this.show_code(repo, rev, to, cx);
+                this.show_code(repo, rev, found, cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn show_code(&mut self, repo: Repo, rev: Option<String>, to: Location, cx: &mut App) {
-        match crate::code::open(repo, rev, to, cx) {
+    fn show_code(&mut self, repo: Repo, rev: Option<String>, found: Vec<Location>, cx: &mut App) {
+        match crate::code::open_choices(repo, rev, found, cx) {
             Ok((_, code)) => self.code = Some(code),
             Err(error) => self.status = format!("could not open a window: {error:#}"),
         }
