@@ -16,7 +16,7 @@ use gpui::{
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
-use crate::{Cancel, Confirm, GoBack, GoForward, SelectNext, SelectPrevious};
+use crate::{Cancel, Confirm, FindReferences, GoBack, GoForward, SelectNext, SelectPrevious};
 
 /// The URI scheme of locations within the view's revision.
 const SCHEME: &str = "detente";
@@ -174,6 +174,48 @@ impl CodeView {
         self.choices = choices;
         self.chosen = 0;
         window.focus(&self.picker, cx);
+    }
+
+    /// The identifier at the editor's cursor.
+    pub fn word_at_cursor(&self, cx: &App) -> Option<String> {
+        let editor = self.editor.read(cx);
+        let at = editor.cursor_position();
+        let text = editor.text().to_string();
+        let line = text.split('\n').nth(at.line as usize)?;
+        let offset = line
+            .char_indices()
+            .nth(at.character as usize)
+            .map_or(line.len(), |(i, _)| i);
+        word_at(line, offset).map(|(_, w)| w.to_owned())
+    }
+
+    /// Lists the references to the identifier at the cursor in the picker (NAVIGA-2). The
+    /// search runs off the UI thread.
+    pub fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.word_at_cursor(cx) else {
+            self.status = "no identifier at the cursor".into();
+            return;
+        };
+        let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
+        let found = cx.background_spawn(async move { repo.references(rev.as_deref(), &query) });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match found {
+                    Ok(found) if found.is_empty() => {
+                        this.status = format!("no references to {name}");
+                    }
+                    Ok(found) => {
+                        let n = found.len();
+                        this.choose(found, window, cx);
+                        this.status = format!("{n} references to {name}");
+                    }
+                    Err(error) => this.status = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Moves the highlighted choice by `by`, wrapping around.
@@ -376,6 +418,10 @@ impl Render for CodeView {
             .key_context(crate::CODE_CONTEXT)
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {
                 this.go_back(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FindReferences, window, cx| {
+                this.find_references(window, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {

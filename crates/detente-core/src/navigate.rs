@@ -81,6 +81,18 @@ fn pattern(name: &str) -> String {
     )
 }
 
+/// The char columns of each whole-word occurrence of `name` in `line`.
+fn columns(line: &str, name: &str) -> Vec<usize> {
+    line.match_indices(name)
+        .filter(|(i, _)| {
+            let before = line[..*i].chars().next_back();
+            let after = line[i + name.len()..].chars().next();
+            !before.is_some_and(is_word) && !after.is_some_and(is_word)
+        })
+        .map(|(i, _)| line[..i].chars().count())
+        .collect()
+}
+
 /// The char column of `name` as a whole word in `line` after a keyword, else of its first
 /// whole-word occurrence.
 fn column_of(line: &str, name: &str) -> usize {
@@ -112,29 +124,58 @@ impl Repo {
             return Ok(Vec::new());
         }
         let pattern = pattern(name);
-        let mut args = vec!["grep", "-n", "-I", "-z", "-E", "-e", &pattern];
+        self.search(rev, &["-E", "-e", &pattern], |text| {
+            vec![column_of(text, name)]
+        })
+    }
+
+    /// Every whole-word occurrence of the identifier `name` in revision `rev`, or in the
+    /// tracked files of the work tree when `None` (NAVIGA-2).
+    pub fn references(&self, rev: Option<&str>, name: &str) -> Result<Vec<Location>, Error> {
+        if name.is_empty() || !name.chars().all(is_word) {
+            return Ok(Vec::new());
+        }
+        self.search(rev, &["-w", "-F", "-e", name], |text| columns(text, name))
+    }
+
+    /// Runs `git grep` with `pattern_args` in `rev`, giving a location per column `columns`
+    /// finds in each matching line.
+    fn search(
+        &self,
+        rev: Option<&str>,
+        pattern_args: &[&str],
+        columns: impl Fn(&str) -> Vec<usize>,
+    ) -> Result<Vec<Location>, Error> {
+        let mut args = vec!["grep", "-n", "-I", "-z"];
+        args.extend(pattern_args);
         args.extend(rev);
         args.push("--");
         let out = self.grep(&args)?;
         let prefix = rev.map(|r| format!("{r}:"));
-        let mut found: Vec<Location> = String::from_utf8_lossy(&out)
-            .lines()
-            .filter_map(|record| {
-                let mut fields = record.splitn(3, '\0');
-                let path = fields.next()?;
-                let line: usize = fields.next()?.parse().ok()?;
-                let text = fields.next()?;
-                let path = match &prefix {
-                    Some(p) => path.strip_prefix(p.as_str())?,
-                    None => path,
-                };
-                Some(Location {
-                    path: path.into(),
-                    line: line.checked_sub(1)?,
-                    column: column_of(text, name),
-                })
-            })
-            .collect();
+        let mut found = Vec::new();
+        for record in String::from_utf8_lossy(&out).lines() {
+            let mut fields = record.splitn(3, '\0');
+            let (Some(path), Some(line), Some(text)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let path = match &prefix {
+                Some(p) => match path.strip_prefix(p.as_str()) {
+                    Some(path) => path,
+                    None => continue,
+                },
+                None => path,
+            };
+            let Some(line) = line.parse::<usize>().ok().and_then(|l| l.checked_sub(1)) else {
+                continue;
+            };
+            found.extend(columns(text).into_iter().map(|column| Location {
+                path: path.into(),
+                line,
+                column,
+            }));
+        }
         found.sort();
         Ok(found)
     }
@@ -274,6 +315,35 @@ mod tests {
             "def spin():\n    pass\n"
         );
         assert!(repo.read(Some("HEAD"), Path::new("missing")).is_err());
+    }
+
+    #[test]
+    fn references_are_every_whole_word_occurrence() {
+        assert_eq!(columns("a(a, ab, b_a, a)", "a"), [0, 2, 14]);
+        assert_eq!(columns("é a", "a"), [2], "char columns");
+
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join("a.rs"), "fn run() {}\nfn main() { run(); run() }\n").unwrap();
+        std::fs::write(d.join("b.rs"), "// runner, run\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let repo = Repo::discover(d).unwrap();
+        let found = repo.references(None, "run").unwrap();
+        assert_eq!(
+            found,
+            vec![
+                at("a.rs", 0, 3),
+                at("a.rs", 1, 12),
+                at("a.rs", 1, 19),
+                at("b.rs", 0, 11)
+            ]
+        );
+        std::fs::write(d.join("b.rs"), "\n").unwrap();
+        assert_eq!(repo.references(Some("HEAD"), "run").unwrap(), found);
+        assert_eq!(repo.references(None, "run").unwrap().len(), 3);
+        assert_eq!(repo.references(None, "a b").unwrap(), vec![]);
     }
 
     #[test]

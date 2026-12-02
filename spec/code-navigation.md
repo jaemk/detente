@@ -17,9 +17,13 @@ Definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/n
 `git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,
 `def`, `func`, `const`, ...), optionally past a generic list or a Go receiver.
 
-## NAVIGA-2 References *(planned)*
+## NAVIGA-2 References
 
 Shift-F12 lists the references to the symbol under the cursor, grouped by file, with a preview.
+
+In the code view the list is the definition picker: every whole-word occurrence of the name
+in the view's revision (`Repo::references`, `git grep -w -F`), sorted by path and position,
+each with its line. Grouping by file and a preview pane *(planned)*.
 
 ## NAVIGA-3 History
 
