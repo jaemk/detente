@@ -4,7 +4,7 @@ Reading and exploring code anywhere a file is shown: the conflict panes, PR diff
 plain file view. Uses the code intelligence of ARCH-4.
 
 The code view (`detente_gui::code::CodeView`, tests: `crates/detente-gui/tests/code.rs`) shows
-one file of a revision in a read-only editor, titled with the path and revision.
+one file of a revision in an editor, titled with the path and revision.
 
 ## NAVIGA-1 Go to definition
 
@@ -58,7 +58,13 @@ Language servers run against the work tree; other revisions use the symbol index
 work tree's tracked files, and the code view keeps its revision while navigating. Language
 servers *(planned)*.
 
-## NAVIGA-9 Basic editing *(planned)*
+## NAVIGA-9 Basic editing
 
 Typing, selection, cut/copy/paste, undo/redo, find/replace in the file, and save. No
 refactorings, completion, or formatting.
+
+The code view edits work tree files (`rev` is `None`); other revisions are read-only. The
+editor provides selection, clipboard, undo/redo (secondary-z, redo cmd-shift-z or ctrl-y),
+find (secondary-f), and replace (cmd-shift-f or ctrl-h). Secondary-s writes the shown file,
+and the header marks a file with unsaved edits as modified. Navigating to another file keeps
+the unsaved text and restores it on return; it is only written by saving.

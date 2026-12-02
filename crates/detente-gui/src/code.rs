@@ -1,5 +1,6 @@
-//! The code view (NAVIGA-1, NAVIGA-3, NAVIGA-8): one file of a revision in a read-only editor,
-//! with go to definition by secondary-click or F12 and back/forward history.
+//! The code view (NAVIGA-1, NAVIGA-3, NAVIGA-8, NAVIGA-9): one file of a revision in an
+//! editor, with go to definition by secondary-click or F12 and back/forward history. Files of
+//! the work tree are editable and saved with secondary-s; other revisions are read-only.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,7 +17,7 @@ use gpui::{
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
-use crate::{Cancel, Confirm, FindReferences, GoBack, GoForward, SelectNext, SelectPrevious};
+use crate::{Cancel, Confirm, FindReferences, GoBack, GoForward, Save, SelectNext, SelectPrevious};
 
 /// The URI scheme of locations within the view's revision.
 const SCHEME: &str = "detente";
@@ -106,6 +107,10 @@ pub struct CodeView {
     /// Each choice's line, trimmed.
     pub previews: Vec<String>,
     picker: FocusHandle,
+    /// The shown file's text as last read or saved.
+    saved: String,
+    /// Unsaved text of files navigated away from, by path (NAVIGA-9).
+    pub unsaved: HashMap<PathBuf, String>,
 }
 
 impl CodeView {
@@ -136,6 +141,7 @@ impl CodeView {
             ));
             state
         });
+        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
         let mut code = CodeView {
             repo,
             rev,
@@ -149,6 +155,8 @@ impl CodeView {
             chosen: 0,
             previews: Vec::new(),
             picker: cx.focus_handle(),
+            saved: String::new(),
+            unsaved: HashMap::new(),
         };
         code.show(location, window, cx);
         code
@@ -300,16 +308,47 @@ impl CodeView {
         format!("detente: {} @ {rev}", self.location.path.display())
     }
 
+    /// Whether the shown file has unsaved edits. Only the work tree is editable.
+    pub fn modified(&self, cx: &App) -> bool {
+        self.rev.is_none() && self.editor.read(cx).value().as_ref() != self.saved
+    }
+
+    /// Writes the shown file to the work tree (NAVIGA-9).
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        if self.rev.is_some() {
+            self.status = "only the work tree can be saved".into();
+            return;
+        }
+        let text = self.editor.read(cx).value().to_string();
+        let path = self.shown.borrow().clone();
+        match std::fs::write(self.repo.root().join(&path), &text) {
+            Ok(()) => {
+                self.saved = text;
+                self.status = format!("saved {}", path.display());
+            }
+            Err(error) => self.status = format!("could not save {}: {error}", path.display()),
+        }
+    }
+
     /// Shows `to` without touching the history.
     fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
         let same_file = *self.shown.borrow() == to.path;
         if !same_file {
             match self.repo.read(self.rev.as_deref(), &to.path) {
                 Ok(text) => {
+                    if self.modified(cx) {
+                        let edited = self.editor.read(cx).value().to_string();
+                        self.unsaved.insert(self.shown.borrow().clone(), edited);
+                    }
+                    let shown = self
+                        .unsaved
+                        .remove(&to.path)
+                        .unwrap_or_else(|| text.clone());
+                    self.saved = text;
                     let language = crate::language_for(&to.path).unwrap_or("text");
                     self.editor.update(cx, |state, cx| {
                         state.set_highlighter(language, cx);
-                        state.set_value(text, window, cx);
+                        state.set_value(shown, window, cx);
                     });
                     *self.shown.borrow_mut() = to.path.clone();
                 }
@@ -411,6 +450,7 @@ impl Render for CodeView {
             theme.border,
             theme.muted_foreground,
         );
+        let modified = self.modified(cx);
         v_flex()
             .size_full()
             .bg(bg)
@@ -428,6 +468,10 @@ impl Render for CodeView {
                 this.go_forward(window, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &Save, _, cx| {
+                this.save(cx);
+                cx.notify();
+            }))
             .child(
                 h_flex()
                     .px_2()
@@ -435,14 +479,15 @@ impl Render for CodeView {
                     .border_b_1()
                     .border_color(border)
                     .text_color(muted)
-                    .child(self.title()),
+                    .child(self.title())
+                    .when(modified, |d| d.child(" (modified)")),
             )
             .when(!self.choices.is_empty(), |d| d.child(self.picker(cx)))
             .child(
                 div().flex_1().min_h_0().child(
                     Editor::new(&self.editor)
                         .h(gpui::relative(1.0))
-                        .readonly(true),
+                        .readonly(self.rev.is_some()),
                 ),
             )
             .child(

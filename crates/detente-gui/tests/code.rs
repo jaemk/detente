@@ -1,4 +1,5 @@
-//! The code view in gpui's headless test platform (NAVIGA-1, NAVIGA-3, NAVIGA-8).
+//! The code view in gpui's headless test platform (NAVIGA-1, NAVIGA-2, NAVIGA-3, NAVIGA-8,
+//! NAVIGA-9).
 
 use std::path::Path;
 use std::process::Command;
@@ -226,6 +227,61 @@ fn revisions_read_from_git_objects(cx: &mut TestAppContext) {
     });
     assert_eq!(text(&view, cx), "pub fn helper() {}\n");
     assert_eq!(cx.window_title().as_deref(), Some("detente: lib.rs @ HEAD"));
+}
+
+#[gpui::test]
+fn work_tree_edits_are_saved(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    view.read_with(cx, |v, cx| assert!(!v.modified(cx)));
+    cx.simulate_input("x");
+    assert_eq!(text(&view, cx), "xfn main() {\n    helper();\n}\n");
+    view.read_with(cx, |v, cx| assert!(v.modified(cx)));
+
+    cx.simulate_keystrokes(&format!("{}-s", detente_gui::SECONDARY));
+    let disk = std::fs::read_to_string(dir.path().join("main.rs")).unwrap();
+    assert_eq!(disk, "xfn main() {\n    helper();\n}\n");
+    view.read_with(cx, |v, cx| {
+        assert!(!v.modified(cx));
+        assert_eq!(v.status, "saved main.rs");
+    });
+}
+
+#[gpui::test]
+fn unsaved_edits_survive_navigation(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    cx.simulate_input("x");
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 7), window, cx)
+    });
+    assert_eq!(text(&view, cx), "pub fn helper() {}\n");
+    view.read_with(cx, |v, cx| {
+        assert!(!v.modified(cx));
+        assert!(v.unsaved.contains_key(Path::new("main.rs")));
+    });
+
+    cx.simulate_keystrokes(&format!("{}-alt-left", detente_gui::SECONDARY));
+    assert_eq!(text(&view, cx), "xfn main() {\n    helper();\n}\n");
+    view.read_with(cx, |v, cx| {
+        assert!(v.modified(cx));
+        assert!(v.unsaved.is_empty());
+    });
+    let disk = std::fs::read_to_string(dir.path().join("main.rs")).unwrap();
+    assert_eq!(disk, "fn main() {\n    helper();\n}\n", "not saved");
+}
+
+#[gpui::test]
+fn revisions_are_read_only(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));
+    cx.simulate_input("x");
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+    cx.simulate_keystrokes(&format!("{}-s", detente_gui::SECONDARY));
+    view.read_with(cx, |v, cx| {
+        assert!(!v.modified(cx));
+        assert_eq!(v.status, "only the work tree can be saved");
+    });
 }
 
 #[gpui::test]

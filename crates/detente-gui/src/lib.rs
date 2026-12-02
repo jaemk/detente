@@ -60,6 +60,8 @@ actions!(
         GoForward,
         /// List the references to the identifier at the cursor (NAVIGA-2).
         FindReferences,
+        /// Write the shown file to the work tree (NAVIGA-9).
+        Save,
         /// Highlight the previous item of a picker.
         SelectPrevious,
         /// Highlight the next item of a picker.
@@ -116,6 +118,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             Some(CODE_CONTEXT),
         ),
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
+        KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
