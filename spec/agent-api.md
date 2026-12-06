@@ -18,11 +18,11 @@ Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 
 Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): the stdio server
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
-reconnecting when the connection drops; the session window, made by the first `open` or `ask`
+reconnecting when the connection drops; the session window, made by the first `open`, `open_diff`, `ask`, or `tour`
 and replaced when the user closed it; the tools `open`, `open_diff` (WORKSP-8),
 `highlight`, `clear`, `layout`, and `close` (AGENT-2), and `get_layout` and `get_selection` (AGENT-3; before the session has a window,
 `get_selection` reads the window the user focused last), and `ask`, `await_answer`, and
-`cancel_question` (AGENT-4). Tool
+`cancel_question` (AGENT-4), and `tour`, `await_tour`, and `cancel_tour` (AGENT-5). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. Not yet: window labels, marking disconnected windows, and the other tools.
 
@@ -61,12 +61,12 @@ open in the window until answered or cancelled (by the user or `cancel_question`
 
 Built: the commands `ask`, `get_answer`, and `cancel_question`, and the MCP tools `ask`,
 `await_answer`, and `cancel_question`, which wait by checking `get_answer` every 200 ms. The
-window shows the oldest open question in a side panel: its text, its options (choosing one
+window shows the oldest open question in a side panel: its text (Markdown), its options (choosing one
 shows its anchor, a location as for `open`), a text box for a question with `free_text`, and
 Answer and Dismiss buttons. Answers are `answered` (option indexes and labels in option order,
 and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 (`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). Not yet: diff and
-patch anchors, Markdown in questions, and key bindings in the panel.
+patch anchors, and key bindings in the panel.
 
 ## AGENT-5 Tours
 
@@ -74,6 +74,16 @@ patch anchors, Markdown in questions, and key bindings in the panel.
 Markdown note. The user moves with next and back and may react to each step: agree, dismiss, or
 comment. Waiting works as in AGENT-4; the result lists each step's reaction. Tours present PR
 reviews (another author's or the user's own) and explanations of code paths.
+
+Built: the commands `tour`, `get_tour`, and `cancel_tour`, and the MCP tools `tour`,
+`await_tour`, and `cancel_tour`, which wait as in AGENT-4. A step is a file at a revision and
+line range (as for `open`), or with `diff` set, a file in a diff (as for `open_diff`, shown at
+the line in the new version); steps are checked before the tour starts. The window shows the
+oldest open tour below any question: the step number, its place, its note, Agree and Dismiss
+toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move.
+The result is the status (`pending`, `done`, or `cancelled`), the current step, and each step's
+verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
+Not yet: highlights in steps, and steps on pull requests.
 
 ## AGENT-6 Findings
 

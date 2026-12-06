@@ -16,6 +16,7 @@ pub mod conflicts;
 pub mod diff;
 pub mod instance;
 pub mod questions;
+pub mod tours;
 pub mod workspace;
 
 use gpui::component::input::GoToDefinition;
@@ -98,6 +99,10 @@ actions!(
         NextFile,
         /// Show the previous file of a diff.
         PreviousFile,
+        /// Go to the next step of the tour under way (AGENT-5).
+        NextStep,
+        /// Go to the previous step of the tour under way.
+        PreviousStep,
     ]
 );
 
@@ -165,6 +170,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-up", PreviousChange, d),
         KeyBinding::new("f8", NextFile, d),
         KeyBinding::new("shift-f8", PreviousFile, d),
+        KeyBinding::new("f9", NextStep, w),
+        KeyBinding::new("shift-f9", PreviousStep, w),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
         KeyBinding::new(secondary("cmd-\\", "ctrl-\\"), SplitRight, w),
         KeyBinding::new(secondary("cmd-alt-\\", "ctrl-alt-\\"), SplitDown, w),

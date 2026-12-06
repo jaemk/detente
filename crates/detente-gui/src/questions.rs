@@ -5,8 +5,9 @@ use detente_core::command::{Answer, Question};
 use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
 
 use crate::workspace::Workspace;
 
@@ -177,12 +178,7 @@ impl Workspace {
     pub(crate) fn question_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let asked = self.open_question()?;
         let theme = cx.theme();
-        let (border, muted, active, bg) = (
-            theme.border,
-            theme.muted_foreground,
-            theme.list_active,
-            theme.sidebar,
-        );
+        let (muted, active) = (theme.muted_foreground, theme.list_active);
         let id = asked.id;
         let open = self
             .questions
@@ -244,14 +240,10 @@ impl Workspace {
         Some(
             v_flex()
                 .id("question")
-                .w(px(360.))
-                .h_full()
-                .flex_none()
+                .flex_1()
+                .min_h_0()
                 .gap_3()
                 .p_3()
-                .bg(bg)
-                .border_l_1()
-                .border_color(border)
                 .overflow_y_scroll()
                 .child(
                     h_flex()
@@ -261,7 +253,10 @@ impl Workspace {
                         .child("Question")
                         .when(open > 1, |d| d.child(format!("{open} open"))),
                 )
-                .child(div().whitespace_normal().child(asked.question.text.clone()))
+                .child(TextView::markdown(
+                    ("question-text", id),
+                    asked.question.text.clone(),
+                ))
                 .child(v_flex().gap_1().children(options))
                 .children(asked.text.as_ref().map(Textarea::new))
                 .child(

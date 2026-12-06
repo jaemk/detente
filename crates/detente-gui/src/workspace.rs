@@ -13,7 +13,11 @@ use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 use crate::code::CodeView;
 use crate::diff::DiffView;
 use crate::questions::Asked;
-use crate::{CloseTab, NextPane, PreviousPane, SplitDown, SplitRight, WORKSPACE_CONTEXT};
+use crate::tours::Touring;
+use crate::{
+    CloseTab, NextPane, NextStep, PreviousPane, PreviousStep, SplitDown, SplitRight,
+    WORKSPACE_CONTEXT,
+};
 
 pub struct Tab {
     pub id: u64,
@@ -107,6 +111,9 @@ pub struct Workspace {
     /// Questions asked in the window (AGENT-4), oldest first, answered ones included.
     pub questions: Vec<Asked>,
     pub(crate) next_question: u64,
+    /// Tours given in the window (AGENT-5), oldest first, finished ones included.
+    pub tours: Vec<Touring>,
+    pub(crate) next_tour: u64,
 }
 
 impl Workspace {
@@ -126,6 +133,8 @@ impl Workspace {
             opened_at: HashMap::new(),
             questions: Vec::new(),
             next_question: 1,
+            tours: Vec::new(),
+            next_tour: 1,
         }
     }
 
@@ -910,8 +919,28 @@ fn label(view: &View, cx: &gpui::App) -> String {
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (bg, fg) = (theme.background, theme.foreground);
-        let panel = self.question_panel(cx);
+        let (bg, fg, border, sidebar) = (
+            theme.background,
+            theme.foreground,
+            theme.border,
+            theme.sidebar,
+        );
+        let question = self.question_panel(cx);
+        let tour = self.tour_panel(cx);
+        let side = (question.is_some() || tour.is_some()).then(|| {
+            v_flex()
+                .w(px(360.))
+                .h_full()
+                .flex_none()
+                .bg(sidebar)
+                .border_l_1()
+                .border_color(border)
+                .children(question)
+                .when(tour.is_some(), |d| {
+                    d.child(div().border_t_1().border_color(border))
+                })
+                .children(tour)
+        });
         h_flex()
             .key_context(WORKSPACE_CONTEXT)
             .size_full()
@@ -935,6 +964,10 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousPane, window, cx| this.focus_pane(-1, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &NextStep, window, cx| this.step_tour(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -942,6 +975,6 @@ impl Render for Workspace {
                     .h_full()
                     .child(self.render_node(&self.root, cx)),
             )
-            .children(panel)
+            .children(side)
     }
 }

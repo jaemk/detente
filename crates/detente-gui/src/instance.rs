@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::command::{Command, Outcome, Request, Step, Target};
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, Entity, Global};
 
@@ -73,15 +73,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 None => None,
             }
             .filter(|p| !p.as_os_str().is_empty() && p != Path::new("."));
-            let base = base.unwrap_or_else(|| match &rev {
-                Some(rev) => format!("{rev}^"),
-                None => "HEAD".into(),
-            });
-            for rev in std::iter::once(base.as_str()).chain(rev.as_deref()) {
-                if !repo.has_commit(rev) {
-                    return Err(format!("no revision {rev}"));
-                }
-            }
+            let base = diff_base(&repo, base, rev.as_deref())?;
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let view = target
@@ -154,6 +146,37 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 question,
             })
         }
+        Command::Tour { steps } => {
+            let steps = steps
+                .into_iter()
+                .enumerate()
+                .map(|(i, step)| check_step(step).map_err(|e| format!("step {i}: {e}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let tour = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    workspace.update(cx, |ws, cx| ws.tour(steps, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::TourStarted {
+                window: target.workspace.read(cx).id,
+                tour,
+            })
+        }
+        Command::GetTour { tour } => {
+            let target = window(request.target, false, cx)?;
+            tour_outcome(&target, tour, cx)
+        }
+        Command::CancelTour { tour } => {
+            let target = window(request.target, false, cx)?;
+            target
+                .workspace
+                .update(cx, |ws, cx| ws.cancel_tour(tour, cx))?;
+            tour_outcome(&target, tour, cx)
+        }
         Command::GetAnswer { question } => {
             let target = window(request.target, false, cx)?;
             let answer = target.workspace.read(cx).answer(question)?;
@@ -189,6 +212,53 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             Ok(layout(&target, cx))
         }
     }
+}
+
+/// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`.
+/// Both must name commits.
+fn diff_base(repo: &Repo, base: Option<String>, rev: Option<&str>) -> Result<String, String> {
+    let base = base.unwrap_or_else(|| match rev {
+        Some(rev) => format!("{rev}^"),
+        None => "HEAD".into(),
+    });
+    for rev in std::iter::once(base.as_str()).chain(rev) {
+        if !repo.has_commit(rev) {
+            return Err(format!("no revision {rev}"));
+        }
+    }
+    Ok(base)
+}
+
+/// `step` with its repository's root, its path relative to it, and for a diff its base;
+/// refused when the file is not there (or, for a diff, did not change).
+fn check_step(mut step: Step) -> Result<Step, String> {
+    let repo = Repo::discover(&step.repo).map_err(|e| e.to_string())?;
+    step.path = within(&repo, &step.path)?;
+    if step.diff {
+        let base = diff_base(&repo, step.base.take(), step.rev.as_deref())?;
+        let changed = repo
+            .changed(&base, step.rev.as_deref(), Some(&step.path))
+            .map_err(|e| e.to_string())?;
+        if changed.is_empty() {
+            return Err(format!("{} did not change", step.path.display()));
+        }
+        step.base = Some(base);
+    } else {
+        repo.read(step.rev.as_deref(), &step.path)
+            .map_err(|e| format!("{}: {e}", step.path.display()))?;
+    }
+    step.repo = repo.root().to_path_buf();
+    Ok(step)
+}
+
+fn tour_outcome(target: &WorkspaceWindow, tour: u64, cx: &App) -> Result<Outcome, String> {
+    let (status, step, reactions) = target.workspace.read(cx).tour_state(tour, cx)?;
+    Ok(Outcome::Tour {
+        tour,
+        status,
+        step,
+        reactions,
+    })
 }
 
 fn layout(target: &WorkspaceWindow, cx: &App) -> Outcome {
