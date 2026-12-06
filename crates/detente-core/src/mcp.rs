@@ -100,6 +100,9 @@ impl<'a> Server<'a> {
             "ask" => self.ask(&args),
             "await_answer" => self.await_answer(&args),
             "cancel_question" => self.cancel_question(&args),
+            "tour" => self.tour(&args),
+            "await_tour" => self.await_tour(&args),
+            "cancel_tour" => self.cancel_tour(&args),
             "close" => int(&args, "view")
                 .and_then(|view| view.ok_or_else(|| "close needs a view".to_string()))
                 .and_then(|view| {
@@ -188,7 +191,10 @@ impl<'a> Server<'a> {
             },
             None => self.send(Target::New, command),
         }?;
-        if let Outcome::Opened { window, .. } | Outcome::Asked { window, .. } = outcome {
+        if let Outcome::Opened { window, .. }
+        | Outcome::Asked { window, .. }
+        | Outcome::TourStarted { window, .. } = outcome
+        {
             self.window = Some(window);
         }
         Ok(outcome)
@@ -252,6 +258,68 @@ impl<'a> Server<'a> {
         to_value(outcome)
     }
 
+    fn tour(&mut self, args: &Value) -> Result<Value, String> {
+        let mut steps = Vec::new();
+        for (i, step) in args
+            .get("steps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let note = string(step, "note")?.ok_or(format!("step {i} needs a note"))?;
+            let path = string(step, "path")?.ok_or(format!("step {i} needs a path"))?;
+            let dir = match string(step, "repo")? {
+                Some(repo) => self.dir.join(repo),
+                None => self.dir.clone(),
+            };
+            let rev = string(step, "rev")?;
+            let Command::Open {
+                repo,
+                path,
+                rev,
+                lines,
+                ..
+            } = command::open_command(&dir, &path, rev, lines(step)?)?
+            else {
+                return Err(format!("step {i}: not a location"));
+            };
+            steps.push(command::Step {
+                note,
+                repo,
+                path,
+                rev,
+                lines,
+                diff: flag(step, "diff")?,
+                base: string(step, "base")?,
+            });
+        }
+        if steps.is_empty() {
+            return Err("a tour needs steps".into());
+        }
+        let timeout = timeout(args)?;
+        let Outcome::TourStarted { tour, .. } = self.send_making_window(Command::Tour { steps })?
+        else {
+            return Err("the app did not start the tour".into());
+        };
+        let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
+        to_value(outcome)
+    }
+
+    fn await_tour(&mut self, args: &Value) -> Result<Value, String> {
+        let tour = int(args, "tour")?.ok_or("await_tour needs a tour")?;
+        let timeout = timeout(args)?;
+        let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
+        to_value(outcome)
+    }
+
+    fn cancel_tour(&mut self, args: &Value) -> Result<Value, String> {
+        let tour = int(args, "tour")?.ok_or("cancel_tour needs a tour")?;
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::CancelTour { tour })?;
+        to_value(outcome)
+    }
+
     fn await_answer(&mut self, args: &Value) -> Result<Value, String> {
         let question = int(args, "question")?.ok_or("await_answer needs a question")?;
         let timeout = timeout(args)?;
@@ -269,14 +337,23 @@ impl<'a> Server<'a> {
     /// Asks the app where question `question` stands until it is no longer pending or
     /// `timeout` passes.
     fn wait(&mut self, question: u64, timeout: Duration) -> Result<Outcome, String> {
+        self.poll_until_settled(Command::GetAnswer { question }, timeout)
+    }
+
+    /// Sends `check` (a `get_answer` or `get_tour`) until its outcome is no longer pending or
+    /// `timeout` passes.
+    fn poll_until_settled(&mut self, check: Command, timeout: Duration) -> Result<Outcome, String> {
         let target = self.own_window()?;
         let start = Instant::now();
         loop {
-            let outcome = self.send(target, Command::GetAnswer { question })?;
+            let outcome = self.send(target, check.clone())?;
             let pending = matches!(
                 outcome,
                 Outcome::Answer {
                     answer: command::Answer::Pending,
+                    ..
+                } | Outcome::Tour {
+                    status: command::TourStatus::Pending,
                     ..
                 }
             );
@@ -348,7 +425,8 @@ fn initialize(params: &Value) -> Value {
             view; get_layout and layout read and arrange the window's panes, e.g. to show two \
             files side by side; get_selection reads what the user selected; ask puts a question \
             with options (each optionally pointing at code) in the window and waits for the \
-            answer. Use them to point the user at the code you are discussing.",
+            answer; tour walks the user through steps of code or diffs with notes and returns \
+            their reactions. Use them to point the user at the code you are discussing.",
     })
 }
 
@@ -588,6 +666,59 @@ fn tools() -> Value {
                 "required": ["question"],
             },
         },
+        {
+            "name": "tour",
+            "title": "Walk the user through code",
+            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Waits up to timeout_seconds (default 50); if the user is still on it, returns status pending with the tour id, and await_tour waits again. Returns the status (pending, done, cancelled), the step shown (0-based), and each step's reaction (verdict agree or dismiss, comment).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "note": { "type": "string", "description": "What to say about this step, in Markdown." },
+                                "path": { "type": "string", "description": "File, as for open (PATH:START-END works)." },
+                                "rev": { "type": "string", "description": "Revision; the work tree when omitted." },
+                                "repo": { "type": "string" },
+                                "start_line": { "type": "integer", "minimum": 1 },
+                                "end_line": { "type": "integer", "minimum": 1 },
+                                "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
+                                "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+                            },
+                            "required": ["note", "path"],
+                        },
+                    },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long to wait before returning pending; default 50." },
+                },
+                "required": ["steps"],
+            },
+        },
+        {
+            "name": "await_tour",
+            "title": "Wait for a tour",
+            "description": "Wait again for a pending tour, as tour does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tour": { "type": "integer" },
+                    "timeout_seconds": { "type": "integer", "minimum": 0 },
+                },
+                "required": ["tour"],
+            },
+        },
+        {
+            "name": "cancel_tour",
+            "title": "Cancel a tour",
+            "description": "Take a pending tour off the window. Returns where it stands, with the reactions so far.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "tour": { "type": "integer" } },
+                "required": ["tour"],
+            },
+        },
     ])
 }
 
@@ -640,6 +771,37 @@ mod tests {
                     };
                     Ok(Outcome::Answer { question, answer })
                 }
+                (target, Command::Tour { .. }) => Ok(Outcome::TourStarted {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                    tour: 3,
+                }),
+                (_, Command::GetTour { tour }) => {
+                    checks += 1;
+                    Ok(Outcome::Tour {
+                        tour,
+                        status: match checks {
+                            ..2 => command::TourStatus::Pending,
+                            _ => command::TourStatus::Done,
+                        },
+                        step: 1,
+                        reactions: vec![
+                            command::Reaction {
+                                verdict: Some(command::Verdict::Agree),
+                                comment: None,
+                            },
+                            command::Reaction::default(),
+                        ],
+                    })
+                }
+                (_, Command::CancelTour { tour }) => Ok(Outcome::Tour {
+                    tour,
+                    status: command::TourStatus::Cancelled,
+                    step: 0,
+                    reactions: Vec::new(),
+                }),
                 (_, Command::CancelQuestion { question }) => Ok(Outcome::Answer {
                     question,
                     answer: command::Answer::Cancelled,
@@ -755,7 +917,10 @@ mod tests {
                 "close",
                 "ask",
                 "await_answer",
-                "cancel_question"
+                "cancel_question",
+                "tour",
+                "await_tour",
+                "cancel_tour"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -956,6 +1121,72 @@ mod tests {
         assert_eq!(
             targets[2],
             (Target::Window(5), Command::GetSelection { view: Some(4) })
+        );
+    }
+
+    #[test]
+    fn tour_waits_for_the_user() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        server.poll = Duration::from_millis(1);
+        let refused = call(&mut server, 1, "tour", json!({"steps": []}));
+        assert_eq!(refused["content"][0]["text"], "a tour needs steps");
+        let refused = call(&mut server, 2, "tour", json!({"steps": [{"path": "a.rs"}]}));
+        assert_eq!(refused["content"][0]["text"], "step 0 needs a note");
+
+        let pending = call(
+            &mut server,
+            3,
+            "tour",
+            json!({
+                "steps": [
+                    {"note": "here", "path": "a.rs:2-3"},
+                    {"note": "*changed*", "path": "b.rs", "diff": true, "base": "main"},
+                ],
+                "timeout_seconds": 0,
+            }),
+        );
+        assert_eq!(pending["structuredContent"]["status"], "pending");
+        assert_eq!(server.window, Some(5));
+        let done = call(&mut server, 4, "await_tour", json!({"tour": 3}));
+        assert_eq!(
+            done["structuredContent"],
+            json!({"outcome": "tour", "tour": 3, "status": "done", "step": 1, "reactions": [{"verdict": "agree"}, {}]})
+        );
+        let cancelled = call(&mut server, 5, "cancel_tour", json!({"tour": 3}));
+        assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
+
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        let step = |note: &str, path: &str, lines, diff, base: Option<&str>| command::Step {
+            note: note.into(),
+            repo: root.clone(),
+            path: dir.path().join(path),
+            rev: None,
+            lines,
+            diff,
+            base: base.map(Into::into),
+        };
+        assert_eq!(
+            sent.borrow()[0],
+            (
+                Target::New,
+                Command::Tour {
+                    steps: vec![
+                        step(
+                            "here",
+                            "a.rs",
+                            Some(Lines { start: 2, end: 3 }),
+                            false,
+                            None
+                        ),
+                        step("*changed*", "b.rs", None, true, Some("main")),
+                    ]
+                }
+            )
         );
     }
 

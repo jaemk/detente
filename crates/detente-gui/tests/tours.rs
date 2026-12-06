@@ -1,0 +1,194 @@
+//! Tours given in workspace windows (AGENT-5), in gpui's headless test platform.
+
+use std::path::Path;
+use std::process::Command as Std;
+
+use detente_core::command::{
+    Command, Lines, Outcome, Reaction, Request, Step, Target, TourStatus, Verdict,
+};
+use detente_core::diff::Row;
+use detente_gui::instance::{Instance, WorkspaceWindow, execute};
+use gpui::{Focusable, TestAppContext, VisualTestContext};
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = Std::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+/// A repository with `a.rs` changed in the work tree and `b.rs` not.
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("a.rs"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(d.join("b.rs"), "b1\nb2\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    std::fs::write(d.join("a.rs"), "zero\none\ntwo\nthree\n").unwrap();
+    dir
+}
+
+fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        command,
+    };
+    let result = cx.update(|cx| execute(request, cx));
+    cx.run_until_parked();
+    result
+}
+
+fn step(repo: &Path, path: &str, lines: Option<Lines>, diff: bool) -> Step {
+    Step {
+        note: format!("about **{path}**"),
+        repo: repo.to_path_buf(),
+        path: path.into(),
+        rev: None,
+        lines,
+        diff,
+        base: None,
+    }
+}
+
+fn state(cx: &mut TestAppContext, tour: u64) -> (TourStatus, usize, Vec<Reaction>) {
+    match run(cx, Command::GetTour { tour }) {
+        Ok(Outcome::Tour {
+            status,
+            step,
+            reactions,
+            ..
+        }) => (status, step, reactions),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn window(cx: &mut TestAppContext) -> WorkspaceWindow {
+    cx.update(|cx| cx.global::<Instance>().windows[0].clone())
+}
+
+#[gpui::test]
+fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let line = |n| Some(Lines { start: n, end: n });
+
+    assert_eq!(
+        run(cx, Command::Tour { steps: Vec::new() }),
+        Err("a tour needs steps".into())
+    );
+    let missing = run(
+        cx,
+        Command::Tour {
+            steps: vec![step(d, "nope.rs", None, false)],
+        },
+    );
+    assert!(missing.unwrap_err().starts_with("step 0: nope.rs: "));
+    assert_eq!(
+        run(
+            cx,
+            Command::Tour {
+                steps: vec![step(d, "a.rs", None, false), step(d, "b.rs", None, true)]
+            }
+        ),
+        Err("step 1: b.rs did not change".into())
+    );
+
+    let steps = vec![
+        step(d, "b.rs", line(2), false),
+        step(d, "a.rs", line(1), true),
+    ];
+    assert_eq!(
+        run(cx, Command::Tour { steps }),
+        Ok(Outcome::TourStarted { window: 1, tour: 1 })
+    );
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let view = ws.active_view().unwrap();
+            let path = match (view.code(), view.diff()) {
+                (Some(code), _) => code.read(cx).location.path.clone(),
+                (_, Some(diff)) => diff.read(cx).path().to_path_buf(),
+                _ => unreachable!(),
+            };
+            let row = view.diff().and_then(|d| d.read(cx).cursor_row(cx));
+            (path, row)
+        })
+    };
+    assert_eq!(shown(vcx), ("b.rs".into(), None), "the first step shows");
+    assert_eq!(
+        state(vcx, 1),
+        (TourStatus::Pending, 0, vec![Reaction::default(); 2])
+    );
+
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.judge(1, Verdict::Agree, cx))
+            .unwrap()
+    });
+    let comment = vcx.update(|_, cx| ws.read(cx).tours[0].comment.clone());
+    vcx.update(|window, cx| window.focus(&comment.focus_handle(cx), cx));
+    vcx.simulate_input("fine");
+    vcx.simulate_keystrokes("f9");
+    assert_eq!(
+        shown(vcx),
+        ("a.rs".into(), Some(Row::Added { new: 1 })),
+        "a diff step shows its file at the line in the new version"
+    );
+    let agreed = Reaction {
+        verdict: Some(Verdict::Agree),
+        comment: Some("fine".into()),
+    };
+    assert_eq!(
+        state(vcx, 1),
+        (
+            TourStatus::Pending,
+            1,
+            vec![agreed.clone(), Reaction::default()]
+        )
+    );
+
+    // Back restores the step's comment; the verdict toggles off when chosen again.
+    vcx.update(|window, cx| window.focus(&comment.focus_handle(cx), cx));
+    vcx.simulate_keystrokes("shift-f9");
+    assert_eq!(shown(vcx).0, Path::new("b.rs"));
+    assert_eq!(
+        vcx.update(|_, cx| comment.read(cx).value().to_string()),
+        "fine"
+    );
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.judge(1, Verdict::Agree, cx))
+            .unwrap()
+    });
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.finish_tour(1, cx)).unwrap());
+    let (status, at, reactions) = state(vcx, 1);
+    assert_eq!((status, at), (TourStatus::Done, 0));
+    assert_eq!(reactions[0].verdict, None);
+    assert_eq!(
+        run(vcx, Command::CancelTour { tour: 1 }).map(|_| state(vcx, 1).0),
+        Ok(TourStatus::Done),
+        "a finished tour stays finished"
+    );
+
+    let steps = vec![step(d, "b.rs", None, false)];
+    run(vcx, Command::Tour { steps }).unwrap();
+    run(vcx, Command::CancelTour { tour: 2 }).unwrap();
+    assert_eq!(state(vcx, 2).0, TourStatus::Cancelled);
+    assert_eq!(
+        run(vcx, Command::GetTour { tour: 9 }),
+        Err("no tour 9".into())
+    );
+    assert!(vcx.update(|_, cx| ws.read(cx).open_tour().is_none()));
+}

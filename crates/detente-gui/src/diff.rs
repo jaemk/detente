@@ -164,6 +164,33 @@ impl DiffView {
         cx.notify();
     }
 
+    /// Shows the changed file `path` at line `line` of its new version (its first change when
+    /// `None`, or when the line is not in the new version).
+    pub fn show_file(
+        &mut self,
+        path: &Path,
+        line: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let index = self
+            .files
+            .iter()
+            .position(|f| f.path == path)
+            .ok_or(format!("{} did not change", path.display()))?;
+        self.select(index, window, cx);
+        let row = line.and_then(|line| {
+            self.diff.rows.iter().position(|row| match row {
+                Row::Same { new, .. } | Row::Added { new } => *new == line,
+                Row::Removed { .. } => false,
+            })
+        });
+        if let Some(row) = row {
+            self.move_to(row, window, cx);
+        }
+        Ok(())
+    }
+
     fn cursor_line(&self, cx: &App) -> usize {
         self.editor.read(cx).cursor_position().line as usize
     }

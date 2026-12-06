@@ -193,6 +193,53 @@ pub enum Answer {
     Cancelled,
 }
 
+/// A stop on a tour (AGENT-5): `path` of `repo` at `rev` (the work tree when `None`) scrolled
+/// to `lines`, or with `diff` the changes to it from `base` (defaulting as for `open_diff`)
+/// with `lines` in the new version, and a Markdown note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub note: String,
+    pub repo: PathBuf,
+    pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Lines>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub diff: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+/// The user's verdict on a tour step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Agree,
+    Dismiss,
+}
+
+/// How the user reacted to a tour step; empty when they did not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+/// Where a tour stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TourStatus {
+    /// The user is still on it.
+    Pending,
+    /// The user finished it.
+    Done,
+    /// The agent cancelled it.
+    Cancelled,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
@@ -241,6 +288,12 @@ pub enum Command {
     GetAnswer { question: u64 },
     /// Cancels question `question` unless it was already answered or dismissed.
     CancelQuestion { question: u64 },
+    /// Walks the user through `steps` until they finish or the tour is cancelled.
+    Tour { steps: Vec<Step> },
+    /// Reads where tour `tour` stands.
+    GetTour { tour: u64 },
+    /// Cancels tour `tour` unless the user finished it.
+    CancelTour { tour: u64 },
     /// Highlights `lines` of the file view `view` shows.
     Highlight {
         view: u64,
@@ -292,6 +345,18 @@ pub enum Outcome {
     Asked {
         window: u64,
         question: u64,
+    },
+    /// The tour started, unique within its window.
+    TourStarted {
+        window: u64,
+        tour: u64,
+    },
+    /// Where a tour stands: the step shown (0-based) and the user's reaction to each step.
+    Tour {
+        tour: u64,
+        status: TourStatus,
+        step: usize,
+        reactions: Vec<Reaction>,
     },
     /// Where a question stands.
     Answer {
