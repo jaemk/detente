@@ -302,6 +302,11 @@ impl CodeView {
             .children(rows)
     }
 
+    /// The repository shown.
+    pub fn repo(&self) -> &Repo {
+        &self.repo
+    }
+
     /// The window title for the view.
     pub fn title(&self) -> String {
         let rev = self.rev.as_deref().unwrap_or("work tree");

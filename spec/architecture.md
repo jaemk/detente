@@ -56,7 +56,10 @@ runtime directory) for newline-delimited JSON: a client says who it is (CLI, or 
 session) and which window it targets, then sends commands and receives results and events.
 `detente` with no command, or a client finding no socket, starts the app.
 
-Built so far: the command types (`detente_core::command`) and the socket, its server, and its
-client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`). A socket file nobody
-answers on is replaced, and `DETENTE_SOCKET` overrides the path. Not yet built: the app serving
-it, client identity, and events.
+Built so far: the command types (`detente_core::command`); the socket, its server, and its
+client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`); and the app serving it
+(`detente_gui::instance`): connection threads hand requests to the app's thread, which runs
+them against workspace windows (WORKSP-1) one at a time. A socket file nobody answers on is
+replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command serves the socket
+unless another app already does, but still opens its own window. Not yet built: client
+identity, events, and commands beyond `ping` and `open`.

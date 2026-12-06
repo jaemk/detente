@@ -1,0 +1,162 @@
+//! `detente open` (CLI-5) against a stand-in app listening on a socket in a temporary directory.
+
+#![cfg(unix)]
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use assert_cmd::Command;
+use detente_core::command::{Command as Cmd, Lines, Outcome, Request, Target};
+use detente_core::git::Repo;
+use detente_core::ipc::{self, Bound};
+
+/// A stand-in app that records requests and opens everything in window 7, failing paths
+/// ending in `missing`.
+fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let Ok(Bound::Server(server)) = ipc::bind(socket) else {
+        panic!("bind {}", socket.display());
+    };
+    std::thread::spawn(move || {
+        server.serve(move |request| {
+            let mut seen = record.lock().unwrap();
+            seen.push(request.clone());
+            match request.command {
+                Cmd::Open { path, .. } if path.ends_with("missing") => Err("no such file".into()),
+                Cmd::Open { .. } => Ok(Outcome::Opened {
+                    window: 7,
+                    view: seen.len() as u64,
+                }),
+                Cmd::Ping => Ok(Outcome::Pong {
+                    version: "test".into(),
+                }),
+            }
+        })
+    });
+    seen
+}
+
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    dir
+}
+
+#[test]
+fn opens_each_path_in_one_window() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = repo();
+    // The working directory as the process sees it, symlinks resolved (/var on macOS).
+    let src = std::fs::canonicalize(repo.path()).unwrap().join("src");
+
+    Command::cargo_bin("detente")
+        .unwrap()
+        .args(["open", "--rev", "HEAD~1", "lib.rs:3-5", "../README.md"])
+        .current_dir(&src)
+        .env(ipc::SOCKET_ENV, &socket)
+        .assert()
+        .success()
+        .stdout("lib.rs:3-5: window 7, view 1\n../README.md: window 7, view 2\n");
+
+    let seen = seen.lock().unwrap();
+    let root = Repo::discover(repo.path()).unwrap().root().to_path_buf();
+    let expect = |target, path: &Path, lines| Request {
+        id: 0,
+        target,
+        command: Cmd::Open {
+            repo: root.clone(),
+            path: path.to_path_buf(),
+            rev: Some("HEAD~1".into()),
+            lines,
+        },
+    };
+    let ids: Vec<u64> = seen.iter().map(|r| r.id).collect();
+    assert_eq!(ids, [1, 2]);
+    let without_ids: Vec<Request> = seen
+        .iter()
+        .cloned()
+        .map(|r| Request { id: 0, ..r })
+        .collect();
+    assert_eq!(
+        without_ids,
+        [
+            expect(
+                Target::Focused,
+                &src.join("lib.rs"),
+                Some(Lines { start: 3, end: 5 })
+            ),
+            expect(Target::Window(7), &src.join("../README.md"), None),
+        ]
+    );
+}
+
+#[test]
+fn targets_a_window_or_a_new_one() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = repo();
+
+    let open = |args: &[&str]| {
+        Command::cargo_bin("detente")
+            .unwrap()
+            .arg("open")
+            .args(args)
+            .current_dir(repo.path())
+            .env(ipc::SOCKET_ENV, &socket)
+            .assert()
+            .success();
+    };
+    open(&["--window", "3", "a"]);
+    open(&["--new-window", "b"]);
+    let targets: Vec<Target> = seen.lock().unwrap().iter().map(|r| r.target).collect();
+    assert_eq!(targets, [Target::Window(3), Target::New]);
+}
+
+#[test]
+fn refused_paths_fail_and_the_rest_open() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    app(&socket);
+    let repo = repo();
+
+    Command::cargo_bin("detente")
+        .unwrap()
+        .args(["open", "missing", "here"])
+        .current_dir(repo.path())
+        .env(ipc::SOCKET_ENV, &socket)
+        .assert()
+        .code(2)
+        .stdout("here: window 7, view 2\n")
+        .stderr("error: missing: no such file\n");
+}
+
+#[test]
+fn paths_outside_a_repository_fail() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let outside = tempfile::tempdir().unwrap();
+
+    Command::cargo_bin("detente")
+        .unwrap()
+        .args(["open", "file"])
+        .current_dir(outside.path())
+        .env(ipc::SOCKET_ENV, &socket)
+        .env("GIT_CEILING_DIRECTORIES", outside.path().parent().unwrap())
+        .assert()
+        .code(2);
+    assert!(seen.lock().unwrap().is_empty());
+}

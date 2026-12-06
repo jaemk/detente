@@ -1,0 +1,149 @@
+//! The app instance (ARCH-6): executes [`Command`]s against workspace windows, and serves them
+//! on the user's socket.
+
+use std::path::{Path, PathBuf};
+
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::git::Repo;
+use detente_core::navigate::Location;
+use gpui::{AnyWindowHandle, App, Entity, Global};
+
+use crate::workspace::Workspace;
+
+/// A workspace window.
+#[derive(Clone)]
+pub struct WorkspaceWindow {
+    pub handle: AnyWindowHandle,
+    pub workspace: Entity<Workspace>,
+}
+
+/// The workspace windows, oldest first.
+#[derive(Default)]
+pub struct Instance {
+    pub windows: Vec<WorkspaceWindow>,
+    next_window: u64,
+}
+
+impl Global for Instance {}
+
+/// Runs `request`'s command in the window it targets.
+pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
+    match request.command {
+        Command::Ping => Ok(Outcome::Pong {
+            version: env!("CARGO_PKG_VERSION").into(),
+        }),
+        Command::Open {
+            repo,
+            path,
+            rev,
+            lines,
+        } => {
+            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
+            let path = within(&repo, &path)?;
+            repo.read(rev.as_deref(), &path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let location = Location {
+                path,
+                line: lines.map(|l| l.start - 1).unwrap_or(0),
+                column: 0,
+            };
+            let target = window(request.target, cx)?;
+            let workspace = target.workspace.clone();
+            let view = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    workspace.update(cx, |ws, cx| ws.open(repo, rev, location, window, cx))
+                })
+                .map_err(|e| e.to_string())?;
+            let window = target.workspace.read(cx).id;
+            Ok(Outcome::Opened { window, view })
+        }
+    }
+}
+
+/// `path` relative to the root of `repo`: as given when relative, else with the root removed.
+fn within(repo: &Repo, path: &Path) -> Result<PathBuf, String> {
+    if path.is_relative() {
+        return Ok(path.to_path_buf());
+    }
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let root = canonical(repo.root());
+    let full = match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => canonical(dir).join(name),
+        _ => path.to_path_buf(),
+    };
+    full.strip_prefix(&root)
+        .map(Path::to_path_buf)
+        .map_err(|_| format!("{} is not in {}", path.display(), root.display()))
+}
+
+/// The window `target` names, opening one for [`Target::New`], or for [`Target::Focused`] when
+/// there is none.
+fn window(target: Target, cx: &mut App) -> Result<WorkspaceWindow, String> {
+    let alive = cx.windows();
+    let instance = cx.default_global::<Instance>();
+    instance.windows.retain(|w| alive.contains(&w.handle));
+    let open = instance.windows.clone();
+    match target {
+        Target::New => new_window(cx),
+        Target::Window(id) => open
+            .into_iter()
+            .find(|w| w.workspace.read(cx).id == id)
+            .ok_or_else(|| format!("no window {id}")),
+        Target::Focused => {
+            let active = cx.active_window();
+            let focused = open
+                .iter()
+                .find(|w| Some(w.handle) == active)
+                .or(open.last())
+                .cloned();
+            match focused {
+                Some(window) => Ok(window),
+                None => new_window(cx),
+            }
+        }
+    }
+}
+
+/// Opens an empty workspace window.
+pub fn new_window(cx: &mut App) -> Result<WorkspaceWindow, String> {
+    let instance = cx.default_global::<Instance>();
+    instance.next_window += 1;
+    let id = instance.next_window;
+    let (handle, workspace) = crate::open_window("detente", cx, move |_, _| Workspace::new(id))
+        .map_err(|e| format!("could not open a window: {e:#}"))?;
+    let window = WorkspaceWindow { handle, workspace };
+    cx.global_mut::<Instance>().windows.push(window.clone());
+    Ok(window)
+}
+
+/// Serves `server` until the app exits: requests from connection threads run on the app's
+/// thread, one at a time.
+#[cfg(unix)]
+pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
+    use std::sync::mpsc;
+
+    type Reply = mpsc::Sender<Result<Outcome, String>>;
+    let (send, receive) = async_channel::unbounded::<(Request, Reply)>();
+    cx.spawn(async move |cx| {
+        while let Ok((request, reply)) = receive.recv().await {
+            let result = cx.update(|cx| execute(request, cx));
+            let _ = reply.send(result);
+        }
+    })
+    .detach();
+    std::thread::spawn(move || {
+        let served = server.serve(move |request| {
+            let (reply, result) = mpsc::channel();
+            send.send_blocking((request, reply))
+                .map_err(|_| "the app is exiting".to_string())?;
+            result
+                .recv()
+                .unwrap_or_else(|_| Err("the app is exiting".into()))
+        });
+        if let Err(error) = served {
+            log::error!("stopped serving {}: {error}", server.path().display());
+        }
+    });
+}

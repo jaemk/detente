@@ -24,10 +24,17 @@ resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unm
 
 Opens the GUI on a pull request by number or URL (REVIEW-1).
 
-## CLI-5 `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...` *(planned)*
+## CLI-5 `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
-Opens files at a revision in the running app (ARCH-6), starting it if needed: in the most
-recently focused window, a given one, or a new one, each file as a tab scrolled to its lines.
+Opens files at a revision in the running app (ARCH-6): in the most recently focused window, a
+given one, or a new one, each file as a tab with the cursor on its first line; later files go to
+the window the first opened in. A file already open at that revision reuses its tab. When no
+app answers on the socket, runs `detente serve` (hidden: the app with no window) and waits up to
+10s for it. Prints `PATH: window W, view V` per file opened. Exits 0 when every file opened, 2
+otherwise (a path outside a repository, a file missing at the revision, no app). Tests:
+`crates/detente/tests/open.rs`, `crates/detente-gui/tests/workspace.rs`.
+
+Not yet: highlighting the line range (WORKSP-4) rather than only moving the cursor to it.
 
 ## CLI-6 `detente mcp` *(planned)*
 

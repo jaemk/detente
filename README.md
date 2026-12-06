@@ -13,6 +13,7 @@ Early development; nothing usable yet.
 detente                     # open the GUI
 detente conflicts FILE...   # list the conflict hunks in files with git conflict markers
 detente resolve             # apply every obvious resolution to the unmerged files
+detente open src/lib.rs:40  # show a file in the running app, starting it if needed
 ```
 
 See `spec/` for what is built and planned.

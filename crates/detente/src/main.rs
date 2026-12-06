@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use detente_core::command::Target;
 use detente_core::conflict;
 
 /// GitHub PR review, git merge conflict resolution, and code navigation.
@@ -49,6 +50,27 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Show files in the detente window, starting the app when it is not running (CLI-5).
+    ///
+    /// Prints `PATH: window W, view V` for each file opened. Exits 2 when a file can't be
+    /// opened or the app can't be reached.
+    Open {
+        /// Files as `PATH`, `PATH:LINE`, or `PATH:START-END`.
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// Show the files at this revision instead of the work tree.
+        #[arg(long)]
+        rev: Option<String>,
+        /// Open in the window with this id.
+        #[arg(long, conflicts_with = "new_window")]
+        window: Option<u64>,
+        /// Open in a new window.
+        #[arg(long)]
+        new_window: bool,
+    },
+    /// Run the app with no window, serving `detente open` and agents (ARCH-6).
+    #[command(hide = true)]
+    Serve,
 }
 
 fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
@@ -180,8 +202,144 @@ fn main() -> ExitCode {
     match cli.command {
         Some(Command::Conflicts { files }) => conflicts(&files),
         Some(Command::Resolve { files, dry_run }) => resolve(&files, dry_run),
+        Some(Command::Open {
+            paths,
+            rev,
+            window,
+            new_window,
+        }) => {
+            let target = match (window, new_window) {
+                (Some(id), _) => Target::Window(id),
+                (None, true) => Target::New,
+                (None, false) => Target::Focused,
+            };
+            open(&paths, rev, target)
+        }
+        Some(Command::Serve) => serve(),
         None => open_gui(),
     }
+}
+
+#[cfg(unix)]
+fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
+    use detente_core::command::{self, Outcome};
+    use detente_core::git::Repo;
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut client = match connect() {
+        Ok(client) => client,
+        Err(error) => {
+            eprintln!("error: could not reach the detente app: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut failed = false;
+    for arg in paths {
+        let (path, lines) = command::parse_location(arg);
+        let path = cwd.join(path);
+        let dir = path.parent().unwrap_or(&cwd);
+        let repo = match Repo::discover(dir) {
+            Ok(repo) => repo,
+            Err(error) => {
+                eprintln!("error: {arg}: {error}");
+                failed = true;
+                continue;
+            }
+        };
+        let open = command::Command::Open {
+            repo: repo.root().to_path_buf(),
+            path,
+            rev: rev.clone(),
+            lines,
+        };
+        match client.call(target, open) {
+            Ok(Ok(Outcome::Opened { window, view })) => {
+                println!("{arg}: window {window}, view {view}");
+                target = Target::Window(window);
+            }
+            Ok(Ok(other)) => {
+                eprintln!("error: {arg}: unexpected reply {other:?}");
+                failed = true;
+            }
+            Ok(Err(error)) => {
+                eprintln!("error: {arg}: {error}");
+                failed = true;
+            }
+            Err(error) => {
+                eprintln!("error: lost the detente app: {error}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if failed {
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+#[cfg(not(unix))]
+fn open(_paths: &[String], _rev: Option<String>, _target: Target) -> ExitCode {
+    eprintln!("error: `detente open` needs a Unix socket, which this platform lacks");
+    ExitCode::from(2)
+}
+
+/// Connects to the app, starting it with `detente serve` when nothing answers.
+#[cfg(unix)]
+fn connect() -> std::io::Result<detente_core::ipc::Client> {
+    use detente_core::ipc::{self, Client};
+    use std::time::{Duration, Instant};
+
+    let path = ipc::socket_path()?;
+    if let Ok(client) = Client::connect(&path) {
+        return Ok(client);
+    }
+    start_app()?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match Client::connect(&path) {
+            Ok(client) => return Ok(client),
+            Err(error) if Instant::now() >= deadline => return Err(error),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "gui"))]
+fn start_app() -> std::io::Result<()> {
+    use std::process::Stdio;
+
+    std::process::Command::new(std::env::current_exe()?)
+        .arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
+#[cfg(all(unix, not(feature = "gui")))]
+fn start_app() -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "the app is not running, and this build has no GUI to start",
+    ))
+}
+
+#[cfg(feature = "gui")]
+fn serve() -> ExitCode {
+    match detente_gui::serve() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+fn serve() -> ExitCode {
+    eprintln!("error: this build has no GUI");
+    ExitCode::from(2)
 }
 
 #[cfg(feature = "gui")]
