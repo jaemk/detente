@@ -23,3 +23,12 @@ resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unm
 ## CLI-4 `detente review PR` *(planned)*
 
 Opens the GUI on a pull request by number or URL (REVIEW-1).
+
+## CLI-5 `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...` *(planned)*
+
+Opens files at a revision in the running app (ARCH-6), starting it if needed: in the most
+recently focused window, a given one, or a new one, each file as a tab scrolled to its lines.
+
+## CLI-6 `detente mcp` *(planned)*
+
+Runs the agent API's MCP server on stdin and stdout (AGENT-1).

@@ -5,9 +5,11 @@ tests, and other specs refer to. A requirement marked *(planned)* is not built y
 
 | File | Prefix | Area |
 |------|--------|------|
-| [architecture.md](architecture.md) | ARCH | crates, git and GitHub access, code intelligence |
+| [architecture.md](architecture.md) | ARCH | crates, commands and the app instance, git and GitHub access, code intelligence |
+| [workspace.md](workspace.md) | WORKSP | windows, panes, tabs, views, highlights, shared control |
+| [agent-api.md](agent-api.md) | AGENT | the MCP server agents drive the window with |
 | [conflict-resolution.md](conflict-resolution.md) | CONFLI | merge conflicts and the magic wand |
 | [code-navigation.md](code-navigation.md) | NAVIGA | click-through, search, and basic editing |
 | [pr-review.md](pr-review.md) | REVIEW | GitHub pull request review |
-| [git-operations.md](git-operations.md) | GITOPS | stage, commit, branch, merge, rebase, stash, ... |
+| [git-operations.md](git-operations.md) | GITOPS | stage, commit, branch, merge, rebase, stash, ... (paused) |
 | [cli.md](cli.md) | CLI | the `detente` command |

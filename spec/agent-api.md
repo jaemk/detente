@@ -1,0 +1,81 @@
+# Agent API *(planned)*
+
+An MCP server through which a local agent (e.g. Claude Code) drives a detente window beside its
+terminal: showing code, diffs, and pull requests, asking questions anchored to code, and walking
+the user through findings. Every tool is a command of ARCH-6, so the window, the CLI, and agents
+share one behavior.
+
+## AGENT-1 Server and sessions
+
+`detente mcp` (CLI-6) is a stdio MCP server. It connects to the running app over its socket,
+starting the app when none runs, and each server process is one agent session with its own
+window (WORKSP-1). The window is created on the session's first command and titled with the
+session's label (the repository of the server's working directory, unless the agent sets one).
+If the user closes it, the next command opens a new one; when the session ends the window stays
+and is marked disconnected.
+
+Setup for Claude Code: `claude mcp add detente -- detente mcp`.
+
+## AGENT-2 Showing
+
+- `open`: a file at a revision (default the work tree), scrolled to a line range, in a pane
+  (default the focused one) as a new or existing tab.
+- `open_diff`: files between two revisions, or a revision and the work tree.
+- `open_pr`: a pull request by number or URL, on its overview, a file, or a thread (REVIEW-*).
+- `layout`: the whole split tree and which views each pane holds (WORKSP-2).
+- `highlight`, `annotate`, `clear` (WORKSP-4).
+- `focus`, `scroll`, `close`: a view, pane, or range.
+
+Paths are relative to a repository root given per call or set once per session. Tools return the
+ids of the views and marks they made.
+
+## AGENT-3 Reading
+
+- `get_layout`: panes, tabs, views (repository, revision, path), and which is focused.
+- `get_selection`: the focused view's selection, or a given view's, with its text.
+- `get_visible`: each pane's visible line range.
+
+## AGENT-4 Questions
+
+`ask` shows a question with options, single or multiple choice, plus an optional free-text
+answer. Each option may carry an anchor: a location and range, a diff, or a proposed patch
+(AGENT-7); highlighting an option shows its anchor. The call returns the chosen options and any
+text.
+
+A call waits up to a timeout (default 50 seconds, under common client tool timeouts) and then
+returns `pending` with the question's id; `await_answer(id)` waits again. The question stays
+open in the window until answered or cancelled (by the user or `cancel_question`).
+
+## AGENT-5 Tours
+
+`tour` walks the user through ordered steps, each a location or diff with highlights and a
+Markdown note. The user moves with next and back and may react to each step: agree, dismiss, or
+comment. Waiting works as in AGENT-4; the result lists each step's reaction. Tours present PR
+reviews (another author's or the user's own) and explanations of code paths.
+
+## AGENT-6 Findings
+
+A findings view lists items with a severity, a location, a title, and a Markdown body:
+`add_findings`, `update_finding`, and `list_findings` (with the user's triage status: open,
+accepted, dismissed, and comments). A tour can step through the findings. For a pull request,
+accepted findings become comments in the pending GitHub review (REVIEW-6), which the user
+submits.
+
+## AGENT-7 Proposed patches
+
+`propose_patch` shows a unified diff as a diff view without applying it. The user accepts,
+rejects, or edits it; an accepted patch is applied with `git apply`. Waiting works as in
+AGENT-4; the result is the outcome and the patch as applied.
+
+## AGENT-8 Repository and GitHub actions
+
+The agent can also run the window's other commands: review snapshots (WORKSP-9), conflict
+resolution (CONFLI-*), continuing or aborting operations (GITOPS-6), and pull request comments
+and reviews (REVIEW-*). Each appears in the activity list (WORKSP-7).
+
+## AGENT-9 User to agent
+
+The user can send the selection with a note to the agent's queue from the window;
+`get_messages` returns and clears the queue. The server also offers the selection as the
+resource `detente://selection` and notifies subscribers when it changes, for clients that
+support resource subscriptions.

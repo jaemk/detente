@@ -3,6 +3,10 @@
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
 error output when it fails. Only GITOPS-6 is built; the rest is *(planned)*.
 
+Paused: an agent working beside detente runs git with its own tools, and detente shows that
+work (WORKSP-*, AGENT-*) rather than repeating it. GITOPS-1 to GITOPS-5, GITOPS-7, and
+GITOPS-8 wait until a gap shows.
+
 ## GITOPS-1 Status and staging
 
 Changed, staged, and untracked files, with stage/unstage/discard per file, hunk, and selected

@@ -1,0 +1,66 @@
+# Workspace *(planned)*
+
+The window as a box of panes and tabs of views, shared between the user and an agent
+(AGENT-*). Any window can hold views from several repositories.
+
+## WORKSP-1 App and windows
+
+One detente process per user holds every window (ARCH-6). Each agent session gets its own
+window (AGENT-1), titled with the session's label; the user opens others from the CLI (CLI-5)
+or the window menu. A window is not tied to a repository: each view carries its own.
+
+## WORKSP-2 Panes and tabs
+
+A window is a tree of splits, horizontal or vertical, with resizable dividers. Each leaf is a
+pane with tabs. Tabs move between panes by drag or command; closing a pane's last tab closes
+the pane. The layout is readable and settable as a whole (AGENT-3, AGENT-2 `layout`).
+
+## WORKSP-3 Views
+
+Every tab is a view with an id unique within its window, a repository root, and a revision
+(any tree-ish, or the work tree):
+
+- File: one file at a revision, the code view of NAVIGA-*, scrolled to a line range.
+- Diff: a file or set of files between two revisions, or a revision and the work tree, split or
+  unified (WORKSP-8).
+- Conflicts: the conflict view of CONFLI-*.
+- Pull request: the views of REVIEW-*.
+- Findings, tour, and question views (AGENT-4 to AGENT-6).
+
+## WORKSP-4 Highlights and annotations
+
+A view shows highlights (line or character ranges with a style: focus, info, warning, error,
+added, removed) and annotations (Markdown notes anchored to a line, shown inline below it).
+Each has an id and an owner, the agent or the user, and can be listed and cleared by owner,
+view, or id.
+
+## WORKSP-5 Selection
+
+Each view's selection (a line or character range) is readable (AGENT-3 `get_selection`), so the
+user can point at code in the window and ask about it in the agent's terminal without copying.
+
+## WORKSP-6 History
+
+Back and forward move through the locations visited in a window, across views, including those
+the agent moved to (NAVIGA-3).
+
+## WORKSP-7 Shared control
+
+The agent's actions are marked: a badge on views and highlights it made, and an activity list of
+its commands. While the user is interacting (input within the last few seconds) and "follow
+agent" is off, an agent command that would move the focus or scroll the focused view opens or
+updates its views without moving focus and shows a pending indicator; selecting the indicator
+goes there. With "follow agent" on, the agent's moves take effect at once.
+
+## WORKSP-8 Diff view
+
+A side-by-side or unified diff with syntax highlighting, expandable context, word-level changes,
+and the highlights and annotations of WORKSP-4 on either side. Diffs are computed per file off
+the UI thread (ARCH-5). A diff can also show a proposed patch that is not applied (AGENT-7).
+
+## WORKSP-9 Review snapshots
+
+Marking the work tree reviewed records a snapshot: a commit of the work tree and index made with
+`git stash create` (which changes nothing), kept under `refs/detente/reviewed/`. A diff from the
+last snapshot to the work tree shows what changed since the user last looked, so review of an
+agent's work is incremental.
