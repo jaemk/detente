@@ -1,0 +1,83 @@
+//! `detente mcp` (CLI-6, AGENT-1) over stdio against a stand-in app on a temporary socket.
+
+#![cfg(unix)]
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use assert_cmd::Command;
+use detente_core::command::{Command as Cmd, Outcome, Request, Target};
+use detente_core::ipc::{self, Bound};
+use serde_json::{Value, json};
+
+/// A stand-in app that records requests and opens everything in window 4.
+fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let Ok(Bound::Server(server)) = ipc::bind(socket) else {
+        panic!("bind {}", socket.display());
+    };
+    std::thread::spawn(move || {
+        server.serve(move |request| {
+            record.lock().unwrap().push(request.clone());
+            match request.command {
+                Cmd::Open { .. } => Ok(Outcome::Opened {
+                    window: 4,
+                    view: 1,
+                    highlight: None,
+                }),
+                Cmd::Highlight { .. } => Ok(Outcome::Highlighted { highlight: 8 }),
+                _ => Err("unsupported".into()),
+            }
+        })
+    });
+    seen
+}
+
+#[test]
+fn tools_drive_the_app() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = tempfile::tempdir().unwrap();
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "open", "arguments": {"path": "a.rs:2"}}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "highlight", "arguments": {"view": 1, "start_line": 5}}}),
+    ]
+    .map(|m| m.to_string() + "\n")
+    .concat();
+    let out = Command::cargo_bin("detente")
+        .unwrap()
+        .arg("mcp")
+        .current_dir(repo.path())
+        .env(ipc::SOCKET_ENV, &socket)
+        .write_stdin(input)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let replies: Vec<Value> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[1]["result"]["structuredContent"]["view"], 1);
+    assert_eq!(replies[2]["result"]["structuredContent"]["highlight"], 8);
+
+    let targets: Vec<Target> = seen.lock().unwrap().iter().map(|r| r.target).collect();
+    assert_eq!(targets, [Target::New, Target::Window(4)]);
+}

@@ -2,7 +2,7 @@
 //! by the GUI, the CLI (CLI-5), and the agent API (AGENT-*).
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +134,29 @@ pub struct Request {
 pub struct Response {
     pub id: u64,
     pub result: Result<Outcome, String>,
+}
+
+/// The `open` command for `arg` (`PATH[:LINE[-END]]`, relative to `dir` unless absolute) at
+/// `rev`: the repository is the one containing the path's nearest existing directory. `lines`,
+/// when given,
+/// replace any in `arg`.
+pub fn open_command(
+    dir: &Path,
+    arg: &str,
+    rev: Option<String>,
+    lines: Option<Lines>,
+) -> Result<Command, String> {
+    let (path, parsed) = parse_location(arg);
+    let path = dir.join(path);
+    // The nearest directory that exists: the file may exist only at `rev`.
+    let parent = path.ancestors().skip(1).find(|p| p.is_dir()).unwrap_or(dir);
+    let repo = crate::git::Repo::discover(parent).map_err(|e| format!("{arg}: {e}"))?;
+    Ok(Command::Open {
+        repo: repo.root().to_path_buf(),
+        path,
+        rev,
+        lines: lines.or(parsed),
+    })
 }
 
 /// Splits `PATH[:LINE[-END]]` into a path and lines. A suffix that is not a line or line

@@ -1,0 +1,532 @@
+//! The agent API's MCP server (AGENT-1): JSON-RPC 2.0 over newline-delimited stdio, with each
+//! tool a command (ARCH-6) sent to the app. One server is one agent session with its own window.
+
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::command::{self, Command, Lines, Outcome, Style, Target};
+
+/// The protocol version answered when the client asks for none.
+const PROTOCOL_VERSION: &str = "2025-06-18";
+
+/// Sends a command to the app: the outer error is the app being unreachable, the inner one the
+/// app refusing the command.
+pub type Call<'a> = dyn FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + 'a;
+
+pub struct Server<'a> {
+    call: Box<Call<'a>>,
+    /// Where relative paths start.
+    dir: PathBuf,
+    /// The session's window, once its first `open` made one.
+    window: Option<u64>,
+}
+
+impl<'a> Server<'a> {
+    pub fn new(
+        dir: PathBuf,
+        call: impl FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + 'a,
+    ) -> Self {
+        Server {
+            call: Box::new(call),
+            dir,
+            window: None,
+        }
+    }
+
+    /// Answers each request line of `input` on `output` until `input` ends.
+    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+        for line in input.lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(reply) = self.handle(&line) {
+                output.write_all(reply.to_string().as_bytes())?;
+                output.write_all(b"\n")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The reply to one JSON-RPC message; `None` for notifications.
+    pub fn handle(&mut self, line: &str) -> Option<Value> {
+        let message: Value = match serde_json::from_str(line) {
+            Ok(message) => message,
+            Err(e) => return Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
+        };
+        let id = message.get("id").cloned()?;
+        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let result = match method {
+            "initialize" => Ok(initialize(&params)),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({ "tools": tools() })),
+            "tools/call" => Ok(self.call_tool(&params)),
+            _ => Err((-32601, format!("unknown method {method}"))),
+        };
+        Some(match result {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err((code, text)) => error(id, code, &text),
+        })
+    }
+
+    fn call_tool(&mut self, params: &Value) -> Value {
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let args = params.get("arguments").cloned().unwrap_or(json!({}));
+        let result = match name {
+            "open" => self.open(&args),
+            "highlight" => self.highlight(&args),
+            "clear" => self.clear(&args),
+            _ => Err(format!("unknown tool {name}")),
+        };
+        match result {
+            Ok(value) => json!({
+                "content": [{ "type": "text", "text": value.to_string() }],
+                "structuredContent": value,
+                "isError": false,
+            }),
+            Err(text) => json!({
+                "content": [{ "type": "text", "text": text }],
+                "isError": true,
+            }),
+        }
+    }
+
+    fn send(&mut self, target: Target, command: Command) -> Result<Outcome, String> {
+        match (self.call)(target, command) {
+            Ok(result) => result,
+            Err(e) => Err(format!("could not reach the detente app: {e}")),
+        }
+    }
+
+    /// The session's window, or an error when nothing has been opened.
+    fn own_window(&self) -> Result<Target, String> {
+        self.window
+            .map(Target::Window)
+            .ok_or_else(|| "nothing is open yet; call open first".into())
+    }
+
+    fn open(&mut self, args: &Value) -> Result<Value, String> {
+        let path = string(args, "path")?.ok_or("open needs a path")?;
+        let rev = string(args, "rev")?;
+        let lines = lines(args)?;
+        let dir = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let open = command::open_command(&dir, &path, rev, lines)?;
+        let outcome = match self.window {
+            // A window the user closed is replaced by a new one (AGENT-1).
+            Some(id) => match self.send(Target::Window(id), open.clone()) {
+                Err(e) if e == format!("no window {id}") => self.send(Target::New, open),
+                other => other,
+            },
+            None => self.send(Target::New, open),
+        }?;
+        if let Outcome::Opened { window, .. } = outcome {
+            self.window = Some(window);
+        }
+        to_value(outcome)
+    }
+
+    fn highlight(&mut self, args: &Value) -> Result<Value, String> {
+        let view = int(args, "view")?.ok_or("highlight needs a view")?;
+        let lines = lines(args)?.ok_or("highlight needs start_line")?;
+        let style = match args.get("style") {
+            Some(style) => {
+                serde_json::from_value::<Style>(style.clone()).map_err(|e| format!("style: {e}"))?
+            }
+            None => Style::default(),
+        };
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::Highlight { view, lines, style })?;
+        to_value(outcome)
+    }
+
+    fn clear(&mut self, args: &Value) -> Result<Value, String> {
+        let view = int(args, "view")?;
+        let highlight = int(args, "highlight")?;
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::Clear { view, highlight })?;
+        to_value(outcome)
+    }
+}
+
+fn to_value(outcome: Outcome) -> Result<Value, String> {
+    serde_json::to_value(outcome).map_err(|e| e.to_string())
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn initialize(params: &Value) -> Value {
+    let version = params
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .unwrap_or(PROTOCOL_VERSION);
+    json!({
+        "protocolVersion": version,
+        "capabilities": { "tools": {} },
+        "serverInfo": { "name": "detente", "version": env!("CARGO_PKG_VERSION") },
+        "instructions": "Shows code to the user in the detente window beside the terminal. \
+            open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
+            this session's window and returns the view id; highlight and clear mark lines in a \
+            view. Use them to point the user at the code you are discussing.",
+    })
+}
+
+fn string(args: &Value, key: &str) -> Result<Option<String>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(format!("{key} must be a string")),
+    }
+}
+
+fn int(args: &Value, key: &str) -> Result<Option<u64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("{key} must be a positive integer")),
+    }
+}
+
+/// `start_line` and `end_line` (default `start_line`), 1-based and inclusive.
+fn lines(args: &Value) -> Result<Option<Lines>, String> {
+    let Some(start) = int(args, "start_line")? else {
+        return match int(args, "end_line")? {
+            Some(_) => Err("end_line needs start_line".into()),
+            None => Ok(None),
+        };
+    };
+    let end = int(args, "end_line")?.unwrap_or(start);
+    if start == 0 || end < start {
+        return Err(format!(
+            "lines {start}-{end} are not a range of 1-based lines"
+        ));
+    }
+    Ok(Some(Lines {
+        start: start as usize,
+        end: end as usize,
+    }))
+}
+
+fn tools() -> Value {
+    let lines = json!({
+        "start_line": { "type": "integer", "minimum": 1, "description": "First line, 1-based." },
+        "end_line": { "type": "integer", "minimum": 1, "description": "Last line, inclusive; defaults to start_line." },
+    });
+    let mut open = json!({
+        "path": { "type": "string", "description": "File path, absolute or relative to `repo` or the server's working directory. `PATH:LINE` and `PATH:START-END` also give lines." },
+        "rev": { "type": "string", "description": "Revision to show (any tree-ish); the work tree when omitted." },
+        "repo": { "type": "string", "description": "Directory relative paths start from." },
+    });
+    let mut highlight = json!({
+        "view": { "type": "integer", "description": "View id returned by open." },
+        "style": {
+            "type": "string",
+            "enum": ["focus", "info", "warning", "error", "added", "removed"],
+            "description": "Defaults to focus.",
+        },
+    });
+    for (key, value) in lines.as_object().into_iter().flatten() {
+        open[key] = value.clone();
+        highlight[key] = value.clone();
+    }
+    json!([
+        {
+            "name": "open",
+            "title": "Open a file",
+            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids.",
+            "inputSchema": { "type": "object", "properties": open, "required": ["path"] },
+        },
+        {
+            "name": "highlight",
+            "title": "Highlight lines",
+            "description": "Highlight lines of the file a view shows. Returns the highlight id.",
+            "inputSchema": { "type": "object", "properties": highlight, "required": ["view", "start_line"] },
+        },
+        {
+            "name": "clear",
+            "title": "Clear highlights",
+            "description": "Remove one highlight, every highlight of a view, or (with neither) every highlight in this session's window. Returns how many were removed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "view": { "type": "integer" },
+                    "highlight": { "type": "integer" },
+                },
+            },
+        },
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::process::Command as Std;
+
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = Std::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        dir
+    }
+
+    /// A stand-in app: opens in window `window` (or 5 for a new one), refusing window 9.
+    fn app(
+        sent: &RefCell<Vec<(Target, Command)>>,
+    ) -> impl FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + '_ {
+        move |target, command| {
+            sent.borrow_mut().push((target, command.clone()));
+            Ok(match (target, command) {
+                (Target::Window(9), _) => Err("no window 9".into()),
+                (target, Command::Open { lines, .. }) => Ok(Outcome::Opened {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                    view: 1,
+                    highlight: lines.map(|_| 2),
+                }),
+                (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
+                (_, Command::Clear { .. }) => Ok(Outcome::Cleared { count: 1 }),
+                (_, Command::Ping) => Err("unexpected".into()),
+            })
+        }
+    }
+
+    fn call(server: &mut Server, id: u64, tool: &str, args: Value) -> Value {
+        let request = json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": tool, "arguments": args },
+        });
+        let reply = server.handle(&request.to_string()).unwrap();
+        assert_eq!(reply["id"], id);
+        reply["result"].clone()
+    }
+
+    #[test]
+    fn initializes_and_lists_tools() {
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(PathBuf::from("/"), app(&sent));
+        let mut out = Vec::new();
+        let input = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}),
+        ]
+        .map(|m| m.to_string())
+        .join("\n");
+        server.run(input.as_bytes(), &mut out).unwrap();
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 3, "notifications get no reply");
+        assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(replies[0]["result"]["serverInfo"]["name"], "detente");
+        let names: Vec<&str> = replies[1]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["open", "highlight", "clear"]);
+        assert_eq!(replies[2]["error"]["code"], -32601);
+        assert!(
+            sent.borrow().is_empty(),
+            "the app is not called until a tool is"
+        );
+    }
+
+    #[test]
+    fn open_makes_and_keeps_the_session_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+
+        let first = call(&mut server, 1, "open", json!({"path": "src/a.rs:3-4"}));
+        assert_eq!(first["isError"], false);
+        assert_eq!(
+            first["structuredContent"],
+            json!({"outcome": "opened", "window": 5, "view": 1, "highlight": 2})
+        );
+        let second = call(
+            &mut server,
+            2,
+            "open",
+            json!({"path": "b.rs", "rev": "HEAD", "start_line": 7}),
+        );
+        assert_eq!(second["structuredContent"]["window"], 5);
+
+        let sent = sent.borrow();
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        assert_eq!(
+            sent[0],
+            (
+                Target::New,
+                Command::Open {
+                    repo: root.clone(),
+                    path: dir.path().join("src/a.rs"),
+                    rev: None,
+                    lines: Some(Lines { start: 3, end: 4 }),
+                }
+            )
+        );
+        assert_eq!(
+            sent[1],
+            (
+                Target::Window(5),
+                Command::Open {
+                    repo: root,
+                    path: dir.path().join("b.rs"),
+                    rev: Some("HEAD".into()),
+                    lines: Some(Lines { start: 7, end: 7 }),
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn a_closed_window_is_replaced() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        server.window = Some(9);
+        let result = call(&mut server, 1, "open", json!({"path": "a.rs"}));
+        assert_eq!(result["structuredContent"]["window"], 5);
+        let targets: Vec<Target> = sent.borrow().iter().map(|(t, _)| *t).collect();
+        assert_eq!(targets, [Target::Window(9), Target::New]);
+        assert_eq!(server.window, Some(5));
+    }
+
+    #[test]
+    fn highlight_and_clear_use_the_session_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+
+        let early = call(
+            &mut server,
+            1,
+            "highlight",
+            json!({"view": 1, "start_line": 2}),
+        );
+        assert_eq!(early["isError"], true);
+        assert_eq!(
+            early["content"][0]["text"],
+            "nothing is open yet; call open first"
+        );
+
+        call(&mut server, 2, "open", json!({"path": "a.rs"}));
+        let added = call(
+            &mut server,
+            3,
+            "highlight",
+            json!({"view": 1, "start_line": 2, "end_line": 4, "style": "warning"}),
+        );
+        assert_eq!(
+            added["structuredContent"],
+            json!({"outcome": "highlighted", "highlight": 3})
+        );
+        let cleared = call(&mut server, 4, "clear", json!({"view": 1}));
+        assert_eq!(cleared["structuredContent"]["count"], 1);
+
+        let sent = sent.borrow();
+        assert_eq!(
+            sent[1],
+            (
+                Target::Window(5),
+                Command::Highlight {
+                    view: 1,
+                    lines: Lines { start: 2, end: 4 },
+                    style: Style::Warning,
+                }
+            )
+        );
+        assert_eq!(
+            sent[2],
+            (
+                Target::Window(5),
+                Command::Clear {
+                    view: Some(1),
+                    highlight: None,
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn bad_arguments_are_tool_errors() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let text = |result: Value| {
+            assert_eq!(result["isError"], true);
+            result["content"][0]["text"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            text(call(&mut server, 1, "open", json!({}))),
+            "open needs a path"
+        );
+        assert_eq!(
+            text(call(
+                &mut server,
+                2,
+                "open",
+                json!({"path": "a", "start_line": 5, "end_line": 2})
+            )),
+            "lines 5-2 are not a range of 1-based lines"
+        );
+        call(&mut server, 3, "open", json!({"path": "a"}));
+        assert!(
+            text(call(
+                &mut server,
+                4,
+                "highlight",
+                json!({"view": 1, "start_line": 1, "style": "loud"})
+            ))
+            .starts_with("style: ")
+        );
+        assert_eq!(
+            text(call(&mut server, 5, "nope", json!({}))),
+            "unknown tool nope"
+        );
+    }
+
+    #[test]
+    fn an_unreachable_app_is_a_tool_error() {
+        let dir = repo();
+        let mut server = Server::new(dir.path().to_path_buf(), |_, _| {
+            Err(io::Error::from(io::ErrorKind::ConnectionRefused))
+        });
+        let result = call(&mut server, 1, "open", json!({"path": "a"}));
+        assert_eq!(result["isError"], true);
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("could not reach the detente app")
+        );
+    }
+}
