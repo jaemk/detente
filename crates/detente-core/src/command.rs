@@ -35,6 +35,23 @@ impl Lines {
         let last = &lines[(self.end - 1).min(lines.len() - 1)];
         Some(first.start..last.end)
     }
+
+    /// The lines the byte range `range` of `text` spans. A non-empty range ending just after a
+    /// line break ends on the line before.
+    pub fn spanning(text: &str, range: Range<usize>) -> Lines {
+        let bytes = text.as_bytes();
+        let line_at = |offset: usize| bytes[..offset].iter().filter(|&&b| b == b'\n').count() + 1;
+        let (from, to) = (range.start.min(bytes.len()), range.end.min(bytes.len()));
+        let start = line_at(from);
+        let mut end = line_at(to);
+        if to > from && bytes[to - 1] == b'\n' {
+            end -= 1;
+        }
+        Lines {
+            start,
+            end: end.max(start),
+        }
+    }
 }
 
 /// How a highlight looks (WORKSP-4).
@@ -132,6 +149,11 @@ pub enum Command {
     SetLayout { layout: Layout },
     /// Closes view `view`, and its pane when that was its last tab.
     Close { view: u64 },
+    /// Reads the selection of view `view` (the focused pane's shown view when `None`).
+    GetSelection {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<u64>,
+    },
     /// Highlights `lines` of the file view `view` shows.
     Highlight {
         view: u64,
@@ -169,6 +191,15 @@ pub enum Outcome {
     /// How many highlights were removed.
     Cleared {
         count: usize,
+    },
+    /// A view's selection: the lines it spans (the cursor's line when nothing is selected) and
+    /// the selected text, empty when nothing is.
+    Selection {
+        window: u64,
+        #[serde(flatten)]
+        view: ViewInfo,
+        lines: Lines,
+        text: String,
     },
     /// The window's split tree, what each view shows, and the focused pane.
     Layout {
@@ -281,6 +312,26 @@ mod tests {
         assert_eq!(lines(3, 2), None);
         assert_eq!(Lines { start: 2, end: 2 }.byte_range("a\nb"), Some(2..3));
         assert_eq!(Lines { start: 1, end: 1 }.byte_range(""), Some(0..0));
+    }
+
+    #[test]
+    fn ranges_span_lines() {
+        let text = "one\ntwo\nthree\n";
+        let span = |range| {
+            let Lines { start, end } = Lines::spanning(text, range);
+            (start, end)
+        };
+        assert_eq!(span(0..0), (1, 1), "a cursor is on its line");
+        assert_eq!(span(5..5), (2, 2));
+        assert_eq!(span(0..3), (1, 1));
+        assert_eq!(
+            span(0..4),
+            (1, 1),
+            "a trailing line break stays on its line"
+        );
+        assert_eq!(span(2..9), (1, 3));
+        assert_eq!(span(14..14), (4, 4), "after the last line break");
+        assert_eq!(span(4..99), (2, 3), "clamped");
     }
 
     #[test]

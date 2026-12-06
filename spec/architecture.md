@@ -63,4 +63,4 @@ them against workspace windows (WORKSP-1) one at a time. A socket file nobody an
 replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command serves the socket
 unless another app already does, but still opens its own window. Not yet built: client
 identity, events, and commands beyond `ping`, `open`, `highlight`, `clear`, `get_layout`,
-`set_layout`, and `close`.
+`set_layout`, `close`, and `get_selection`.
