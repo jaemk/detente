@@ -11,9 +11,9 @@ name: release
 # crate version already on crates.io is skipped.
 #
 # The workflow file name and the `release` environment are what the crates.io
-# trusted publishers for detente-core, detente-gui, and detente name. The first
-# release publishes with a `CARGO_REGISTRY_TOKEN` secret on the `release`
-# environment instead, since a trusted publisher needs the crate to exist.
+# trusted publishers for detente-core, detente-gui, and detente name. The
+# `release` environment requires a reviewer's approval, so nothing publishes
+# until someone approves the run's deployment.
 on:
   push:
     branches: [main]
@@ -183,9 +183,6 @@ jobs:
     environment: release
     env:
       VERSION: ${{ needs.decide.outputs.version }}
-      # Set only to publish a crate's first version, which trusted publishing
-      # cannot do. Delete the secret once every crate has a trusted publisher.
-      BOOTSTRAP_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     permissions:
       contents: write
       id-token: write
@@ -201,13 +198,12 @@ jobs:
       # Exchanges the job's OIDC token for a short-lived crates.io token through
       # the crates' trusted publishers, so no long-lived token exists.
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-        if: env.BOOTSTRAP_TOKEN == ''
         id: auth
       # detente-core, detente-gui, then detente; a version already on
       # crates.io is a skip.
       - name: publish to crates.io
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || env.BOOTSTRAP_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: bash scripts/publish.sh
       - name: put main back on the next dev version
         # Pushes straight to main with the job's default GITHUB_TOKEN. If branch
