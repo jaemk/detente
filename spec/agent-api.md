@@ -19,7 +19,8 @@ Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): the stdio server
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
 reconnecting when the connection drops; the session window, made by the first `open` and
-replaced when the user closed it; the tools `open`, `highlight`, and `clear` (AGENT-2). Tool
+replaced when the user closed it; the tools `open`, `highlight`, `clear`, and `layout`
+(AGENT-2), and `get_layout` (AGENT-3). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. Not yet: window labels, marking disconnected windows, and the other tools.
 

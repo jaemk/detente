@@ -11,13 +11,22 @@ or the window menu. A window is not tied to a repository: each view carries its 
 
 Built: workspace windows (`detente_gui::workspace`) with an id unique within the app and a row
 of tabs of code views, each with an id unique within its window, from any repositories
-(`crates/detente-gui/tests/workspace.rs`). Not yet: session labels, the window menu, panes.
+(`crates/detente-gui/tests/workspace.rs`). Not yet: session labels, the window menu.
 
 ## WORKSP-2 Panes and tabs
 
 A window is a tree of splits, horizontal or vertical, with resizable dividers. Each leaf is a
 pane with tabs. Tabs move between panes by drag or command; closing a pane's last tab closes
 the pane. The layout is readable and settable as a whole (AGENT-3, AGENT-2 `layout`).
+
+Built: the split tree with resizable dividers, a marker on the focused pane (the one clicked
+last or opened in last), and the commands `get_layout` and `set_layout`. A layout is a pane
+(`{"views": [ids], "active"?, "pane"?}`) or a split (`{"split": "row" | "column",
+"children": [...]}`); setting one places every view exactly once, keeps the pane ids it
+names, and leaves the focus on the pane showing the view that had it. `open` takes a pane;
+without one it reuses a tab showing the file in any pane, else opens in the focused pane
+(`crates/detente-gui/tests/workspace.rs`). Not yet: closing tabs, moving tabs by drag or key,
+and splitting from the keyboard.
 
 ## WORKSP-3 Views
 

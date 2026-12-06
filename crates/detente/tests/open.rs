@@ -79,6 +79,7 @@ fn opens_each_path_in_one_window() {
             path: path.to_path_buf(),
             rev: Some("HEAD~1".into()),
             lines,
+            pane: None,
         },
     };
     let ids: Vec<u64> = seen.iter().map(|r| r.id).collect();
