@@ -85,6 +85,13 @@ impl<'a> Server<'a> {
                 .and_then(|t| self.send(t, Command::GetLayout))
                 .and_then(to_value),
             "layout" => self.set_layout(&args),
+            "close" => int(&args, "view")
+                .and_then(|view| view.ok_or_else(|| "close needs a view".to_string()))
+                .and_then(|view| {
+                    let target = self.own_window()?;
+                    self.send(target, Command::Close { view })
+                })
+                .and_then(to_value),
             _ => Err(format!("unknown tool {name}")),
         };
         match result {
@@ -333,6 +340,16 @@ fn tools() -> Value {
                 },
             },
         },
+        {
+            "name": "close",
+            "title": "Close a view",
+            "description": "Close a view's tab, and its pane when that was the pane's last tab. A view with unsaved edits by the user is not closed. Returns the new layout as get_layout does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "view": { "type": "integer" } },
+                "required": ["view"],
+            },
+        },
     ])
 }
 
@@ -380,9 +397,23 @@ mod tests {
                     views: Vec::new(),
                     focused: 1,
                 }),
-                (_, Command::Ping | Command::GetLayout | Command::SetLayout { .. }) => {
-                    Err("unexpected".into())
-                }
+                (Target::Window(window), Command::Close { view }) => Ok(Outcome::Layout {
+                    window,
+                    layout: Layout::Pane(command::Pane {
+                        pane: Some(1),
+                        views: vec![view + 1],
+                        active: Some(view + 1),
+                    }),
+                    views: Vec::new(),
+                    focused: 1,
+                }),
+                (
+                    _,
+                    Command::Ping
+                    | Command::GetLayout
+                    | Command::SetLayout { .. }
+                    | Command::Close { .. },
+                ) => Err("unexpected".into()),
             })
         }
     }
@@ -427,7 +458,14 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["open", "highlight", "clear", "get_layout", "layout"]
+            [
+                "open",
+                "highlight",
+                "clear",
+                "get_layout",
+                "layout",
+                "close"
+            ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
         assert!(
@@ -582,6 +620,12 @@ mod tests {
                 .starts_with("layout must be")
         );
         assert_eq!(sent.borrow().len(), 2, "a bad layout is not sent");
+
+        let closed = call(&mut server, 4, "close", json!({"view": 1}));
+        assert_eq!(closed["structuredContent"]["layout"]["views"], json!([2]));
+        assert_eq!(sent.borrow().last().unwrap().1, Command::Close { view: 1 });
+        let bare = call(&mut server, 5, "close", json!({}));
+        assert_eq!(bare["content"][0]["text"], "close needs a view");
     }
 
     #[test]

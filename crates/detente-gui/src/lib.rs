@@ -78,8 +78,21 @@ actions!(
         Confirm,
         /// Close a picker.
         Cancel,
+        /// Close the focused pane's shown tab (WORKSP-2).
+        CloseTab,
+        /// Move the focused pane's shown tab into a new pane to the right.
+        SplitRight,
+        /// Move the focused pane's shown tab into a new pane below.
+        SplitDown,
+        /// Focus the next pane.
+        NextPane,
+        /// Focus the previous pane.
+        PreviousPane,
     ]
 );
+
+/// Key context of a workspace window.
+pub const WORKSPACE_CONTEXT: &str = "Workspace";
 
 /// Key context of the definition picker.
 pub const PICKER_CONTEXT: &str = "Picker";
@@ -98,6 +111,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     let mac = cfg!(target_os = "macos");
     let secondary = |cmd: &'static str, ctrl: &'static str| if mac { cmd } else { ctrl };
     let c = Some(CONFLICTS_CONTEXT);
+    let w = Some(WORKSPACE_CONTEXT);
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, c),
@@ -131,6 +145,19 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
+        KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
+        KeyBinding::new(secondary("cmd-\\", "ctrl-\\"), SplitRight, w),
+        KeyBinding::new(secondary("cmd-alt-\\", "ctrl-alt-\\"), SplitDown, w),
+        KeyBinding::new(
+            secondary("cmd-k cmd-right", "ctrl-k ctrl-right"),
+            NextPane,
+            w,
+        ),
+        KeyBinding::new(
+            secondary("cmd-k cmd-left", "ctrl-k ctrl-left"),
+            PreviousPane,
+            w,
+        ),
     ]
 }
 

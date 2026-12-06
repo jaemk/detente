@@ -130,6 +130,8 @@ pub enum Command {
     GetLayout,
     /// Rearranges the window's views into `layout`, which places each view exactly once.
     SetLayout { layout: Layout },
+    /// Closes view `view`, and its pane when that was its last tab.
+    Close { view: u64 },
     /// Highlights `lines` of the file view `view` shows.
     Highlight {
         view: u64,

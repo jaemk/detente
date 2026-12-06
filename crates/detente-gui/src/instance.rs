@@ -89,6 +89,17 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
+        Command::Close { view } => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.close(view, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(layout(&target, cx))
+        }
     }
 }
 
