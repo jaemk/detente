@@ -89,6 +89,44 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
+        Command::Ask { mut question } => {
+            for (i, option) in question.options.iter_mut().enumerate() {
+                let Some(anchor) = &mut option.anchor else {
+                    continue;
+                };
+                let repo = Repo::discover(&anchor.repo).map_err(|e| format!("option {i}: {e}"))?;
+                anchor.path =
+                    within(&repo, &anchor.path).map_err(|e| format!("option {i}: {e}"))?;
+                repo.read(anchor.rev.as_deref(), &anchor.path)
+                    .map_err(|e| format!("option {i}: {}: {e}", anchor.path.display()))?;
+                anchor.repo = repo.root().to_path_buf();
+            }
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let question = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    workspace.update(cx, |ws, cx| ws.ask(question, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Asked {
+                window: target.workspace.read(cx).id,
+                question,
+            })
+        }
+        Command::GetAnswer { question } => {
+            let target = window(request.target, false, cx)?;
+            let answer = target.workspace.read(cx).answer(question)?;
+            Ok(Outcome::Answer { question, answer })
+        }
+        Command::CancelQuestion { question } => {
+            let target = window(request.target, false, cx)?;
+            let answer = target
+                .workspace
+                .update(cx, |ws, cx| ws.cancel_question(question, cx))?;
+            Ok(Outcome::Answer { question, answer })
+        }
         Command::GetSelection { view } => {
             let target = window(request.target, false, cx)?;
             let ws = target.workspace.read(cx);

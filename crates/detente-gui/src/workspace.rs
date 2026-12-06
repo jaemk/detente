@@ -11,6 +11,7 @@ use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::code::CodeView;
+use crate::questions::Asked;
 use crate::{CloseTab, NextPane, PreviousPane, SplitDown, SplitRight, WORKSPACE_CONTEXT};
 
 pub struct Tab {
@@ -49,6 +50,9 @@ pub struct Workspace {
     next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
     opened_at: HashMap<u64, u64>,
+    /// Questions asked in the window (AGENT-4), oldest first, answered ones included.
+    pub questions: Vec<Asked>,
+    pub(crate) next_question: u64,
 }
 
 impl Workspace {
@@ -66,6 +70,8 @@ impl Workspace {
             next_view: 1,
             next_highlight: 1,
             opened_at: HashMap::new(),
+            questions: Vec::new(),
+            next_question: 1,
         }
     }
 
@@ -743,7 +749,8 @@ impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (bg, fg) = (theme.background, theme.foreground);
-        v_flex()
+        let panel = self.question_panel(cx);
+        h_flex()
             .key_context(WORKSPACE_CONTEXT)
             .size_full()
             .bg(bg)
@@ -766,6 +773,13 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousPane, window, cx| this.focus_pane(-1, window, cx)),
             )
-            .child(self.render_node(&self.root, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.render_node(&self.root, cx)),
+            )
+            .children(panel)
     }
 }
