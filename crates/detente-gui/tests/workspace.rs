@@ -96,7 +96,7 @@ fn tabs(cx: &mut TestAppContext) -> Vec<(Vec<Tab>, usize)> {
                     .tabs
                     .iter()
                     .map(|t| {
-                        let v = t.view.read(cx);
+                        let v = t.view.code().unwrap().read(cx);
                         (
                             t.id,
                             v.location.path.clone(),
@@ -375,6 +375,7 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
             repo,
             path: "a.rs".into(),
             rev: Some("HEAD".into()),
+            base: None,
         }
     );
 

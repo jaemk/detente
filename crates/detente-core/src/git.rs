@@ -61,6 +61,13 @@ impl Repo {
         }
     }
 
+    /// Whether `rev` names a commit.
+    pub fn has_commit(&self, rev: &str) -> bool {
+        let spec = format!("{rev}^{{commit}}");
+        self.git(&["rev-parse", "--verify", "-q", "--end-of-options", &spec])
+            .is_ok()
+    }
+
     /// Paths with unmerged index entries, relative to the root.
     pub fn unmerged(&self) -> Result<Vec<PathBuf>, Error> {
         let out = self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?;

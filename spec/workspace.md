@@ -112,6 +112,16 @@ A side-by-side or unified diff with syntax highlighting, expandable context, wor
 and the highlights and annotations of WORKSP-4 on either side. Diffs are computed per file off
 the UI thread (ARCH-5). A diff can also show a proposed patch that is not applied (AGENT-7).
 
+Built: the command `open_diff` (a file from `base` to `rev`, or to the work tree; `base`
+defaults to the parent of `rev`, or `HEAD`), shown as a tab with every line of both versions
+(`detente_core::diff`, patience line diff), removed lines filled red and added lines green with
+gutter and scrollbar marks, syntax highlighting, the counts of removed and added lines, and the
+cursor's line numbers in each version. A file missing on one side diffs as empty there.
+Opening the same diff again reloads its tab, and `get_layout` reports a diff view's `base`
+(`crates/detente-gui/tests/diff.rs`). Not yet: side-by-side, collapsed context, word-level
+changes, highlights and selections in diffs, several files at once, and computing off the UI
+thread.
+
 ## WORKSP-9 Review snapshots
 
 Marking the work tree reviewed records a snapshot: a commit of the work tree and index made with

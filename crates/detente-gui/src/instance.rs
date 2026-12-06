@@ -60,6 +60,41 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 highlight,
             })
         }
+        Command::OpenDiff {
+            repo,
+            path,
+            base,
+            rev,
+            pane,
+        } => {
+            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
+            let path = within(&repo, &path)?;
+            let base = base.unwrap_or_else(|| match &rev {
+                Some(rev) => format!("{rev}^"),
+                None => "HEAD".into(),
+            });
+            for rev in std::iter::once(base.as_str()).chain(rev.as_deref()) {
+                if !repo.has_commit(rev) {
+                    return Err(format!("no revision {rev}"));
+                }
+            }
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let view = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    workspace.update(cx, |ws, cx| {
+                        ws.open_diff(repo, path, base, rev, pane, window, cx)
+                    })
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Opened {
+                window: target.workspace.read(cx).id,
+                view,
+                highlight: None,
+            })
+        }
         Command::Highlight { view, lines, style } => {
             let target = window(request.target, false, cx)?;
             let highlight = target

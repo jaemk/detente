@@ -124,6 +124,9 @@ pub struct ViewInfo {
     pub path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev: Option<String>,
+    /// For a diff view, the revision `rev` is compared with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// A place in a repository: `path` at `rev` (the work tree when `None`), at `lines`.
@@ -204,6 +207,19 @@ pub enum Command {
         rev: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<Lines>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<u64>,
+    },
+    /// Opens the diff of `path` from revision `base` to revision `rev` (the work tree when
+    /// `None`) in pane `pane`. `base` defaults to the parent of `rev`, or `HEAD` for the work
+    /// tree.
+    OpenDiff {
+        repo: PathBuf,
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rev: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },

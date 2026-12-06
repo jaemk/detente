@@ -1,5 +1,5 @@
 //! A workspace window (WORKSP-1 to WORKSP-3): a tree of splits whose leaves are panes of tabs,
-//! each tab a code view from any repository with an id unique within the window.
+//! each tab a code or diff view from any repository with an id unique within the window.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,12 +11,66 @@ use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::code::CodeView;
+use crate::diff::DiffView;
 use crate::questions::Asked;
 use crate::{CloseTab, NextPane, PreviousPane, SplitDown, SplitRight, WORKSPACE_CONTEXT};
 
 pub struct Tab {
     pub id: u64,
-    pub view: Entity<CodeView>,
+    pub view: View,
+}
+
+/// What a tab shows (WORKSP-3).
+#[derive(Clone)]
+pub enum View {
+    Code(Entity<CodeView>),
+    Diff(Entity<DiffView>),
+}
+
+impl View {
+    /// The editor showing the view's text.
+    pub fn editor(&self, cx: &gpui::App) -> Entity<gpui::component::input::EditorState> {
+        match self {
+            View::Code(v) => v.read(cx).editor.clone(),
+            View::Diff(v) => v.read(cx).editor.clone(),
+        }
+    }
+
+    pub fn title(&self, cx: &gpui::App) -> String {
+        match self {
+            View::Code(v) => v.read(cx).title(),
+            View::Diff(v) => v.read(cx).title(),
+        }
+    }
+
+    /// Whether the view has unsaved edits.
+    pub fn modified(&self, cx: &gpui::App) -> bool {
+        match self {
+            View::Code(v) => v.read(cx).modified(cx),
+            View::Diff(_) => false,
+        }
+    }
+
+    pub fn code(&self) -> Option<&Entity<CodeView>> {
+        match self {
+            View::Code(v) => Some(v),
+            View::Diff(_) => None,
+        }
+    }
+
+    pub fn diff(&self) -> Option<&Entity<DiffView>> {
+        match self {
+            View::Diff(v) => Some(v),
+            View::Code(_) => None,
+        }
+    }
+
+    fn element(&self) -> AnyElement {
+        match self {
+            View::Code(v) => v.clone().into_any_element(),
+            View::Diff(v) => v.clone().into_any_element(),
+        }
+    }
 }
 
 /// A leaf of the split tree: tabs, one of them shown.
@@ -134,9 +188,26 @@ impl Workspace {
         Ok((view, highlight))
     }
 
-    /// The view with id `id`.
+    /// The code view with id `id`.
     pub fn view(&self, id: u64) -> Option<&Entity<CodeView>> {
-        self.tabs().find(|t| t.id == id).map(|t| &t.view)
+        self.tabs().find(|t| t.id == id)?.view.code()
+    }
+
+    /// The diff view with id `id`.
+    pub fn diff(&self, id: u64) -> Option<&Entity<DiffView>> {
+        self.tabs().find(|t| t.id == id)?.view.diff()
+    }
+
+    /// The code view with id `id`, or why there is none.
+    fn code_view(&self, id: u64) -> Result<Entity<CodeView>, String> {
+        let tab = self
+            .tabs()
+            .find(|t| t.id == id)
+            .ok_or(format!("no view {id}"))?;
+        tab.view
+            .code()
+            .cloned()
+            .ok_or(format!("view {id} is a diff, not a file"))
     }
 
     /// Highlights `lines` of the file view `view` shows.
@@ -147,7 +218,7 @@ impl Workspace {
         style: Style,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let entity = self.view(view).ok_or(format!("no view {view}"))?.clone();
+        let entity = self.code_view(view)?;
         let text = entity.read(cx).editor.read(cx).value().to_string();
         if lines.byte_range(&text).is_none() {
             return Err(format!(
@@ -169,8 +240,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
         let views: Vec<Entity<CodeView>> = match view {
-            Some(id) => vec![self.view(id).ok_or(format!("no view {id}"))?.clone()],
-            None => self.tabs().map(|t| t.view.clone()).collect(),
+            Some(id) => vec![self.code_view(id)?],
+            None => self.tabs().filter_map(|t| t.view.code().cloned()).collect(),
         };
         let mut count = 0;
         for view in views {
@@ -229,7 +300,11 @@ impl Workspace {
                 .and_then(|p| p.tabs.get(p.active))
                 .ok_or("nothing is open")?,
         };
-        let editor = tab.view.read(cx).editor.read(cx);
+        if tab.view.diff().is_some() {
+            return Err(format!("view {} is a diff, not a file", tab.id));
+        }
+        let editor = tab.view.editor(cx);
+        let editor = editor.read(cx);
         let text = editor.text().to_string();
         let range = editor.selected_range();
         let selected = text.get(range.clone()).unwrap_or_default().to_owned();
@@ -321,43 +396,106 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let target = pane.unwrap_or(self.focused);
-        let existing = self
-            .panes()
-            .into_iter()
-            .filter(|p| pane.is_none_or(|id| p.id == id))
-            .find_map(|p| {
-                let index = p.tabs.iter().position(|tab| {
-                    let view = tab.view.read(cx);
-                    view.repo().root() == repo.root()
-                        && view.rev == rev
-                        && view.location.path == location.path
-                })?;
-                let tab = &p.tabs[index];
-                Some((p.id, index, tab.id, tab.view.clone()))
-            });
+        let existing = self.find_tab(pane, cx, |view, cx| {
+            view.code().is_some_and(|v| {
+                let v = v.read(cx);
+                v.repo().root() == repo.root() && v.rev == rev && v.location.path == location.path
+            })
+        });
         let (pane, index, id) = match existing {
             Some((pane, index, id, view)) => {
-                view.update(cx, |view, cx| view.navigate(location, window, cx));
+                if let Some(view) = view.code() {
+                    view.update(cx, |view, cx| view.navigate(location, window, cx));
+                }
                 (pane, index, id)
             }
             None => {
-                if self.pane_mut(target).is_none() {
-                    return Err(format!("no pane {target}"));
-                }
+                let target = self.target_pane(pane)?;
                 let view = cx.new(|cx| CodeView::new(repo, rev, location, window, cx));
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
-                let id = self.next_view;
-                self.next_view += 1;
-                let Some(pane) = self.pane_mut(target) else {
-                    return Err(format!("no pane {target}"));
-                };
-                pane.tabs.push(Tab { id, view });
-                (target, pane.tabs.len() - 1, id)
+                self.add_tab(target, View::Code(view))?
             }
         };
         self.activate(pane, index, window, cx);
         Ok(id)
+    }
+
+    /// Shows the diff of `path` from `base` to `rev` (the work tree when `None`): in the tab
+    /// showing that diff (in any pane, unless `pane` is given), reloaded, else in a new tab of
+    /// pane `pane` (the focused one when `None`). Returns the tab's view id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_diff(
+        &mut self,
+        repo: Repo,
+        path: std::path::PathBuf,
+        base: String,
+        rev: Option<String>,
+        pane: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let existing = self.find_tab(pane, cx, |view, cx| {
+            view.diff().is_some_and(|v| {
+                let v = v.read(cx);
+                v.repo().root() == repo.root() && v.base == base && v.rev == rev && v.path == path
+            })
+        });
+        let (pane, index, id) = match existing {
+            Some((pane, index, id, view)) => {
+                if let Some(view) = view.diff() {
+                    view.update(cx, |view, cx| view.reload(window, cx))?;
+                }
+                (pane, index, id)
+            }
+            None => {
+                let target = self.target_pane(pane)?;
+                let diff = crate::diff::compute(&repo, &path, &base, rev.as_deref())?;
+                let view = cx.new(|cx| DiffView::new(repo, path, base, rev, diff, window, cx));
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                self.add_tab(target, View::Diff(view))?
+            }
+        };
+        self.activate(pane, index, window, cx);
+        Ok(id)
+    }
+
+    /// The first tab (in pane `pane`, else in any) whose view `matches`: its pane, index, id,
+    /// and view.
+    fn find_tab(
+        &self,
+        pane: Option<u64>,
+        cx: &gpui::App,
+        matches: impl Fn(&View, &gpui::App) -> bool,
+    ) -> Option<(u64, usize, u64, View)> {
+        self.panes()
+            .into_iter()
+            .filter(|p| pane.is_none_or(|id| p.id == id))
+            .find_map(|p| {
+                let index = p.tabs.iter().position(|tab| matches(&tab.view, cx))?;
+                let tab = &p.tabs[index];
+                Some((p.id, index, tab.id, tab.view.clone()))
+            })
+    }
+
+    /// Pane `pane`, else the focused one, if it exists.
+    fn target_pane(&mut self, pane: Option<u64>) -> Result<u64, String> {
+        let target = pane.unwrap_or(self.focused);
+        match self.pane_mut(target) {
+            Some(_) => Ok(target),
+            None => Err(format!("no pane {target}")),
+        }
+    }
+
+    /// Adds `view` as a new tab of pane `pane`: its pane, index, and id.
+    fn add_tab(&mut self, pane: u64, view: View) -> Result<(u64, usize, u64), String> {
+        let id = self.next_view;
+        let Some(p) = self.pane_mut(pane) else {
+            return Err(format!("no pane {pane}"));
+        };
+        p.tabs.push(Tab { id, view });
+        let index = p.tabs.len() - 1;
+        self.next_view += 1;
+        Ok((pane, index, id))
     }
 
     /// Shows tab `index` of pane `pane`, focuses the pane, and focuses its editor.
@@ -376,9 +514,8 @@ impl Workspace {
         }
         self.focused = pane;
         if let Some(view) = self.active_view().cloned() {
-            let view = view.read(cx);
-            window.set_window_title(&view.title());
-            let editor = view.editor.focus_handle(cx);
+            window.set_window_title(&view.title(cx));
+            let editor = view.editor(cx).focus_handle(cx);
             window.focus(&editor, cx);
         }
         cx.notify();
@@ -400,7 +537,7 @@ impl Workspace {
         let Some(p) = self.pane_mut(pane) else {
             return Err(format!("no view {view}"));
         };
-        if p.tabs[index].view.read(cx).modified(cx) {
+        if p.tabs[index].view.modified(cx) {
             return Err(format!("view {view} has unsaved edits; save them first"));
         }
         p.tabs.remove(index);
@@ -546,7 +683,7 @@ impl Workspace {
     }
 
     /// The view shown in the focused pane.
-    pub fn active_view(&self) -> Option<&Entity<CodeView>> {
+    pub fn active_view(&self) -> Option<&View> {
         let pane = self.panes().into_iter().find(|p| p.id == self.focused)?;
         pane.tabs.get(pane.active).map(|tab| &tab.view)
     }
@@ -598,7 +735,7 @@ impl Workspace {
                 .border_color(border)
                 .when(shown, |d| d.bg(active))
                 .when(!shown, |d| d.text_color(muted))
-                .child(label(tab.view.read(cx), cx))
+                .child(label(&tab.view, cx))
                 .child(
                     div()
                         .id(("close", view))
@@ -616,7 +753,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(id, i, window, cx)))
         });
         let body = match pane.tabs.get(pane.active) {
-            Some(tab) => div().flex_1().min_h_0().child(tab.view.clone()),
+            Some(tab) => div().flex_1().min_h_0().child(tab.view.element()),
             None => div()
                 .flex()
                 .flex_1()
@@ -634,7 +771,7 @@ impl Workspace {
                 if this.focused != id {
                     this.focused = id;
                     if let Some(view) = this.active_view() {
-                        window.set_window_title(&view.read(cx).title());
+                        window.set_window_title(&view.title(cx));
                     }
                     cx.notify();
                 }
@@ -705,12 +842,27 @@ fn check(
 }
 
 fn info(tab: &Tab, cx: &gpui::App) -> ViewInfo {
-    let view = tab.view.read(cx);
-    ViewInfo {
-        view: tab.id,
-        repo: view.repo().root().to_path_buf(),
-        path: view.location.path.clone(),
-        rev: view.rev.clone(),
+    match &tab.view {
+        View::Code(view) => {
+            let view = view.read(cx);
+            ViewInfo {
+                view: tab.id,
+                repo: view.repo().root().to_path_buf(),
+                path: view.location.path.clone(),
+                rev: view.rev.clone(),
+                base: None,
+            }
+        }
+        View::Diff(view) => {
+            let view = view.read(cx);
+            ViewInfo {
+                view: tab.id,
+                repo: view.repo().root().to_path_buf(),
+                path: view.path.clone(),
+                rev: view.rev.clone(),
+                base: Some(view.base.clone()),
+            }
+        }
     }
 }
 
@@ -729,20 +881,28 @@ fn take_tabs(node: Node, out: &mut HashMap<u64, Tab>) {
     }
 }
 
-fn label(view: &CodeView, cx: &gpui::App) -> String {
-    let name = view
-        .location
-        .path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let rev = view
-        .rev
-        .as_deref()
-        .map(|rev| format!(" @ {rev}"))
-        .unwrap_or_default();
-    let modified = if view.modified(cx) { " *" } else { "" };
-    format!("{name}{rev}{modified}")
+fn label(view: &View, cx: &gpui::App) -> String {
+    let name = |path: &std::path::Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    match view {
+        View::Code(view) => {
+            let view = view.read(cx);
+            let rev = view
+                .rev
+                .as_deref()
+                .map(|rev| format!(" @ {rev}"))
+                .unwrap_or_default();
+            let modified = if view.modified(cx) { " *" } else { "" };
+            format!("{}{rev}{modified}", name(&view.location.path))
+        }
+        View::Diff(view) => {
+            let view = view.read(cx);
+            format!("{} ({})", name(&view.path), view.revs())
+        }
+    }
 }
 
 impl Render for Workspace {

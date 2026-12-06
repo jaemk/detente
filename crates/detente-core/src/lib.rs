@@ -13,6 +13,7 @@
 
 pub mod command;
 pub mod conflict;
+pub mod diff;
 pub mod git;
 #[cfg(unix)]
 pub mod ipc;
