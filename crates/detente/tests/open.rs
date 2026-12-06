@@ -58,7 +58,8 @@ fn opens_each_path_in_one_window() {
     let socket = sockets.path().join("detente.sock");
     let seen = app(&socket);
     let repo = repo();
-    let src = repo.path().join("src");
+    // The working directory as the process sees it, symlinks resolved (/var on macOS).
+    let src = std::fs::canonicalize(repo.path()).unwrap().join("src");
 
     Command::cargo_bin("detente")
         .unwrap()
