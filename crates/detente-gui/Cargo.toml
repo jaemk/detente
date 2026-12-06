@@ -16,6 +16,26 @@ detente-core = { workspace = true }
 # GPUI Kit: gpui-pre, its platform, gpui-base, and gpui-component, under one name.
 gpui = { package = "gpui-kit", version = "=0.9.0" }
 log = "0.4.35"
+# Not used directly: turns on the tree-sitter grammars of `language_for` (WORKSP-11), which
+# gpui-kit does not forward.
+gpui-component = { version = "=0.9.0", features = [
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-css",
+    "tree-sitter-go",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-markdown",
+    "tree-sitter-python",
+    "tree-sitter-ruby",
+    "tree-sitter-rust",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
 # The version gpui-component's editor uses, for its definition provider types.
 lsp-types = "0.97.0"
 anyhow = "1"
