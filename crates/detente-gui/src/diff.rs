@@ -1,10 +1,12 @@
-//! The diff view (WORKSP-8): one file between two revisions, or a revision and the work tree,
-//! as a unified diff in a read-only editor with syntax highlighting, removed and added lines
-//! filled and marked in the gutter and on the scrollbar.
+//! The diff view (WORKSP-8): the files changed between two revisions, or a revision and the
+//! work tree, listed beside a unified diff of the selected one in a read-only editor with
+//! syntax highlighting, removed and added lines filled and marked in the gutter and on the
+//! scrollbar.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use detente_core::diff::{Change, Diff, Row};
+use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::Repo;
 use gpui::component::input::{
     Editor, EditorState, GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
@@ -12,20 +14,34 @@ use gpui::component::input::{
     RangeDecorationCollection, RangeDecorationStyle,
 };
 use gpui::component::{ActiveTheme, h_flex, v_flex};
-use gpui::{App, Context, Entity, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, Entity, ScrollStrategy, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
+};
+
+use crate::{NextChange, NextFile, PreviousChange, PreviousFile};
 
 pub struct DiffView {
     repo: Repo,
-    pub path: PathBuf,
+    /// The file or directory the diff is limited to; the whole repository when `None`.
+    pub scope: Option<PathBuf>,
     /// The revision compared with `rev`.
     pub base: String,
     /// The revision shown, or the work tree when `None`.
     pub rev: Option<String>,
+    /// The files changed, by path.
+    pub files: Vec<Changed>,
+    /// The index in `files` of the file shown.
+    pub selected: usize,
+    /// The shown file's diff; empty when it could not be read.
     pub diff: Diff,
+    /// Why the shown file's diff could not be read.
+    pub error: Option<String>,
     pub editor: Entity<EditorState>,
     fills: RangeDecorationCollection,
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
+    list: UniformListScrollHandle,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -40,14 +56,35 @@ pub fn compute(repo: &Repo, path: &Path, base: &str, rev: Option<&str>) -> Resul
     }
 }
 
+/// The files changed from `base` to `rev` within `scope`, refusing when there are none.
+pub fn changed(
+    repo: &Repo,
+    base: &str,
+    rev: Option<&str>,
+    scope: Option<&Path>,
+) -> Result<Vec<Changed>, String> {
+    let files = repo.changed(base, rev, scope).map_err(|e| e.to_string())?;
+    if files.is_empty() {
+        let within = scope
+            .map(|s| format!(" in {}", s.display()))
+            .unwrap_or_default();
+        return Err(format!(
+            "nothing changed from {base} to {}{within}",
+            rev.unwrap_or("the work tree")
+        ));
+    }
+    Ok(files)
+}
+
 impl DiffView {
-    /// A view of `diff`, the diff of `path` from `base` to `rev` in `repo`, at its first change.
+    /// A view of `files`, changed from `base` to `rev` within `scope` in `repo`, showing the
+    /// first file at its first change.
     pub fn new(
         repo: Repo,
-        path: PathBuf,
+        scope: Option<PathBuf>,
         base: String,
         rev: Option<String>,
-        diff: Diff,
+        files: Vec<Changed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -60,39 +97,117 @@ impl DiffView {
                 state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             )
         });
-        let language = crate::language_for(&path).unwrap_or("text");
-        editor.update(cx, |state, cx| state.set_highlighter(language, cx));
         let mut view = DiffView {
             repo,
-            path,
+            scope,
             base,
             rev,
+            files,
+            selected: 0,
             diff: Diff::default(),
+            error: None,
             editor,
             fills,
             gutter,
             ruler,
+            list: UniformListScrollHandle::new(),
         };
-        view.set_diff(diff, window, cx);
+        view.select(0, window, cx);
         view
     }
 
-    /// Reads both versions again and shows their diff.
+    /// The path of the file shown.
+    pub fn path(&self) -> &Path {
+        self.files
+            .get(self.selected)
+            .map_or(Path::new(""), |f| f.path.as_path())
+    }
+
+    /// Lists the changed files again, keeping the shown one when it is still changed.
     pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let diff = compute(&self.repo, &self.path, &self.base, self.rev.as_deref())?;
-        self.set_diff(diff, window, cx);
+        let files = changed(
+            &self.repo,
+            &self.base,
+            self.rev.as_deref(),
+            self.scope.as_deref(),
+        )?;
+        let shown = self.path().to_path_buf();
+        let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
+        self.files = files;
+        self.select(selected, window, cx);
         Ok(())
     }
 
-    fn set_diff(&mut self, diff: Diff, window: &mut Window, cx: &mut Context<Self>) {
-        let first = diff.changes().first().map_or(0, |(_, rows, _)| rows.start);
+    /// Shows file `index` at its first change.
+    pub fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.files.get(index) else {
+            return;
+        };
+        self.selected = index;
+        let path = file.path.clone();
+        let (diff, error) = match compute(&self.repo, &path, &self.base, self.rev.as_deref()) {
+            Ok(diff) => (diff, None),
+            Err(error) => (Diff::default(), Some(error)),
+        };
+        let first = diff.hunks().first().copied().unwrap_or(0);
+        let language = crate::language_for(&path).unwrap_or("text");
         self.editor.update(cx, |state, cx| {
+            state.set_highlighter(language, cx);
             state.set_value(diff.text.clone(), window, cx);
             state.set_cursor_position(Position::new(first as u32, 0), window, cx);
         });
         self.diff = diff;
+        self.error = error;
         self.decorate(cx);
+        self.list.scroll_to_item(index, ScrollStrategy::Nearest);
+        window.set_window_title(&self.title());
         cx.notify();
+    }
+
+    fn cursor_line(&self, cx: &App) -> usize {
+        self.editor.read(cx).cursor_position().line as usize
+    }
+
+    fn move_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |state, cx| {
+            state.set_cursor_position(Position::new(row as u32, 0), window, cx)
+        });
+        cx.notify();
+    }
+
+    /// Goes to the next hunk, or the next file's first.
+    pub fn next_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.cursor_line(cx);
+        match self.diff.hunks().into_iter().find(|&h| h > at) {
+            Some(row) => self.move_to(row, window, cx),
+            None if self.selected + 1 < self.files.len() => {
+                self.select(self.selected + 1, window, cx)
+            }
+            None => {}
+        }
+    }
+
+    /// Goes to the previous hunk, or the previous file's last.
+    pub fn previous_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.cursor_line(cx);
+        match self.diff.hunks().into_iter().rfind(|&h| h < at) {
+            Some(row) => self.move_to(row, window, cx),
+            None if self.selected > 0 => {
+                self.select(self.selected - 1, window, cx);
+                if let Some(last) = self.diff.hunks().last().copied() {
+                    self.move_to(last, window, cx);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Shows the file `by` files after the shown one, if there is one.
+    pub fn step_file(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.selected as isize + by;
+        if to >= 0 && (to as usize) < self.files.len() {
+            self.select(to as usize, window, cx);
+        }
     }
 
     fn decorate(&self, cx: &mut Context<Self>) {
@@ -135,7 +250,7 @@ impl DiffView {
     }
 
     /// The byte ranges filled in the editor, in drawing order.
-    pub fn decorated(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+    pub fn decorated(&self, cx: &App) -> Vec<Range<usize>> {
         self.fills.get_ranges(cx)
     }
 
@@ -155,13 +270,37 @@ impl DiffView {
 
     /// The window title for the view.
     pub fn title(&self) -> String {
-        format!("detente: {} {}", self.path.display(), self.revs())
+        format!("detente: {} {}", self.path().display(), self.revs())
     }
 
     /// The old and new line numbers of the cursor's row, where it has them.
     pub fn cursor_row(&self, cx: &App) -> Option<Row> {
-        let at = self.editor.read(cx).cursor_position();
-        self.diff.rows.get(at.line as usize).copied()
+        self.diff.rows.get(self.cursor_line(cx)).copied()
+    }
+
+    fn file_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let file = &self.files[i];
+        let (mark, color) = match file.status {
+            Status::Added => ("A", theme.success),
+            Status::Modified => ("M", theme.muted_foreground),
+            Status::Deleted => ("D", theme.red),
+        };
+        h_flex()
+            .id(("file", i))
+            .gap_2()
+            .px_2()
+            .when(i == self.selected, |d| d.bg(theme.list_active))
+            .child(div().text_color(color).child(mark))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(file.path.display().to_string()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
+            .into_any_element()
     }
 }
 
@@ -183,10 +322,26 @@ impl Render for DiffView {
             Some(Row::Added { new }) => format!("{new} added"),
             None => String::new(),
         };
-        v_flex()
-            .size_full()
-            .bg(bg)
-            .text_color(fg)
+        let count = self.files.len();
+        let place = if count > 1 {
+            format!("file {} of {count}", self.selected + 1)
+        } else {
+            String::new()
+        };
+        // The editor stays drawn when the file could not be read, so it keeps the focus.
+        let error = self
+            .error
+            .clone()
+            .map(|error| div().px_2().py_1().text_color(muted).child(error));
+        let body = div().flex_1().min_h_0().child(
+            Editor::new(&self.editor)
+                .h(gpui::relative(1.0))
+                .readonly(true),
+        );
+        let diff = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .child(
                 h_flex()
                     .gap_2()
@@ -195,24 +350,54 @@ impl Render for DiffView {
                     .border_b_1()
                     .border_color(border)
                     .text_color(muted)
-                    .child(self.title())
+                    .child(format!("{} {}", self.path().display(), self.revs()))
                     .child(div().text_color(red).child(format!("-{removed}")))
                     .child(div().text_color(green).child(format!("+{added}"))),
             )
+            .children(error)
+            .child(body)
             .child(
-                div().flex_1().min_h_0().child(
-                    Editor::new(&self.editor)
-                        .h(gpui::relative(1.0))
-                        .readonly(true),
-                ),
-            )
-            .child(
-                div()
+                h_flex()
+                    .justify_between()
                     .px_2()
                     .py_1()
                     .border_t_1()
                     .border_color(border)
-                    .child(at),
+                    .child(at)
+                    .child(div().text_color(muted).child(place)),
+            );
+        let files = (count > 1).then(|| {
+            uniform_list(
+                "files",
+                count,
+                cx.processor(|this, range: Range<usize>, _window, cx| {
+                    range.map(|i| this.file_row(i, cx)).collect::<Vec<_>>()
+                }),
             )
+            .track_scroll(&self.list)
+            .w(px(260.))
+            .h_full()
+            .flex_none()
+            .py_1()
+            .border_r_1()
+            .border_color(border)
+        });
+        h_flex()
+            .key_context(crate::DIFF_CONTEXT)
+            .size_full()
+            .bg(bg)
+            .text_color(fg)
+            .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousChange, window, cx| {
+                    this.previous_change(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
+            )
+            .children(files)
+            .child(diff)
     }
 }

@@ -90,8 +90,19 @@ actions!(
         NextPane,
         /// Focus the previous pane.
         PreviousPane,
+        /// Go to the next change of a diff, across files (WORKSP-8).
+        NextChange,
+        /// Go to the previous change of a diff, across files.
+        PreviousChange,
+        /// Show the next file of a diff.
+        NextFile,
+        /// Show the previous file of a diff.
+        PreviousFile,
     ]
 );
+
+/// Key context of the diff view.
+pub const DIFF_CONTEXT: &str = "Diff";
 
 /// Key context of a workspace window.
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
@@ -114,6 +125,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     let secondary = |cmd: &'static str, ctrl: &'static str| if mac { cmd } else { ctrl };
     let c = Some(CONFLICTS_CONTEXT);
     let w = Some(WORKSPACE_CONTEXT);
+    let d = Some(DIFF_CONTEXT);
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, c),
@@ -147,6 +159,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
+        KeyBinding::new("f7", NextChange, d),
+        KeyBinding::new("alt-down", NextChange, d),
+        KeyBinding::new("shift-f7", PreviousChange, d),
+        KeyBinding::new("alt-up", PreviousChange, d),
+        KeyBinding::new("f8", NextFile, d),
+        KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
         KeyBinding::new(secondary("cmd-\\", "ctrl-\\"), SplitRight, w),
         KeyBinding::new(secondary("cmd-alt-\\", "ctrl-alt-\\"), SplitDown, w),

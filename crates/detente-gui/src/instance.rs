@@ -68,7 +68,11 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             pane,
         } => {
             let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
-            let path = within(&repo, &path)?;
+            let path = match path {
+                Some(path) => Some(within(&repo, &path)?),
+                None => None,
+            }
+            .filter(|p| !p.as_os_str().is_empty() && p != Path::new("."));
             let base = base.unwrap_or_else(|| match &rev {
                 Some(rev) => format!("{rev}^"),
                 None => "HEAD".into(),

@@ -2,8 +2,71 @@
 //! line of both versions in order, removed lines before the lines that replace them.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use similar::{Algorithm, DiffOp, capture_diff_slices};
+
+use crate::git::{Error, Repo};
+
+/// How a file changed between two revisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// A file that changed between two revisions, relative to the repository root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    pub path: PathBuf,
+    pub status: Status,
+}
+
+impl Repo {
+    /// The files that differ from `base` to `rev` (the work tree, untracked files included,
+    /// when `None`), within `scope` (a file or directory) when given, by path. Renames are a
+    /// deletion and an addition.
+    pub fn changed(
+        &self,
+        base: &str,
+        rev: Option<&str>,
+        scope: Option<&Path>,
+    ) -> Result<Vec<Changed>, Error> {
+        let scope = scope.map(|s| s.to_string_lossy().into_owned());
+        let mut args = vec!["diff", "--name-status", "-z", "--no-renames", base];
+        args.extend(rev);
+        args.push("--");
+        args.extend(scope.as_deref());
+        let out = self.git(&args)?;
+        let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
+        let mut changed = Vec::new();
+        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+            let status = match status.first() {
+                Some(b'A') => Status::Added,
+                Some(b'D') => Status::Deleted,
+                _ => Status::Modified,
+            };
+            let path = PathBuf::from(String::from_utf8_lossy(path).into_owned());
+            changed.push(Changed { path, status });
+        }
+        if rev.is_none() {
+            let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
+            args.extend(scope.as_deref());
+            let out = self.git(&args)?;
+            changed.extend(
+                out.split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| Changed {
+                        path: PathBuf::from(String::from_utf8_lossy(p).into_owned()),
+                        status: Status::Added,
+                    }),
+            );
+        }
+        changed.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(changed)
+    }
+}
 
 /// A line of a unified diff, with its 1-based line numbers in the old and new versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +177,14 @@ impl Diff {
         out
     }
 
+    /// The first row of each hunk: a run of removed and added rows between unchanged ones.
+    pub fn hunks(&self) -> Vec<usize> {
+        let changed = |row: &Row| !matches!(row, Row::Same { .. });
+        (0..self.rows.len())
+            .filter(|&i| changed(&self.rows[i]) && (i == 0 || !changed(&self.rows[i - 1])))
+            .collect()
+    }
+
     /// How many lines were removed and added.
     pub fn counts(&self) -> (usize, usize) {
         self.rows.iter().fold((0, 0), |(r, a), row| match row {
@@ -153,6 +224,75 @@ mod tests {
             ]
         );
         assert_eq!(diff.counts(), (1, 2));
+        assert_eq!(diff.hunks(), [1, 5], "a replacement is one hunk");
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn changed_files_between_revisions_and_the_work_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::create_dir(d.join("src")).unwrap();
+        for f in ["a.rs", "gone.rs", "src/b.rs"] {
+            std::fs::write(d.join(f), "x\n").unwrap();
+        }
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        std::fs::write(d.join("src/b.rs"), "y\n").unwrap();
+        std::fs::write(d.join("src/new.rs"), "n\n").unwrap();
+        std::fs::write(d.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(d.join("x.log"), "ignored\n").unwrap();
+        git(d, &["rm", "-q", "gone.rs"]);
+        git(d, &["commit", "-qam", "two"]);
+        std::fs::write(d.join("a.rs"), "z\n").unwrap();
+
+        let repo = Repo::discover(d).unwrap();
+        let list = |base, rev, scope: Option<&str>| -> Vec<(String, Status)> {
+            repo.changed(base, rev, scope.map(Path::new))
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.path.display().to_string(), c.status))
+                .collect()
+        };
+        let m = |p: &str, s| (p.to_string(), s);
+        assert_eq!(
+            list("HEAD", None, None),
+            [
+                m(".gitignore", Status::Added),
+                m("a.rs", Status::Modified),
+                m("src/new.rs", Status::Added),
+            ],
+            "untracked files count; ignored ones do not"
+        );
+        assert_eq!(
+            list("HEAD^", Some("HEAD"), None),
+            [
+                m("gone.rs", Status::Deleted),
+                m("src/b.rs", Status::Modified)
+            ]
+        );
+        assert_eq!(
+            list("HEAD^", None, Some("src")),
+            [
+                m("src/b.rs", Status::Modified),
+                m("src/new.rs", Status::Added)
+            ]
+        );
+        assert!(list("HEAD", Some("HEAD"), None).is_empty());
+        assert!(repo.changed("nope", None, None).is_err());
     }
 
     #[test]

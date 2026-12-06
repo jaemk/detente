@@ -420,14 +420,15 @@ impl Workspace {
         Ok(id)
     }
 
-    /// Shows the diff of `path` from `base` to `rev` (the work tree when `None`): in the tab
-    /// showing that diff (in any pane, unless `pane` is given), reloaded, else in a new tab of
-    /// pane `pane` (the focused one when `None`). Returns the tab's view id.
+    /// Shows the files changed from `base` to `rev` (the work tree when `None`) within `scope`
+    /// (the whole repository when `None`): in the tab showing that diff (in any pane, unless
+    /// `pane` is given), reloaded, else in a new tab of pane `pane` (the focused one when
+    /// `None`). Refuses when nothing changed. Returns the tab's view id.
     #[allow(clippy::too_many_arguments)]
     pub fn open_diff(
         &mut self,
         repo: Repo,
-        path: std::path::PathBuf,
+        scope: Option<std::path::PathBuf>,
         base: String,
         rev: Option<String>,
         pane: Option<u64>,
@@ -437,7 +438,7 @@ impl Workspace {
         let existing = self.find_tab(pane, cx, |view, cx| {
             view.diff().is_some_and(|v| {
                 let v = v.read(cx);
-                v.repo().root() == repo.root() && v.base == base && v.rev == rev && v.path == path
+                v.repo().root() == repo.root() && v.base == base && v.rev == rev && v.scope == scope
             })
         });
         let (pane, index, id) = match existing {
@@ -449,8 +450,8 @@ impl Workspace {
             }
             None => {
                 let target = self.target_pane(pane)?;
-                let diff = crate::diff::compute(&repo, &path, &base, rev.as_deref())?;
-                let view = cx.new(|cx| DiffView::new(repo, path, base, rev, diff, window, cx));
+                let files = crate::diff::changed(&repo, &base, rev.as_deref(), scope.as_deref())?;
+                let view = cx.new(|cx| DiffView::new(repo, scope, base, rev, files, window, cx));
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
                 self.add_tab(target, View::Diff(view))?
             }
@@ -858,7 +859,7 @@ fn info(tab: &Tab, cx: &gpui::App) -> ViewInfo {
             ViewInfo {
                 view: tab.id,
                 repo: view.repo().root().to_path_buf(),
-                path: view.path.clone(),
+                path: view.path().to_path_buf(),
                 rev: view.rev.clone(),
                 base: Some(view.base.clone()),
             }
@@ -900,7 +901,8 @@ fn label(view: &View, cx: &gpui::App) -> String {
         }
         View::Diff(view) => {
             let view = view.read(cx);
-            format!("{} ({})", name(&view.path), view.revs())
+            let scope = view.scope.as_deref().unwrap_or(view.repo().root());
+            format!("{} ({})", name(scope), view.revs())
         }
     }
 }
