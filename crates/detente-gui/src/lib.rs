@@ -13,6 +13,7 @@
 
 pub mod code;
 pub mod conflicts;
+pub mod diff;
 pub mod instance;
 pub mod questions;
 pub mod workspace;

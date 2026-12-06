@@ -82,6 +82,7 @@ impl<'a> Server<'a> {
         let args = params.get("arguments").cloned().unwrap_or(json!({}));
         let result = match name {
             "open" => self.open(&args),
+            "open_diff" => self.open_diff(&args),
             "highlight" => self.highlight(&args),
             "clear" => self.clear(&args),
             "get_layout" => self
@@ -148,6 +149,27 @@ impl<'a> Server<'a> {
             *pane = int(args, "pane")?;
         }
         let outcome = self.send_making_window(open)?;
+        to_value(outcome)
+    }
+
+    fn open_diff(&mut self, args: &Value) -> Result<Value, String> {
+        let path = string(args, "path")?.ok_or("open_diff needs a path")?;
+        let dir = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let Command::Open { repo, path, .. } = command::open_command(&dir, &path, None, None)?
+        else {
+            return Err(format!("{path}: not a location"));
+        };
+        let diff = Command::OpenDiff {
+            repo,
+            path,
+            base: string(args, "base")?,
+            rev: string(args, "rev")?,
+            pane: int(args, "pane")?,
+        };
+        let outcome = self.send_making_window(diff)?;
         to_value(outcome)
     }
 
@@ -315,7 +337,8 @@ fn initialize(params: &Value) -> Value {
         "serverInfo": { "name": "detente", "version": env!("CARGO_PKG_VERSION") },
         "instructions": "Shows code to the user in the detente window beside the terminal. \
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
-            this session's window and returns the view id; highlight and clear mark lines in a \
+            this session's window and returns the view id; open_diff shows a file's changes \
+            between revisions or against the work tree; highlight and clear mark lines in a \
             view; get_layout and layout read and arrange the window's panes, e.g. to show two \
             files side by side; get_selection reads what the user selected; ask puts a question \
             with options (each optionally pointing at code) in the window and waits for the \
@@ -406,6 +429,22 @@ fn tools() -> Value {
             "title": "Open a file",
             "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids.",
             "inputSchema": { "type": "object", "properties": open, "required": ["path"] },
+        },
+        {
+            "name": "open_diff",
+            "title": "Open a diff",
+            "description": "Show the changes to a file between two revisions, or a revision and the work tree, in this session's window: a unified diff with removed and added lines marked, scrolled to the first change. The tab already showing the same diff is reloaded. Returns the window and view ids.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "File path, absolute or relative to `repo` or the server's working directory." },
+                    "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted." },
+                    "rev": { "type": "string", "description": "Revision to compare to; the work tree when omitted." },
+                    "repo": { "type": "string", "description": "Directory relative paths start from." },
+                    "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
+                },
+                "required": ["path"],
+            },
         },
         {
             "name": "highlight",
@@ -608,6 +647,14 @@ mod tests {
                     view: 1,
                     highlight: lines.map(|_| 2),
                 }),
+                (target, Command::OpenDiff { .. }) => Ok(Outcome::Opened {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                    view: 4,
+                    highlight: None,
+                }),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Clear { .. }) => Ok(Outcome::Cleared { count: 1 }),
                 (Target::Window(window), Command::SetLayout { layout }) => Ok(Outcome::Layout {
@@ -636,6 +683,7 @@ mod tests {
                         repo: "/r".into(),
                         path: "a.rs".into(),
                         rev: None,
+                        base: None,
                     },
                     lines: Lines { start: 2, end: 3 },
                     text: "two\nthree".into(),
@@ -693,6 +741,7 @@ mod tests {
             names,
             [
                 "open",
+                "open_diff",
                 "highlight",
                 "clear",
                 "get_layout",
@@ -708,6 +757,45 @@ mod tests {
         assert!(
             sent.borrow().is_empty(),
             "the app is not called until a tool is"
+        );
+    }
+
+    #[test]
+    fn open_diff_sends_revisions() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let missing = call(&mut server, 1, "open_diff", json!({}));
+        assert_eq!(missing["content"][0]["text"], "open_diff needs a path");
+
+        let first = call(&mut server, 2, "open_diff", json!({"path": "a.rs"}));
+        assert_eq!(
+            first["structuredContent"],
+            json!({"outcome": "opened", "window": 5, "view": 4})
+        );
+        call(
+            &mut server,
+            3,
+            "open_diff",
+            json!({"path": "a.rs", "base": "main", "rev": "HEAD", "pane": 2}),
+        );
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        let diff = |base: Option<&str>, rev: Option<&str>, pane| Command::OpenDiff {
+            repo: root.clone(),
+            path: dir.path().join("a.rs"),
+            base: base.map(Into::into),
+            rev: rev.map(Into::into),
+            pane,
+        };
+        assert_eq!(
+            *sent.borrow(),
+            [
+                (Target::New, diff(None, None, None)),
+                (Target::Window(5), diff(Some("main"), Some("HEAD"), Some(2))),
+            ]
         );
     }
 

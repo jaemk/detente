@@ -62,5 +62,5 @@ client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`); and the
 them against workspace windows (WORKSP-1) one at a time. A socket file nobody answers on is
 replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command serves the socket
 unless another app already does, but still opens its own window. Not yet built: client
-identity, events, and commands beyond `ping`, `open`, `highlight`, `clear`, `get_layout`,
+identity, events, and commands beyond `ping`, `open`, `open_diff`, `highlight`, `clear`, `get_layout`,
 `set_layout`, `close`, `get_selection`, `ask`, `get_answer`, and `cancel_question`.
