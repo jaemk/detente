@@ -9,6 +9,10 @@ One detente process per user holds every window (ARCH-6). Each agent session get
 window (AGENT-1), titled with the session's label; the user opens others from the CLI (CLI-5)
 or the window menu. A window is not tied to a repository: each view carries its own.
 
+Built: workspace windows (`detente_gui::workspace`) with an id unique within the app and a row
+of tabs of code views, each with an id unique within its window, from any repositories
+(`crates/detente-gui/tests/workspace.rs`). Not yet: session labels, the window menu, panes.
+
 ## WORKSP-2 Panes and tabs
 
 A window is a tree of splits, horizontal or vertical, with resizable dividers. Each leaf is a

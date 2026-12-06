@@ -1477,6 +1477,7 @@ name = "detente-gui"
 version = "0.1.2-dev"
 dependencies = [
  "anyhow",
+ "async-channel",
  "detente-core",
  "gpui-kit",
  "log",

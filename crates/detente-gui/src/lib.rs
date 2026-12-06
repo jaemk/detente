@@ -13,6 +13,8 @@
 
 pub mod code;
 pub mod conflicts;
+pub mod instance;
+pub mod workspace;
 
 use gpui::component::input::GoToDefinition;
 
@@ -215,14 +217,62 @@ pub fn load(dir: &Path) -> Result<(Session, Repo), String> {
     Ok((session, repo))
 }
 
+/// Starts serving the user's socket (ARCH-6), unless another app already does.
+#[cfg(unix)]
+fn serve_socket(cx: &mut App) -> anyhow::Result<bool> {
+    use detente_core::ipc;
+
+    let path = ipc::socket_path()?;
+    match ipc::bind(&path)? {
+        ipc::Bound::Server(server) => {
+            instance::serve(server, cx);
+            Ok(true)
+        }
+        ipc::Bound::Running => Ok(false),
+    }
+}
+
+#[cfg(not(unix))]
+fn serve_socket(_cx: &mut App) -> anyhow::Result<bool> {
+    Ok(false)
+}
+
+fn application() -> gpui::Application {
+    gpui::application()
+        .with_assets(gpui::assets::Assets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+}
+
+/// Runs the app with no window until a client opens one and the last window closes. Exits at
+/// once when another app already serves the socket.
+pub fn serve() -> anyhow::Result<()> {
+    let failed = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let report = failed.clone();
+    application().run(move |cx| {
+        init(cx);
+        match serve_socket(cx) {
+            Ok(true) => {}
+            Ok(false) => cx.quit(),
+            Err(error) => {
+                *report.borrow_mut() = Some(error);
+                cx.quit();
+            }
+        }
+    });
+    match failed.borrow_mut().take() {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 /// Runs the app on the repository containing `dir` until its window is closed.
 pub fn run(dir: &Path) {
     let loaded = load(dir);
-    let app = gpui::application()
-        .with_assets(gpui::assets::Assets)
-        .with_quit_mode(QuitMode::LastWindowClosed);
-    app.run(move |cx| {
+    application().run(move |cx| {
         init(cx);
+        if let Err(error) = serve_socket(cx) {
+            log::error!("not serving the socket: {error:#}");
+        }
         let opened = match loaded {
             Ok((session, repo)) => conflicts::open(session, Some(repo), cx).map(drop),
             Err(message) => open_window("detente", cx, |_, _| Home {
