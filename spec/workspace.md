@@ -112,15 +112,26 @@ A side-by-side or unified diff with syntax highlighting, expandable context, wor
 and the highlights and annotations of WORKSP-4 on either side. Diffs are computed per file off
 the UI thread (ARCH-5). A diff can also show a proposed patch that is not applied (AGENT-7).
 
-Built: the command `open_diff` (a file from `base` to `rev`, or to the work tree; `base`
-defaults to the parent of `rev`, or `HEAD`), shown as a tab with every line of both versions
-(`detente_core::diff`, patience line diff), removed lines filled red and added lines green with
-gutter and scrollbar marks, syntax highlighting, the counts of removed and added lines, and the
-cursor's line numbers in each version. A file missing on one side diffs as empty there.
-Opening the same diff again reloads its tab, and `get_layout` reports a diff view's `base`
-(`crates/detente-gui/tests/diff.rs`). Not yet: side-by-side, collapsed context, word-level
-changes, highlights and selections in diffs, several files at once, and computing off the UI
-thread.
+Built: the command `open_diff`: the files changed from `base` to `rev`, or to the work tree
+(untracked files included, ignored ones not), within a file or directory or the whole
+repository; `base` defaults to the parent of `rev`, or `HEAD`, and nothing changed is refused.
+The tab lists the changed files (added, modified, deleted; a rename is a deletion and an
+addition) in a virtualized list beside the selected file's diff, with every line of both
+versions (`detente_core::diff`, patience line diff), removed lines filled red and added lines
+green with gutter and scrollbar marks, syntax highlighting, the counts of removed and added
+lines, and the cursor's line numbers in each version. A file missing on one side diffs as
+empty there; one that is not text shows why. Opening the same diff again reloads its tab, and
+`get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
+Keys, in the `Diff` key context:
+
+| Action | Keys |
+|--------|------|
+| NextChange (the next file's first after the last) | f7, alt-down |
+| PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
+| NextFile / PreviousFile | f8 / shift-f8 |
+
+Not yet: side-by-side, collapsed context, word-level changes, highlights and selections in
+diffs, choosing the shown file by command, renames, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 

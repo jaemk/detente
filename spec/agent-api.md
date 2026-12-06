@@ -19,7 +19,7 @@ Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): the stdio server
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
 reconnecting when the connection drops; the session window, made by the first `open` or `ask`
-and replaced when the user closed it; the tools `open`, `open_diff` (one file; WORKSP-8),
+and replaced when the user closed it; the tools `open`, `open_diff` (WORKSP-8),
 `highlight`, `clear`, `layout`, and `close` (AGENT-2), and `get_layout` and `get_selection` (AGENT-3; before the session has a window,
 `get_selection` reads the window the user focused last), and `ask`, `await_answer`, and
 `cancel_question` (AGENT-4). Tool

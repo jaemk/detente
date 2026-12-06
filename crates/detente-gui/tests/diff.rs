@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command as Std;
 
 use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
-use detente_core::diff::Row;
+use detente_core::diff::{Row, Status};
 use detente_gui::instance::{Instance, WorkspaceWindow, execute};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -52,7 +52,7 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
 fn diff(repo: &Path, path: &str, base: Option<&str>, rev: Option<&str>) -> Command {
     Command::OpenDiff {
         repo: repo.to_path_buf(),
-        path: path.into(),
+        path: (!path.is_empty()).then(|| path.into()),
         base: base.map(Into::into),
         rev: rev.map(Into::into),
         pane: None,
@@ -141,6 +141,74 @@ fn diffs_show_changes_against_the_work_tree_and_revisions(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "ONE\ntwo\nthree\nfour\n").unwrap();
+    std::fs::write(d.join("bin.dat"), [0xff, 0xfe, 0x00]).unwrap();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/new.rs"), "fn new() {}\n").unwrap();
+
+    assert_eq!(run(cx, diff(d, "", Some("HEAD~1"), None)), opened(1));
+    let w = window(cx);
+    let view = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let diff = w.workspace.read(cx).diff(1).unwrap().read(cx);
+            let files: Vec<_> = diff
+                .files
+                .iter()
+                .map(|f| (f.path.clone(), f.status))
+                .collect();
+            (
+                files,
+                diff.selected,
+                diff.cursor_row(cx),
+                diff.error.clone(),
+            )
+        })
+    };
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let (files, selected, row, _) = view(vcx);
+    assert_eq!(
+        files,
+        [
+            ("a.rs".into(), Status::Modified),
+            ("bin.dat".into(), Status::Added),
+            ("src/new.rs".into(), Status::Added),
+        ]
+    );
+    assert_eq!((selected, row), (0, Some(Row::Removed { old: 1 })));
+
+    // a.rs has two hunks: lines 1-2 replaced, line 4 added.
+    vcx.simulate_keystrokes("f7");
+    assert_eq!(view(vcx).2, Some(Row::Added { new: 4 }));
+    vcx.simulate_keystrokes("alt-down");
+    let (_, selected, _, error) = view(vcx);
+    assert_eq!(selected, 1, "past the last hunk is the next file");
+    assert!(error.unwrap().starts_with("bin.dat: "), "not text");
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(view(vcx).1, 2);
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(view(vcx).1, 2, "the last file stays");
+    vcx.simulate_keystrokes("shift-f8 alt-up");
+    let (_, selected, row, _) = view(vcx);
+    assert_eq!(
+        (selected, row),
+        (0, Some(Row::Added { new: 4 })),
+        "before the first hunk is the previous file's last"
+    );
+
+    // A directory limits the diff; the layout names the file shown.
+    assert_eq!(run(vcx, diff(d, "src", Some("HEAD~1"), None)), opened(2));
+    let Ok(Outcome::Layout { views, .. }) = run(vcx, Command::GetLayout) else {
+        panic!("no layout");
+    };
+    assert_eq!(views[1].path, Path::new("src/new.rs"));
+}
+
+#[gpui::test]
 fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -153,8 +221,10 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         run(cx, diff(d, "a.rs", Some("nope"), None)),
         Err("no revision nope".into())
     );
-    let missing = run(cx, diff(d, "gone.rs", None, None)).unwrap_err();
-    assert!(missing.starts_with("gone.rs: "), "{missing}");
+    assert_eq!(
+        run(cx, diff(d, "gone.rs", None, None)),
+        Err("nothing changed from HEAD to the work tree in gone.rs".into())
+    );
 
     assert_eq!(
         run(

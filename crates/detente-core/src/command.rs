@@ -210,12 +210,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },
-    /// Opens the diff of `path` from revision `base` to revision `rev` (the work tree when
-    /// `None`) in pane `pane`. `base` defaults to the parent of `rev`, or `HEAD` for the work
-    /// tree.
+    /// Opens the files changed from revision `base` to revision `rev` (the work tree when
+    /// `None`) within `path` (a file or directory; the whole repository when `None`) in pane
+    /// `pane`. `base` defaults to the parent of `rev`, or `HEAD` for the work tree.
     OpenDiff {
         repo: PathBuf,
-        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
