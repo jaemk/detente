@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "detente"
-version = "0.1.1-dev"
+version = "0.1.1"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "detente-core"
-version = "0.1.1-dev"
+version = "0.1.1"
 dependencies = [
  "similar",
  "tempfile",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "detente-gui"
-version = "0.1.1-dev"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "detente-core",
