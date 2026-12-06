@@ -141,7 +141,8 @@ pub fn language_for(path: &Path) -> Option<&'static str> {
         "rs" => "rust",
         "py" => "python",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
-        "ts" | "tsx" => "typescript",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "tsx",
         "go" => "go",
         "c" | "h" => "c",
         "cc" | "cpp" | "cxx" | "hpp" => "cpp",
@@ -286,4 +287,26 @@ pub fn run(dir: &Path) {
         }
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::component::highlighter::LanguageRegistry;
+
+    #[test]
+    fn every_file_type_has_a_grammar() {
+        let registry = LanguageRegistry::singleton();
+        let extensions = [
+            "rs", "py", "js", "ts", "tsx", "go", "c", "cpp", "java", "rb", "sh", "json", "toml",
+            "yaml", "md", "html", "css",
+        ];
+        for ext in extensions {
+            let language = language_for(Path::new(&format!("file.{ext}"))).unwrap();
+            assert!(
+                registry.language(language).is_some(),
+                "no grammar for {language} (.{ext})"
+            );
+        }
+    }
 }
