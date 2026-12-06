@@ -1,13 +1,14 @@
-//! A workspace window (WORKSP-1, WORKSP-3): tabs of code views from any repositories, each with
-//! an id unique within the window. Splits into panes (WORKSP-2) are not built yet.
+//! A workspace window (WORKSP-1 to WORKSP-3): a tree of splits whose leaves are panes of tabs,
+//! each tab a code view from any repository with an id unique within the window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use detente_core::command::{Lines, Style};
+use detente_core::command::{self, Direction, Layout, Lines, Style, ViewInfo};
 use detente_core::git::Repo;
 use detente_core::navigate::Location;
+use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
-use gpui::{Context, Entity, Focusable, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::code::CodeView;
 
@@ -16,12 +17,33 @@ pub struct Tab {
     pub view: Entity<CodeView>,
 }
 
-pub struct Workspace {
-    /// The window's id, unique within the app.
+/// A leaf of the split tree: tabs, one of them shown.
+pub struct Pane {
+    /// Unique within the window.
     pub id: u64,
     pub tabs: Vec<Tab>,
     /// The index of the shown tab.
     pub active: usize,
+}
+
+pub enum Node {
+    Pane(Pane),
+    Split {
+        /// Unique within the window; a new split gets a new id, so its sizes start even.
+        id: u64,
+        direction: Direction,
+        children: Vec<Node>,
+    },
+}
+
+pub struct Workspace {
+    /// The window's id, unique within the app.
+    pub id: u64,
+    pub root: Node,
+    /// The id of the focused pane, where `open` puts views by default.
+    pub focused: u64,
+    next_pane: u64,
+    next_split: u64,
     next_view: u64,
     next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
@@ -32,32 +54,69 @@ impl Workspace {
     pub fn new(id: u64) -> Self {
         Workspace {
             id,
-            tabs: Vec::new(),
-            active: 0,
+            root: Node::Pane(Pane {
+                id: 1,
+                tabs: Vec::new(),
+                active: 0,
+            }),
+            focused: 1,
+            next_pane: 2,
+            next_split: 1,
             next_view: 1,
             next_highlight: 1,
             opened_at: HashMap::new(),
         }
     }
 
-    /// Shows `lines` (or the top) of `path` in `repo` at `rev`: in the tab already showing
-    /// that file, else in a new tab. `lines` get a focus highlight, replacing the one the last
+    /// The panes, depth first.
+    pub fn panes(&self) -> Vec<&Pane> {
+        fn walk<'a>(node: &'a Node, out: &mut Vec<&'a Pane>) {
+            match node {
+                Node::Pane(pane) => out.push(pane),
+                Node::Split { children, .. } => children.iter().for_each(|c| walk(c, out)),
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.root, &mut out);
+        out
+    }
+
+    fn pane_mut(&mut self, id: u64) -> Option<&mut Pane> {
+        fn walk(node: &mut Node, id: u64) -> Option<&mut Pane> {
+            match node {
+                Node::Pane(pane) => (pane.id == id).then_some(pane),
+                Node::Split { children, .. } => children.iter_mut().find_map(|c| walk(c, id)),
+            }
+        }
+        walk(&mut self.root, id)
+    }
+
+    /// Every tab, pane by pane.
+    pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.panes().into_iter().flat_map(|pane| pane.tabs.iter())
+    }
+
+    /// Shows `lines` (or the top) of `path` in `repo` at `rev` in pane `pane` (the focused one
+    /// when `None`): in the tab already showing that file (in any pane, unless `pane` is
+    /// given), else in a new tab. `lines` get a focus highlight, replacing the one the last
     /// open placed in that tab. Returns the tab's view id and the highlight's id.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         &mut self,
         repo: Repo,
         rev: Option<String>,
         path: std::path::PathBuf,
         lines: Option<Lines>,
+        pane: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (u64, Option<u64>) {
+    ) -> Result<(u64, Option<u64>), String> {
         let location = Location {
             path,
             line: lines.map(|l| l.start - 1).unwrap_or(0),
             column: 0,
         };
-        let view = self.show(repo, rev, location, window, cx);
+        let view = self.show(repo, rev, location, pane, window, cx)?;
         if let Some(old) = self.opened_at.remove(&view) {
             let _ = self.clear(Some(view), Some(old), cx);
         }
@@ -65,12 +124,12 @@ impl Workspace {
         if let Some(id) = highlight {
             self.opened_at.insert(view, id);
         }
-        (view, highlight)
+        Ok((view, highlight))
     }
 
     /// The view with id `id`.
     pub fn view(&self, id: u64) -> Option<&Entity<CodeView>> {
-        self.tabs.iter().find(|t| t.id == id).map(|t| &t.view)
+        self.tabs().find(|t| t.id == id).map(|t| &t.view)
     }
 
     /// Highlights `lines` of the file view `view` shows.
@@ -104,7 +163,7 @@ impl Workspace {
     ) -> Result<usize, String> {
         let views: Vec<Entity<CodeView>> = match view {
             Some(id) => vec![self.view(id).ok_or(format!("no view {id}"))?.clone()],
-            None => self.tabs.iter().map(|t| t.view.clone()).collect(),
+            None => self.tabs().map(|t| t.view.clone()).collect(),
         };
         let mut count = 0;
         for view in views {
@@ -115,57 +174,347 @@ impl Workspace {
         Ok(count)
     }
 
-    /// Shows `location` in the tab showing its file, else in a new tab.
+    /// The split tree as a [`Layout`].
+    pub fn layout(&self) -> Layout {
+        fn walk(node: &Node) -> Layout {
+            match node {
+                Node::Pane(pane) => Layout::Pane(command::Pane {
+                    pane: Some(pane.id),
+                    views: pane.tabs.iter().map(|t| t.id).collect(),
+                    active: pane.tabs.get(pane.active).map(|t| t.id),
+                }),
+                Node::Split {
+                    direction,
+                    children,
+                    ..
+                } => Layout::Split(command::Split {
+                    split: *direction,
+                    children: children.iter().map(walk).collect(),
+                }),
+            }
+        }
+        walk(&self.root)
+    }
+
+    /// What each view shows, by view id.
+    pub fn views(&self, cx: &gpui::App) -> Vec<ViewInfo> {
+        let mut views: Vec<ViewInfo> = self
+            .tabs()
+            .map(|tab| {
+                let view = tab.view.read(cx);
+                ViewInfo {
+                    view: tab.id,
+                    repo: view.repo().root().to_path_buf(),
+                    path: view.location.path.clone(),
+                    rev: view.rev.clone(),
+                }
+            })
+            .collect();
+        views.sort_by_key(|v| v.view);
+        views
+    }
+
+    /// Rearranges the views into `layout`. Each view must be placed exactly once, and each
+    /// pane hold at least one view (unless the window has none). Pane ids given must name
+    /// panes of the window; other panes get new ids. Splits of one child are replaced by it.
+    pub fn set_layout(
+        &mut self,
+        layout: Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let views: HashSet<u64> = self.tabs().map(|t| t.id).collect();
+        let panes: HashSet<u64> = self.panes().iter().map(|p| p.id).collect();
+        let mut placed = HashSet::new();
+        let mut named = HashSet::new();
+        check(&layout, &views, &panes, &mut placed, &mut named)?;
+        if let Some(missing) = views.iter().filter(|v| !placed.contains(*v)).min() {
+            return Err(format!("view {missing} is not placed"));
+        }
+
+        // The view shown in the focused pane keeps the focus.
+        let shown = self
+            .panes()
+            .into_iter()
+            .find(|p| p.id == self.focused)
+            .and_then(|p| p.tabs.get(p.active))
+            .map(|t| t.id);
+        let old = std::mem::replace(
+            &mut self.root,
+            Node::Pane(Pane {
+                id: 0,
+                tabs: Vec::new(),
+                active: 0,
+            }),
+        );
+        let mut tabs = HashMap::new();
+        take_tabs(old, &mut tabs);
+        self.root = self.build(layout, &mut tabs);
+
+        let panes = self.panes();
+        let focus = shown
+            .and_then(|view| panes.iter().find(|p| p.tabs.iter().any(|t| t.id == view)))
+            .or(panes.first())
+            .map(|p| (p.id, p.active));
+        if let Some((pane, index)) = focus {
+            self.activate(pane, index, window, cx);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    fn build(&mut self, layout: Layout, tabs: &mut HashMap<u64, Tab>) -> Node {
+        match layout {
+            Layout::Pane(pane) => {
+                let id = pane.pane.unwrap_or_else(|| {
+                    self.next_pane += 1;
+                    self.next_pane - 1
+                });
+                let tabs: Vec<Tab> = pane.views.iter().filter_map(|v| tabs.remove(v)).collect();
+                let active = pane
+                    .active
+                    .and_then(|a| tabs.iter().position(|t| t.id == a))
+                    .unwrap_or(0);
+                Node::Pane(Pane { id, tabs, active })
+            }
+            Layout::Split(mut split) if split.children.len() == 1 => {
+                self.build(split.children.remove(0), tabs)
+            }
+            Layout::Split(split) => {
+                let id = self.next_split;
+                self.next_split += 1;
+                Node::Split {
+                    id,
+                    direction: split.split,
+                    children: split
+                        .children
+                        .into_iter()
+                        .map(|c| self.build(c, tabs))
+                        .collect(),
+                }
+            }
+        }
+    }
+
+    /// Shows `location` in the tab showing its file, else in a new tab of pane `pane` (the
+    /// focused one when `None`).
     fn show(
         &mut self,
         repo: Repo,
         rev: Option<String>,
         location: Location,
+        pane: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> u64 {
-        let existing = self.tabs.iter().position(|tab| {
-            let view = tab.view.read(cx);
-            view.repo().root() == repo.root()
-                && view.rev == rev
-                && view.location.path == location.path
-        });
-        let index = match existing {
-            Some(index) => {
-                self.tabs[index]
-                    .view
-                    .update(cx, |view, cx| view.navigate(location, window, cx));
-                index
+    ) -> Result<u64, String> {
+        let target = pane.unwrap_or(self.focused);
+        let existing = self
+            .panes()
+            .into_iter()
+            .filter(|p| pane.is_none_or(|id| p.id == id))
+            .find_map(|p| {
+                let index = p.tabs.iter().position(|tab| {
+                    let view = tab.view.read(cx);
+                    view.repo().root() == repo.root()
+                        && view.rev == rev
+                        && view.location.path == location.path
+                })?;
+                let tab = &p.tabs[index];
+                Some((p.id, index, tab.id, tab.view.clone()))
+            });
+        let (pane, index, id) = match existing {
+            Some((pane, index, id, view)) => {
+                view.update(cx, |view, cx| view.navigate(location, window, cx));
+                (pane, index, id)
             }
             None => {
+                if self.pane_mut(target).is_none() {
+                    return Err(format!("no pane {target}"));
+                }
                 let view = cx.new(|cx| CodeView::new(repo, rev, location, window, cx));
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
                 let id = self.next_view;
                 self.next_view += 1;
-                self.tabs.push(Tab { id, view });
-                self.tabs.len() - 1
+                let Some(pane) = self.pane_mut(target) else {
+                    return Err(format!("no pane {target}"));
+                };
+                pane.tabs.push(Tab { id, view });
+                (target, pane.tabs.len() - 1, id)
             }
         };
-        self.activate(index, window, cx);
-        self.tabs[index].id
+        self.activate(pane, index, window, cx);
+        Ok(id)
     }
 
-    /// Shows tab `index` and focuses its editor.
-    pub fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(index) else {
+    /// Shows tab `index` of pane `pane`, focuses the pane, and focuses its editor.
+    pub fn activate(
+        &mut self,
+        pane: u64,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(p) = self.pane_mut(pane) else {
             return;
         };
-        self.active = index;
-        let view = tab.view.read(cx);
-        window.set_window_title(&view.title());
-        let editor = view.editor.focus_handle(cx);
-        window.focus(&editor, cx);
+        if index < p.tabs.len() {
+            p.active = index;
+        }
+        self.focused = pane;
+        if let Some(view) = self.active_view().cloned() {
+            let view = view.read(cx);
+            window.set_window_title(&view.title());
+            let editor = view.editor.focus_handle(cx);
+            window.focus(&editor, cx);
+        }
         cx.notify();
     }
 
-    /// The shown view.
+    /// The view shown in the focused pane.
     pub fn active_view(&self) -> Option<&Entity<CodeView>> {
-        self.tabs.get(self.active).map(|tab| &tab.view)
+        let pane = self.panes().into_iter().find(|p| p.id == self.focused)?;
+        pane.tabs.get(pane.active).map(|tab| &tab.view)
+    }
+
+    fn render_node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
+        match node {
+            Node::Pane(pane) => self.render_pane(pane, cx),
+            Node::Split {
+                id,
+                direction,
+                children,
+            } => {
+                let group = match direction {
+                    Direction::Row => h_resizable(("split", *id)),
+                    Direction::Column => v_resizable(("split", *id)),
+                };
+                group
+                    .children(
+                        children
+                            .iter()
+                            .map(|child| resizable_panel().child(self.render_node(child, cx))),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (border, muted, active, primary) = (
+            theme.border,
+            theme.muted_foreground,
+            theme.list_active,
+            theme.primary,
+        );
+        let marked = pane.id == self.focused && matches!(self.root, Node::Split { .. });
+        let id = pane.id;
+        let tabs = pane.tabs.iter().enumerate().map(|(i, tab)| {
+            let shown = i == pane.active;
+            div()
+                .id(("tab", tab.id))
+                .px_3()
+                .py_1()
+                .border_r_1()
+                .border_color(border)
+                .when(shown, |d| d.bg(active))
+                .when(!shown, |d| d.text_color(muted))
+                .child(label(tab.view.read(cx), cx))
+                .on_click(cx.listener(move |this, _, window, cx| this.activate(id, i, window, cx)))
+        });
+        let body = match pane.tabs.get(pane.active) {
+            Some(tab) => div().flex_1().min_h_0().child(tab.view.clone()),
+            None => div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .text_color(muted)
+                .child("nothing open; open files with `detente open PATH`"),
+        };
+        v_flex()
+            .id(("pane", id))
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                if this.focused != id {
+                    this.focused = id;
+                    if let Some(view) = this.active_view() {
+                        window.set_window_title(&view.read(cx).title());
+                    }
+                    cx.notify();
+                }
+            }))
+            .when(marked, |d| d.child(div().h(px(2.)).bg(primary)))
+            .when(!pane.tabs.is_empty(), |d| {
+                d.child(
+                    h_flex()
+                        .id(("tabs", id))
+                        .overflow_x_scroll()
+                        .border_b_1()
+                        .border_color(border)
+                        .children(tabs),
+                )
+            })
+            .child(body)
+            .into_any_element()
+    }
+}
+
+/// Checks `layout` against the window's `views` and `panes`, collecting the views `placed` and
+/// the pane ids `named`.
+fn check(
+    layout: &Layout,
+    views: &HashSet<u64>,
+    panes: &HashSet<u64>,
+    placed: &mut HashSet<u64>,
+    named: &mut HashSet<u64>,
+) -> Result<(), String> {
+    match layout {
+        Layout::Pane(pane) => {
+            if let Some(id) = pane.pane {
+                if !panes.contains(&id) {
+                    return Err(format!("no pane {id}"));
+                }
+                if !named.insert(id) {
+                    return Err(format!("pane {id} is placed twice"));
+                }
+            }
+            if pane.views.is_empty() && !views.is_empty() {
+                return Err("a pane needs at least one view".into());
+            }
+            for view in &pane.views {
+                if !views.contains(view) {
+                    return Err(format!("no view {view}"));
+                }
+                if !placed.insert(*view) {
+                    return Err(format!("view {view} is placed twice"));
+                }
+            }
+            match pane.active {
+                Some(active) if !pane.views.contains(&active) => {
+                    Err(format!("view {active} is not in its pane"))
+                }
+                _ => Ok(()),
+            }
+        }
+        Layout::Split(split) => {
+            if split.children.is_empty() {
+                return Err("a split needs at least one child".into());
+            }
+            split
+                .children
+                .iter()
+                .try_for_each(|c| check(c, views, panes, placed, named))
+        }
+    }
+}
+
+fn take_tabs(node: Node, out: &mut HashMap<u64, Tab>) {
+    match node {
+        Node::Pane(pane) => out.extend(pane.tabs.into_iter().map(|t| (t.id, t))),
+        Node::Split { children, .. } => children.into_iter().for_each(|c| take_tabs(c, out)),
     }
 }
 
@@ -188,50 +537,11 @@ fn label(view: &CodeView, cx: &gpui::App) -> String {
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (bg, fg, border, muted, active) = (
-            theme.background,
-            theme.foreground,
-            theme.border,
-            theme.muted_foreground,
-            theme.list_active,
-        );
-        let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
-            let shown = i == self.active;
-            div()
-                .id(("tab", i))
-                .px_3()
-                .py_1()
-                .border_r_1()
-                .border_color(border)
-                .when(shown, |d| d.bg(active))
-                .when(!shown, |d| d.text_color(muted))
-                .child(label(tab.view.read(cx), cx))
-                .on_click(cx.listener(move |this, _, window, cx| this.activate(i, window, cx)))
-        });
-        let body = match self.active_view() {
-            Some(view) => div().flex_1().min_h_0().child(view.clone()),
-            None => div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .text_color(muted)
-                .child("nothing open; open files with `detente open PATH`"),
-        };
+        let (bg, fg) = (theme.background, theme.foreground);
         v_flex()
             .size_full()
             .bg(bg)
             .text_color(fg)
-            .when(!self.tabs.is_empty(), |d| {
-                d.child(
-                    h_flex()
-                        .id("tabs")
-                        .overflow_x_scroll()
-                        .border_b_1()
-                        .border_color(border)
-                        .children(tabs),
-                )
-            })
-            .child(body)
+            .child(self.render_node(&self.root, cx))
     }
 }

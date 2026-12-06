@@ -64,13 +64,58 @@ pub enum Target {
     Window(u64),
 }
 
+/// How a split arranges its children (WORKSP-2): side by side, or stacked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Row,
+    Column,
+}
+
+/// A window's split tree (WORKSP-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Layout {
+    Split(Split),
+    Pane(Pane),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Split {
+    pub split: Direction,
+    pub children: Vec<Layout>,
+}
+
+/// A pane: its tabs as view ids, in order, and the shown one. When setting a layout, `pane`
+/// keeps an existing pane's id and `active` defaults to the first view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pane {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<u64>,
+    pub views: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<u64>,
+}
+
+/// What a view shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewInfo {
+    pub view: u64,
+    pub repo: PathBuf,
+    pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
     /// Checks that the app answers.
     Ping,
     /// Opens `path` of the repository at `repo` in revision `rev` (the work tree when `None`),
-    /// scrolled to `lines`.
+    /// scrolled to `lines`, in pane `pane` (the focused one when `None`).
     Open {
         repo: PathBuf,
         path: PathBuf,
@@ -78,7 +123,13 @@ pub enum Command {
         rev: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<Lines>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<u64>,
     },
+    /// Reads the window's layout.
+    GetLayout,
+    /// Rearranges the window's views into `layout`, which places each view exactly once.
+    SetLayout { layout: Layout },
     /// Highlights `lines` of the file view `view` shows.
     Highlight {
         view: u64,
@@ -116,6 +167,13 @@ pub enum Outcome {
     /// How many highlights were removed.
     Cleared {
         count: usize,
+    },
+    /// The window's split tree, what each view shows, and the focused pane.
+    Layout {
+        window: u64,
+        layout: Layout,
+        views: Vec<ViewInfo>,
+        focused: u64,
     },
 }
 
@@ -156,6 +214,7 @@ pub fn open_command(
         path,
         rev,
         lines: lines.or(parsed),
+        pane: None,
     })
 }
 
@@ -229,6 +288,7 @@ mod tests {
             path: "src/lib.rs".into(),
             rev: None,
             lines: Some(Lines { start: 3, end: 4 }),
+            pane: None,
         };
         let json = serde_json::to_string(&open).unwrap();
         assert_eq!(
@@ -241,5 +301,34 @@ mod tests {
             r#"{"window":7}"#
         );
         assert_eq!(serde_json::to_string(&Target::New).unwrap(), r#""new""#);
+    }
+
+    #[test]
+    fn layouts_are_trees_of_panes() {
+        let json = r#"{"split":"row","children":[{"pane":1,"views":[1,2],"active":2},{"split":"column","children":[{"views":[3]},{"views":[4]}]}]}"#;
+        let layout: Layout = serde_json::from_str(json).unwrap();
+        let pane = |pane, views: &[u64], active| {
+            Layout::Pane(Pane {
+                pane,
+                views: views.to_vec(),
+                active,
+            })
+        };
+        assert_eq!(
+            layout,
+            Layout::Split(Split {
+                split: Direction::Row,
+                children: vec![
+                    pane(Some(1), &[1, 2], Some(2)),
+                    Layout::Split(Split {
+                        split: Direction::Column,
+                        children: vec![pane(None, &[3], None), pane(None, &[4], None)],
+                    }),
+                ],
+            })
+        );
+        assert_eq!(serde_json::to_string(&layout).unwrap(), json);
+        assert!(serde_json::from_str::<Layout>(r#"{"split":"row"}"#).is_err());
+        assert!(serde_json::from_str::<Layout>(r#"{"views":[1],"extra":1}"#).is_err());
     }
 }

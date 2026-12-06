@@ -1,5 +1,5 @@
 //! Commands executed against workspace windows in gpui's headless test platform (ARCH-6,
-//! WORKSP-1, WORKSP-3, WORKSP-4).
+//! WORKSP-1 to WORKSP-4).
 
 // Drawn byte ranges are compared as lists of ranges.
 #![allow(clippy::single_range_in_vec_init)]
@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 
-use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
+use detente_core::command::{
+    Command, Direction, Layout, Lines, Outcome, Pane, Request, Split, Style, Target, ViewInfo,
+};
 use detente_gui::instance::{self, Instance};
 use gpui::TestAppContext;
 
@@ -44,6 +46,7 @@ fn open(repo: &Path, path: impl Into<PathBuf>, rev: Option<&str>, lines: Option<
         path: path.into(),
         rev: rev.map(str::to_owned),
         lines,
+        pane: None,
     }
 }
 
@@ -77,7 +80,7 @@ fn highlighted(window: u64, view: u64, highlight: u64) -> Result<Outcome, String
 /// A tab as `(view id, path, rev, line)`.
 type Tab = (u64, PathBuf, Option<String>, usize);
 
-/// Each window's tabs, and the shown tab.
+/// Each window's tabs in its first pane, and the shown tab.
 fn tabs(cx: &mut TestAppContext) -> Vec<(Vec<Tab>, usize)> {
     cx.update(|cx| {
         let windows = cx
@@ -88,7 +91,8 @@ fn tabs(cx: &mut TestAppContext) -> Vec<(Vec<Tab>, usize)> {
             .iter()
             .map(|w| {
                 let ws = w.workspace.read(cx);
-                let tabs = ws
+                let pane = ws.panes()[0];
+                let tabs = pane
                     .tabs
                     .iter()
                     .map(|t| {
@@ -101,7 +105,7 @@ fn tabs(cx: &mut TestAppContext) -> Vec<(Vec<Tab>, usize)> {
                         )
                     })
                     .collect();
-                (tabs, ws.active)
+                (tabs, pane.active)
             })
             .collect()
     })
@@ -310,6 +314,140 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     run(cx, Target::Focused, highlight(2, 1, 1, Style::Removed)).unwrap();
     assert_eq!(run(cx, Target::Focused, clear(None, None)), cleared(2));
     assert_eq!(highlights(cx, 1), (Vec::new(), Vec::new()));
+}
+
+fn pane(id: Option<u64>, views: &[u64], active: Option<u64>) -> Layout {
+    Layout::Pane(Pane {
+        pane: id,
+        views: views.to_vec(),
+        active,
+    })
+}
+
+fn row(children: Vec<Layout>) -> Layout {
+    Layout::Split(Split {
+        split: Direction::Row,
+        children,
+    })
+}
+
+/// The focused window's layout and focused pane.
+fn layout(cx: &mut TestAppContext) -> (Layout, u64) {
+    match run(cx, Target::Focused, Command::GetLayout) {
+        Ok(Outcome::Layout {
+            layout, focused, ..
+        }) => (layout, focused),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn set(cx: &mut TestAppContext, layout: Layout) -> Result<Outcome, String> {
+    run(cx, Target::Focused, Command::SetLayout { layout })
+}
+
+#[gpui::test]
+fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    assert_eq!(
+        run(cx, Target::Focused, Command::GetLayout),
+        Err("no window is open".into())
+    );
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    assert_eq!(layout(cx), (pane(Some(1), &[1, 2, 3], Some(3)), 1));
+    let Ok(Outcome::Layout { window, views, .. }) = run(cx, Target::Focused, Command::GetLayout)
+    else {
+        panic!()
+    };
+    assert_eq!(window, 1);
+    let repo = views[2].repo.clone();
+    assert_eq!(
+        std::fs::canonicalize(&repo).unwrap(),
+        std::fs::canonicalize(d).unwrap()
+    );
+    assert_eq!(
+        views[2],
+        ViewInfo {
+            view: 3,
+            repo,
+            path: "a.rs".into(),
+            rev: Some("HEAD".into()),
+        }
+    );
+
+    // Two panes side by side; the new one gets a new id.
+    let split = row(vec![
+        pane(Some(1), &[1, 3], Some(1)),
+        pane(None, &[2], None),
+    ]);
+    let Ok(Outcome::Layout { layout: set_to, .. }) = set(cx, split) else {
+        panic!()
+    };
+    let expected = row(vec![
+        pane(Some(1), &[1, 3], Some(1)),
+        pane(Some(2), &[2], Some(2)),
+    ]);
+    assert_eq!(set_to, expected);
+    assert_eq!(
+        layout(cx),
+        (expected, 1),
+        "the pane showing view 3 keeps focus"
+    );
+
+    // Open reuses a tab in any pane and focuses it; with a pane, only that pane's.
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    assert_eq!(layout(cx).1, 2);
+    let into = |pane| Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: Some(pane),
+    };
+    assert_eq!(run(cx, Target::Focused, into(2)), opened(1, 4));
+    assert_eq!(run(cx, Target::Focused, into(9)), Err("no pane 9".into()));
+    assert_eq!(
+        layout(cx).0,
+        row(vec![
+            pane(Some(1), &[1, 3], Some(1)),
+            pane(Some(2), &[2, 4], Some(4)),
+        ])
+    );
+
+    // Refused layouts change nothing.
+    let refused = [
+        (pane(None, &[1, 2, 3], None), "view 4 is not placed"),
+        (pane(None, &[1, 2, 3, 4, 1], None), "view 1 is placed twice"),
+        (pane(None, &[1, 2, 3, 4, 9], None), "no view 9"),
+        (pane(Some(7), &[1, 2, 3, 4], None), "no pane 7"),
+        (
+            pane(None, &[1, 2, 3, 4], Some(8)),
+            "view 8 is not in its pane",
+        ),
+        (
+            row(vec![pane(None, &[1, 2, 3, 4], None), pane(None, &[], None)]),
+            "a pane needs at least one view",
+        ),
+        (
+            row(vec![
+                pane(Some(1), &[1, 2], None),
+                pane(Some(1), &[3, 4], None),
+            ]),
+            "pane 1 is placed twice",
+        ),
+        (row(vec![]), "a split needs at least one child"),
+    ];
+    for (layout, error) in refused {
+        assert_eq!(set(cx, layout), Err(error.into()));
+    }
+    assert_eq!(layout(cx).1, 2);
+
+    // Back to one pane; a split of one child is that child.
+    set(cx, row(vec![pane(None, &[4, 3, 2, 1], None)])).unwrap();
+    assert_eq!(layout(cx), (pane(Some(3), &[4, 3, 2, 1], Some(4)), 3));
 }
 
 #[gpui::test]

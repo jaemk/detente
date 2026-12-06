@@ -267,6 +267,7 @@ mod tests {
             path: path.into(),
             rev: None,
             lines: None,
+            pane: None,
         };
         assert_eq!(
             client.call(Target::Window(4), open("a.rs")).unwrap(),

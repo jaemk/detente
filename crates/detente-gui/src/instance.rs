@@ -36,6 +36,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             path,
             rev,
             lines,
+            pane,
         } => {
             let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
             let path = within(&repo, &path)?;
@@ -47,9 +48,11 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .handle
                 .update(cx, |_, window, cx| {
                     window.activate_window();
-                    workspace.update(cx, |ws, cx| ws.open(repo, rev, path, lines, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.open(repo, rev, path, lines, pane, window, cx)
+                    })
                 })
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())??;
             let window = target.workspace.read(cx).id;
             Ok(Outcome::Opened {
                 window,
@@ -71,6 +74,31 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .update(cx, |ws, cx| ws.clear(view, highlight, cx))?;
             Ok(Outcome::Cleared { count })
         }
+        Command::GetLayout => {
+            let target = window(request.target, false, cx)?;
+            Ok(layout(&target, cx))
+        }
+        Command::SetLayout { layout: new } => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.set_layout(new, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(layout(&target, cx))
+        }
+    }
+}
+
+fn layout(target: &WorkspaceWindow, cx: &App) -> Outcome {
+    let ws = target.workspace.read(cx);
+    Outcome::Layout {
+        window: ws.id,
+        layout: ws.layout(),
+        views: ws.views(cx),
+        focused: ws.focused,
     }
 }
 

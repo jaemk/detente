@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::command::{self, Command, Lines, Outcome, Style, Target};
+use crate::command::{self, Command, Layout, Lines, Outcome, Style, Target};
 
 /// The protocol version answered when the client asks for none.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -80,6 +80,11 @@ impl<'a> Server<'a> {
             "open" => self.open(&args),
             "highlight" => self.highlight(&args),
             "clear" => self.clear(&args),
+            "get_layout" => self
+                .own_window()
+                .and_then(|t| self.send(t, Command::GetLayout))
+                .and_then(to_value),
+            "layout" => self.set_layout(&args),
             _ => Err(format!("unknown tool {name}")),
         };
         match result {
@@ -117,7 +122,10 @@ impl<'a> Server<'a> {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
-        let open = command::open_command(&dir, &path, rev, lines)?;
+        let mut open = command::open_command(&dir, &path, rev, lines)?;
+        if let Command::Open { pane, .. } = &mut open {
+            *pane = int(args, "pane")?;
+        }
         let outcome = match self.window {
             // A window the user closed is replaced by a new one (AGENT-1).
             Some(id) => match self.send(Target::Window(id), open.clone()) {
@@ -153,6 +161,18 @@ impl<'a> Server<'a> {
         let outcome = self.send(target, Command::Clear { view, highlight })?;
         to_value(outcome)
     }
+
+    fn set_layout(&mut self, args: &Value) -> Result<Value, String> {
+        let layout = args.get("layout").ok_or("layout needs a layout")?;
+        let layout = serde_json::from_value::<Layout>(layout.clone()).map_err(|_| {
+            "layout must be a pane {\"views\": [ids], \"pane\"?: id, \"active\"?: id} or a split \
+             {\"split\": \"row\" | \"column\", \"children\": [layouts]}"
+                .to_string()
+        })?;
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::SetLayout { layout })?;
+        to_value(outcome)
+    }
 }
 
 fn to_value(outcome: Outcome) -> Result<Value, String> {
@@ -175,7 +195,8 @@ fn initialize(params: &Value) -> Value {
         "instructions": "Shows code to the user in the detente window beside the terminal. \
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
             this session's window and returns the view id; highlight and clear mark lines in a \
-            view. Use them to point the user at the code you are discussing.",
+            view; get_layout and layout read and arrange the window's panes, e.g. to show two \
+            files side by side. Use them to point the user at the code you are discussing.",
     })
 }
 
@@ -226,6 +247,7 @@ fn tools() -> Value {
         "path": { "type": "string", "description": "File path, absolute or relative to `repo` or the server's working directory. `PATH:LINE` and `PATH:START-END` also give lines." },
         "rev": { "type": "string", "description": "Revision to show (any tree-ish); the work tree when omitted." },
         "repo": { "type": "string", "description": "Directory relative paths start from." },
+        "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted. With a pane, only a tab of that pane is reused." },
     });
     let mut highlight = json!({
         "view": { "type": "integer", "description": "View id returned by open." },
@@ -261,6 +283,53 @@ fn tools() -> Value {
                 "properties": {
                     "view": { "type": "integer" },
                     "highlight": { "type": "integer" },
+                },
+            },
+        },
+        {
+            "name": "get_layout",
+            "title": "Read the layout",
+            "description": "Read this session's window: its split tree of panes (each with its tabs as view ids and the shown view), what each view shows (repo, path, rev), and the focused pane.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+        {
+            "name": "layout",
+            "title": "Arrange views",
+            "description": "Rearrange this session's window into a split tree, e.g. two files side by side: {\"split\": \"row\", \"children\": [{\"views\": [1]}, {\"views\": [2]}]}. Every open view must be placed exactly once and every pane needs a view; `pane` keeps an existing pane's id. Returns the new layout as get_layout does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "layout": {
+                        "$ref": "#/$defs/layout",
+                    },
+                },
+                "required": ["layout"],
+                "$defs": {
+                    "layout": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "description": "A pane of tabs.",
+                                "properties": {
+                                    "views": { "type": "array", "items": { "type": "integer" }, "description": "View ids, in tab order." },
+                                    "active": { "type": "integer", "description": "The view shown; the first when omitted." },
+                                    "pane": { "type": "integer", "description": "An existing pane id to keep." },
+                                },
+                                "required": ["views"],
+                                "additionalProperties": false,
+                            },
+                            {
+                                "type": "object",
+                                "description": "A split: row places children side by side, column stacks them.",
+                                "properties": {
+                                    "split": { "type": "string", "enum": ["row", "column"] },
+                                    "children": { "type": "array", "items": { "$ref": "#/$defs/layout" } },
+                                },
+                                "required": ["split", "children"],
+                                "additionalProperties": false,
+                            },
+                        ],
+                    },
                 },
             },
         },
@@ -305,7 +374,15 @@ mod tests {
                 }),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Clear { .. }) => Ok(Outcome::Cleared { count: 1 }),
-                (_, Command::Ping) => Err("unexpected".into()),
+                (Target::Window(window), Command::SetLayout { layout }) => Ok(Outcome::Layout {
+                    window,
+                    layout,
+                    views: Vec::new(),
+                    focused: 1,
+                }),
+                (_, Command::Ping | Command::GetLayout | Command::SetLayout { .. }) => {
+                    Err("unexpected".into())
+                }
             })
         }
     }
@@ -348,7 +425,10 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["open", "highlight", "clear"]);
+        assert_eq!(
+            names,
+            ["open", "highlight", "clear", "get_layout", "layout"]
+        );
         assert_eq!(replies[2]["error"]["code"], -32601);
         assert!(
             sent.borrow().is_empty(),
@@ -372,7 +452,7 @@ mod tests {
             &mut server,
             2,
             "open",
-            json!({"path": "b.rs", "rev": "HEAD", "start_line": 7}),
+            json!({"path": "b.rs", "rev": "HEAD", "start_line": 7, "pane": 2}),
         );
         assert_eq!(second["structuredContent"]["window"], 5);
 
@@ -390,6 +470,7 @@ mod tests {
                     path: dir.path().join("src/a.rs"),
                     rev: None,
                     lines: Some(Lines { start: 3, end: 4 }),
+                    pane: None,
                 }
             )
         );
@@ -402,6 +483,7 @@ mod tests {
                     path: dir.path().join("b.rs"),
                     rev: Some("HEAD".into()),
                     lines: Some(Lines { start: 7, end: 7 }),
+                    pane: Some(2),
                 }
             )
         );
@@ -474,6 +556,32 @@ mod tests {
                 }
             )
         );
+    }
+
+    #[test]
+    fn layout_sends_the_tree() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        call(&mut server, 1, "open", json!({"path": "a.rs"}));
+        let tree = json!({"split": "row", "children": [{"views": [1]}, {"views": [2], "pane": 3}]});
+        let result = call(&mut server, 2, "layout", json!({ "layout": tree }));
+        assert_eq!(result["isError"], false);
+        assert_eq!(result["structuredContent"]["layout"], tree);
+        let bad = call(
+            &mut server,
+            3,
+            "layout",
+            json!({"layout": {"split": "diagonal"}}),
+        );
+        assert_eq!(bad["isError"], true);
+        assert!(
+            bad["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("layout must be")
+        );
+        assert_eq!(sent.borrow().len(), 2, "a bad layout is not sent");
     }
 
     #[test]
