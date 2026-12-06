@@ -1,0 +1,210 @@
+//! Questions asked in workspace windows (AGENT-4), in gpui's headless test platform.
+
+use std::path::Path;
+use std::process::Command as Std;
+
+use detente_core::command::{
+    Anchor, Answer, Choice, Command, Lines, Outcome, Request, Target, ViewInfo,
+};
+use detente_gui::instance::{Instance, WorkspaceWindow, execute};
+use gpui::{TestAppContext, VisualTestContext};
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = Std::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+/// A repository with `a.rs`.
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q"]);
+    std::fs::write(dir.path().join("a.rs"), "one\ntwo\nthree\n").unwrap();
+    dir
+}
+
+fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        command,
+    };
+    let result = cx.update(|cx| execute(request, cx));
+    cx.run_until_parked();
+    result
+}
+
+fn choice(label: &str, anchor: Option<Anchor>) -> Choice {
+    Choice {
+        label: label.into(),
+        anchor,
+    }
+}
+
+fn ask(options: Vec<Choice>, multiple: bool, free_text: bool) -> Command {
+    Command::Ask {
+        question: detente_core::command::Question {
+            text: "Which?".into(),
+            options,
+            multiple,
+            free_text,
+        },
+    }
+}
+
+fn answer(cx: &mut TestAppContext, question: u64) -> Result<Answer, String> {
+    match run(cx, Command::GetAnswer { question })? {
+        Outcome::Answer { answer, .. } => Ok(answer),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn window(cx: &mut TestAppContext) -> WorkspaceWindow {
+    cx.update(|cx| cx.global::<Instance>().windows[0].clone())
+}
+
+#[gpui::test]
+fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let anchor = Anchor {
+        repo: d.to_path_buf(),
+        path: d.join("a.rs"),
+        rev: None,
+        lines: Some(Lines { start: 2, end: 3 }),
+    };
+    let missing = Anchor {
+        path: "nope.rs".into(),
+        ..anchor.clone()
+    };
+    let refused = run(cx, ask(vec![choice("x", Some(missing))], false, false));
+    assert!(refused.unwrap_err().starts_with("option 0: nope.rs: "));
+    assert_eq!(
+        run(cx, ask(Vec::new(), false, false)),
+        Err("a question needs options or free_text".into())
+    );
+
+    let asked = run(
+        cx,
+        ask(
+            vec![choice("a", Some(anchor)), choice("b", None)],
+            false,
+            true,
+        ),
+    );
+    assert_eq!(
+        asked,
+        Ok(Outcome::Asked {
+            window: 1,
+            question: 1
+        })
+    );
+    assert_eq!(answer(cx, 1), Ok(Answer::Pending));
+    assert_eq!(answer(cx, 9), Err("no question 9".into()));
+
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.choose(1, 0, window, cx)).unwrap();
+    });
+    let views = vcx.update(|_, cx| ws.read(cx).views(cx));
+    assert_eq!(
+        views
+            .iter()
+            .map(|v: &ViewInfo| v.path.clone())
+            .collect::<Vec<_>>(),
+        [Path::new("a.rs")],
+        "choosing an option shows its anchor"
+    );
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.choose(1, 1, window, cx)).unwrap();
+    });
+    assert_eq!(
+        vcx.update(|_, cx| ws.read(cx).questions[0].chosen.clone()),
+        [1]
+    );
+
+    // The text box took focus when the question was asked; showing the anchor moved it.
+    let text = vcx.update(|_, cx| ws.read(cx).questions[0].text.clone().unwrap());
+    vcx.update(|window, cx| {
+        use gpui::Focusable;
+        window.focus(&text.focus_handle(cx), cx);
+    });
+    vcx.simulate_input("because");
+    let submitted = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.submit(1, cx)));
+    let answered = Answer::Answered {
+        chosen: vec![1],
+        labels: vec!["b".into()],
+        text: Some("because".into()),
+    };
+    assert_eq!(submitted, Ok(answered.clone()));
+    assert_eq!(answer(vcx, 1), Ok(answered.clone()));
+    assert_eq!(
+        run(vcx, Command::CancelQuestion { question: 1 }),
+        Ok(Outcome::Answer {
+            question: 1,
+            answer: answered
+        }),
+        "an answered question stays answered"
+    );
+}
+
+#[gpui::test]
+fn questions_of_several_options_dismissed_and_cancelled(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let options = || vec![choice("a", None), choice("b", None), choice("c", None)];
+    run(cx, ask(options(), true, false)).unwrap();
+    run(cx, ask(options(), false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+
+    let submitted = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.submit(1, cx)));
+    assert_eq!(submitted, Err("choose an option or write an answer".into()));
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            for i in [2, 0, 1, 0] {
+                ws.choose(1, i, window, cx).unwrap();
+            }
+            assert_eq!(ws.choose(1, 5, window, cx), Err("no option 5".into()));
+        })
+    });
+    let submitted = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.submit(1, cx)));
+    assert_eq!(
+        submitted,
+        Ok(Answer::Answered {
+            chosen: vec![1, 2],
+            labels: vec!["b".into(), "c".into()],
+            text: None,
+        })
+    );
+    assert_eq!(
+        vcx.update(|_, cx| ws.read(cx).open_question().map(|q| q.id)),
+        Some(2),
+        "the next question shows"
+    );
+    assert_eq!(
+        run(vcx, Command::CancelQuestion { question: 2 }),
+        Ok(Outcome::Answer {
+            question: 2,
+            answer: Answer::Cancelled
+        })
+    );
+    run(vcx, ask(options(), false, false)).unwrap();
+    let dismissed = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.dismiss(3, cx)));
+    assert_eq!(dismissed, Ok(Answer::Dismissed));
+    let again = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.dismiss(3, cx)));
+    assert_eq!(again, Err("question 3 is closed".into()));
+    assert!(vcx.update(|_, cx| ws.read(cx).open_question().is_none()));
+}

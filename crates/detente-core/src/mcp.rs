@@ -3,6 +3,7 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -19,8 +20,10 @@ pub struct Server<'a> {
     call: Box<Call<'a>>,
     /// Where relative paths start.
     dir: PathBuf,
-    /// The session's window, once its first `open` made one.
+    /// The session's window, once its first `open` or `ask` made one.
     window: Option<u64>,
+    /// How often a waiting `ask` or `await_answer` checks for the answer.
+    poll: Duration,
 }
 
 impl<'a> Server<'a> {
@@ -32,6 +35,7 @@ impl<'a> Server<'a> {
             call: Box::new(call),
             dir,
             window: None,
+            poll: Duration::from_millis(200),
         }
     }
 
@@ -92,6 +96,9 @@ impl<'a> Server<'a> {
                     self.send(target, Command::GetSelection { view })
                 })
                 .and_then(to_value),
+            "ask" => self.ask(&args),
+            "await_answer" => self.await_answer(&args),
+            "cancel_question" => self.cancel_question(&args),
             "close" => int(&args, "view")
                 .and_then(|view| view.ok_or_else(|| "close needs a view".to_string()))
                 .and_then(|view| {
@@ -140,18 +147,118 @@ impl<'a> Server<'a> {
         if let Command::Open { pane, .. } = &mut open {
             *pane = int(args, "pane")?;
         }
+        let outcome = self.send_making_window(open)?;
+        to_value(outcome)
+    }
+
+    /// Sends `command` to the session's window, making one when there is none or the user
+    /// closed it (AGENT-1), and remembers the window it ran in.
+    fn send_making_window(&mut self, command: Command) -> Result<Outcome, String> {
         let outcome = match self.window {
-            // A window the user closed is replaced by a new one (AGENT-1).
-            Some(id) => match self.send(Target::Window(id), open.clone()) {
-                Err(e) if e == format!("no window {id}") => self.send(Target::New, open),
+            Some(id) => match self.send(Target::Window(id), command.clone()) {
+                Err(e) if e == format!("no window {id}") => self.send(Target::New, command),
                 other => other,
             },
-            None => self.send(Target::New, open),
+            None => self.send(Target::New, command),
         }?;
-        if let Outcome::Opened { window, .. } = outcome {
+        if let Outcome::Opened { window, .. } | Outcome::Asked { window, .. } = outcome {
             self.window = Some(window);
         }
+        Ok(outcome)
+    }
+
+    fn ask(&mut self, args: &Value) -> Result<Value, String> {
+        let text = string(args, "question")?.ok_or("ask needs a question")?;
+        let mut options = Vec::new();
+        for (i, option) in args
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let label = string(option, "label")?.ok_or(format!("option {i} needs a label"))?;
+            let anchor = match string(option, "path")? {
+                Some(path) => {
+                    let dir = match string(option, "repo")? {
+                        Some(repo) => self.dir.join(repo),
+                        None => self.dir.clone(),
+                    };
+                    let open =
+                        command::open_command(&dir, &path, string(option, "rev")?, lines(option)?)?;
+                    let Command::Open {
+                        repo,
+                        path,
+                        rev,
+                        lines,
+                        ..
+                    } = open
+                    else {
+                        return Err(format!("option {i}: not a location"));
+                    };
+                    Some(command::Anchor {
+                        repo,
+                        path,
+                        rev,
+                        lines,
+                    })
+                }
+                None => None,
+            };
+            options.push(command::Choice { label, anchor });
+        }
+        let question = command::Question {
+            text,
+            options,
+            multiple: flag(args, "multiple")?,
+            free_text: flag(args, "free_text")?,
+        };
+        if let Some(problem) = question.problem() {
+            return Err(problem.into());
+        }
+        let timeout = timeout(args)?;
+        let Outcome::Asked { question, .. } = self.send_making_window(Command::Ask { question })?
+        else {
+            return Err("the app did not ask the question".into());
+        };
+        let outcome = self.wait(question, timeout)?;
         to_value(outcome)
+    }
+
+    fn await_answer(&mut self, args: &Value) -> Result<Value, String> {
+        let question = int(args, "question")?.ok_or("await_answer needs a question")?;
+        let timeout = timeout(args)?;
+        let outcome = self.wait(question, timeout)?;
+        to_value(outcome)
+    }
+
+    fn cancel_question(&mut self, args: &Value) -> Result<Value, String> {
+        let question = int(args, "question")?.ok_or("cancel_question needs a question")?;
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::CancelQuestion { question })?;
+        to_value(outcome)
+    }
+
+    /// Asks the app where question `question` stands until it is no longer pending or
+    /// `timeout` passes.
+    fn wait(&mut self, question: u64, timeout: Duration) -> Result<Outcome, String> {
+        let target = self.own_window()?;
+        let start = Instant::now();
+        loop {
+            let outcome = self.send(target, Command::GetAnswer { question })?;
+            let pending = matches!(
+                outcome,
+                Outcome::Answer {
+                    answer: command::Answer::Pending,
+                    ..
+                }
+            );
+            let left = timeout.saturating_sub(start.elapsed());
+            if !pending || left.is_zero() {
+                return Ok(outcome);
+            }
+            std::thread::sleep(self.poll.min(left));
+        }
     }
 
     fn highlight(&mut self, args: &Value) -> Result<Value, String> {
@@ -210,7 +317,9 @@ fn initialize(params: &Value) -> Value {
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
             this session's window and returns the view id; highlight and clear mark lines in a \
             view; get_layout and layout read and arrange the window's panes, e.g. to show two \
-            files side by side. Use them to point the user at the code you are discussing.",
+            files side by side; get_selection reads what the user selected; ask puts a question \
+            with options (each optionally pointing at code) in the window and waits for the \
+            answer. Use them to point the user at the code you are discussing.",
     })
 }
 
@@ -220,6 +329,22 @@ fn string(args: &Value, key: &str) -> Result<Option<String>, String> {
         Some(Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => Err(format!("{key} must be a string")),
     }
+}
+
+fn flag(args: &Value, key: &str) -> Result<bool, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(format!("{key} must be a boolean")),
+    }
+}
+
+/// How long to wait for an answer: `timeout_seconds`, by default under common client tool
+/// timeouts (AGENT-4).
+fn timeout(args: &Value) -> Result<Duration, String> {
+    Ok(Duration::from_secs(
+        int(args, "timeout_seconds")?.unwrap_or(50),
+    ))
 }
 
 fn int(args: &Value, key: &str) -> Result<Option<u64>, String> {
@@ -366,6 +491,59 @@ fn tools() -> Value {
                 "required": ["view"],
             },
         },
+        {
+            "name": "ask",
+            "title": "Ask the user",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code when the user picks it, so options can point at the code they are about. Waits for the answer up to timeout_seconds (default 50); if the user has not answered by then, returns status pending with the question id, and await_answer waits again. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string", "description": "The question, as plain text." },
+                    "options": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": { "type": "string" },
+                                "path": { "type": "string", "description": "Code this option is about, as for open (PATH:START-END works)." },
+                                "rev": { "type": "string" },
+                                "repo": { "type": "string" },
+                                "start_line": { "type": "integer", "minimum": 1 },
+                                "end_line": { "type": "integer", "minimum": 1 },
+                            },
+                            "required": ["label"],
+                        },
+                    },
+                    "multiple": { "type": "boolean", "description": "Allow choosing several options." },
+                    "free_text": { "type": "boolean", "description": "Offer a text box for an answer of the user's own." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long to wait before returning pending; default 50." },
+                },
+                "required": ["question"],
+            },
+        },
+        {
+            "name": "await_answer",
+            "title": "Wait for an answer",
+            "description": "Wait again for the answer to a question ask returned as pending. Returns as ask does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "integer" },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "Default 50." },
+                },
+                "required": ["question"],
+            },
+        },
+        {
+            "name": "cancel_question",
+            "title": "Cancel a question",
+            "description": "Take a pending question off the window. Returns where it stands: cancelled, or the answer if the user answered first.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "question": { "type": "integer" } },
+                "required": ["question"],
+            },
+        },
     ])
 }
 
@@ -393,10 +571,35 @@ mod tests {
     fn app(
         sent: &RefCell<Vec<(Target, Command)>>,
     ) -> impl FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + '_ {
+        // Questions are answered on the third check.
+        let mut checks = 0;
         move |target, command| {
             sent.borrow_mut().push((target, command.clone()));
             Ok(match (target, command) {
                 (Target::Window(9), _) => Err("no window 9".into()),
+                (target, Command::Ask { .. }) => Ok(Outcome::Asked {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                    question: 7,
+                }),
+                (_, Command::GetAnswer { question }) => {
+                    checks += 1;
+                    let answer = match checks {
+                        ..3 => command::Answer::Pending,
+                        _ => command::Answer::Answered {
+                            chosen: vec![1],
+                            labels: vec!["b".into()],
+                            text: None,
+                        },
+                    };
+                    Ok(Outcome::Answer { question, answer })
+                }
+                (_, Command::CancelQuestion { question }) => Ok(Outcome::Answer {
+                    question,
+                    answer: command::Answer::Cancelled,
+                }),
                 (target, Command::Open { lines, .. }) => Ok(Outcome::Opened {
                     window: match target {
                         Target::Window(id) => id,
@@ -495,7 +698,10 @@ mod tests {
                 "get_layout",
                 "layout",
                 "get_selection",
-                "close"
+                "close",
+                "ask",
+                "await_answer",
+                "cancel_question"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -652,6 +858,93 @@ mod tests {
         assert_eq!(
             targets[2],
             (Target::Window(5), Command::GetSelection { view: Some(4) })
+        );
+    }
+
+    #[test]
+    fn ask_waits_for_the_answer() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        server.poll = Duration::from_millis(1);
+        let result = call(
+            &mut server,
+            1,
+            "ask",
+            json!({
+                "question": "Which?",
+                "options": [{"label": "a", "path": "a.rs:2-3"}, {"label": "b"}],
+            }),
+        );
+        assert_eq!(
+            result["structuredContent"],
+            json!({"outcome": "answer", "question": 7, "status": "answered", "chosen": [1], "labels": ["b"]})
+        );
+        let sent = sent.borrow();
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        assert_eq!(
+            sent[0],
+            (
+                Target::New,
+                Command::Ask {
+                    question: command::Question {
+                        text: "Which?".into(),
+                        options: vec![
+                            command::Choice {
+                                label: "a".into(),
+                                anchor: Some(command::Anchor {
+                                    repo: root,
+                                    path: dir.path().join("a.rs"),
+                                    rev: None,
+                                    lines: Some(Lines { start: 2, end: 3 }),
+                                }),
+                            },
+                            command::Choice {
+                                label: "b".into(),
+                                anchor: None,
+                            },
+                        ],
+                        multiple: false,
+                        free_text: false,
+                    }
+                }
+            )
+        );
+        assert_eq!(sent.len(), 4, "asked, then checked until answered");
+        assert_eq!(server.window, Some(5), "ask makes the session's window");
+    }
+
+    #[test]
+    fn unanswered_questions_are_pending_until_awaited() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        server.poll = Duration::from_millis(1);
+        let ask = json!({"question": "Why?", "free_text": true, "timeout_seconds": 0});
+        let pending = call(&mut server, 1, "ask", ask);
+        assert_eq!(pending["structuredContent"]["status"], "pending");
+        assert_eq!(pending["structuredContent"]["question"], 7);
+        let answered = call(&mut server, 2, "await_answer", json!({"question": 7}));
+        assert_eq!(answered["structuredContent"]["status"], "answered");
+        let cancelled = call(&mut server, 3, "cancel_question", json!({"question": 7}));
+        assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
+
+        let text = |result: Value| result["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(
+            text(call(&mut server, 4, "ask", json!({"question": "?"}))),
+            "a question needs options or free_text"
+        );
+        assert_eq!(
+            text(call(
+                &mut server,
+                5,
+                "ask",
+                json!({"question": "?", "options": [{}]})
+            )),
+            "option 0 needs a label"
         );
     }
 

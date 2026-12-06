@@ -126,6 +126,70 @@ pub struct ViewInfo {
     pub rev: Option<String>,
 }
 
+/// A place in a repository: `path` at `rev` (the work tree when `None`), at `lines`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Anchor {
+    pub repo: PathBuf,
+    pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Lines>,
+}
+
+/// An option of a question; choosing it in the window shows its anchor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+}
+
+/// A question for the user (AGENT-4): options to choose one of (or several, with `multiple`),
+/// and with `free_text` a text answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<Choice>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_text: bool,
+}
+
+impl Question {
+    /// Why the user could not answer this, if they could not.
+    pub fn problem(&self) -> Option<&'static str> {
+        if self.text.trim().is_empty() {
+            Some("a question needs text")
+        } else if self.options.is_empty() && !self.free_text {
+            Some("a question needs options or free_text")
+        } else {
+            None
+        }
+    }
+}
+
+/// Where a question stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Answer {
+    /// Not answered yet.
+    Pending,
+    /// The options chosen (indexes and labels, in option order) and the text given.
+    Answered {
+        chosen: Vec<usize>,
+        labels: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// The user dismissed it without answering.
+    Dismissed,
+    /// The asker cancelled it.
+    Cancelled,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
@@ -154,6 +218,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<u64>,
     },
+    /// Shows `question` in the window until it is answered, dismissed, or cancelled.
+    Ask { question: Question },
+    /// Reads where question `question` stands.
+    GetAnswer { question: u64 },
+    /// Cancels question `question` unless it was already answered or dismissed.
+    CancelQuestion { question: u64 },
     /// Highlights `lines` of the file view `view` shows.
     Highlight {
         view: u64,
@@ -200,6 +270,17 @@ pub enum Outcome {
         view: ViewInfo,
         lines: Lines,
         text: String,
+    },
+    /// The question asked, unique within its window.
+    Asked {
+        window: u64,
+        question: u64,
+    },
+    /// Where a question stands.
+    Answer {
+        question: u64,
+        #[serde(flatten)]
+        answer: Answer,
     },
     /// The window's split tree, what each view shows, and the focused pane.
     Layout {
@@ -354,6 +435,40 @@ mod tests {
             r#"{"window":7}"#
         );
         assert_eq!(serde_json::to_string(&Target::New).unwrap(), r#""new""#);
+    }
+
+    #[test]
+    fn answers_carry_their_status() {
+        let answer = Outcome::Answer {
+            question: 2,
+            answer: Answer::Answered {
+                chosen: vec![1],
+                labels: vec!["b".into()],
+                text: None,
+            },
+        };
+        let json = serde_json::to_string(&answer).unwrap();
+        assert_eq!(
+            json,
+            r#"{"outcome":"answer","question":2,"status":"answered","chosen":[1],"labels":["b"]}"#
+        );
+        assert_eq!(serde_json::from_str::<Outcome>(&json).unwrap(), answer);
+        let pending = Outcome::Answer {
+            question: 2,
+            answer: Answer::Pending,
+        };
+        let json = serde_json::to_string(&pending).unwrap();
+        assert_eq!(
+            json,
+            r#"{"outcome":"answer","question":2,"status":"pending"}"#
+        );
+        assert_eq!(serde_json::from_str::<Outcome>(&json).unwrap(), pending);
+
+        let question: Question = serde_json::from_str(r#"{"text":"?"}"#).unwrap();
+        assert_eq!(
+            question.problem(),
+            Some("a question needs options or free_text")
+        );
     }
 
     #[test]

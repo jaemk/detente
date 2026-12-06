@@ -14,6 +14,7 @@
 pub mod code;
 pub mod conflicts;
 pub mod instance;
+pub mod questions;
 pub mod workspace;
 
 use gpui::component::input::GoToDefinition;
