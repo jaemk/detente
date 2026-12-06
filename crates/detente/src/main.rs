@@ -52,7 +52,8 @@ enum Command {
     },
     /// Show files in the detente window, starting the app when it is not running (CLI-5).
     ///
-    /// Prints `PATH: window W, view V` for each file opened. Exits 2 when a file can't be
+    /// Prints `PATH: window W, view V` for each file opened, and `, highlight H` for the focus
+    /// highlight of its lines. Exits 2 when a file can't be
     /// opened or the app can't be reached.
     Open {
         /// Files as `PATH`, `PATH:LINE`, or `PATH:START-END`.
@@ -253,8 +254,15 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
             lines,
         };
         match client.call(target, open) {
-            Ok(Ok(Outcome::Opened { window, view })) => {
-                println!("{arg}: window {window}, view {view}");
+            Ok(Ok(Outcome::Opened {
+                window,
+                view,
+                highlight,
+            })) => {
+                match highlight {
+                    Some(id) => println!("{arg}: window {window}, view {view}, highlight {id}"),
+                    None => println!("{arg}: window {window}, view {view}"),
+                }
                 target = Target::Window(window);
             }
             Ok(Ok(other)) => {

@@ -8,12 +8,18 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
 
+use detente_core::command::{Lines, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
-use gpui::component::input::{DefinitionProvider, Editor, EditorState, Position, Rope};
+use gpui::component::input::{
+    DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
+    OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope,
+};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Task, WeakEntity, Window, div, prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, Hsla, Task, WeakEntity, Window, div, prelude::*,
+    px,
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
@@ -87,6 +93,24 @@ fn links(found: Vec<Location>) -> Vec<LocationLink> {
         .collect()
 }
 
+/// Lines of a file marked in a style (WORKSP-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Highlight {
+    /// Unique within the window.
+    pub id: u64,
+    pub path: PathBuf,
+    pub lines: Lines,
+    pub style: Style,
+}
+
+/// The editor decorations that draw highlights: a fill over the text, a bar in the gutter,
+/// and a mark on the scrollbar.
+struct Decorations {
+    fills: RangeDecorationCollection,
+    gutter: GutterDecorationCollection,
+    ruler: OverviewRulerDecorationCollection,
+}
+
 pub struct CodeView {
     repo: Repo,
     /// The revision shown, or the work tree when `None`.
@@ -111,6 +135,9 @@ pub struct CodeView {
     saved: String,
     /// Unsaved text of files navigated away from, by path (NAVIGA-9).
     pub unsaved: HashMap<PathBuf, String>,
+    /// Highlights of every file the view has shown; those of the shown file are drawn.
+    pub highlights: Vec<Highlight>,
+    decorations: Decorations,
 }
 
 impl CodeView {
@@ -142,6 +169,11 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        let decorations = editor.update(cx, |state, cx| Decorations {
+            fills: state.create_range_decorations_collection(Vec::new(), cx),
+            gutter: state.create_gutter_decorations_collection(Vec::new(), cx),
+            ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
+        });
         let mut code = CodeView {
             repo,
             rev,
@@ -157,6 +189,8 @@ impl CodeView {
             picker: cx.focus_handle(),
             saved: String::new(),
             unsaved: HashMap::new(),
+            highlights: Vec::new(),
+            decorations,
         };
         code.show(location, window, cx);
         code
@@ -302,6 +336,80 @@ impl CodeView {
             .children(rows)
     }
 
+    /// Highlights `lines` of the shown file.
+    pub fn highlight(&mut self, id: u64, lines: Lines, style: Style, cx: &mut Context<Self>) {
+        self.highlights.push(Highlight {
+            id,
+            path: self.location.path.clone(),
+            lines,
+            style,
+        });
+        self.decorate(cx);
+    }
+
+    /// Removes the highlights `remove` picks, returning how many.
+    pub fn clear_highlights(
+        &mut self,
+        remove: impl Fn(&Highlight) -> bool,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let before = self.highlights.len();
+        self.highlights.retain(|h| !remove(h));
+        self.decorate(cx);
+        before - self.highlights.len()
+    }
+
+    /// The byte ranges filled in the editor, in drawing order.
+    pub fn decorated(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        self.decorations.fills.get_ranges(cx)
+    }
+
+    /// Draws the shown file's highlights.
+    fn decorate(&self, cx: &mut Context<Self>) {
+        let text = self.editor.read(cx).value().to_string();
+        let shown = self.shown.borrow().clone();
+        let theme = cx.theme();
+        let color = |style: Style| -> Hsla {
+            match style {
+                Style::Focus => theme.primary,
+                Style::Info => theme.info,
+                Style::Warning => theme.warning,
+                Style::Error => theme.danger,
+                Style::Added => theme.success,
+                Style::Removed => theme.red,
+            }
+        };
+        let drawn: Vec<(std::ops::Range<usize>, Hsla)> = self
+            .highlights
+            .iter()
+            .filter(|h| h.path == shown)
+            .filter_map(|h| Some((h.lines.byte_range(&text)?, color(h.style))))
+            .collect();
+        let fills = drawn
+            .iter()
+            .map(|(range, color)| {
+                RangeDecoration::new(range.clone())
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(color.opacity(0.25))
+            })
+            .collect();
+        let gutter = drawn
+            .iter()
+            .map(|(range, color)| GutterDecoration::new(range.clone()).with_color(*color))
+            .collect();
+        let ruler = drawn
+            .iter()
+            .map(|(range, color)| {
+                OverviewRulerDecoration::new(range.clone())
+                    .with_lane(OverviewRulerLane::Left)
+                    .with_color(*color)
+            })
+            .collect();
+        self.decorations.fills.set(fills, cx);
+        self.decorations.gutter.set(gutter, cx);
+        self.decorations.ruler.set(ruler, cx);
+    }
+
     /// The repository shown.
     pub fn repo(&self) -> &Repo {
         &self.repo
@@ -356,6 +464,7 @@ impl CodeView {
                         state.set_value(shown, window, cx);
                     });
                     *self.shown.borrow_mut() = to.path.clone();
+                    self.decorate(cx);
                 }
                 Err(error) => {
                     self.status = error.to_string();

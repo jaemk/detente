@@ -38,6 +38,14 @@ added, removed) and annotations (Markdown notes anchored to a line, shown inline
 Each has an id and an owner, the agent or the user, and can be listed and cleared by owner,
 view, or id.
 
+Built: line highlights in code views (commands `highlight` and `clear`), drawn as a fill over
+the lines, a bar in the gutter, and a mark on the scrollbar, in the theme's primary, info,
+warning, danger, success, or red. Ids are unique within the window. A highlight belongs to
+the file it was made on and is drawn while the view shows that file. `open` at lines places a
+focus highlight, replacing the one the last `open` placed in that view
+(`crates/detente-gui/tests/workspace.rs`). Not yet: character ranges, annotations, owners,
+and listing.
+
 ## WORKSP-5 Selection
 
 Each view's selection (a line or character range) is readable (AGENT-3 `get_selection`), so the

@@ -24,13 +24,12 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
             seen.push(request.clone());
             match request.command {
                 Cmd::Open { path, .. } if path.ends_with("missing") => Err("no such file".into()),
-                Cmd::Open { .. } => Ok(Outcome::Opened {
+                Cmd::Open { lines, .. } => Ok(Outcome::Opened {
                     window: 7,
                     view: seen.len() as u64,
+                    highlight: lines.map(|_| 1),
                 }),
-                Cmd::Ping => Ok(Outcome::Pong {
-                    version: "test".into(),
-                }),
+                _ => Err("unsupported".into()),
             }
         })
     });
@@ -68,7 +67,7 @@ fn opens_each_path_in_one_window() {
         .env(ipc::SOCKET_ENV, &socket)
         .assert()
         .success()
-        .stdout("lib.rs:3-5: window 7, view 1\n../README.md: window 7, view 2\n");
+        .stdout("lib.rs:3-5: window 7, view 1, highlight 1\n../README.md: window 7, view 2\n");
 
     let seen = seen.lock().unwrap();
     let root = Repo::discover(repo.path()).unwrap().root().to_path_buf();
