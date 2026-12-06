@@ -42,3 +42,16 @@ The conflict view's rows are a gpui `list`: only rows within the viewport plus 4
 are built and measured, and moving to an off-screen conflict scrolls by row (test:
 `large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). The rest
 *(planned)*: the file lists, the PR diff views, background diffs, and GitHub paging.
+
+## ARCH-6 Commands and the app instance *(planned)*
+
+Every action in a window is a command: a request and result type in `detente-core`
+(serializable as JSON, no gpui) that `detente-gui` executes against a window. Key bindings,
+toolbar buttons, the CLI (CLI-5), and the agent API (AGENT-*) all issue commands, and the GUI
+tests drive the same commands.
+
+One app process runs per user. It listens on a Unix socket only the user can reach
+(`$XDG_RUNTIME_DIR/detente/detente.sock`, or the user's temporary directory where there is no
+runtime directory) for newline-delimited JSON: a client says who it is (CLI, or an agent
+session) and which window it targets, then sends commands and receives results and events.
+`detente` with no command, or a client finding no socket, starts the app.
