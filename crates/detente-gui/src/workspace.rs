@@ -199,20 +199,35 @@ impl Workspace {
 
     /// What each view shows, by view id.
     pub fn views(&self, cx: &gpui::App) -> Vec<ViewInfo> {
-        let mut views: Vec<ViewInfo> = self
-            .tabs()
-            .map(|tab| {
-                let view = tab.view.read(cx);
-                ViewInfo {
-                    view: tab.id,
-                    repo: view.repo().root().to_path_buf(),
-                    path: view.location.path.clone(),
-                    rev: view.rev.clone(),
-                }
-            })
-            .collect();
+        let mut views: Vec<ViewInfo> = self.tabs().map(|tab| info(tab, cx)).collect();
         views.sort_by_key(|v| v.view);
         views
+    }
+
+    /// The selection of view `view` (the focused pane's shown view when `None`): what the view
+    /// shows, the lines selected (the cursor's when nothing is), and the selected text.
+    pub fn selection(
+        &self,
+        view: Option<u64>,
+        cx: &gpui::App,
+    ) -> Result<(ViewInfo, Lines, String), String> {
+        let tab = match view {
+            Some(id) => self
+                .tabs()
+                .find(|t| t.id == id)
+                .ok_or(format!("no view {id}"))?,
+            None => self
+                .panes()
+                .into_iter()
+                .find(|p| p.id == self.focused)
+                .and_then(|p| p.tabs.get(p.active))
+                .ok_or("nothing is open")?,
+        };
+        let editor = tab.view.read(cx).editor.read(cx);
+        let text = editor.text().to_string();
+        let range = editor.selected_range();
+        let selected = text.get(range.clone()).unwrap_or_default().to_owned();
+        Ok((info(tab, cx), Lines::spanning(&text, range), selected))
     }
 
     /// Rearranges the views into `layout`. Each view must be placed exactly once, and each
@@ -680,6 +695,16 @@ fn check(
                 .iter()
                 .try_for_each(|c| check(c, views, panes, placed, named))
         }
+    }
+}
+
+fn info(tab: &Tab, cx: &gpui::App) -> ViewInfo {
+    let view = tab.view.read(cx);
+    ViewInfo {
+        view: tab.id,
+        repo: view.repo().root().to_path_buf(),
+        path: view.location.path.clone(),
+        rev: view.rev.clone(),
     }
 }
 

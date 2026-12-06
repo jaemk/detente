@@ -529,6 +529,62 @@ fn keys_split_and_close_panes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let get = |view| Command::GetSelection { view };
+    assert_eq!(
+        run(cx, Target::Focused, get(None)),
+        Err("no window is open".into())
+    );
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(
+        cx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(3, 3))),
+    )
+    .unwrap();
+    let selection = |cx: &mut TestAppContext, view| match run(cx, Target::Focused, get(view)) {
+        Ok(Outcome::Selection {
+            window,
+            view,
+            lines,
+            text,
+        }) => (window, view.view, view.path, lines, text),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        selection(cx, None),
+        (1, 2, "a.rs".into(), lines(3, 3), String::new()),
+        "the cursor's line in the focused view"
+    );
+
+    // a.rs is "one\ntwo\nthree\nfour\n".
+    let editor = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        let view = window.workspace.read(cx).view(2).unwrap().clone();
+        view.read(cx).editor.clone()
+    });
+    cx.update(|cx| editor.update(cx, |e, cx| e.set_selected_range(4..13, cx)));
+    assert_eq!(
+        selection(cx, None),
+        (1, 2, "a.rs".into(), lines(2, 3), "two\nthree".into())
+    );
+    assert_eq!(selection(cx, Some(1)).1, 1, "another view by id");
+    assert_eq!(
+        run(cx, Target::Focused, get(Some(9))),
+        Err("no view 9".into())
+    );
+    run(cx, Target::Focused, Command::Close { view: 1 }).unwrap();
+    run(cx, Target::Focused, Command::Close { view: 2 }).unwrap();
+    assert_eq!(
+        run(cx, Target::Focused, get(None)),
+        Err("nothing is open".into())
+    );
+}
+
+#[gpui::test]
 fn unsaved_views_are_not_closed(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

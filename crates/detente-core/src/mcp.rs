@@ -85,6 +85,13 @@ impl<'a> Server<'a> {
                 .and_then(|t| self.send(t, Command::GetLayout))
                 .and_then(to_value),
             "layout" => self.set_layout(&args),
+            "get_selection" => int(&args, "view")
+                .and_then(|view| {
+                    // Before the session has a window, the one the user last focused.
+                    let target = self.window.map_or(Target::Focused, Target::Window);
+                    self.send(target, Command::GetSelection { view })
+                })
+                .and_then(to_value),
             "close" => int(&args, "view")
                 .and_then(|view| view.ok_or_else(|| "close needs a view".to_string()))
                 .and_then(|view| {
@@ -341,6 +348,15 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "get_selection",
+            "title": "Read the user's selection",
+            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. Use it when the user refers to code they selected or the place their cursor is.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "view": { "type": "integer", "description": "View id; the focused pane's shown view when omitted." } },
+            },
+        },
+        {
             "name": "close",
             "title": "Close a view",
             "description": "Close a view's tab, and its pane when that was the pane's last tab. A view with unsaved edits by the user is not closed. Returns the new layout as get_layout does.",
@@ -407,6 +423,20 @@ mod tests {
                     views: Vec::new(),
                     focused: 1,
                 }),
+                (target, Command::GetSelection { view }) => Ok(Outcome::Selection {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 6,
+                    },
+                    view: command::ViewInfo {
+                        view: view.unwrap_or(1),
+                        repo: "/r".into(),
+                        path: "a.rs".into(),
+                        rev: None,
+                    },
+                    lines: Lines { start: 2, end: 3 },
+                    text: "two\nthree".into(),
+                }),
                 (
                     _,
                     Command::Ping
@@ -464,6 +494,7 @@ mod tests {
                 "clear",
                 "get_layout",
                 "layout",
+                "get_selection",
                 "close"
             ]
         );
@@ -593,6 +624,34 @@ mod tests {
                     highlight: None,
                 }
             )
+        );
+    }
+
+    #[test]
+    fn get_selection_reads_the_focused_window_until_the_session_has_one() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let before = call(&mut server, 1, "get_selection", json!({}));
+        assert_eq!(
+            before["structuredContent"],
+            json!({
+                "outcome": "selection", "window": 6, "view": 1, "repo": "/r", "path": "a.rs",
+                "lines": {"start": 2, "end": 3}, "text": "two\nthree",
+            })
+        );
+        call(&mut server, 2, "open", json!({"path": "a.rs"}));
+        let after = call(&mut server, 3, "get_selection", json!({"view": 4}));
+        assert_eq!(after["structuredContent"]["window"], 5);
+        assert_eq!(after["structuredContent"]["view"], 4);
+        let targets: Vec<(Target, Command)> = sent.borrow().clone();
+        assert_eq!(
+            targets[0],
+            (Target::Focused, Command::GetSelection { view: None })
+        );
+        assert_eq!(
+            targets[2],
+            (Target::Window(5), Command::GetSelection { view: Some(4) })
         );
     }
 

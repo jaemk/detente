@@ -89,6 +89,17 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
+        Command::GetSelection { view } => {
+            let target = window(request.target, false, cx)?;
+            let ws = target.workspace.read(cx);
+            let (view, lines, text) = ws.selection(view, cx)?;
+            Ok(Outcome::Selection {
+                window: ws.id,
+                view,
+                lines,
+                text,
+            })
+        }
         Command::Close { view } => {
             let target = window(request.target, false, cx)?;
             let workspace = target.workspace.clone();

@@ -74,6 +74,11 @@ and listing.
 Each view's selection (a line or character range) is readable (AGENT-3 `get_selection`), so the
 user can point at code in the window and ask about it in the agent's terminal without copying.
 
+Built: the command `get_selection`, for a view or the focused pane's shown view: what the view
+shows, the lines the selection spans (the cursor's line when nothing is selected), and the
+selected text (`crates/detente-gui/tests/workspace.rs`). Not yet: character columns, and
+selections in the conflict view.
+
 ## WORKSP-6 History
 
 Back and forward move through the locations visited in a window, across views, including those
