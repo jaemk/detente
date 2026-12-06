@@ -64,6 +64,20 @@ agent" is off, an agent command that would move the focus or scroll the focused 
 updates its views without moving focus and shows a pending indicator; selecting the indicator
 goes there. With "follow agent" on, the agent's moves take effect at once.
 
+The agent can bring its window to the foreground (AGENT-2 `raise`) to show something while the
+window is behind others. A setting turns this off: `raise` then marks the window as wanting
+attention (the platform's urgency hint or dock bounce) without taking focus, and says so in its
+result.
+
+## WORKSP-10 Activity
+
+A collapsible side panel lists what the agent did in the window, newest last: each open,
+highlight, and annotation, with its file, lines, style, and the time. Selecting an entry goes to
+its view and lines. Next and previous buttons (and key bindings, default `]a` and `[a` in vim
+mode, alt-`]` and alt-`[` otherwise; WORKSP-12) step through the entries in order, so the user
+can walk through several highlights the agent made. Entries whose highlight was cleared stay,
+dimmed, until the panel is cleared.
+
 ## WORKSP-8 Diff view
 
 A side-by-side or unified diff with syntax highlighting, expandable context, word-level changes,
@@ -76,3 +90,32 @@ Marking the work tree reviewed records a snapshot: a commit of the work tree and
 `git stash create` (which changes nothing), kept under `refs/detente/reviewed/`. A diff from the
 last snapshot to the work tree shows what changed since the user last looked, so review of an
 agent's work is incremental.
+
+## WORKSP-11 Appearance
+
+- Syntax highlighting by file type (tree-sitter grammars, by extension: `language_for` in
+  `crates/detente-gui/src/lib.rs`), in every view that shows code.
+- Light and dark themes that follow the system setting and switch when it changes; a setting
+  pins one.
+- Color overrides in the settings file (WORKSP-12): theme colors (background, foreground,
+  highlight styles of WORKSP-4) and syntax colors by token kind.
+
+## WORKSP-12 Settings and key bindings
+
+Settings live in `$XDG_CONFIG_HOME/detente/config.toml` (`~/.config/detente/config.toml`
+without it) and apply when the file changes, without a restart. They hold the theme and color
+overrides (WORKSP-11), whether the agent may raise windows (WORKSP-7), and key bindings.
+
+Key bindings map keystrokes, including multi-key sequences (`g g`, `] a`), to actions, per
+context (code view, conflicts, picker). The defaults are the bindings of CONFLI-4 and NAVIGA-*;
+the settings file adds, replaces, or removes any of them.
+
+A vim mode, off by default and turned on by a setting, makes code views modal:
+
+- Normal mode: movement (`h j k l`, `w b e`, `0 ^ $`, `gg G`, counts, `ctrl-d ctrl-u`,
+  `{ }`, `%`), search (`/ ? n N * #`), marks, and jumps, with `ctrl-o ctrl-i` as back and
+  forward (WORKSP-6), and `gd` as go to definition (NAVIGA-1).
+- Visual and visual line mode select ranges (the selection of WORKSP-5).
+- Insert mode edits work tree files (NAVIGA-9); other revisions stay read-only.
+
+Every vim motion and command is an action, so the settings file rebinds them like any other.

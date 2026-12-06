@@ -32,6 +32,8 @@ errors. Not yet: window labels, marking disconnected windows, and the other tool
 - `layout`: the whole split tree and which views each pane holds (WORKSP-2).
 - `highlight`, `annotate`, `clear` (WORKSP-4).
 - `focus`, `scroll`, `close`: a view, pane, or range.
+- `raise`: bring the session's window to the foreground, unless the user turned that off
+  (WORKSP-7).
 
 Paths are absolute or relative to the server's working directory, or to a `repo` directory given
 per call; lines are `start_line` and `end_line` (1-based, inclusive) or a `PATH:START-END`
