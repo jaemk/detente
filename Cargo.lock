@@ -1466,6 +1466,8 @@ dependencies = [
 name = "detente-core"
 version = "0.1.2-dev"
 dependencies = [
+ "serde",
+ "serde_json",
  "similar",
  "tempfile",
 ]

@@ -55,3 +55,8 @@ One app process runs per user. It listens on a Unix socket only the user can rea
 runtime directory) for newline-delimited JSON: a client says who it is (CLI, or an agent
 session) and which window it targets, then sends commands and receives results and events.
 `detente` with no command, or a client finding no socket, starts the app.
+
+Built so far: the command types (`detente_core::command`) and the socket, its server, and its
+client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`). A socket file nobody
+answers on is replaced, and `DETENTE_SOCKET` overrides the path. Not yet built: the app serving
+it, client identity, and events.
