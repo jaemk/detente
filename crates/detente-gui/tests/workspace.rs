@@ -11,7 +11,7 @@ use detente_core::command::{
     Command, Direction, Layout, Lines, Outcome, Pane, Request, Split, Style, Target, ViewInfo,
 };
 use detente_gui::instance::{self, Instance};
-use gpui::TestAppContext;
+use gpui::{TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
     let ok = Std::new("git")
@@ -448,6 +448,111 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
     // Back to one pane; a split of one child is that child.
     set(cx, row(vec![pane(None, &[4, 3, 2, 1], None)])).unwrap();
     assert_eq!(layout(cx), (pane(Some(3), &[4, 3, 2, 1], Some(4)), 3));
+}
+
+#[gpui::test]
+fn keys_split_and_close_panes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let secondary = detente_gui::SECONDARY;
+
+    vcx.simulate_keystrokes(&format!("{secondary}-\\"));
+    assert_eq!(
+        layout(vcx),
+        (
+            row(vec![
+                pane(Some(1), &[1, 2], Some(2)),
+                pane(Some(2), &[3], Some(3)),
+            ]),
+            2
+        ),
+        "the shown tab moves to a new pane on the right"
+    );
+    vcx.simulate_keystrokes(&format!("{secondary}-alt-\\"));
+    assert_eq!(layout(vcx).1, 2, "a pane of one tab does not split");
+    vcx.simulate_keystrokes(&format!("{secondary}-k {secondary}-left"));
+    assert_eq!(layout(vcx).1, 1);
+    vcx.simulate_keystrokes(&format!("{secondary}-alt-\\"));
+    let column = |children| {
+        Layout::Split(Split {
+            split: Direction::Column,
+            children,
+        })
+    };
+    assert_eq!(
+        layout(vcx),
+        (
+            row(vec![
+                column(vec![
+                    pane(Some(1), &[1], Some(1)),
+                    pane(Some(3), &[2], Some(2)),
+                ]),
+                pane(Some(2), &[3], Some(3)),
+            ]),
+            3
+        )
+    );
+    vcx.simulate_keystrokes(&format!("{secondary}-k {secondary}-right"));
+    assert_eq!(layout(vcx).1, 2);
+    vcx.simulate_keystrokes(&format!("{secondary}-k {secondary}-right"));
+    assert_eq!(layout(vcx).1, 1, "focus wraps around");
+
+    // Closing a pane's last tab closes the pane; its split gives way to the other child.
+    vcx.simulate_keystrokes(&format!("{secondary}-w"));
+    assert_eq!(
+        layout(vcx),
+        (
+            row(vec![
+                pane(Some(3), &[2], Some(2)),
+                pane(Some(2), &[3], Some(3)),
+            ]),
+            3
+        )
+    );
+    let close = |view| Command::Close { view };
+    assert_eq!(run(vcx, Target::Focused, close(7)), Err("no view 7".into()));
+    run(vcx, Target::Focused, close(3)).unwrap();
+    assert_eq!(layout(vcx), (pane(Some(3), &[2], Some(2)), 3));
+    run(vcx, Target::Focused, close(2)).unwrap();
+    assert_eq!(
+        layout(vcx),
+        (pane(Some(3), &[], None), 3),
+        "the last pane stays"
+    );
+}
+
+#[gpui::test]
+fn unsaved_views_are_not_closed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let (handle, view) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (
+            window.handle,
+            window.workspace.read(cx).view(1).unwrap().clone(),
+        )
+    });
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                let editor = view.read(cx).editor.clone();
+                editor.update(cx, |e, cx| e.set_value("changed\n", window, cx));
+            })
+            .unwrap()
+    });
+    assert_eq!(
+        run(cx, Target::Focused, Command::Close { view: 1 }),
+        Err("view 1 has unsaved edits; save them first".into())
+    );
 }
 
 #[gpui::test]

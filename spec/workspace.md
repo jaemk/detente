@@ -25,8 +25,22 @@ last or opened in last), and the commands `get_layout` and `set_layout`. A layou
 "children": [...]}`); setting one places every view exactly once, keeps the pane ids it
 names, and leaves the focus on the pane showing the view that had it. `open` takes a pane;
 without one it reuses a tab showing the file in any pane, else opens in the focused pane
-(`crates/detente-gui/tests/workspace.rs`). Not yet: closing tabs, moving tabs by drag or key,
-and splitting from the keyboard.
+(`crates/detente-gui/tests/workspace.rs`).
+
+Tabs close by their `x`, a key, or the command `close`; a view with unsaved edits is not closed.
+Closing a pane's last tab closes the pane, unless it is the only one, and a split left with one
+child gives way to it. Splitting moves the focused pane's shown tab into a new pane beside it,
+or into the parent split when that runs the same way; a pane of one tab does not split. Keys,
+in the `Workspace` key context:
+
+| Action | Keys |
+|--------|------|
+| CloseTab | secondary-w |
+| SplitRight | secondary-\ |
+| SplitDown | secondary-alt-\ |
+| NextPane / PreviousPane | secondary-k secondary-right / secondary-k secondary-left |
+
+Not yet: moving tabs between panes by drag or key.
 
 ## WORKSP-3 Views
 

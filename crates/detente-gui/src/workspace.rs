@@ -11,6 +11,7 @@ use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::code::CodeView;
+use crate::{CloseTab, NextPane, PreviousPane, SplitDown, SplitRight, WORKSPACE_CONTEXT};
 
 pub struct Tab {
     pub id: u64,
@@ -239,14 +240,7 @@ impl Workspace {
             .find(|p| p.id == self.focused)
             .and_then(|p| p.tabs.get(p.active))
             .map(|t| t.id);
-        let old = std::mem::replace(
-            &mut self.root,
-            Node::Pane(Pane {
-                id: 0,
-                tabs: Vec::new(),
-                active: 0,
-            }),
-        );
+        let old = std::mem::replace(&mut self.root, empty_pane(0));
         let mut tabs = HashMap::new();
         take_tabs(old, &mut tabs);
         self.root = self.build(layout, &mut tabs);
@@ -281,8 +275,7 @@ impl Workspace {
                 self.build(split.children.remove(0), tabs)
             }
             Layout::Split(split) => {
-                let id = self.next_split;
-                self.next_split += 1;
+                let id = self.split_id();
                 Node::Split {
                     id,
                     direction: split.split,
@@ -370,6 +363,167 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Closes view `view`, unless it has unsaved edits. A pane left without tabs closes too,
+    /// unless it is the only one.
+    pub fn close(
+        &mut self,
+        view: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (pane, index) = self
+            .panes()
+            .into_iter()
+            .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == view)?)))
+            .ok_or(format!("no view {view}"))?;
+        let Some(p) = self.pane_mut(pane) else {
+            return Err(format!("no view {view}"));
+        };
+        if p.tabs[index].view.read(cx).modified(cx) {
+            return Err(format!("view {view} has unsaved edits; save them first"));
+        }
+        p.tabs.remove(index);
+        if index < p.active || p.active >= p.tabs.len() {
+            p.active = p.active.saturating_sub(1);
+        }
+        let emptied = p.tabs.is_empty();
+        self.opened_at.remove(&view);
+        if emptied && matches!(self.root, Node::Split { .. }) {
+            let root = std::mem::replace(&mut self.root, empty_pane(0));
+            self.root = self.prune(root).unwrap_or_else(|| empty_pane(pane));
+        }
+        let focused = self
+            .panes()
+            .iter()
+            .find(|p| p.id == self.focused)
+            .or(self.panes().first())
+            .map(|p| (p.id, p.active));
+        if let Some((pane, index)) = focused {
+            self.activate(pane, index, window, cx);
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// `node` without empty panes, splits of one child replaced by the child; `None` when
+    /// nothing is left. A split that lost children gets a new id, so its sizes start even.
+    fn prune(&mut self, node: Node) -> Option<Node> {
+        match node {
+            Node::Pane(pane) if pane.tabs.is_empty() => None,
+            Node::Pane(pane) => Some(Node::Pane(pane)),
+            Node::Split {
+                id,
+                direction,
+                children,
+            } => {
+                let count = children.len();
+                let mut children: Vec<Node> =
+                    children.into_iter().filter_map(|c| self.prune(c)).collect();
+                match children.len() {
+                    0 => None,
+                    1 => children.pop(),
+                    n => Some(Node::Split {
+                        id: if n == count { id } else { self.split_id() },
+                        direction,
+                        children,
+                    }),
+                }
+            }
+        }
+    }
+
+    fn split_id(&mut self) -> u64 {
+        self.next_split += 1;
+        self.next_split - 1
+    }
+
+    /// Moves the focused pane's shown tab into a new pane beside it: to the right for
+    /// [`Direction::Row`], below for [`Direction::Column`]. A pane of one tab stays as it is.
+    pub fn split(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focused;
+        let Some(p) = self.pane_mut(focused) else {
+            return;
+        };
+        if p.tabs.len() < 2 {
+            return;
+        }
+        let tab = p.tabs.remove(p.active);
+        p.active = p.active.min(p.tabs.len() - 1);
+        let id = self.next_pane;
+        self.next_pane += 1;
+        let mut new = Some(Pane {
+            id,
+            tabs: vec![tab],
+            active: 0,
+        });
+        let root = std::mem::replace(&mut self.root, empty_pane(0));
+        self.root = self.insert_beside(root, focused, direction, &mut new);
+        self.activate(id, 0, window, cx);
+    }
+
+    /// `node` with `new` after pane `pane`: in its parent split when that runs in `direction`,
+    /// else in a new split of the two.
+    fn insert_beside(
+        &mut self,
+        node: Node,
+        pane: u64,
+        direction: Direction,
+        new: &mut Option<Pane>,
+    ) -> Node {
+        match node {
+            Node::Pane(p) if p.id == pane => match new.take() {
+                Some(n) => Node::Split {
+                    id: self.split_id(),
+                    direction,
+                    children: vec![Node::Pane(p), Node::Pane(n)],
+                },
+                None => Node::Pane(p),
+            },
+            Node::Pane(p) => Node::Pane(p),
+            Node::Split {
+                id,
+                direction: d,
+                mut children,
+            } => {
+                let at = children
+                    .iter()
+                    .position(|c| matches!(c, Node::Pane(p) if p.id == pane));
+                match (at, new.take()) {
+                    (Some(at), Some(n)) if d == direction => {
+                        children.insert(at + 1, Node::Pane(n));
+                        Node::Split {
+                            id: self.split_id(),
+                            direction,
+                            children,
+                        }
+                    }
+                    (_, taken) => {
+                        *new = taken;
+                        Node::Split {
+                            id,
+                            direction: d,
+                            children: children
+                                .into_iter()
+                                .map(|c| self.insert_beside(c, pane, direction, new))
+                                .collect(),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Focuses the pane `by` panes after the focused one, in depth-first order, wrapping.
+    pub fn focus_pane(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let panes = self.panes();
+        let Some(at) = panes.iter().position(|p| p.id == self.focused) else {
+            return;
+        };
+        let next = panes[(at as isize + by).rem_euclid(panes.len() as isize) as usize];
+        let (pane, index) = (next.id, next.active);
+        self.activate(pane, index, window, cx);
+    }
+
     /// The view shown in the focused pane.
     pub fn active_view(&self) -> Option<&Entity<CodeView>> {
         let pane = self.panes().into_iter().find(|p| p.id == self.focused)?;
@@ -401,25 +555,43 @@ impl Workspace {
 
     fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (border, muted, active, primary) = (
+        let (border, muted, active, primary, fg) = (
             theme.border,
             theme.muted_foreground,
             theme.list_active,
             theme.primary,
+            theme.foreground,
         );
         let marked = pane.id == self.focused && matches!(self.root, Node::Split { .. });
         let id = pane.id;
         let tabs = pane.tabs.iter().enumerate().map(|(i, tab)| {
             let shown = i == pane.active;
-            div()
-                .id(("tab", tab.id))
-                .px_3()
+            let view = tab.id;
+            h_flex()
+                .id(("tab", view))
+                .gap_2()
+                .pl_3()
+                .pr_2()
                 .py_1()
                 .border_r_1()
                 .border_color(border)
                 .when(shown, |d| d.bg(active))
                 .when(!shown, |d| d.text_color(muted))
                 .child(label(tab.view.read(cx), cx))
+                .child(
+                    div()
+                        .id(("close", view))
+                        .px_1()
+                        .text_color(muted)
+                        .hover(|d| d.text_color(fg))
+                        .child("x")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            if let Err(error) = this.close(view, window, cx) {
+                                log::warn!("{error}");
+                            }
+                        })),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(id, i, window, cx)))
         });
         let body = match pane.tabs.get(pane.active) {
@@ -511,6 +683,14 @@ fn check(
     }
 }
 
+fn empty_pane(id: u64) -> Node {
+    Node::Pane(Pane {
+        id,
+        tabs: Vec::new(),
+        active: 0,
+    })
+}
+
 fn take_tabs(node: Node, out: &mut HashMap<u64, Tab>) {
     match node {
         Node::Pane(pane) => out.extend(pane.tabs.into_iter().map(|t| (t.id, t))),
@@ -539,9 +719,28 @@ impl Render for Workspace {
         let theme = cx.theme();
         let (bg, fg) = (theme.background, theme.foreground);
         v_flex()
+            .key_context(WORKSPACE_CONTEXT)
             .size_full()
             .bg(bg)
             .text_color(fg)
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                let shown = this.panes().into_iter().find(|p| p.id == this.focused);
+                if let Some(view) = shown.and_then(|p| p.tabs.get(p.active)).map(|t| t.id)
+                    && let Err(error) = this.close(view, window, cx)
+                {
+                    log::warn!("{error}");
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
+                this.split(Direction::Row, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| {
+                this.split(Direction::Column, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextPane, window, cx| this.focus_pane(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousPane, window, cx| this.focus_pane(-1, window, cx)),
+            )
             .child(self.render_node(&self.root, cx))
     }
 }
