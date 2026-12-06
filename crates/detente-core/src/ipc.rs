@@ -236,9 +236,14 @@ mod tests {
                     version: "test".into(),
                 }),
                 Command::Open { path, .. } => match request.target {
-                    Target::Window(window) => Ok(Outcome::Opened { window, view: 1 }),
+                    Target::Window(window) => Ok(Outcome::Opened {
+                        window,
+                        view: 1,
+                        highlight: None,
+                    }),
                     _ => Err(format!("no window for {}", path.display())),
                 },
+                _ => Err("unsupported".into()),
             })
         });
     }
@@ -265,7 +270,11 @@ mod tests {
         };
         assert_eq!(
             client.call(Target::Window(4), open("a.rs")).unwrap(),
-            Ok(Outcome::Opened { window: 4, view: 1 })
+            Ok(Outcome::Opened {
+                window: 4,
+                view: 1,
+                highlight: None,
+            })
         );
         assert_eq!(
             client.call(Target::New, open("b.rs")).unwrap(),

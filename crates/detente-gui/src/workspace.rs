@@ -1,6 +1,9 @@
 //! A workspace window (WORKSP-1, WORKSP-3): tabs of code views from any repositories, each with
 //! an id unique within the window. Splits into panes (WORKSP-2) are not built yet.
 
+use std::collections::HashMap;
+
+use detente_core::command::{Lines, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::Location;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
@@ -20,6 +23,9 @@ pub struct Workspace {
     /// The index of the shown tab.
     pub active: usize,
     next_view: u64,
+    next_highlight: u64,
+    /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
+    opened_at: HashMap<u64, u64>,
 }
 
 impl Workspace {
@@ -29,12 +35,88 @@ impl Workspace {
             tabs: Vec::new(),
             active: 0,
             next_view: 1,
+            next_highlight: 1,
+            opened_at: HashMap::new(),
         }
     }
 
-    /// Shows `location` of `repo` at `rev`: in the tab already showing that file, else in a
-    /// new tab. Returns the tab's view id.
+    /// Shows `lines` (or the top) of `path` in `repo` at `rev`: in the tab already showing
+    /// that file, else in a new tab. `lines` get a focus highlight, replacing the one the last
+    /// open placed in that tab. Returns the tab's view id and the highlight's id.
     pub fn open(
+        &mut self,
+        repo: Repo,
+        rev: Option<String>,
+        path: std::path::PathBuf,
+        lines: Option<Lines>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (u64, Option<u64>) {
+        let location = Location {
+            path,
+            line: lines.map(|l| l.start - 1).unwrap_or(0),
+            column: 0,
+        };
+        let view = self.show(repo, rev, location, window, cx);
+        if let Some(old) = self.opened_at.remove(&view) {
+            let _ = self.clear(Some(view), Some(old), cx);
+        }
+        let highlight = lines.and_then(|lines| self.highlight(view, lines, Style::Focus, cx).ok());
+        if let Some(id) = highlight {
+            self.opened_at.insert(view, id);
+        }
+        (view, highlight)
+    }
+
+    /// The view with id `id`.
+    pub fn view(&self, id: u64) -> Option<&Entity<CodeView>> {
+        self.tabs.iter().find(|t| t.id == id).map(|t| &t.view)
+    }
+
+    /// Highlights `lines` of the file view `view` shows.
+    pub fn highlight(
+        &mut self,
+        view: u64,
+        lines: Lines,
+        style: Style,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let entity = self.view(view).ok_or(format!("no view {view}"))?.clone();
+        let text = entity.read(cx).editor.read(cx).value().to_string();
+        if lines.byte_range(&text).is_none() {
+            return Err(format!(
+                "lines {}-{} are not in the file",
+                lines.start, lines.end
+            ));
+        }
+        let id = self.next_highlight;
+        self.next_highlight += 1;
+        entity.update(cx, |code, cx| code.highlight(id, lines, style, cx));
+        Ok(id)
+    }
+
+    /// Removes highlight `highlight`, else the highlights of `view`, else every highlight.
+    pub fn clear(
+        &mut self,
+        view: Option<u64>,
+        highlight: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let views: Vec<Entity<CodeView>> = match view {
+            Some(id) => vec![self.view(id).ok_or(format!("no view {id}"))?.clone()],
+            None => self.tabs.iter().map(|t| t.view.clone()).collect(),
+        };
+        let mut count = 0;
+        for view in views {
+            count += view.update(cx, |code, cx| {
+                code.clear_highlights(|h| highlight.is_none_or(|id| h.id == id), cx)
+            });
+        }
+        Ok(count)
+    }
+
+    /// Shows `location` in the tab showing its file, else in a new tab.
+    fn show(
         &mut self,
         repo: Repo,
         rev: Option<String>,

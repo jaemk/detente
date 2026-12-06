@@ -1,10 +1,13 @@
 //! Commands executed against workspace windows in gpui's headless test platform (ARCH-6,
-//! WORKSP-1, WORKSP-3).
+//! WORKSP-1, WORKSP-3, WORKSP-4).
+
+// Drawn byte ranges are compared as lists of ranges.
+#![allow(clippy::single_range_in_vec_init)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 
-use detente_core::command::{Command, Lines, Outcome, Request, Target};
+use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
 use detente_gui::instance::{self, Instance};
 use gpui::TestAppContext;
 
@@ -56,7 +59,19 @@ fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outc
 }
 
 fn opened(window: u64, view: u64) -> Result<Outcome, String> {
-    Ok(Outcome::Opened { window, view })
+    Ok(Outcome::Opened {
+        window,
+        view,
+        highlight: None,
+    })
+}
+
+fn highlighted(window: u64, view: u64, highlight: u64) -> Result<Outcome, String> {
+    Ok(Outcome::Opened {
+        window,
+        view,
+        highlight: Some(highlight),
+    })
 }
 
 /// A tab as `(view id, path, rev, line)`.
@@ -103,7 +118,7 @@ fn open_fills_tabs_in_the_focused_window(cx: &mut TestAppContext) {
     let lines = Some(Lines { start: 2, end: 3 });
     assert_eq!(
         run(cx, Target::Focused, open(d, "a.rs", None, lines)),
-        opened(1, 1)
+        highlighted(1, 1, 1)
     );
     assert_eq!(
         run(cx, Target::Focused, open(d, d.join("b.rs"), None, None)),
@@ -188,4 +203,162 @@ fn lines_move_the_cursor(cx: &mut TestAppContext) {
     )
     .unwrap();
     assert_eq!(tabs(cx)[0].0[0].3, 2);
+}
+
+fn lines(start: usize, end: usize) -> Lines {
+    Lines { start, end }
+}
+
+/// A highlight as `(id, path, lines, style)`.
+type Mark = (u64, PathBuf, Lines, Style);
+
+/// The highlights of view `view` in the first window, and the byte ranges drawn.
+fn highlights(cx: &mut TestAppContext, view: u64) -> (Vec<Mark>, Vec<std::ops::Range<usize>>) {
+    cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        let code = window.workspace.read(cx).view(view).unwrap().read(cx);
+        let list = code
+            .highlights
+            .iter()
+            .map(|h| (h.id, h.path.clone(), h.lines, h.style))
+            .collect();
+        (list, code.decorated(cx))
+    })
+}
+
+#[gpui::test]
+fn opening_at_lines_moves_the_focus_highlight(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // a.rs is "one\ntwo\nthree\nfour\n".
+    let first = run(
+        cx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(2, 3))),
+    );
+    assert_eq!(first, highlighted(1, 1, 1));
+    assert_eq!(
+        highlights(cx, 1),
+        (
+            vec![(1, "a.rs".into(), lines(2, 3), Style::Focus)],
+            vec![4..13]
+        )
+    );
+    let again = run(
+        cx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(4, 4))),
+    );
+    assert_eq!(again, highlighted(1, 1, 2));
+    assert_eq!(
+        highlights(cx, 1),
+        (
+            vec![(2, "a.rs".into(), lines(4, 4), Style::Focus)],
+            vec![14..18]
+        ),
+        "the earlier open's highlight is replaced"
+    );
+}
+
+#[gpui::test]
+fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let highlight = |view, start, end, style| Command::Highlight {
+        view,
+        lines: lines(start, end),
+        style,
+    };
+    let clear = |view, highlight| Command::Clear { view, highlight };
+    assert_eq!(
+        run(cx, Target::Focused, highlight(1, 1, 1, Style::Info)),
+        Err("no window is open".into())
+    );
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+
+    let added = |id| Ok(Outcome::Highlighted { highlight: id });
+    assert_eq!(
+        run(cx, Target::Focused, highlight(1, 1, 1, Style::Warning)),
+        added(1)
+    );
+    assert_eq!(
+        run(cx, Target::Window(1), highlight(1, 3, 3, Style::Error)),
+        added(2)
+    );
+    assert_eq!(
+        run(cx, Target::Focused, highlight(2, 1, 1, Style::Added)),
+        added(3)
+    );
+    assert_eq!(
+        run(cx, Target::Focused, highlight(2, 5, 6, Style::Info)),
+        Err("lines 5-6 are not in the file".into())
+    );
+    assert_eq!(
+        run(cx, Target::Focused, highlight(9, 1, 1, Style::Info)),
+        Err("no view 9".into())
+    );
+    assert_eq!(highlights(cx, 1).1, vec![0..3, 8..13]);
+
+    let cleared = |count| Ok(Outcome::Cleared { count });
+    assert_eq!(run(cx, Target::Focused, clear(None, Some(2))), cleared(1));
+    assert_eq!(highlights(cx, 1).1, vec![0..3]);
+    assert_eq!(run(cx, Target::Focused, clear(Some(2), None)), cleared(1));
+    assert!(highlights(cx, 2).0.is_empty());
+    run(cx, Target::Focused, highlight(2, 1, 1, Style::Removed)).unwrap();
+    assert_eq!(run(cx, Target::Focused, clear(None, None)), cleared(2));
+    assert_eq!(highlights(cx, 1), (Vec::new(), Vec::new()));
+}
+
+#[gpui::test]
+fn highlights_follow_their_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(
+        cx,
+        Target::Focused,
+        Command::Highlight {
+            view: 1,
+            lines: lines(1, 1),
+            style: Style::Focus,
+        },
+    )
+    .unwrap();
+    let view = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (
+            window.handle,
+            window.workspace.read(cx).view(1).unwrap().clone(),
+        )
+    });
+    let (handle, view) = view;
+    let go = |path: &str| detente_core::navigate::Location {
+        path: path.into(),
+        line: 0,
+        column: 0,
+    };
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                view.update(cx, |code, cx| code.navigate(go("b.rs"), window, cx))
+            })
+            .unwrap()
+    });
+    assert!(highlights(cx, 1).1.is_empty(), "b.rs has no highlights");
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                view.update(cx, |code, cx| code.go_back(window, cx))
+            })
+            .unwrap()
+    });
+    assert_eq!(
+        highlights(cx, 1).1,
+        vec![0..3],
+        "back on a.rs, its highlight returns"
+    );
 }

@@ -1,6 +1,7 @@
 //! Commands a window executes (ARCH-6): requests and results as JSON-serializable types, shared
 //! by the GUI, the CLI (CLI-5), and the agent API (AGENT-*).
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,44 @@ use serde::{Deserialize, Serialize};
 pub struct Lines {
     pub start: usize,
     pub end: usize,
+}
+
+impl Lines {
+    /// The byte range of these lines in `text`, without the last line's line break: the end
+    /// is clamped to the last line, and `None` when `start` is past it or `end < start`.
+    pub fn byte_range(&self, text: &str) -> Option<Range<usize>> {
+        if self.start == 0 || self.end < self.start {
+            return None;
+        }
+        // Each line's start and end, without its line break.
+        let mut offset = 0;
+        let mut lines = Vec::new();
+        for line in text.split_inclusive('\n') {
+            let content = line.trim_end_matches(['\n', '\r']).len();
+            lines.push(offset..offset + content);
+            offset += line.len();
+        }
+        if lines.is_empty() {
+            lines.push(0..0);
+        }
+        let first = lines.get(self.start - 1)?;
+        let last = &lines[(self.end - 1).min(lines.len() - 1)];
+        Some(first.start..last.end)
+    }
+}
+
+/// How a highlight looks (WORKSP-4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    /// What the user should look at.
+    #[default]
+    Focus,
+    Info,
+    Warning,
+    Error,
+    Added,
+    Removed,
 }
 
 /// The window a command applies to.
@@ -40,6 +79,21 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<Lines>,
     },
+    /// Highlights `lines` of the file view `view` shows.
+    Highlight {
+        view: u64,
+        lines: Lines,
+        #[serde(default)]
+        style: Style,
+    },
+    /// Removes highlight `highlight`, else every highlight of view `view`, else every highlight
+    /// in the window.
+    Clear {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        highlight: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,10 +102,20 @@ pub enum Outcome {
     Pong {
         version: String,
     },
-    /// The view opened, and the window it is in.
+    /// The view opened, the window it is in, and the focus highlight of the lines opened at.
     Opened {
         window: u64,
         view: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        highlight: Option<u64>,
+    },
+    /// The highlight added, unique within its window.
+    Highlighted {
+        highlight: u64,
+    },
+    /// How many highlights were removed.
+    Cleared {
+        count: usize,
     },
 }
 
@@ -118,6 +182,21 @@ mod tests {
         );
         assert_eq!(parse_location("f:9-3"), ("f:9-3".into(), None), "backwards");
         assert_eq!(parse_location(":3"), (":3".into(), None), "no path");
+    }
+
+    #[test]
+    fn lines_cover_their_bytes() {
+        let text = "one\ntwo\r\nthree\n";
+        let lines = |start, end| Lines { start, end }.byte_range(text);
+        assert_eq!(lines(1, 1), Some(0..3));
+        assert_eq!(lines(2, 2), Some(4..7), "without the CRLF");
+        assert_eq!(lines(1, 3), Some(0..14));
+        assert_eq!(lines(2, 9), Some(4..14), "clamped to the last line");
+        assert_eq!(lines(4, 4), None, "past the last line");
+        assert_eq!(lines(0, 1), None);
+        assert_eq!(lines(3, 2), None);
+        assert_eq!(Lines { start: 2, end: 2 }.byte_range("a\nb"), Some(2..3));
+        assert_eq!(Lines { start: 1, end: 1 }.byte_range(""), Some(0..0));
     }
 
     #[test]

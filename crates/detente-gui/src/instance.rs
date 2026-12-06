@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::git::Repo;
-use detente_core::navigate::Location;
 use gpui::{AnyWindowHandle, App, Entity, Global};
 
 use crate::workspace::Workspace;
@@ -42,22 +41,35 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let path = within(&repo, &path)?;
             repo.read(rev.as_deref(), &path)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
-            let location = Location {
-                path,
-                line: lines.map(|l| l.start - 1).unwrap_or(0),
-                column: 0,
-            };
-            let target = window(request.target, cx)?;
+            let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
-            let view = target
+            let (view, highlight) = target
                 .handle
                 .update(cx, |_, window, cx| {
                     window.activate_window();
-                    workspace.update(cx, |ws, cx| ws.open(repo, rev, location, window, cx))
+                    workspace.update(cx, |ws, cx| ws.open(repo, rev, path, lines, window, cx))
                 })
                 .map_err(|e| e.to_string())?;
             let window = target.workspace.read(cx).id;
-            Ok(Outcome::Opened { window, view })
+            Ok(Outcome::Opened {
+                window,
+                view,
+                highlight,
+            })
+        }
+        Command::Highlight { view, lines, style } => {
+            let target = window(request.target, false, cx)?;
+            let highlight = target
+                .workspace
+                .update(cx, |ws, cx| ws.highlight(view, lines, style, cx))?;
+            Ok(Outcome::Highlighted { highlight })
+        }
+        Command::Clear { view, highlight } => {
+            let target = window(request.target, false, cx)?;
+            let count = target
+                .workspace
+                .update(cx, |ws, cx| ws.clear(view, highlight, cx))?;
+            Ok(Outcome::Cleared { count })
         }
     }
 }
@@ -79,14 +91,15 @@ fn within(repo: &Repo, path: &Path) -> Result<PathBuf, String> {
 }
 
 /// The window `target` names, opening one for [`Target::New`], or for [`Target::Focused`] when
-/// there is none.
-fn window(target: Target, cx: &mut App) -> Result<WorkspaceWindow, String> {
+/// there is none and `create` is set.
+fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow, String> {
     let alive = cx.windows();
     let instance = cx.default_global::<Instance>();
     instance.windows.retain(|w| alive.contains(&w.handle));
     let open = instance.windows.clone();
     match target {
-        Target::New => new_window(cx),
+        Target::New if create => new_window(cx),
+        Target::New => Err("a new window has nothing to change".into()),
         Target::Window(id) => open
             .into_iter()
             .find(|w| w.workspace.read(cx).id == id)
@@ -100,7 +113,8 @@ fn window(target: Target, cx: &mut App) -> Result<WorkspaceWindow, String> {
                 .cloned();
             match focused {
                 Some(window) => Ok(window),
-                None => new_window(cx),
+                None if create => new_window(cx),
+                None => Err("no window is open".into()),
             }
         }
     }
