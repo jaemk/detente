@@ -11,8 +11,11 @@
 )]
 #![doc = include_str!("../README.md")]
 
+pub mod command;
 pub mod conflict;
 pub mod git;
+#[cfg(unix)]
+pub mod ipc;
 pub mod merge;
 pub mod navigate;
 pub mod operation;
