@@ -36,6 +36,6 @@ has lines. Exits 0 when every file opened, 2
 otherwise (a path outside a repository, a file missing at the revision, no app). Tests:
 `crates/detente/tests/open.rs`, `crates/detente-gui/tests/workspace.rs`.
 
-## CLI-6 `detente mcp` *(planned)*
+## CLI-6 `detente mcp`
 
-Runs the agent API's MCP server on stdin and stdout (AGENT-1).
+Runs the agent API's MCP server on stdin and stdout (AGENT-1). Exits 0 when stdin ends.

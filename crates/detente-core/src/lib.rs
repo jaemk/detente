@@ -16,6 +16,7 @@ pub mod conflict;
 pub mod git;
 #[cfg(unix)]
 pub mod ipc;
+pub mod mcp;
 pub mod merge;
 pub mod navigate;
 pub mod operation;

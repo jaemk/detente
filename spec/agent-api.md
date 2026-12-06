@@ -16,6 +16,13 @@ and is marked disconnected.
 
 Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 
+Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): the stdio server
+(`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
+reconnecting when the connection drops; the session window, made by the first `open` and
+replaced when the user closed it; the tools `open`, `highlight`, and `clear` (AGENT-2). Tool
+results carry the command's outcome as JSON text and structured content; refusals are tool
+errors. Not yet: window labels, marking disconnected windows, and the other tools.
+
 ## AGENT-2 Showing
 
 - `open`: a file at a revision (default the work tree), scrolled to a line range, in a pane
@@ -26,8 +33,9 @@ Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 - `highlight`, `annotate`, `clear` (WORKSP-4).
 - `focus`, `scroll`, `close`: a view, pane, or range.
 
-Paths are relative to a repository root given per call or set once per session. Tools return the
-ids of the views and marks they made.
+Paths are absolute or relative to the server's working directory, or to a `repo` directory given
+per call; lines are `start_line` and `end_line` (1-based, inclusive) or a `PATH:START-END`
+suffix. Tools return the ids of the views and marks they made.
 
 ## AGENT-3 Reading
 

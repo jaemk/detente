@@ -69,6 +69,12 @@ enum Command {
         #[arg(long)]
         new_window: bool,
     },
+    /// Serve the agent API over MCP on stdin and stdout (CLI-6, AGENT-1).
+    ///
+    /// Each server is one agent session with its own window, opened on its first `open`.
+    /// Connects to the app on the first tool call, starting it when it is not running. Set
+    /// up Claude Code with `claude mcp add detente -- detente mcp`.
+    Mcp,
     /// Run the app with no window, serving `detente open` and agents (ARCH-6).
     #[command(hide = true)]
     Serve,
@@ -216,6 +222,7 @@ fn main() -> ExitCode {
             };
             open(&paths, rev, target)
         }
+        Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
         None => open_gui(),
     }
@@ -224,7 +231,6 @@ fn main() -> ExitCode {
 #[cfg(unix)]
 fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     use detente_core::command::{self, Outcome};
-    use detente_core::git::Repo;
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut client = match connect() {
@@ -236,22 +242,13 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     };
     let mut failed = false;
     for arg in paths {
-        let (path, lines) = command::parse_location(arg);
-        let path = cwd.join(path);
-        let dir = path.parent().unwrap_or(&cwd);
-        let repo = match Repo::discover(dir) {
-            Ok(repo) => repo,
+        let open = match command::open_command(&cwd, arg, rev.clone(), None) {
+            Ok(open) => open,
             Err(error) => {
-                eprintln!("error: {arg}: {error}");
+                eprintln!("error: {error}");
                 failed = true;
                 continue;
             }
-        };
-        let open = command::Command::Open {
-            repo: repo.root().to_path_buf(),
-            path,
-            rev: rev.clone(),
-            lines,
         };
         match client.call(target, open) {
             Ok(Ok(Outcome::Opened {
@@ -284,6 +281,39 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+#[cfg(unix)]
+fn mcp() -> ExitCode {
+    use detente_core::ipc::Client;
+    use detente_core::mcp::Server;
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut client: Option<Client> = None;
+    let mut server = Server::new(cwd, move |target, command| {
+        // A connection that fails is dropped, and the next call reconnects (and restarts the
+        // app if it exited).
+        let mut connected = match client.take() {
+            Some(client) => client,
+            None => connect()?,
+        };
+        let result = connected.call(target, command)?;
+        client = Some(connected);
+        Ok(result)
+    });
+    match server.run(std::io::stdin().lock(), std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn mcp() -> ExitCode {
+    eprintln!("error: `detente mcp` needs a Unix socket, which this platform lacks");
+    ExitCode::from(2)
 }
 
 #[cfg(not(unix))]
