@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1-dev"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -19,5 +19,5 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-detente-core = { path = "crates/detente-core", version = "0.1.0" }
-detente-gui = { path = "crates/detente-gui", version = "0.1.0" }
+detente-core = { path = "crates/detente-core", version = "0.1.1-dev" }
+detente-gui = { path = "crates/detente-gui", version = "0.1.1-dev" }
