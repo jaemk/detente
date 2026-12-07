@@ -141,6 +141,26 @@ pub struct Visible {
     pub lines: Option<Lines>,
 }
 
+/// A message the user sent the agent from a window (AGENT-9): a note, and the selection when
+/// the message was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selected>,
+}
+
+/// A view's selection: as in [`Outcome::Selection`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selected {
+    #[serde(flatten)]
+    pub view: ViewInfo,
+    pub lines: Lines,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_lines: Option<Lines>,
+    pub text: String,
+}
+
 /// A place in a repository: `path` at `rev` (the work tree when `None`), at `lines`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Anchor {
@@ -377,6 +397,8 @@ pub enum Command {
     Scroll { view: u64, lines: Lines },
     /// Reads the lines each pane shows.
     GetVisible,
+    /// Reads the messages the user sent from the window since the last read, and clears them.
+    GetMessages,
     /// Reads the selection of view `view` (the focused pane's shown view when `None`).
     GetSelection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -491,6 +513,11 @@ pub enum Outcome {
         question: u64,
         #[serde(flatten)]
         answer: Answer,
+    },
+    /// The messages the user sent from a window, oldest first.
+    Messages {
+        window: u64,
+        messages: Vec<Message>,
     },
     /// The lines each pane's shown view shows, pane by pane.
     Visible {

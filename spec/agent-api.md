@@ -31,8 +31,7 @@ errors. Each request carries the session's label (the repository's directory nam
 working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection,
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
-(`crates/detente-gui/tests/workspace.rs`). Not yet: `annotate`, `propose_patch` (AGENT-7), and
-`get_messages` (AGENT-9).
+(`crates/detente-gui/tests/workspace.rs`). Not yet: `annotate` and `propose_patch` (AGENT-7).
 
 ## AGENT-2 Showing
 
@@ -133,3 +132,11 @@ The user can send the selection with a note to the agent's queue from the window
 `get_messages` returns and clears the queue. The server also offers the selection as the
 resource `detente://selection` and notifies subscribers when it changes, for clients that
 support resource subscriptions.
+
+Built: the command `get_messages` and the MCP tool of the same name, which reads the session's
+window (before it has one, the window the user focused last). Send selection in the side
+panel's Message the agent section (shown in a session's window, or while messages wait), or
+secondary-alt-m, starts a message with the focused view's selection (the cursor's line when
+nothing is selected); Send queues it with the note, and the panel counts those waiting until
+the agent reads them (`crates/detente-gui/tests/workspace.rs`,
+`crates/detente-core/src/mcp.rs`). Not yet: the `detente://selection` resource.

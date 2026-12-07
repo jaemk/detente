@@ -305,6 +305,15 @@ scenario_session() {
     "\"$(xdotool search --classname detente getwindowname | tail -1)\"" \
     '. == "acceptance-repo (disconnected) - detente: src/lib.rs @ work tree"'
   shot disconnected "a bar above the panes: 'The agent session acceptance-repo disconnected; its next command reconnects this window.'"
+  key ctrl+alt+m
+  gui type "Why is this public?"
+  sleep 0.5
+  shot message "the side panel's 'Message the agent' shows 'src/lib.rs:1', the note box with 'Why is this public?', and Send and Cancel"
+  gui click 1180 254
+  sleep 0.3
+  r=$(gui send '{"command":"get_messages"}')
+  check "get_messages returns the note and selection" "$r" \
+    '.messages[0].note == "Why is this public?" and .messages[0].selection.path == "src/lib.rs"'
 }
 
 all=(open diff pull question tour findings settings session)

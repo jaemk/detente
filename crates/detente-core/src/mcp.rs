@@ -162,6 +162,11 @@ impl<'a> Server<'a> {
                     self.send(target, Command::Scroll { view, lines })
                 })
                 .and_then(to_value),
+            "get_messages" => {
+                // Before the session has a window, the one the user last focused.
+                let target = self.window.map_or(Target::Focused, Target::Window);
+                self.send(target, Command::GetMessages).and_then(to_value)
+            }
             "get_visible" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::GetVisible))
@@ -994,6 +999,12 @@ fn tools() -> Value {
             "description": "Read what each pane of this session's window shows: the pane, its shown view and file, and the lines in view (in a diff, of the shown file's new version; its old version when only removed lines are). Use it to see what the user is looking at.",
             "inputSchema": { "type": "object", "properties": {} },
         },
+        {
+            "name": "get_messages",
+            "title": "Read the user's messages",
+            "description": "Read and clear the messages the user sent from this session's window (before the session opened one, the detente window the user focused last), oldest first: each a note and the selection when it was written (view, file, lines, and text, as get_selection gives). The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS). Call it when the user says they sent something from detente.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
     ]);
     let mut all = tools.as_array().cloned().unwrap_or_default();
     all.extend(views.as_array().cloned().unwrap_or_default());
@@ -1191,6 +1202,16 @@ mod tests {
                         lines: Some(Lines { start: 1, end: 40 }),
                     }],
                 }),
+                (target, Command::GetMessages) => Ok(Outcome::Messages {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 6,
+                    },
+                    messages: vec![command::Message {
+                        note: "why?".into(),
+                        selection: None,
+                    }],
+                }),
                 (target, Command::GetSelection { view }) => Ok(Outcome::Selection {
                     window: match target {
                         Target::Window(id) => id,
@@ -1286,7 +1307,8 @@ mod tests {
                 "list_findings",
                 "focus",
                 "scroll",
-                "get_visible"
+                "get_visible",
+                "get_messages"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -1588,6 +1610,24 @@ mod tests {
             targets[2],
             (Target::Window(5), Command::GetSelection { view: Some(4) })
         );
+    }
+
+    #[test]
+    fn get_messages_reads_the_focused_window_until_the_session_has_one() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let before = call(&mut server, 1, "get_messages", json!({}));
+        assert_eq!(
+            before["structuredContent"],
+            json!({"outcome": "messages", "window": 6, "messages": [{"note": "why?"}]})
+        );
+        call(&mut server, 2, "open", json!({"path": "a.rs"}));
+        let after = call(&mut server, 3, "get_messages", json!({}));
+        assert_eq!(after["structuredContent"]["window"], 5);
+        let targets: Vec<Target> = sent.borrow().iter().map(|(t, _)| *t).collect();
+        assert_eq!(targets[0], Target::Focused);
+        assert_eq!(targets[2], Target::Window(5));
     }
 
     #[test]

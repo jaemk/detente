@@ -632,6 +632,60 @@ fn views_are_focused_and_scrolled_and_what_is_in_view_read(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(
+        cx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(3, 3))),
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let read = |vcx: &mut VisualTestContext| {
+        let request = Request {
+            id: 1,
+            target: Target::Focused,
+            session: None,
+            command: Command::GetMessages,
+        };
+        match vcx.update(|_, cx| instance::execute(request, cx)) {
+            Ok(Outcome::Messages { messages, .. }) => messages,
+            other => panic!("{other:?}"),
+        }
+    };
+
+    vcx.simulate_keystrokes(&format!("{}-alt-m", detente_gui::SECONDARY));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| ws.read(cx).composing.is_some()));
+    vcx.simulate_input("is this right?");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)))
+        .unwrap();
+    assert!(vcx.update(|_, cx| ws.read(cx).composing.is_none()));
+
+    // A second, dropped.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    vcx.simulate_input("never mind");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cancel_message(window, cx)));
+
+    let messages = read(vcx);
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].note, "is this right?");
+    let selection = messages[0].selection.clone().unwrap();
+    assert_eq!(
+        (selection.view.path, selection.lines),
+        (PathBuf::from("a.rs"), lines(3, 3)),
+        "the cursor's line when nothing is selected"
+    );
+    assert!(read(vcx).is_empty(), "reading clears them");
+    let sent = vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)));
+    assert_eq!(sent, Err("no message is being written".into()));
+}
+
+#[gpui::test]
 fn unsaved_views_are_not_closed(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

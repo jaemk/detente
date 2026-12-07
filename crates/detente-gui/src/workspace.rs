@@ -20,9 +20,9 @@ use crate::findings::Found;
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
-    CloseTab, GoBack, GoForward, MoveTabToNextPane, MoveTabToPreviousPane, NextActivity, NextPane,
-    NextStep, PreviousActivity, PreviousPane, PreviousStep, SplitDown, SplitRight,
-    WORKSPACE_CONTEXT,
+    CloseTab, GoBack, GoForward, MessageAgent, MoveTabToNextPane, MoveTabToPreviousPane,
+    NextActivity, NextPane, NextStep, PreviousActivity, PreviousPane, PreviousStep, SplitDown,
+    SplitRight, WORKSPACE_CONTEXT,
 };
 
 pub struct Tab {
@@ -139,6 +139,10 @@ pub struct Workspace {
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
     pub revisit: Vec<u64>,
+    /// Messages the user sent the agent (AGENT-9), oldest first, until it reads them.
+    pub messages: Vec<command::Message>,
+    /// The message being written, if one is.
+    pub composing: Option<crate::messages::Composing>,
 }
 
 /// An agent session's hold on a window.
@@ -179,6 +183,8 @@ impl Workspace {
             activity_collapsed: false,
             visited: Vec::new(),
             revisit: Vec::new(),
+            messages: Vec::new(),
+            composing: None,
         }
     }
 
@@ -1371,6 +1377,7 @@ impl Render for Workspace {
             self.question_panel(cx),
             self.tour_panel(cx),
             self.finding_panel(cx),
+            self.message_panel(cx),
             self.activity_panel(cx),
         ]
         .into_iter()
@@ -1442,6 +1449,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &NextStep, window, cx| this.step_tour(1, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
             .on_action(cx.listener(|this, _: &NextActivity, window, cx| {
                 if let Err(error) = this.step_activity(true, window, cx) {
