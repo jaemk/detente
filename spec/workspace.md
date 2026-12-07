@@ -162,7 +162,8 @@ Keys, in the `Diff` key context:
 | CopyRows | secondary-c |
 | NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
 
-Not yet: side-by-side, collapsed context, word-level changes, highlights in diffs, choosing the shown file by command, renames, and computing off the UI thread.
+A tour step's highlights color the new line numbers of their lines (AGENT-5).
+Not yet: side-by-side, collapsed context, word-level changes, `highlight` and `annotate` on diffs, choosing the shown file by command, renames, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 

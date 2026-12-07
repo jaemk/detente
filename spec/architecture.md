@@ -28,8 +28,11 @@ or a URL; the token from `gh auth token`, else `GITHUB_TOKEN`; and a GraphQL cli
 with rustls on ring) reading a pull request's overview and every page of its changed files
 with their viewed state; and fetching a pull request's base and head commits into the work
 tree (by commit, else by `refs/pull/N/head` and the base branch) and finding the merge base.
-`cargo run -p detente-core --example pull -- OWNER/NAME#N` prints one. Not yet: the device
-flow login, review threads, reviews, the timeline, and writes.
+`cargo run -p detente-core --example pull -- OWNER/NAME#N` prints one. The client also reads
+review threads, the pending review, checks, reviewers, labels, and the timeline, lists the
+pull requests asking for review and the viewer's own, and writes: viewed files, replies,
+resolving, comments, reviews, and commits of suggestions to the head branch (REVIEW-*). Not yet:
+the device flow login.
 
 ## ARCH-4 Code intelligence *(planned)*
 
@@ -70,7 +73,7 @@ client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`); and the
 (`detente_gui::instance`): connection threads hand requests to the app's thread, which runs
 them against workspace windows (WORKSP-1) one at a time. A socket file nobody answers on is
 replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command serves the socket
-unless another app already does, but still opens its own window. Not yet built: client
-identity, events, and commands beyond `ping`, `open`, `open_diff`, `open_pr`, `highlight`,
-`clear`, `get_layout`, `set_layout`, `close`, `get_selection`, `ask`, `get_answer`, `cancel_question`, `tour`,
-`get_tour`, `cancel_tour`, `add_findings`, `update_finding`, and `list_findings`.
+unless another app already does, but still opens its own window. A request carries its agent
+session's label, and the window it runs in belongs to that session's connection (AGENT-1). The
+commands are the variants of `detente_core::command::Command` (AGENT-2 to AGENT-9). Not yet
+built: events; clients wait by asking again.
