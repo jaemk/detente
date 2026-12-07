@@ -263,3 +263,46 @@ fn questions_of_several_options_dismissed_and_cancelled(cx: &mut TestAppContext)
     assert_eq!(again, Err("question 3 is closed".into()));
     assert!(vcx.update(|_, cx| ws.read(cx).open_question().is_none()));
 }
+
+#[gpui::test]
+fn questions_are_answered_with_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let options = || vec![choice("a", None), choice("b", None), choice("c", None)];
+    run(cx, ask(options(), true, true)).unwrap();
+    run(cx, ask(options(), false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    // The text box has the focus; the keys work from it.
+    vcx.simulate_input("why");
+    vcx.simulate_keystrokes("alt-3 alt-1 alt-9");
+    let enter = format!("{}-enter", detente_gui::SECONDARY);
+    vcx.simulate_keystrokes(&enter);
+    assert_eq!(
+        answer(vcx, 1),
+        Ok(Answer::Answered {
+            chosen: vec![0, 2],
+            labels: vec!["a".into(), "c".into()],
+            text: Some("why".into()),
+        })
+    );
+    assert_eq!(
+        answer(vcx, 2),
+        Ok(Answer::Pending),
+        "one key answers one question"
+    );
+
+    vcx.simulate_keystrokes(&enter);
+    assert_eq!(answer(vcx, 2), Ok(Answer::Pending), "nothing chosen yet");
+    vcx.simulate_keystrokes("alt-2");
+    vcx.simulate_keystrokes(&enter);
+    assert_eq!(
+        answer(vcx, 2),
+        Ok(Answer::Answered {
+            chosen: vec![1],
+            labels: vec!["b".into()],
+            text: None,
+        })
+    );
+}

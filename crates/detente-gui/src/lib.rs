@@ -147,6 +147,26 @@ actions!(
         PreviousActivity,
         /// Write a message to the agent with the selection (AGENT-9).
         MessageAgent,
+        /// Choose the open question's first option (AGENT-4).
+        ChooseOption1,
+        /// Choose the open question's second option.
+        ChooseOption2,
+        /// Choose the open question's third option.
+        ChooseOption3,
+        /// Choose the open question's fourth option.
+        ChooseOption4,
+        /// Choose the open question's fifth option.
+        ChooseOption5,
+        /// Choose the open question's sixth option.
+        ChooseOption6,
+        /// Choose the open question's seventh option.
+        ChooseOption7,
+        /// Choose the open question's eighth option.
+        ChooseOption8,
+        /// Choose the open question's ninth option.
+        ChooseOption9,
+        /// Answer the open question with the options chosen and the text written.
+        AnswerQuestion,
     ]
 );
 
@@ -277,6 +297,16 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             MoveTabToPreviousPane,
             w,
         ),
+        KeyBinding::new("alt-1", ChooseOption1, w),
+        KeyBinding::new("alt-2", ChooseOption2, w),
+        KeyBinding::new("alt-3", ChooseOption3, w),
+        KeyBinding::new("alt-4", ChooseOption4, w),
+        KeyBinding::new("alt-5", ChooseOption5, w),
+        KeyBinding::new("alt-6", ChooseOption6, w),
+        KeyBinding::new("alt-7", ChooseOption7, w),
+        KeyBinding::new("alt-8", ChooseOption8, w),
+        KeyBinding::new("alt-9", ChooseOption9, w),
+        KeyBinding::new(secondary("cmd-enter", "ctrl-enter"), AnswerQuestion, w),
     ]
 }
 
