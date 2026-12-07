@@ -43,3 +43,10 @@ otherwise (a path outside a repository, a file missing at the revision, no app).
 ## CLI-6 `detente mcp`
 
 Runs the agent API's MCP server on stdin and stdout (AGENT-1). Exits 0 when stdin ends.
+
+## CLI-7 `detente send [--window ID | --new-window] JSON`
+
+Hidden; for scripts and the acceptance suite (`scripts/acceptance.sh`). Sends one command of
+ARCH-6, written as its JSON (e.g. `{"command":"get_layout"}`), to the running app, starting it
+as `detente open` does, and prints the outcome as JSON. Exits 2 when the JSON is not a command,
+the app refuses it, or no app answers (`crates/detente/tests/open.rs`).

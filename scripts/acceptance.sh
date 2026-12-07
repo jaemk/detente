@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+#
+# Acceptance suite: runs the real app on its own virtual X display, drives it with commands
+# (`detente send`) and keystrokes, checks outcomes, and saves screenshots for review. Linux
+# only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
+#
+# Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
+# Scenarios: open diff pull question tour findings
+#
+# Writes local/acceptance/: report.md (each screenshot and what it should show), the
+# screenshots, and each scenario's app log. Exits 1 when a check fails.
+#
+set -euo pipefail
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+out="$root/local/acceptance"
+rm -rf "$out"
+mkdir -p "$out"
+export GUI_STATE="$out/state" GUI_DISPLAY=${ACCEPTANCE_DISPLAY:-:98} GUI_OFFLINE=1
+export DISPLAY=$GUI_DISPLAY
+gui() { bash "$root/scripts/gui.sh" "$@"; }
+
+failed=0
+report="$out/report.md"
+echo "# Acceptance run" >"$report"
+
+check() { # check DESCRIPTION JSON JQ_FILTER
+  if jq -e "$3" >/dev/null <<<"$2"; then
+    echo "  ok: $1"
+  else
+    echo "  FAILED: $1"
+    echo "    filter: $3"
+    echo "    got: $2"
+    failed=1
+  fi
+}
+
+shot() { # shot NAME WHAT_IT_SHOULD_SHOW
+  local name="$scenario-$1.png" taken
+  taken=$(gui shot "$scenario-$1")
+  mv "$GUI_STATE/$name" "$out/$name"
+  echo "- \`$name\`: $2" >>"$report"
+  echo "  shot: local/acceptance/$name${taken#*.png}"
+}
+
+# Clicks in the app window's editor area: without a window manager, keys reach the app only
+# after a click (moving the pointer is not enough).
+focus() {
+  local id
+  id=$(xdotool search --classname detente | tail -1)
+  xdotool mousemove --window "$id" 900 600 click 1
+  sleep 0.3
+}
+
+key() { gui key "$@"; sleep 0.3; }
+
+# A repository where branch `fix` changes src/lib.rs and adds src/new.rs, and `main` then
+# moves on.
+repo="$out/repo"
+git_() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -c user.name=acceptance -c user.email=acceptance@example.com -C "$repo" "$@"
+}
+make_repo() {
+  mkdir -p "$repo/src"
+  git_ init -q -b main
+  {
+    echo "//! A small library."
+    echo
+    for i in $(seq 1 30); do
+      echo "pub fn f$i(x: u32) -> u32 {"
+      echo "    x + $i"
+      echo "}"
+      echo
+    done
+  } >"$repo/src/lib.rs"
+  printf '# fixture\n\nA repository for the acceptance suite.\n' >"$repo/README.md"
+  git_ add .
+  git_ commit -qm "start"
+  fork=$(git_ rev-parse HEAD)
+  git_ checkout -q -b fix
+  sed -i 's/    x + 3$/    x * 3/; s/    x + 20$/    x.saturating_add(20)/' "$repo/src/lib.rs"
+  printf 'pub fn new() -> u32 {\n    42\n}\n' >"$repo/src/new.rs"
+  git_ add .
+  git_ commit -qm "fix"
+  head=$(git_ rev-parse HEAD)
+  git_ checkout -q main
+  printf 'notes\n' >"$repo/NOTES.md"
+  git_ add .
+  git_ commit -qm "notes"
+  tip=$(git_ rev-parse HEAD)
+  git_ checkout -q fix
+}
+
+scenario_open() {
+  local r
+  r=$(gui send "$(jq -nc --arg repo "$repo" \
+    '{command:"open", repo:$repo, path:"src/lib.rs", lines:{start:9, end:12}}')")
+  check "open answers with a view and a highlight" "$r" \
+    '.outcome == "opened" and .view == 1 and .highlight == 1'
+  r=$(gui send '{"command":"get_layout"}')
+  check "the layout has the file" "$r" '.views[0].path == "src/lib.rs"'
+  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view"
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
+  check "a missing file is refused" "\"$r\"" 'test("missing.rs")'
+}
+
+scenario_diff() {
+  local r
+  r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --arg rev "$head" \
+    '{command:"open_diff", repo:$repo, base:$base, rev:$rev}')")
+  check "open_diff answers with a view" "$r" '.outcome == "opened"'
+  r=$(gui send '{"command":"get_layout"}')
+  check "the diff shows the first changed file" "$r" \
+    '.views[0].path == "src/lib.rs" and .views[0].base != null'
+  shot lib "diff of src/lib.rs: two hunks (f3, f20), removed lines red, added green; file list src/lib.rs, src/new.rs"
+  focus
+  key F8
+  r=$(gui send '{"command":"get_layout"}')
+  check "F8 shows the next file" "$r" '.views[0].path == "src/new.rs"'
+  shot new "diff of src/new.rs, all added; src/new.rs selected in the file list"
+}
+
+scenario_pull() {
+  local pull r
+  pull=$(jq -nc --arg base "$tip" --arg head "$head" '{
+    id: "PR_acceptance", repository: {owner: "acceptance", name: "fixture"}, number: 7,
+    title: "Fix f3 and f20, add new", body: "Changes **two** functions.\n\n- `f3` multiplies\n- `f20` saturates",
+    url: "https://github.com/acceptance/fixture/pull/7", state: "open", draft: false,
+    author: "someone", base_ref: "main", head_ref: "fix", base_oid: $base, head_oid: $head,
+    additions: 5, deletions: 2,
+    files: [
+      {path: "src/lib.rs", additions: 2, deletions: 2, viewed: "viewed"},
+      {path: "src/new.rs", additions: 3, deletions: 0, viewed: "dismissed"}
+    ]}')
+  r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --argjson pull "$pull" \
+    '{command:"open_pr", repo:$repo, pull:$pull, base:$base}')")
+  check "open_pr answers with a view" "$r" '.outcome == "opened"'
+  r=$(gui send '{"command":"get_layout"}')
+  check "the pull request diffs from the merge base" "$r" \
+    ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
+  shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; src/lib.rs checked, src/new.rs unchecked and marked 'changed'"
+  focus
+  key alt+v
+  sleep 1
+  shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token: ...' in red"
+}
+
+scenario_question() {
+  local r q
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"ask", question:{
+    text: "Which **function** should change?",
+    options: [
+      {label: "f3", anchor: {repo:$repo, path:"src/lib.rs", lines:{start:11, end:13}}},
+      {label: "f20", anchor: {repo:$repo, path:"src/lib.rs", lines:{start:79, end:81}}}
+    ], free_text: true}}')")
+  check "ask answers with a question id" "$r" '.outcome == "asked"'
+  q=$(jq -r .question <<<"$r")
+  r=$(gui send "{\"command\":\"get_answer\",\"question\":$q}")
+  check "the question is pending" "$r" '.status == "pending"'
+  shot asked "side panel: 'Which function should change?' (function bold), options f3 and f20, a text box, Answer and Dismiss"
+  r=$(gui send "{\"command\":\"cancel_question\",\"question\":$q}")
+  check "cancelling it answers cancelled" "$r" '.status == "cancelled"'
+  shot cancelled "the question panel is gone"
+}
+
+scenario_tour() {
+  local r t
+  r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --arg rev "$head" '{command:"tour", steps:[
+    {note:"First, `f3` now **multiplies**.", repo:$repo, path:"src/lib.rs", rev:$rev, base:$base, diff:true, lines:{start:11, end:13}},
+    {note:"Then the new module.", repo:$repo, path:"src/new.rs", rev:$rev, base:$base, diff:true}
+  ]}')")
+  check "tour answers with a tour id" "$r" '.outcome == "tour_started"'
+  t=$(jq -r .tour <<<"$r")
+  shot step1 "tour panel 'Step 1 of 2' with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3"
+  focus
+  key F9
+  r=$(gui send "{\"command\":\"get_tour\",\"tour\":$t}")
+  check "F9 moves to the second step" "$r" '.step == 1 and .status == "pending"'
+  shot step2 "tour panel 'Step 2 of 2', Done instead of Next; the diff of src/new.rs"
+}
+
+scenario_findings() {
+  local r
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"add_findings", findings:[
+    {severity:"low", title:"Name is vague", body:"`f20` says nothing.", repo:$repo, path:"src/lib.rs", lines:{start:79, end:81}},
+    {severity:"high", title:"Overflow", body:"`x + 3` can **overflow**.", repo:$repo, path:"src/lib.rs", lines:{start:11, end:13}}
+  ]}')")
+  check "add_findings answers with both" "$r" '.outcome == "findings" and (.findings | length) == 2'
+  r=$(gui send '{"command":"list_findings"}')
+  check "both are open" "$r" '[.findings[].status] == ["open", "open"]'
+  shot list "findings panel: 'Overflow' (high) above 'Name is vague' (low)"
+}
+
+all=(open diff pull question tour findings)
+wanted=("$@")
+[ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
+
+for tool in Xvfb xdpyinfo xdotool scrot convert jq; do
+  command -v "$tool" >/dev/null || {
+    echo "missing $tool: see .claude/skills/gui/SKILL.md" >&2
+    exit 1
+  }
+done
+cargo build -q -p detente
+make_repo
+
+# The suite's own display, so windows (1400x860) fit and nothing else draws on it.
+if xdpyinfo >/dev/null 2>&1; then
+  echo "display $DISPLAY is in use; set ACCEPTANCE_DISPLAY to a free one" >&2
+  exit 1
+fi
+Xvfb "$DISPLAY" -screen 0 1600x1000x24 -nolisten tcp >"$out/xvfb.log" 2>&1 &
+xvfb=$!
+trap 'gui stop >/dev/null 2>&1 || true; kill $xvfb 2>/dev/null || true' EXIT
+for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+
+for scenario in "${wanted[@]}"; do
+  if ! declare -F "scenario_$scenario" >/dev/null; then
+    echo "unknown scenario $scenario (have: ${all[*]})" >&2
+    exit 2
+  fi
+  echo "$scenario"
+  printf '\n## %s\n\n' "$scenario" >>"$report"
+  gui start >/dev/null
+  "scenario_$scenario" || { echo "  FAILED: $scenario stopped early"; failed=1; }
+  cp "$GUI_STATE/app.log" "$out/$scenario.log"
+  gui stop >/dev/null
+done
+
+echo
+echo "screenshots: see $report for what each should show"
+exit $failed

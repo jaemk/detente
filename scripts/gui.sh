@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+#
+# Runs and drives the detente app on a virtual X display, for agents and the acceptance suite
+# (scripts/acceptance.sh). Linux only. See .claude/skills/gui/SKILL.md.
+#
+# Usage: scripts/gui.sh COMMAND [ARGS...]
+#   start              build detente; start Xvfb on the display if nothing answers there, then
+#                      `detente serve` with its own socket under the state directory
+#   stop               stop the app, and Xvfb when start started it
+#   send JSON [--window N | --new-window]
+#                      send one command (ARCH-6) and print its outcome as JSON
+#   cli ARGS...        run `detente ARGS` against the app
+#   shot NAME          screenshot the display to STATE/NAME.png once a frame is drawn; prints
+#                      the path
+#   key KEYS...        send keystrokes (X keysym names: alt+v F8 ctrl+backslash Return)
+#   type TEXT          type text into the focused window
+#   click X Y          click at screen coordinates
+#   windows            list the app's windows: id, geometry, title
+#   log                print the app's log
+#
+# Env:
+#   GUI_STATE    state directory (default ./local/gui): socket, pids, log, screenshots
+#   GUI_DISPLAY  X display (default :99)
+#   GUI_SCREEN   screen of an Xvfb this starts (default 1600x1000x24; windows are 1400x860)
+#   GUI_OFFLINE  when 1, the app gets no GitHub token, so nothing reaches GitHub
+#
+set -euo pipefail
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+state=${GUI_STATE:-$root/local/gui}
+case "$state" in /*) ;; *) state="$root/$state" ;; esac
+mkdir -p "$state"
+export DISPLAY=${GUI_DISPLAY:-:99}
+export DETENTE_SOCKET="$state/detente.sock"
+# No GPU under Xvfb: gpui draws with Mesa's software Vulkan driver (lavapipe).
+lvp=/usr/share/vulkan/icd.d/lvp_icd.json
+export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp
+bin="$root/target/debug/detente"
+
+alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+start() {
+  for tool in Xvfb xdpyinfo xdotool scrot convert; do
+    command -v "$tool" >/dev/null || {
+      echo "missing $tool: see .claude/skills/gui/SKILL.md for the packages" >&2
+      exit 1
+    }
+  done
+  [ -f "$lvp" ] || { echo "missing $lvp: install mesa-vulkan-drivers" >&2; exit 1; }
+  cargo build -q -p detente
+  if ! xdpyinfo >/dev/null 2>&1; then
+    Xvfb "$DISPLAY" -screen 0 "${GUI_SCREEN:-1600x1000x24}" -nolisten tcp >"$state/xvfb.log" 2>&1 &
+    echo $! >"$state/xvfb.pid"
+    for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+    xdpyinfo >/dev/null 2>&1 || { echo "Xvfb did not start; see $state/xvfb.log" >&2; exit 1; }
+  fi
+  if alive "$state/app.pid"; then
+    echo "running: pid $(cat "$state/app.pid") on $DISPLAY"
+    return
+  fi
+  rm -f "$DETENTE_SOCKET"
+  if [ "${GUI_OFFLINE:-}" = 1 ]; then
+    # `gh auth token` finds the user's token even with an empty GH_CONFIG_DIR (the system
+    # keyring), so the app gets a `gh` that has none.
+    mkdir -p "$state/offline"
+    printf '#!/bin/sh\necho "offline: no GitHub token" >&2\nexit 1\n' >"$state/offline/gh"
+    chmod +x "$state/offline/gh"
+    env -u GH_TOKEN -u GITHUB_TOKEN PATH="$state/offline:$PATH" RUST_LOG="${RUST_LOG:-info}" \
+      "$bin" serve >"$state/app.log" 2>&1 &
+  else
+    RUST_LOG="${RUST_LOG:-info}" "$bin" serve >"$state/app.log" 2>&1 &
+  fi
+  echo $! >"$state/app.pid"
+  for _ in $(seq 100); do [ -S "$DETENTE_SOCKET" ] && break; sleep 0.1; done
+  if [ ! -S "$DETENTE_SOCKET" ]; then
+    echo "no socket after 10s; log:" >&2
+    cat "$state/app.log" >&2
+    exit 1
+  fi
+  echo "started: pid $(cat "$state/app.pid") on $DISPLAY"
+}
+
+stop() {
+  for pid in app xvfb; do
+    if [ -f "$state/$pid.pid" ]; then
+      kill "$(cat "$state/$pid.pid")" 2>/dev/null || true
+      rm -f "$state/$pid.pid"
+    fi
+  done
+  rm -f "$DETENTE_SOCKET"
+  echo stopped
+}
+
+# Screenshots taken before the first frame is drawn are all black: retry until one is not.
+shot() {
+  local out="$state/${1:?usage: shot NAME}.png"
+  for _ in $(seq 30); do
+    scrot --overwrite "$out"
+    if [ "$(convert "$out" -format '%[fx:mean>0.01]' info:)" = 1 ]; then
+      echo "$out"
+      return
+    fi
+    sleep 0.2
+  done
+  echo "$out (still black after 6s)"
+}
+
+cmd=${1:?usage: scripts/gui.sh start|stop|send|cli|shot|key|type|click|windows|log}
+shift
+case "$cmd" in
+  start) start ;;
+  stop) stop ;;
+  send)
+    json=${1:?usage: send JSON [--window N | --new-window]}
+    shift
+    "$bin" send "$@" "$json"
+    ;;
+  cli) "$bin" "$@" ;;
+  shot) shot "$@" ;;
+  # Not `xdotool key`, which adds Alt to function keys under Xvfb (see scripts/xkey.py).
+  key) python3 "$root/scripts/xkey.py" "$@" ;;
+  type) xdotool type --delay 20 -- "$*" ;;
+  click) xdotool mousemove "${1:?X}" "${2:?Y}" click 1 ;;
+  windows)
+    for id in $(xdotool search --classname detente 2>/dev/null || true); do
+      geometry=$(xdotool getwindowgeometry "$id" | tr '\n' ' ')
+      echo "$id $geometry$(xdotool getwindowname "$id")"
+    done
+    ;;
+  log) cat "$state/app.log" ;;
+  *)
+    echo "unknown command $cmd" >&2
+    exit 2
+    ;;
+esac

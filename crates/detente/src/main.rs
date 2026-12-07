@@ -94,6 +94,18 @@ enum Command {
     /// Run the app with no window, serving `detente open` and agents (ARCH-6).
     #[command(hide = true)]
     Serve,
+    /// Send one command to the app as JSON (ARCH-6), e.g. `{"command":"get_layout"}`, and
+    /// print its outcome as JSON. For scripts and the acceptance suite.
+    #[command(hide = true)]
+    Send {
+        command: String,
+        /// Send to the window with this id.
+        #[arg(long, conflicts_with = "new_window")]
+        window: Option<u64>,
+        /// Send to a new window.
+        #[arg(long)]
+        new_window: bool,
+    },
 }
 
 fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
@@ -250,6 +262,18 @@ fn main() -> ExitCode {
             };
             review(&pull, target)
         }
+        Some(Command::Send {
+            command,
+            window,
+            new_window,
+        }) => {
+            let target = match (window, new_window) {
+                (Some(id), _) => Target::Window(id),
+                (None, true) => Target::New,
+                (None, false) => Target::Focused,
+            };
+            send(&command, target)
+        }
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
         None => open_gui(),
@@ -357,6 +381,43 @@ fn review(arg: &str, target: Target) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+#[cfg(unix)]
+fn send(json: &str, target: Target) -> ExitCode {
+    let command: detente_core::command::Command = match serde_json::from_str(json) {
+        Ok(command) => command,
+        Err(error) => {
+            eprintln!("error: not a command: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    match connect().and_then(|mut client| client.call(target, command)) {
+        Ok(Ok(outcome)) => match serde_json::to_string(&outcome) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Err(error)) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            eprintln!("error: could not reach the detente app: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn send(_json: &str, _target: Target) -> ExitCode {
+    eprintln!("error: `detente send` needs a Unix socket, which this platform lacks");
+    ExitCode::from(2)
 }
 
 #[cfg(not(unix))]

@@ -170,6 +170,34 @@ fn review_refuses_what_is_not_a_pull_request_of_a_github_repository() {
 }
 
 #[test]
+fn send_prints_the_outcome_as_json() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let send = |args: &[&str]| {
+        Command::cargo_bin("detente")
+            .unwrap()
+            .arg("send")
+            .args(args)
+            .env(ipc::SOCKET_ENV, &socket)
+            .assert()
+    };
+    send(&[
+        "--window",
+        "3",
+        r#"{"command":"open","repo":"/r","path":"a.rs","lines":{"start":2,"end":2}}"#,
+    ])
+    .success()
+    .stdout("{\"outcome\":\"opened\",\"window\":7,\"view\":1,\"highlight\":1}\n");
+    send(&[r#"{"command":"open","repo":"/r","path":"missing"}"#])
+        .code(2)
+        .stderr("error: no such file\n");
+    send(&[r#"{"command":"nope"}"#]).code(2);
+    let targets: Vec<Target> = seen.lock().unwrap().iter().map(|r| r.target).collect();
+    assert_eq!(targets, [Target::Window(3), Target::Focused]);
+}
+
+#[test]
 fn paths_outside_a_repository_fail() {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("detente.sock");

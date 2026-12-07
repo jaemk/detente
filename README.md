@@ -14,12 +14,20 @@ detente                     # open the GUI
 detente conflicts FILE...   # list the conflict hunks in files with git conflict markers
 detente resolve             # apply every obvious resolution to the unmerged files
 detente open src/lib.rs:40  # show a file in the running app, starting it if needed
+detente review 12           # show a GitHub pull request in the running app
 detente mcp                 # the MCP server agents drive the window with
 ```
 
 For Claude Code: `claude mcp add detente -- detente mcp`.
 
 See `spec/` for what is built and planned.
+
+## Testing
+
+`bash scripts/ci.sh` runs the checks CI runs. On Linux, `bash scripts/acceptance.sh` runs the
+real app on a virtual X display, drives it, and saves screenshots to `local/acceptance/`; see
+`.claude/skills/gui/SKILL.md` for the setup and for driving the app by hand with
+`scripts/gui.sh`.
 
 ## Releasing
 
