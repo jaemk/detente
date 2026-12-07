@@ -40,6 +40,15 @@ const PAGE: usize = 20;
 /// Items kept above a row scrolled to from out of view.
 const CONTEXT_ABOVE: usize = 5;
 
+/// How much of a pull request was marked viewed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub viewed_files: usize,
+    pub files: usize,
+    pub viewed_lines: usize,
+    pub lines: usize,
+}
+
 /// An item of the diff's list: a row, or the review threads under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -569,6 +578,23 @@ impl DiffView {
         let pull = self.pull.as_ref()?;
         let path = path.to_str()?;
         pull.files.iter().find(|f| f.path == path).map(|f| f.viewed)
+    }
+
+    /// The pull request's review progress (REVIEW-3): files viewed of the files listed, and
+    /// their changed lines of all changed lines.
+    pub fn progress(&self) -> Option<Progress> {
+        self.pull.as_ref()?;
+        let mut progress = Progress::default();
+        for file in &self.files {
+            let lines = file.additions + file.deletions;
+            progress.files += 1;
+            progress.lines += lines;
+            if self.viewed(&file.path) == Some(Viewed::Viewed) {
+                progress.viewed_files += 1;
+                progress.viewed_lines += lines;
+            }
+        }
+        Some(progress)
     }
 
     /// Marks file `path` of the pull request viewed, or not, here and then on GitHub. When
@@ -1109,6 +1135,24 @@ impl DiffView {
                 }))
         });
         let muted = theme.muted_foreground;
+        let counts = h_flex()
+            .flex_none()
+            .gap_1()
+            .text_xs()
+            .when(file.additions > 0, |d| {
+                d.child(
+                    div()
+                        .text_color(theme.success)
+                        .child(format!("+{}", file.additions)),
+                )
+            })
+            .when(file.deletions > 0, |d| {
+                d.child(
+                    div()
+                        .text_color(theme.red)
+                        .child(format!("-{}", file.deletions)),
+                )
+            });
         h_flex()
             .id(("file", i))
             .w_full()
@@ -1125,6 +1169,7 @@ impl DiffView {
                     .text_ellipsis()
                     .child(file.path.display().to_string()),
             )
+            .child(counts)
             .children(changed.map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
             .children(check.map(|c| div().flex_none().child(c)))
             .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
@@ -1443,21 +1488,39 @@ impl Render for DiffView {
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
         let conversation = self.conversation_panel(cx);
+        let progress = self.progress().map(|p| {
+            div()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(border)
+                .text_xs()
+                .text_color(muted)
+                .child(format!(
+                    "{} of {} files viewed, {} of {} lines",
+                    p.viewed_files, p.files, p.viewed_lines, p.lines
+                ))
+        });
         let files = (count > 1 || self.pull.is_some()).then(|| {
-            uniform_list(
-                "files",
-                count,
-                cx.processor(|this, range: Range<usize>, _window, cx| {
-                    range.map(|i| this.file_row(i, cx)).collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(&self.list)
-            .w(px(260.))
-            .h_full()
-            .flex_none()
-            .py_1()
-            .border_r_1()
-            .border_color(border)
+            v_flex()
+                .w(px(260.))
+                .h_full()
+                .flex_none()
+                .border_r_1()
+                .border_color(border)
+                .children(progress)
+                .child(
+                    uniform_list(
+                        "files",
+                        count,
+                        cx.processor(|this, range: Range<usize>, _window, cx| {
+                            range.map(|i| this.file_row(i, cx)).collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(&self.list)
+                    .flex_1()
+                    .py_1(),
+                )
         });
         v_flex()
             .key_context(crate::DIFF_CONTEXT)

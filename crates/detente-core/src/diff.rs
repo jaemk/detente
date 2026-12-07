@@ -1,6 +1,7 @@
 //! Line diffs of a file between two versions (WORKSP-8), laid out as one unified text: every
 //! line of both versions in order, removed lines before the lines that replace them.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,9 @@ pub enum Status {
 pub struct Changed {
     pub path: PathBuf,
     pub status: Status,
+    /// Lines added and removed; 0 for a binary file.
+    pub additions: usize,
+    pub deletions: usize,
 }
 
 impl Repo {
@@ -38,6 +42,22 @@ impl Repo {
         args.extend(rev);
         args.push("--");
         args.extend(scope.as_deref());
+        let mut numstat = vec!["diff", "--numstat", "-z", "--no-renames", base];
+        numstat.extend(rev);
+        numstat.push("--");
+        numstat.extend(scope.as_deref());
+        // `added<TAB>deleted<TAB>path`, with `-` for both counts of a binary file.
+        let mut counts: HashMap<PathBuf, (usize, usize)> = HashMap::new();
+        for record in self.git(&numstat)?.split(|b| *b == 0) {
+            let text = String::from_utf8_lossy(record);
+            let mut parts = text.splitn(3, '\t');
+            if let (Some(added), Some(deleted), Some(path)) =
+                (parts.next(), parts.next(), parts.next())
+            {
+                let count = (added.parse().unwrap_or(0), deleted.parse().unwrap_or(0));
+                counts.insert(PathBuf::from(path), count);
+            }
+        }
         let out = self.git(&args)?;
         let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
         let mut changed = Vec::new();
@@ -48,24 +68,40 @@ impl Repo {
                 _ => Status::Modified,
             };
             let path = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-            changed.push(Changed { path, status });
+            let (additions, deletions) = counts.get(&path).copied().unwrap_or_default();
+            changed.push(Changed {
+                path,
+                status,
+                additions,
+                deletions,
+            });
         }
         if rev.is_none() {
             let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
             args.extend(scope.as_deref());
             let out = self.git(&args)?;
-            changed.extend(
-                out.split(|b| *b == 0)
-                    .filter(|p| !p.is_empty())
-                    .map(|p| Changed {
-                        path: PathBuf::from(String::from_utf8_lossy(p).into_owned()),
-                        status: Status::Added,
-                    }),
-            );
+            changed.extend(out.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| {
+                let path = PathBuf::from(String::from_utf8_lossy(p).into_owned());
+                Changed {
+                    additions: std::fs::read(self.root().join(&path)).map_or(0, |b| lines_in(&b)),
+                    path,
+                    status: Status::Added,
+                    deletions: 0,
+                }
+            }));
         }
         changed.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(changed)
     }
+}
+
+/// The lines of a file's contents, as git counts them: 0 for a binary file (one with a NUL).
+fn lines_in(bytes: &[u8]) -> usize {
+    if bytes.contains(&0) {
+        return 0;
+    }
+    let breaks = bytes.iter().filter(|b| **b == b'\n').count();
+    breaks + usize::from(bytes.last().is_some_and(|b| *b != b'\n'))
 }
 
 /// A line of a unified diff, with its 1-based line numbers in the old and new versions.
@@ -293,6 +329,25 @@ mod tests {
         );
         assert!(list("HEAD", Some("HEAD"), None).is_empty());
         assert!(repo.changed("nope", None, None).is_err());
+
+        // Line counts, untracked files and binary ones included.
+        std::fs::write(d.join("a.rs"), "z\nw\nv").unwrap();
+        std::fs::write(d.join("bin"), b"\0\x01").unwrap();
+        let counts: Vec<(String, usize, usize)> = repo
+            .changed("HEAD", None, None)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.path.display().to_string(), c.additions, c.deletions))
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                (".gitignore".to_string(), 1, 0),
+                ("a.rs".to_string(), 3, 1),
+                ("bin".to_string(), 0, 0),
+                ("src/new.rs".to_string(), 1, 0),
+            ]
+        );
     }
 
     #[test]
