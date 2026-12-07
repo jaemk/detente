@@ -7,6 +7,7 @@ use detente_core::command::{Command, Outcome, Place, Request, Target};
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, Entity, Global, Window};
 
+use crate::activity::Did;
 use crate::workspace::Workspace;
 
 /// A workspace window.
@@ -113,7 +114,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.open(repo, rev, path, lines, pane, window, cx)
+                        let opened = ws.open(repo, rev, path.clone(), lines, pane, window, cx)?;
+                        ws.record(opened.0, Some(path), Did::Opened { lines }, cx);
+                        Ok::<_, String>(opened)
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -145,7 +148,13 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.open_diff(repo, path, base, rev, pane, window, cx)
+                        let did = Did::Diffed {
+                            base: base.clone(),
+                            rev: rev.clone(),
+                        };
+                        let view = ws.open_diff(repo, path.clone(), base, rev, pane, window, cx)?;
+                        ws.record(view, path, did, cx);
+                        Ok::<_, String>(view)
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -174,7 +183,13 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        ws.open_pull(repo, *pull, base, pane, window, cx)
+                        let did = Did::OpenedPull {
+                            number: pull.number,
+                            title: pull.title.clone(),
+                        };
+                        let view = ws.open_pull(repo, *pull, base, pane, window, cx)?;
+                        ws.record(view, None, did, cx);
+                        Ok::<_, String>(view)
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -186,9 +201,21 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         }
         Command::Highlight { view, lines, style } => {
             let target = window(request.target, false, cx)?;
-            let highlight = target
-                .workspace
-                .update(cx, |ws, cx| ws.highlight(view, lines, style, cx))?;
+            let highlight = target.workspace.update(cx, |ws, cx| {
+                let highlight = ws.highlight(view, lines, style, cx)?;
+                let path = ws
+                    .listed_highlights(cx)
+                    .into_iter()
+                    .find(|h| h.id == highlight)
+                    .map(|h| h.path);
+                let did = Did::Highlighted {
+                    highlight,
+                    lines,
+                    style,
+                };
+                ws.record(view, path, did, cx);
+                Ok::<_, String>(highlight)
+            })?;
             Ok(Outcome::Highlighted { highlight })
         }
         Command::Clear { view, highlight } => {

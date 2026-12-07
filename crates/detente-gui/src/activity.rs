@@ -1,0 +1,364 @@
+//! The side panel listing what was done in a workspace window by command (WORKSP-10): each
+//! open, diff, pull request, and highlight, oldest first, to go back to or step through.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use detente_core::command::{Lines, Style};
+use detente_core::navigate::Location;
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
+
+use crate::code::style_color;
+use crate::workspace::Workspace;
+
+/// What a command did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Did {
+    /// Opened a file, at `lines`.
+    Opened { lines: Option<Lines> },
+    /// Opened the changes from `base` to `rev` (the work tree when `None`).
+    Diffed { base: String, rev: Option<String> },
+    /// Opened pull request `number`.
+    OpenedPull { number: u64, title: String },
+    /// Highlighted `lines`.
+    Highlighted {
+        highlight: u64,
+        lines: Lines,
+        style: Style,
+    },
+}
+
+/// One entry of the activity list: what was done, in which view, and when.
+#[derive(Debug, Clone)]
+pub struct Activity {
+    pub view: u64,
+    /// The file, or the diff's scope.
+    pub path: Option<PathBuf>,
+    pub did: Did,
+    pub at: Instant,
+}
+
+impl Activity {
+    /// The entry as one line, e.g. `highlight src/lib.rs:3-4`.
+    pub fn summary(&self) -> String {
+        let path = self.path.as_ref().map(|p| p.display().to_string());
+        let at = |lines: Option<Lines>| match lines {
+            Some(l) if l.start == l.end => format!(":{}", l.start),
+            Some(l) => format!(":{}-{}", l.start, l.end),
+            None => String::new(),
+        };
+        match &self.did {
+            Did::Opened { lines } => format!("open {}{}", path.unwrap_or_default(), at(*lines)),
+            Did::Diffed { base, rev } => {
+                let rev = rev.as_deref().map_or("work tree".into(), crate::short_rev);
+                let range = format!("{}..{rev}", crate::short_rev(base));
+                match path {
+                    Some(path) => format!("diff {path} {range}"),
+                    None => format!("diff {range}"),
+                }
+            }
+            Did::OpenedPull { number, title } => format!("pull request #{number} {title}"),
+            Did::Highlighted { lines, .. } => {
+                format!("highlight {}{}", path.unwrap_or_default(), at(Some(*lines)))
+            }
+        }
+    }
+}
+
+/// `elapsed` in its largest unit: `now`, `12s`, `3m`, `2h`, `1d`.
+pub fn age(elapsed: Duration) -> String {
+    let s = elapsed.as_secs();
+    match s {
+        0..5 => "now".into(),
+        5..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86400 => format!("{}h", s / 3600),
+        _ => format!("{}d", s / 86400),
+    }
+}
+
+impl Workspace {
+    /// Adds an entry to the activity list.
+    pub fn record(&mut self, view: u64, path: Option<PathBuf>, did: Did, cx: &mut Context<Self>) {
+        self.activity.push(Activity {
+            view,
+            path,
+            did,
+            at: Instant::now(),
+        });
+        cx.notify();
+    }
+
+    /// Whether entry `entry` can still be shown: its view is open and, for a highlight, the
+    /// highlight was not cleared.
+    pub fn activity_live(&self, entry: &Activity, cx: &App) -> bool {
+        self.tabs().any(|t| t.id == entry.view)
+            && match entry.did {
+                Did::Highlighted { highlight, .. } => {
+                    self.listed_highlights(cx).iter().any(|h| h.id == highlight)
+                }
+                _ => true,
+            }
+    }
+
+    /// Shows entry `index` of the activity list: its view, at its lines.
+    pub fn show_activity(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let entry = self
+            .activity
+            .get(index)
+            .cloned()
+            .ok_or(format!("no activity {index}"))?;
+        if !self.activity_live(&entry, cx) {
+            return Err(format!("{} is gone", entry.summary()));
+        }
+        self.activity_at = Some(index);
+        if let Did::Highlighted { highlight, .. } = entry.did {
+            return self.show_highlight(highlight, window, cx);
+        }
+        let (pane, tab) = self
+            .panes()
+            .into_iter()
+            .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == entry.view)?)))
+            .ok_or(format!("no view {}", entry.view))?;
+        self.activate(pane, tab, window, cx);
+        if let (Did::Opened { lines: Some(lines) }, Some(path), Some(code)) =
+            (&entry.did, entry.path, self.view(entry.view).cloned())
+        {
+            let to = Location {
+                path,
+                line: lines.start.saturating_sub(1),
+                column: 0,
+            };
+            code.update(cx, |code, cx| code.navigate(to, window, cx));
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// Shows the next (`forward`) or previous entry of the activity list that can still be
+    /// shown, from the one shown last (from either end when none was).
+    pub fn step_activity(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let count = self.activity.len();
+        let candidates: Vec<usize> = match (self.activity_at, forward) {
+            (Some(at), true) => (at + 1..count).collect(),
+            (Some(at), false) => (0..at.min(count)).rev().collect(),
+            (None, true) => (0..count).collect(),
+            (None, false) => (0..count).rev().collect(),
+        };
+        let next = candidates
+            .into_iter()
+            .find(|&i| self.activity_live(&self.activity[i], cx))
+            .ok_or("no more activity")?;
+        self.show_activity(next, window, cx)
+    }
+
+    /// Empties the activity list.
+    pub fn clear_activity(&mut self, cx: &mut Context<Self>) {
+        self.activity.clear();
+        self.activity_at = None;
+        cx.notify();
+    }
+
+    /// The activity panel, when the list has entries: collapsed to its header, or each entry
+    /// with its age, dimmed when it can no longer be shown.
+    pub(crate) fn activity_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.activity.is_empty() {
+            return None;
+        }
+        let collapsed = self.activity_collapsed;
+        let theme = cx.theme();
+        let (muted, active, fg) = (theme.muted_foreground, theme.list_active, theme.foreground);
+        let now = Instant::now();
+        let rows: Vec<AnyElement> = if collapsed {
+            Vec::new()
+        } else {
+            self.activity
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| {
+                    let live = self.activity_live(entry, cx);
+                    let color = match entry.did {
+                        Did::Highlighted { style, .. } => style_color(style, cx.theme()),
+                        _ => muted.opacity(0.4),
+                    };
+                    h_flex()
+                        .id(("activity", i))
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .text_sm()
+                        .text_color(if live { fg } else { muted })
+                        .when(!live, |d| d.opacity(0.6))
+                        .when(self.activity_at == Some(i), |d| d.bg(active))
+                        .hover(|d| d.bg(active))
+                        .child(div().w(px(3.)).h_4().flex_none().bg(color))
+                        .child(div().min_w_0().flex_1().truncate().child(entry.summary()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(age(now.saturating_duration_since(entry.at))),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Err(error) = this.show_activity(i, window, cx) {
+                                log::info!("{error}");
+                            }
+                        }))
+                        .into_any_element()
+                })
+                .collect()
+        };
+        let button =
+            |id: &'static str, label: &'static str| Button::new(id).ghost().xsmall().label(label);
+        let header = h_flex()
+            .gap_1()
+            .text_sm()
+            .text_color(muted)
+            .child(
+                div()
+                    .id("activity-toggle")
+                    .flex_1()
+                    .cursor_pointer()
+                    .child(format!(
+                        "{} Activity ({})",
+                        if collapsed { ">" } else { "v" },
+                        self.activity.len()
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.activity_collapsed = !this.activity_collapsed;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                button("activity-previous", "Previous").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if let Err(error) = this.step_activity(false, window, cx) {
+                            log::info!("{error}");
+                        }
+                    },
+                )),
+            )
+            .child(
+                button("activity-next", "Next").on_click(cx.listener(|this, _, window, cx| {
+                    if let Err(error) = this.step_activity(true, window, cx) {
+                        log::info!("{error}");
+                    }
+                })),
+            )
+            .child(
+                button("activity-clear", "Clear")
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
+            );
+        Some(
+            v_flex()
+                .id("activity")
+                .when(!collapsed, |d| d.flex_1())
+                .min_h_0()
+                .gap_1()
+                .p_3()
+                .overflow_y_scroll()
+                .child(header)
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_are_in_their_largest_unit() {
+        let s = Duration::from_secs;
+        assert_eq!(age(s(2)), "now");
+        assert_eq!(age(s(12)), "12s");
+        assert_eq!(age(s(125)), "2m");
+        assert_eq!(age(s(7300)), "2h");
+        assert_eq!(age(s(200_000)), "2d");
+    }
+
+    #[test]
+    fn entries_are_summarized_in_a_line() {
+        let entry = |path: Option<&str>, did| Activity {
+            view: 1,
+            path: path.map(PathBuf::from),
+            did,
+            at: Instant::now(),
+        };
+        let lines = |start, end| Lines { start, end };
+        let oid = "0123456789abcdef0123456789abcdef01234567";
+        let cases = [
+            (
+                entry(Some("a.rs"), Did::Opened { lines: None }),
+                "open a.rs",
+            ),
+            (
+                entry(
+                    Some("a.rs"),
+                    Did::Opened {
+                        lines: Some(lines(3, 3)),
+                    },
+                ),
+                "open a.rs:3",
+            ),
+            (
+                entry(
+                    None,
+                    Did::Diffed {
+                        base: "HEAD".into(),
+                        rev: None,
+                    },
+                ),
+                "diff HEAD..work tree",
+            ),
+            (
+                entry(
+                    Some("src"),
+                    Did::Diffed {
+                        base: oid.into(),
+                        rev: Some("main".into()),
+                    },
+                ),
+                "diff src 0123456..main",
+            ),
+            (
+                entry(
+                    None,
+                    Did::OpenedPull {
+                        number: 12,
+                        title: "Fix".into(),
+                    },
+                ),
+                "pull request #12 Fix",
+            ),
+            (
+                entry(
+                    Some("a.rs"),
+                    Did::Highlighted {
+                        highlight: 4,
+                        lines: lines(3, 5),
+                        style: Style::Warning,
+                    },
+                ),
+                "highlight a.rs:3-5",
+            ),
+        ];
+        for (entry, summary) in cases {
+            assert_eq!(entry.summary(), summary);
+        }
+    }
+}

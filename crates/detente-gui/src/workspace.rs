@@ -17,8 +17,8 @@ use crate::findings::Found;
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
-    CloseTab, NextPane, NextStep, PreviousPane, PreviousStep, SplitDown, SplitRight,
-    WORKSPACE_CONTEXT,
+    CloseTab, NextActivity, NextPane, NextStep, PreviousActivity, PreviousPane, PreviousStep,
+    SplitDown, SplitRight, WORKSPACE_CONTEXT,
 };
 
 pub struct Tab {
@@ -125,6 +125,12 @@ pub struct Workspace {
     pub finding_comment: Option<Entity<gpui::component::input::TextareaState>>,
     /// The agent session the window belongs to (AGENT-1), once one sent it a command.
     pub session: Option<AgentSession>,
+    /// What commands did in the window (WORKSP-10), oldest first.
+    pub activity: Vec<crate::activity::Activity>,
+    /// The activity entry shown last, where stepping continues from.
+    pub activity_at: Option<usize>,
+    /// Whether the activity panel shows only its header.
+    pub activity_collapsed: bool,
 }
 
 /// An agent session's hold on a window.
@@ -160,6 +166,9 @@ impl Workspace {
             selected_finding: None,
             finding_comment: None,
             session: None,
+            activity: Vec::new(),
+            activity_at: None,
+            activity_collapsed: false,
         }
     }
 
@@ -1120,7 +1129,7 @@ impl Render for Workspace {
             self.question_panel(cx),
             self.tour_panel(cx),
             self.finding_panel(cx),
-            self.highlight_panel(cx),
+            self.activity_panel(cx),
         ]
         .into_iter()
         .flatten()
@@ -1171,6 +1180,16 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &NextActivity, window, cx| {
+                if let Err(error) = this.step_activity(true, window, cx) {
+                    log::info!("{error}");
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PreviousActivity, window, cx| {
+                if let Err(error) = this.step_activity(false, window, cx) {
+                    log::info!("{error}");
+                }
+            }))
             .child(
                 body.child(
                     div()
