@@ -66,9 +66,9 @@ Built: line highlights in code views (commands `highlight` and `clear`), drawn a
 the lines, a bar in the gutter, and a mark on the scrollbar, in the theme's primary, info,
 warning, danger, success, or red. Ids are unique within the window. A highlight belongs to
 the file it was made on and is drawn while the view shows that file. `open` at lines places a
-focus highlight, replacing the one the last `open` placed in that view. A side panel lists
-every highlight in the window as `path:lines` with its style; clicking one shows its view and
-goes to its first line (back returns to where the view was). Going to a line in a code view
+focus highlight, replacing the one the last `open` placed in that view. Each highlight is an
+entry of the activity panel (WORKSP-10); showing one goes to its view and first line (back
+returns to where the view was). Going to a line in a code view
 keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). Not yet: character ranges, annotations, owners,
 and listing.
 
@@ -102,7 +102,7 @@ result.
 
 Built: the `raise` command (`raised: false` when the setting is off), and the same choice for
 the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, `tour`). Not
-yet: badges, the activity list, and "follow agent".
+yet: badges and "follow agent".
 
 ## WORKSP-10 Activity
 
@@ -112,6 +112,12 @@ its view and lines. Next and previous buttons (and key bindings, default `]a` an
 mode, alt-`]` and alt-`[` otherwise; WORKSP-12) step through the entries in order, so the user
 can walk through several highlights the agent made. Entries whose highlight was cleared stay,
 dimmed, until the panel is cleared.
+
+Built: the panel lists each `open`, `open_diff`, `open_pr`, and `highlight` with its file or scope,
+lines, a bar in the highlight's style, and its age; Previous, Next, and Clear buttons, alt-`]` and
+alt-`[`, and a collapsible header. Stepping skips entries whose view was closed or whose
+highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). Not
+yet: annotations, vim-mode keys, and entries for the user's own actions.
 
 ## WORKSP-8 Diff view
 

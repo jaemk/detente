@@ -836,3 +836,102 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
     );
     assert_eq!(session(cx, 0), None);
 }
+
+#[gpui::test]
+fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(
+        cx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(2, 3))),
+    )
+    .unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let highlight = Command::Highlight {
+        view: 1,
+        lines: lines(1, 1),
+        style: Style::Warning,
+    };
+    let Ok(Outcome::Highlighted { highlight }) = run(cx, Target::Focused, highlight) else {
+        panic!("not highlighted");
+    };
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let entries = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let ws = workspace.read(cx);
+            let entries = ws
+                .activity
+                .iter()
+                .map(|e| (e.summary(), ws.activity_live(e, cx)))
+                .collect::<Vec<_>>();
+            (entries, ws.activity_at)
+        })
+    };
+    let live = |summary: &str| (summary.to_owned(), true);
+    assert_eq!(
+        entries(cx),
+        (
+            vec![
+                live("open a.rs:2-3"),
+                live("open b.rs"),
+                live("highlight a.rs:1")
+            ],
+            None
+        )
+    );
+    let step = |cx: &mut TestAppContext, forward| {
+        let result = cx.update(|cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.step_activity(forward, window, cx))
+                })
+                .unwrap()
+        });
+        cx.run_until_parked();
+        result
+    };
+    let shown = |cx: &mut TestAppContext| {
+        let (tabs, active) = tabs(cx).remove(0);
+        let (_, path, _, line) = tabs[active].clone();
+        (path, line)
+    };
+
+    step(cx, true).unwrap();
+    assert_eq!(shown(cx), ("a.rs".into(), 1), "the open, at its lines");
+    // The key steps too.
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.simulate_keystrokes("alt-]");
+    assert_eq!(entries(vcx).1, Some(1));
+    assert_eq!(shown(vcx), ("b.rs".into(), 0));
+    step(vcx, true).unwrap();
+    assert_eq!(shown(vcx), ("a.rs".into(), 0), "the highlight's line");
+    assert_eq!(step(vcx, true), Err("no more activity".into()));
+
+    // A cleared highlight and a closed view are dimmed and stepped over.
+    run(
+        vcx,
+        Target::Focused,
+        Command::Clear {
+            view: None,
+            highlight: Some(highlight),
+        },
+    )
+    .unwrap();
+    run(vcx, Target::Focused, Command::Close { view: 2 }).unwrap();
+    let (listed, at) = entries(vcx);
+    assert_eq!(
+        listed.iter().map(|(_, live)| *live).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    assert_eq!(at, Some(2));
+    step(vcx, false).unwrap();
+    assert_eq!(entries(vcx).1, Some(0), "back over both to the first");
+
+    cx.update(|cx| workspace.update(cx, |ws, cx| ws.clear_activity(cx)));
+    assert_eq!(entries(cx), (Vec::new(), None));
+}

@@ -11,6 +11,7 @@
 )]
 #![doc = include_str!("../README.md")]
 
+pub mod activity;
 pub mod code;
 pub mod conflicts;
 pub mod diff;
@@ -124,6 +125,10 @@ actions!(
         NextStep,
         /// Go to the previous step of the tour under way.
         PreviousStep,
+        /// Go to the next entry of the activity list (WORKSP-10).
+        NextActivity,
+        /// Go to the previous entry of the activity list.
+        PreviousActivity,
     ]
 );
 
@@ -219,6 +224,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("escape", ClearSelection, d),
         KeyBinding::new("f9", NextStep, w),
         KeyBinding::new("shift-f9", PreviousStep, w),
+        KeyBinding::new("alt-]", NextActivity, w),
+        KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
         KeyBinding::new(secondary("cmd-\\", "ctrl-\\"), SplitRight, w),
         KeyBinding::new(secondary("cmd-alt-\\", "ctrl-alt-\\"), SplitDown, w),

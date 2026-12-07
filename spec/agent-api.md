@@ -118,7 +118,7 @@ AGENT-4; the result is the outcome and the patch as applied.
 
 The agent can also run the window's other commands: review snapshots (WORKSP-9), conflict
 resolution (CONFLI-*), continuing or aborting operations (GITOPS-6), and pull request comments
-and reviews (REVIEW-*). Each appears in the activity list (WORKSP-7).
+and reviews (REVIEW-*). Each appears in the activity list (WORKSP-10).
 
 ## AGENT-9 User to agent
 
