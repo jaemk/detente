@@ -71,6 +71,11 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         ],
         threads: Vec::new(),
         pending_review: None,
+        labels: Vec::new(),
+        reviewers: Vec::new(),
+        checks_state: None,
+        checks: Vec::new(),
+        timeline: Vec::new(),
     }
 }
 

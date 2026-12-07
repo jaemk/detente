@@ -22,8 +22,12 @@ a timeline of events oldest first: commits, force-pushes (with a link to the ran
 reviews, top-level comments, review requests, label and state changes. Top-level comments can be
 replied to from the timeline.
 
-Built: the description, state, and branches in the pull request's header (REVIEW-1). Not yet:
-checks, reviewers, labels, and the timeline.
+Built: the description, state, and branches in the pull request's header (REVIEW-1). The
+labels, reviewers (latest review state, or requested), the head commit's checks, and every page
+of the timeline (commits, force-pushes, submitted reviews, comments, review requests, labels,
+closing, reopening, merging, draft changes, renames, and dismissals) are read with the pull
+request (`detente_core::github::TimelineItem`, with a one-line `summary`). Not yet: showing
+them, and replying to top-level comments.
 
 ## REVIEW-3 Files
 
