@@ -69,6 +69,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
             file("b.rs", Viewed::Dismissed),
         ],
         threads: Vec::new(),
+        pending_review: None,
     }
 }
 
@@ -200,6 +201,7 @@ fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread
             body: body.into(),
             created_at: "2026-12-01T00:00:00Z".into(),
             url: "u".into(),
+            pending: false,
         }],
     }
 }
@@ -460,8 +462,8 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
         [
             &json!({"thread": "T_new"}),
             &json!({"thread": "T_bad"}),
-            &json!({"thread": "T_new", "body": "thanks"}),
-            &json!({"thread": "T_bad", "body": "maybe"}),
+            &json!({"thread": "T_new", "body": "thanks", "review": null}),
+            &json!({"thread": "T_bad", "body": "maybe", "review": null}),
         ]
     );
 }

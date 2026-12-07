@@ -295,6 +295,9 @@ pub struct PullRequest {
     /// The review threads, oldest first.
     #[serde(default)]
     pub threads: Vec<ReviewThread>,
+    /// The node id of the viewer's pending review, if they have one.
+    #[serde(default)]
+    pub pending_review: Option<String>,
 }
 
 /// The side of a diff a review thread is on.
@@ -338,18 +341,65 @@ pub struct ReviewComment {
     /// RFC 3339.
     pub created_at: String,
     pub url: String,
+    /// Whether the comment is in the viewer's pending review, unseen by others until it is
+    /// submitted.
+    #[serde(default)]
+    pub pending: bool,
 }
 
-const COMMENT_FIELDS: &str = "id author { login } body createdAt url";
+/// A review thread to start: a comment on lines of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewThread {
+    pub path: String,
+    pub side: Side,
+    /// The last line, on `side`.
+    pub line: u64,
+    /// The first line, for a comment on several lines.
+    pub start_line: Option<u64>,
+    /// In Markdown.
+    pub body: String,
+}
 
-const THREAD_FIELDS: &str = "pageInfo { hasNextPage endCursor }
-        nodes {
-          id path diffSide line startLine originalLine isResolved isOutdated
-          comments(first: 100) { nodes { id author { login } body createdAt url } }
-        }";
+/// How a review is submitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewEvent {
+    Comment,
+    Approve,
+    RequestChanges,
+}
 
-/// The overview, a page of files, and with `$threads` the first page of review threads.
+impl ReviewEvent {
+    fn graphql(self) -> &'static str {
+        match self {
+            ReviewEvent::Comment => "COMMENT",
+            ReviewEvent::Approve => "APPROVE",
+            ReviewEvent::RequestChanges => "REQUEST_CHANGES",
+        }
+    }
+}
+
+fn side(side: Side) -> &'static str {
+    match side {
+        Side::Left => "LEFT",
+        Side::Right => "RIGHT",
+    }
+}
+
+const COMMENT_FIELDS: &str = "id author { login } body createdAt url state";
+
+/// The fields of a review thread read into a [`ReviewThread`].
+fn thread_fields() -> String {
+    format!(
+        "id path diffSide line startLine originalLine isResolved isOutdated \
+         comments(first: 100) {{ nodes {{ {COMMENT_FIELDS} }} }}"
+    )
+}
+
+/// The overview, a page of files, and with `$threads` the first page of review threads and the
+/// viewer's pending review.
 fn pull_query() -> String {
+    let threads = thread_fields();
     format!(
         "query($owner: String!, $name: String!, $number: Int!, $after: String, $threads: Boolean!) {{
   repository(owner: $owner, name: $name) {{
@@ -363,8 +413,10 @@ fn pull_query() -> String {
         nodes {{ path additions deletions viewerViewedState }}
       }}
       reviewThreads(first: 50) @include(if: $threads) {{
-        {THREAD_FIELDS}
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ {threads} }}
       }}
+      reviews(states: [PENDING], first: 1) @include(if: $threads) {{ nodes {{ id }} }}
     }}
   }}
 }}"
@@ -373,12 +425,14 @@ fn pull_query() -> String {
 
 /// A later page of review threads.
 fn threads_query() -> String {
+    let threads = thread_fields();
     format!(
         "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
   repository(owner: $owner, name: $name) {{
     pullRequest(number: $number) {{
       reviewThreads(first: 50, after: $after) {{
-        {THREAD_FIELDS}
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ {threads} }}
       }}
     }}
   }}
@@ -441,6 +495,9 @@ impl Client {
                     let mut first = overview(repository, node)?;
                     first.files = page;
                     threads = node["reviewThreads"].clone();
+                    first.pending_review = node["reviews"]["nodes"][0]["id"]
+                        .as_str()
+                        .map(str::to_owned);
                     pull = Some(first);
                 }
             }
@@ -488,15 +545,75 @@ impl Client {
             .map(drop)
     }
 
-    /// Replies `body` to the review thread with node id `thread`, returning the comment.
-    pub fn reply(&mut self, thread: &str, body: &str) -> Result<ReviewComment, String> {
+    /// Replies `body` to the review thread with node id `thread`, returning the comment: in
+    /// the pending review with node id `review`, or posted at once when `None`.
+    pub fn reply(
+        &mut self,
+        thread: &str,
+        body: &str,
+        review: Option<&str>,
+    ) -> Result<ReviewComment, String> {
         let query = format!(
-            "mutation($thread: ID!, $body: String!) {{ \
-             addPullRequestReviewThreadReply(input: {{pullRequestReviewThreadId: $thread, body: $body}}) \
+            "mutation($thread: ID!, $body: String!, $review: ID) {{ \
+             addPullRequestReviewThreadReply(input: {{pullRequestReviewThreadId: $thread, \
+             body: $body, pullRequestReviewId: $review}}) \
              {{ comment {{ {COMMENT_FIELDS} }} }} }}"
         );
-        let data = self.graphql(&query, json!({ "thread": thread, "body": body }))?;
+        let variables = json!({ "thread": thread, "body": body, "review": review });
+        let data = self.graphql(&query, variables)?;
         review_comment(&data["addPullRequestReviewThreadReply"]["comment"])
+    }
+
+    /// Starts a pending review of the pull request with node id `pull`, returning its node id.
+    pub fn start_review(&mut self, pull: &str) -> Result<String, String> {
+        let query = "mutation($pull: ID!) { \
+             addPullRequestReview(input: {pullRequestId: $pull}) { pullRequestReview { id } } }";
+        let data = self.graphql(query, json!({ "pull": pull }))?;
+        text(&data["addPullRequestReview"]["pullRequestReview"], "id")
+    }
+
+    /// Starts review thread `new` in the pending review with node id `review`.
+    pub fn add_thread(&mut self, review: &str, new: &NewThread) -> Result<ReviewThread, String> {
+        let query = format!(
+            "mutation($review: ID!, $path: String!, $body: String!, $line: Int!, $side: DiffSide!, \
+             $startLine: Int, $startSide: DiffSide) {{ \
+             addPullRequestReviewThread(input: {{pullRequestReviewId: $review, path: $path, \
+             body: $body, line: $line, side: $side, startLine: $startLine, startSide: $startSide, \
+             subjectType: LINE}}) {{ thread {{ {} }} }} }}",
+            thread_fields()
+        );
+        let variables = json!({
+            "review": review,
+            "path": new.path,
+            "body": new.body,
+            "line": new.line,
+            "side": side(new.side),
+            "startLine": new.start_line,
+            "startSide": new.start_line.map(|_| side(new.side)),
+        });
+        let data = self.graphql(&query, variables)?;
+        review_thread(&data["addPullRequestReviewThread"]["thread"])
+    }
+
+    /// Submits the pending review with node id `review` as `event`, with summary `body`.
+    pub fn submit_review(
+        &mut self,
+        review: &str,
+        event: ReviewEvent,
+        body: &str,
+    ) -> Result<(), String> {
+        let query = "mutation($review: ID!, $event: PullRequestReviewEvent!, $body: String) { \
+             submitPullRequestReview(input: {pullRequestReviewId: $review, event: $event, \
+             body: $body}) { pullRequestReview { id } } }";
+        let variables = json!({ "review": review, "event": event.graphql(), "body": body });
+        self.graphql(query, variables).map(drop)
+    }
+
+    /// Deletes the pending review with node id `review` and its comments.
+    pub fn discard_review(&mut self, review: &str) -> Result<(), String> {
+        let query = "mutation($review: ID!) { \
+             deletePullRequestReview(input: {pullRequestReviewId: $review}) { clientMutationId } }";
+        self.graphql(query, json!({ "review": review })).map(drop)
     }
 
     /// Resolves the review thread with node id `thread`, or unresolves it.
@@ -552,6 +669,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         deletions: count(node, "deletions")?,
         files: Vec::new(),
         threads: Vec::new(),
+        pending_review: None,
     })
 }
 
@@ -587,6 +705,7 @@ fn review_comment(node: &Value) -> Result<ReviewComment, String> {
         body: text(node, "body").unwrap_or_default(),
         created_at: text(node, "createdAt")?,
         url: text(node, "url")?,
+        pending: node["state"] == "PENDING",
     })
 }
 
@@ -739,7 +858,7 @@ mod tests {
                 "originalLine": 7, "isResolved": line.is_none(), "isOutdated": line.is_none(),
                 "comments": {"nodes": [
                     {"id": "C1", "author": {"login": "me"}, "body": "why?", "createdAt": "2026-12-01T00:00:00Z", "url": "u1"},
-                    {"id": "C2", "author": null, "body": "because", "createdAt": "2026-12-02T00:00:00Z", "url": "u2"},
+                    {"id": "C2", "author": null, "body": "because", "createdAt": "2026-12-02T00:00:00Z", "url": "u2", "state": "PENDING"},
                 ]},
             })
         };
@@ -748,6 +867,7 @@ mod tests {
             "pageInfo": {"hasNextPage": true, "endCursor": "t1"},
             "nodes": [thread("T1", "RIGHT", Some(9))],
         });
+        first["data"]["repository"]["pullRequest"]["reviews"] = json!({"nodes": [{"id": "R_1"}]});
         let more = json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
             "pageInfo": {"hasNextPage": false, "endCursor": null},
             "nodes": [thread("T2", "LEFT", None)],
@@ -807,9 +927,15 @@ mod tests {
         );
         let comment = &pull.threads[0].comments[1];
         assert_eq!(
-            (comment.author.as_deref(), comment.body.as_str()),
-            (None, "because")
+            (
+                comment.author.as_deref(),
+                comment.body.as_str(),
+                comment.pending
+            ),
+            (None, "because", true)
         );
+        assert!(!pull.threads[0].comments[0].pending);
+        assert_eq!(pull.pending_review.as_deref(), Some("R_1"));
         let sent = sent.lock().unwrap();
         assert_eq!(sent[0]["variables"]["after"], Value::Null);
         assert_eq!(sent[0]["variables"]["threads"], true);
@@ -880,24 +1006,31 @@ mod tests {
     fn threads_are_replied_to_resolved_and_unresolved() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let comment = json!({"id": "C_9", "author": {"login": "me"}, "body": "done",
-            "createdAt": "2026-12-06T00:00:00Z", "url": "https://github.com/o/n/pull/1#c9"});
+            "createdAt": "2026-12-06T00:00:00Z", "url": "https://github.com/o/n/pull/1#c9",
+            "state": "SUBMITTED"});
+        let pending = json!({"id": "C_10", "author": {"login": "me"}, "body": "later",
+            "createdAt": "2026-12-06T00:00:00Z", "url": "u", "state": "PENDING"});
         let pages = vec![
             json!({"data": {"addPullRequestReviewThreadReply": {"comment": comment}}}),
+            json!({"data": {"addPullRequestReviewThreadReply": {"comment": pending}}}),
             json!({"data": {"resolveReviewThread": {"thread": {"isResolved": true}}}}),
             json!({"data": {"unresolveReviewThread": {"thread": {"isResolved": false}}}}),
             json!({"errors": [{"message": "Resource not accessible"}]}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         assert_eq!(
-            client.reply("T_1", "done"),
+            client.reply("T_1", "done", None),
             Ok(ReviewComment {
                 id: "C_9".into(),
                 author: Some("me".into()),
                 body: "done".into(),
                 created_at: "2026-12-06T00:00:00Z".into(),
                 url: "https://github.com/o/n/pull/1#c9".into(),
+                pending: false,
             })
         );
+        let later = client.reply("T_1", "later", Some("R_1")).unwrap();
+        assert!(later.pending, "a reply in the pending review is pending");
         assert_eq!(client.set_resolved("T_1", true), Ok(()));
         assert_eq!(client.set_resolved("T_1", false), Ok(()));
         assert_eq!(
@@ -909,11 +1042,73 @@ mod tests {
         assert!(query(0).contains("addPullRequestReviewThreadReply(input"));
         assert_eq!(
             sent[0]["variables"],
-            json!({"thread": "T_1", "body": "done"})
+            json!({"thread": "T_1", "body": "done", "review": null})
         );
-        assert!(query(1).contains("resolveReviewThread(input") && !query(1).contains("unresolve"));
-        assert!(query(2).contains("unresolveReviewThread(input"));
-        assert_eq!(sent[2]["variables"], json!({"thread": "T_1"}));
+        assert_eq!(sent[1]["variables"]["review"], "R_1");
+        assert!(query(2).contains("resolveReviewThread(input") && !query(2).contains("unresolve"));
+        assert!(query(3).contains("unresolveReviewThread(input"));
+        assert_eq!(sent[3]["variables"], json!({"thread": "T_1"}));
+    }
+
+    #[test]
+    fn reviews_are_started_added_to_submitted_and_discarded() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let thread = json!({"id": "T_9", "path": "a.rs", "diffSide": "LEFT", "line": 4,
+            "startLine": 2, "originalLine": 4, "isResolved": false, "isOutdated": false,
+            "comments": {"nodes": [{"id": "C_1", "author": {"login": "me"}, "body": "why?",
+                "createdAt": "2026-12-06T00:00:00Z", "url": "u", "state": "PENDING"}]}});
+        let pages = vec![
+            json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "R_1"}}}}),
+            json!({"data": {"addPullRequestReviewThread": {"thread": thread}}}),
+            json!({"data": {"addPullRequestReviewThread": {"thread": null}}}),
+            json!({"data": {"submitPullRequestReview": {"pullRequestReview": {"id": "R_1"}}}}),
+            json!({"data": {"deletePullRequestReview": {"clientMutationId": null}}}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        assert_eq!(client.start_review("PR_1"), Ok("R_1".into()));
+        let new = NewThread {
+            path: "a.rs".into(),
+            side: Side::Left,
+            line: 4,
+            start_line: Some(2),
+            body: "why?".into(),
+        };
+        let added = client.add_thread("R_1", &new).unwrap();
+        assert_eq!(
+            (added.id.as_str(), added.start_line, added.line),
+            ("T_9", Some(2), Some(4))
+        );
+        assert!(added.comments[0].pending);
+        let single = NewThread {
+            start_line: None,
+            ..new
+        };
+        assert!(client.add_thread("R_1", &single).is_err(), "no thread sent");
+        assert_eq!(
+            client.submit_review("R_1", ReviewEvent::RequestChanges, "fix it"),
+            Ok(())
+        );
+        assert_eq!(client.discard_review("R_1"), Ok(()));
+
+        let sent = sent.lock().unwrap();
+        let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
+        assert!(query(0).contains("addPullRequestReview(input"));
+        assert_eq!(sent[0]["variables"], json!({"pull": "PR_1"}));
+        assert!(query(1).contains("addPullRequestReviewThread(input"));
+        assert_eq!(
+            sent[1]["variables"],
+            json!({"review": "R_1", "path": "a.rs", "body": "why?", "line": 4, "side": "LEFT",
+                "startLine": 2, "startSide": "LEFT"})
+        );
+        assert_eq!(sent[2]["variables"]["startLine"], Value::Null);
+        assert_eq!(sent[2]["variables"]["startSide"], Value::Null);
+        assert!(query(3).contains("submitPullRequestReview(input"));
+        assert_eq!(
+            sent[3]["variables"],
+            json!({"review": "R_1", "event": "REQUEST_CHANGES", "body": "fix it"})
+        );
+        assert!(query(4).contains("deletePullRequestReview(input"));
+        assert_eq!(sent[4]["variables"], json!({"review": "R_1"}));
     }
 
     /// Runs git in `dir`, returning its trimmed output.
@@ -956,6 +1151,7 @@ mod tests {
             deletions: 0,
             files: Vec::new(),
             threads: Vec::new(),
+            pending_review: None,
         }
     }
 
