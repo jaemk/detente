@@ -6,8 +6,21 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
+- Workspace windows with panes, tabs, and splits; `detente open` shows a file in the running app, starting it if needed.
+- `detente mcp`: a stdio MCP server through which an agent drives its own window: `open`, `open_diff`, `open_pr`, `highlight`, `annotate`, `clear`, `layout`, `focus`, `scroll`, `close`, `raise`, `get_layout`, `get_selection`, `get_visible`, and `set_label`.
+- Questions (`ask`), tours (`tour`), findings (`add_findings`, `tour_findings`, `review_findings`), and proposed patches (`propose_patch`) shown in a side panel, each with a tool that waits for the user's answer.
+- Messages from the user to the agent (`get_messages`) and the selection as the MCP resource `detente://selection`, with subscriptions.
+- Diff view: the files changed between two revisions or a revision and the work tree, as a tree, with old and new line numbers, next and previous change and file keys, path and extension filters, collapsed generated files, selections, and go to definition.
+- `detente review` and `open_pr`: a GitHub pull request from its merge base, with its description, checks, reviewers, labels, and conversation; files marked viewed; review threads beside their lines; replies, resolving, new comments, suggested changes, and pending reviews; diffs limited to commits or the changes since the last review.
+- `detente review` without a pull request, and `list_pull_requests`, list the pull requests asking for review, the user's own, and those viewed lately.
+- The pull request list in the window (secondary-alt-p).
+- A settings file: themes, color overrides, and key bindings.
+- The activity panel, session window titles, and disconnected windows.
+- Syntax highlighting through tree-sitter grammars.
 - Releases carry binaries for macOS and Linux (arm64 and x86_64) and a Homebrew formula: `brew tap jaemk/detente https://github.com/jaemk/detente`, then `brew install jaemk/detente/detente`.
 - Releases carry a universal `Detente.app` for macOS and a Homebrew cask for it: `brew install --cask detente` from the tap.
 
