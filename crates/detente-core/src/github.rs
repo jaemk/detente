@@ -609,6 +609,28 @@ impl Client {
         self.graphql(query, variables).map(drop)
     }
 
+    /// Posts thread `new` on the pull request with node id `pull` at once, as a review of just
+    /// it, returning the thread. The viewer must have no pending review (GitHub allows one); a
+    /// review started here and not submitted is deleted.
+    pub fn comment(&mut self, pull: &str, new: &NewThread) -> Result<ReviewThread, String> {
+        let review = self.start_review(pull)?;
+        let posted = self.add_thread(&review, new).and_then(|thread| {
+            self.submit_review(&review, ReviewEvent::Comment, "")
+                .map(|()| thread)
+        });
+        let mut thread = match posted {
+            Ok(thread) => thread,
+            Err(error) => {
+                let _ = self.discard_review(&review);
+                return Err(error);
+            }
+        };
+        for comment in &mut thread.comments {
+            comment.pending = false;
+        }
+        Ok(thread)
+    }
+
     /// Deletes the pending review with node id `review` and its comments.
     pub fn discard_review(&mut self, review: &str) -> Result<(), String> {
         let query = "mutation($review: ID!) { \
@@ -1109,6 +1131,61 @@ mod tests {
         );
         assert!(query(4).contains("deletePullRequestReview(input"));
         assert_eq!(sent[4]["variables"], json!({"review": "R_1"}));
+    }
+
+    #[test]
+    fn comments_are_posted_at_once_as_a_review_of_one() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let thread = json!({"id": "T_9", "path": "a.rs", "diffSide": "RIGHT", "line": 4,
+            "startLine": null, "originalLine": 4, "isResolved": false, "isOutdated": false,
+            "comments": {"nodes": [{"id": "C_1", "author": {"login": "me"}, "body": "why?",
+                "createdAt": "2026-12-06T00:00:00Z", "url": "u", "state": "PENDING"}]}});
+        let started =
+            json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "R_1"}}}});
+        let pages = vec![
+            started.clone(),
+            json!({"data": {"addPullRequestReviewThread": {"thread": thread}}}),
+            json!({"data": {"submitPullRequestReview": {"pullRequestReview": {"id": "R_1"}}}}),
+            // Refused: the review started is deleted.
+            started,
+            json!({"errors": [{"message": "no"}]}),
+            json!({"data": {"deletePullRequestReview": {"clientMutationId": null}}}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let new = NewThread {
+            path: "a.rs".into(),
+            side: Side::Right,
+            line: 4,
+            start_line: None,
+            body: "why?".into(),
+        };
+        let posted = client.comment("PR_1", &new).unwrap();
+        assert_eq!(posted.id, "T_9");
+        assert!(!posted.comments[0].pending, "submitted");
+        assert_eq!(client.comment("PR_1", &new), Err("no".into()));
+
+        let sent = sent.lock().unwrap();
+        let calls: Vec<(bool, &Value)> = sent
+            .iter()
+            .map(|b| {
+                let query = b["query"].as_str().unwrap();
+                (query.contains("submitPullRequestReview"), &b["variables"])
+            })
+            .collect();
+        assert_eq!(
+            calls[2],
+            (
+                true,
+                &json!({"review": "R_1", "event": "COMMENT", "body": ""})
+            )
+        );
+        assert!(
+            sent[5]["query"]
+                .as_str()
+                .unwrap()
+                .contains("deletePullRequestReview")
+        );
+        assert_eq!(sent.len(), 6);
     }
 
     /// Runs git in `dir`, returning its trimmed output.

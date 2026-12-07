@@ -36,7 +36,7 @@ pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, Str
 
 /// Runs `send` in pending review `review` of pull request `pull`, starting one when `None`,
 /// with the review's id (once there is one) beside the result.
-pub(super) fn in_review<T>(
+pub(super) fn send_in_review<T>(
     connect: GitHub,
     pull: &str,
     review: Option<String>,
@@ -138,16 +138,25 @@ impl DiffView {
             .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
     }
 
-    /// Adds the new comment box's text to the pending review, starting one when there is none.
-    /// Once GitHub has it, its thread shows and the box closes; when GitHub refuses, the box
-    /// keeps the text and the error is shown.
-    pub fn add_draft(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    /// Posts the new comment box's text: in the pending review when `in_review` (starting one
+    /// when there is none), else at once, which needs no review to be pending. Once GitHub has
+    /// it, its thread shows, the box closes, and the diff has the focus again; when GitHub
+    /// refuses, the box keeps the text and the error is shown.
+    pub fn post_draft(
+        &mut self,
+        in_review: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let rows = self.drafting.clone().ok_or("no comment is open")?;
         let body = self.draft_text(cx).trim().to_owned();
         if body.is_empty() {
             return Err("the comment is empty".into());
         }
         let (pull, review) = self.review_target()?;
+        if !in_review && review.is_some() {
+            return Err("a review is pending: add the comment to it, or submit it first".into());
+        }
         let path = self.path().to_string_lossy().into_owned();
         let new = new_thread(&path, &self.diff.rows[rows.clone()], &body)?;
         self.sending = true;
@@ -156,13 +165,17 @@ impl DiffView {
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
         let sent = cx.background_spawn(async move {
-            in_review(connect, &pull, review, |client, review| {
-                client.add_thread(review, &new)
-            })
+            if in_review {
+                send_in_review(connect, &pull, review, |client, review| {
+                    client.add_thread(review, &new)
+                })
+            } else {
+                (None, connect.0().and_then(|mut c| c.comment(&pull, &new)))
+            }
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
                 match result {
@@ -174,6 +187,7 @@ impl DiffView {
                             this.drafting = None;
                         }
                         this.lay_out();
+                        window.focus(&this.focus, cx);
                     }
                     Err(error) => this.sync_error = Some(format!("could not comment: {error}")),
                 }
@@ -210,11 +224,12 @@ impl DiffView {
     }
 
     /// Submits the pending review (starting one when there is none) as `event`, with the
-    /// summary box's text. Once GitHub has it, its comments are no longer pending; when GitHub
-    /// refuses, the box stays open and the error is shown.
+    /// summary box's text. Once GitHub has it, its comments are no longer pending and the diff
+    /// has the focus again; when GitHub refuses, the box stays open and the error is shown.
     pub fn submit_review(
         &mut self,
         event: ReviewEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let (pull, review) = self.review_target()?;
@@ -225,17 +240,18 @@ impl DiffView {
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
         let sent = cx.background_spawn(async move {
-            in_review(connect, &pull, review, |client, review| {
+            send_in_review(connect, &pull, review, |client, review| {
                 client.submit_review(review, event, &body)
             })
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
                 match result {
                     Ok(()) => {
+                        window.focus(&this.focus, cx);
                         if let Some(pull) = this.pull.as_mut() {
                             pull.pending_review = None;
                             let comments = pull.threads.iter_mut().flat_map(|t| &mut t.comments);
@@ -259,7 +275,11 @@ impl DiffView {
 
     /// Deletes the pending review and its comments. Once GitHub has, they go from the threads
     /// (and threads left empty go); when GitHub refuses, the error is shown.
-    pub fn discard_review(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn discard_review(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let (_, review) = self.review_target()?;
         let review = review.ok_or("no review is pending")?;
         self.sending = true;
@@ -268,12 +288,13 @@ impl DiffView {
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
         let sent = cx.background_spawn(async move { connect.0()?.discard_review(&review) });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 match result {
                     Ok(()) => {
+                        window.focus(&this.focus, cx);
                         if let Some(pull) = this.pull.as_mut() {
                             pull.pending_review = None;
                             for thread in &mut pull.threads {
@@ -326,19 +347,33 @@ impl DiffView {
             Err(error) => error,
         };
         let theme = cx.theme();
-        let add = Button::new("add-draft")
-            .primary()
-            .small()
-            .label(if self.sending {
-                "Sending..."
-            } else {
-                "Add to review"
-            })
-            .disabled(self.sending)
-            .on_click(cx.listener(|this, _, _, cx| {
-                let result = this.add_draft(cx);
-                this.report(result, cx);
-            }));
+        let sending = self.sending;
+        let post = |id: &'static str, label: &'static str, in_review: bool| {
+            Button::new(id)
+                .small()
+                .label(if sending { "Sending..." } else { label })
+                .disabled(sending)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let result = this.post_draft(in_review, window, cx);
+                    this.report(result, cx);
+                }))
+        };
+        // GitHub keeps one pending review: with one, comments go into it; without, posting at
+        // once leads and adding starts one.
+        let pending = self
+            .pull
+            .as_ref()
+            .is_some_and(|p| p.pending_review.is_some());
+        let buttons = if pending {
+            h_flex()
+                .gap_2()
+                .child(post("add-draft", "Add to review", true).primary())
+        } else {
+            h_flex()
+                .gap_2()
+                .child(post("comment-now", "Comment now", false).primary())
+                .child(post("add-draft", "Start a review", true).ghost())
+        };
         let cancel = Button::new("cancel-draft")
             .ghost()
             .small()
@@ -368,7 +403,7 @@ impl DiffView {
                             .child(lines),
                     )
                     .child(Textarea::new(&self.draft))
-                    .child(h_flex().gap_2().child(add).child(cancel)),
+                    .child(buttons.child(cancel)),
             )
             .into_any_element()
     }
@@ -398,8 +433,8 @@ impl DiffView {
                 .small()
                 .label(label)
                 .disabled(sending)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let result = this.submit_review(event, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let result = this.submit_review(event, window, cx);
                     this.report(result, cx);
                 }))
         };
@@ -420,8 +455,8 @@ impl DiffView {
                 .small()
                 .label("Discard")
                 .disabled(sending)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let result = this.discard_review(cx);
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let result = this.discard_review(window, cx);
                     this.report(result, cx);
                 }))
         });

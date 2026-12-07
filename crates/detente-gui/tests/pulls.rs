@@ -12,7 +12,7 @@ use detente_core::github::{
 };
 use detente_gui::diff::{GitHub, Item, new_thread};
 use detente_gui::instance::{Instance, execute};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -425,7 +425,8 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
         vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text(text, window, cx)))
     };
     let send = |vcx: &mut VisualTestContext| {
-        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.send_reply(false, cx)));
+        let result =
+            vcx.update(|window, cx| diff.update(cx, |d, cx| d.send_reply(false, window, cx)));
         vcx.run_until_parked();
         result
     };
@@ -496,7 +497,7 @@ fn new_comments_are_on_the_side_of_their_last_line() {
 }
 
 #[gpui::test]
-fn new_comments_and_replies_go_into_a_review_that_is_submitted_or_discarded(
+fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
     cx: &mut TestAppContext,
 ) {
     cx.update(detente_gui::init);
@@ -589,33 +590,58 @@ fn new_comments_and_replies_go_into_a_review_that_is_submitted_or_discarded(
         "the box is under the lines' threads"
     );
 
-    let add = |vcx: &mut VisualTestContext, text: &str| {
+    let post = |vcx: &mut VisualTestContext, text: &str, in_review: bool| {
         vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_draft_text(text, window, cx)));
-        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.add_draft(cx)));
+        let result =
+            vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_draft(in_review, window, cx)));
         vcx.run_until_parked();
         result
     };
-    assert_eq!(add(vcx, " "), Err("the comment is empty".into()));
-    add(vcx, "why?").unwrap();
+    let focused = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.read(cx).focus_handle(cx).is_focused(window))
+    };
+    assert_eq!(post(vcx, " ", false), Err("the comment is empty".into()));
+    assert!(!focused(vcx), "the box has the focus");
+    // Posted at once: a review of just it, submitted.
+    post(vcx, "now", false).unwrap();
+    assert_eq!(
+        state(vcx),
+        (vec!["T_new".into(), "T_added".into()], None, 0, None, None)
+    );
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).drafting.clone()), None);
+    assert!(focused(vcx), "the diff has the focus again");
+
+    // alt-c works again, the box opening on the same rows, empty.
+    vcx.simulate_keystrokes("alt-c");
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).draft_text(cx)), "");
+    post(vcx, "why?", true).unwrap();
     assert_eq!(
         state(vcx),
         (
-            vec!["T_new".into(), "T_added".into()],
+            vec!["T_new".into(), "T_added".into(), "T_added".into()],
             Some("PRR_1".into()),
             1,
             None,
             None
         )
     );
-    assert_eq!(vcx.update(|_, cx| diff.read(cx).drafting.clone()), None);
+    assert!(focused(vcx));
+    vcx.simulate_keystrokes("alt-c");
+    assert_eq!(
+        post(vcx, "later", false),
+        Err("a review is pending: add the comment to it, or submit it first".into())
+    );
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
 
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(Some(0), window, cx)))
         .unwrap();
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text("agreed", window, cx)));
-    vcx.update(|_, cx| diff.update(cx, |d, cx| d.send_reply(true, cx)))
+    assert!(!focused(vcx));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.send_reply(true, window, cx)))
         .unwrap();
     vcx.run_until_parked();
     assert_eq!(state(vcx).2, 2, "the reply is pending too");
+    assert!(focused(vcx));
 
     let submit = |vcx: &mut VisualTestContext, summary: &str| {
         vcx.update(|window, cx| {
@@ -624,8 +650,11 @@ fn new_comments_and_replies_go_into_a_review_that_is_submitted_or_discarded(
                 d.set_summary_text(summary, window, cx);
             })
         });
-        let result =
-            vcx.update(|_, cx| diff.update(cx, |d, cx| d.submit_review(ReviewEvent::Approve, cx)));
+        let result = vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.submit_review(ReviewEvent::Approve, window, cx)
+            })
+        });
         vcx.run_until_parked();
         result
     };
@@ -637,11 +666,13 @@ fn new_comments_and_replies_go_into_a_review_that_is_submitted_or_discarded(
         vcx.update(|_, cx| diff.read(cx).finishing),
         "the box stays open"
     );
+    assert!(!focused(vcx), "the summary keeps the focus");
     submit(vcx, "lgtm").unwrap();
+    let submitted: Vec<String> = vec!["T_new".into(), "T_added".into(), "T_added".into()];
     assert_eq!(
         state(vcx),
         (
-            vec!["T_new".into(), "T_added".into()],
+            submitted.clone(),
             None,
             0,
             None,
@@ -649,28 +680,30 @@ fn new_comments_and_replies_go_into_a_review_that_is_submitted_or_discarded(
         )
     );
     assert!(!vcx.update(|_, cx| diff.read(cx).finishing));
+    assert!(focused(vcx));
 
     // A new review, discarded: its thread goes, the submitted ones stay.
     let discard = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| diff.update(cx, |d, cx| d.discard_review(cx)))
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.discard_review(window, cx)))
     };
     assert_eq!(discard(vcx), Err("no review is pending".into()));
-    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_draft(window, cx)))
-        .unwrap();
-    add(vcx, "hmm").unwrap();
-    assert_eq!(state(vcx).0.len(), 3);
+    vcx.simulate_keystrokes("alt-c");
+    post(vcx, "hmm", true).unwrap();
+    assert_eq!(state(vcx).0.len(), 4);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(true, window, cx)));
     discard(vcx).unwrap();
     vcx.run_until_parked();
     assert_eq!(
         state(vcx),
         (
-            vec!["T_new".into(), "T_added".into()],
+            submitted,
             None,
             0,
             None,
             Some("discarded the pending review".into())
         )
     );
+    assert!(focused(vcx));
 
     let sent = sent.lock().unwrap();
     let calls: Vec<(&str, &Value)> = sent
@@ -688,6 +721,12 @@ fn new_comments_and_replies_go_into_a_review_that_is_submitted_or_discarded(
     assert_eq!(
         calls,
         [
+            ("addPullRequestReview", &json!({"pull": "PR_12"})),
+            ("addPullRequestReviewThread", &thread("now")),
+            (
+                "submitPullRequestReview",
+                &json!({"review": "PRR_1", "event": "COMMENT", "body": ""})
+            ),
             ("addPullRequestReview", &json!({"pull": "PR_12"})),
             ("addPullRequestReviewThread", &thread("why?")),
             (

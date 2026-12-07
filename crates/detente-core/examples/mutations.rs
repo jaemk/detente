@@ -22,6 +22,7 @@ fn main() -> Result<(), String> {
         ("set_resolved", client.set_resolved(missing, true)),
         ("start_review", client.start_review(missing).map(drop)),
         ("add_thread", client.add_thread(missing, &new).map(drop)),
+        ("comment", client.comment(missing, &new).map(drop)),
         (
             "submit_review",
             client.submit_review(missing, ReviewEvent::Comment, "probe"),
