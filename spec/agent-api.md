@@ -28,8 +28,8 @@ window, `get_selection` reads the window the user focused last), and `ask`, `awa
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. Each request carries the session's label (the repository's directory name, else the
 working directory's); the app gives the window a request ran in to the session's connection,
-titles it `LABEL - detente`, and when that connection closes, titles it
-`LABEL (disconnected) - detente` with a bar saying so, until the session's next command
+puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
+with a bar saying so, until the session's next command
 (`crates/detente-gui/tests/workspace.rs`). Not yet: the agent setting its label, and the other
 tools.
 

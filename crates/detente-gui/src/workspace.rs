@@ -163,18 +163,30 @@ impl Workspace {
         }
     }
 
-    /// The window's title: its agent session's label, marked when the session disconnected.
-    pub fn title(&self) -> String {
+    /// The window's title: the shown view's, after its agent session's label (marked when the
+    /// session disconnected).
+    pub fn title(&self, cx: &gpui::App) -> String {
+        let view = self
+            .active_view()
+            .map_or_else(|| "detente".into(), |view| view.title(cx));
         match &self.session {
-            None => "detente".into(),
+            None => view,
             Some(AgentSession {
                 label,
                 connection: Some(_),
-            }) => format!("{label} - detente"),
+            }) => format!("{label} - {view}"),
             Some(AgentSession {
                 label,
                 connection: None,
-            }) => format!("{label} (disconnected) - detente"),
+            }) => format!("{label} (disconnected) - {view}"),
+        }
+    }
+
+    /// Sets the window's title to [`Self::title`] when it is not already.
+    fn refresh_title(&self, window: &mut Window, cx: &gpui::App) {
+        let title = self.title(cx);
+        if window.window_title() != title {
+            window.set_window_title(&title);
         }
     }
 
@@ -192,7 +204,7 @@ impl Workspace {
         });
         if self.session != session {
             self.session = session;
-            window.set_window_title(&self.title());
+            self.refresh_title(window, cx);
             cx.notify();
         }
     }
@@ -203,7 +215,7 @@ impl Workspace {
         match &mut self.session {
             Some(session) if session.connection == Some(connection) => {
                 session.connection = None;
-                window.set_window_title(&self.title());
+                self.refresh_title(window, cx);
                 cx.notify();
                 true
             }
@@ -692,8 +704,8 @@ impl Workspace {
             p.active = index;
         }
         self.focused = pane;
+        self.refresh_title(window, cx);
         if let Some(view) = self.active_view().cloned() {
-            window.set_window_title(&view.title(cx));
             let focus = view.focus_handle(cx);
             window.focus(&focus, cx);
         }
@@ -949,9 +961,7 @@ impl Workspace {
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
                 if this.focused != id {
                     this.focused = id;
-                    if let Some(view) = this.active_view() {
-                        window.set_window_title(&view.title(cx));
-                    }
+                    this.refresh_title(window, cx);
                     cx.notify();
                 }
             }))
@@ -1095,7 +1105,10 @@ fn label(view: &View, cx: &gpui::App) -> String {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Views title the window with their own title as they change; the session's label
+        // goes back in front.
+        self.refresh_title(window, cx);
         let theme = cx.theme();
         let (bg, fg, border, sidebar) = (
             theme.background,

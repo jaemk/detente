@@ -794,7 +794,28 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
     )
     .unwrap();
     assert_eq!(session(cx, 1), Some(("repo".into(), Some(2))));
-    assert_eq!(title(cx, 1).as_deref(), Some("repo - detente"));
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("repo - detente: a.rs @ work tree")
+    );
+    assert_eq!(
+        title(cx, 0).as_deref(),
+        Some("detente: a.rs @ work tree"),
+        "a window of no session has its view's title"
+    );
+    // Opening another file keeps the label.
+    on(
+        cx,
+        2,
+        Some("repo"),
+        Target::Window(2),
+        open(d, "b.rs", None, None),
+    )
+    .unwrap();
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("repo - detente: b.rs @ work tree")
+    );
 
     // Another connection closing changes nothing; the session's own marks it.
     cx.update(|cx| instance::connection_closed(1, cx));
@@ -803,12 +824,15 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
     assert_eq!(session(cx, 1), Some(("repo".into(), None)));
     assert_eq!(
         title(cx, 1).as_deref(),
-        Some("repo (disconnected) - detente")
+        Some("repo (disconnected) - detente: b.rs @ work tree")
     );
 
     // Its next command, on a new connection, takes the window back.
     on(cx, 3, Some("repo"), Target::Window(2), Command::GetLayout).unwrap();
     assert_eq!(session(cx, 1), Some(("repo".into(), Some(3))));
-    assert_eq!(title(cx, 1).as_deref(), Some("repo - detente"));
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("repo - detente: b.rs @ work tree")
+    );
     assert_eq!(session(cx, 0), None);
 }
