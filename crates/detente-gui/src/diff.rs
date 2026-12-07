@@ -20,7 +20,7 @@ use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
-    ListAlignment, ListOffset, ListState, ScrollHandle, ScrollStrategy, StyledText,
+    ListAlignment, ListOffset, ListState, ScrollHandle, SharedString, StyledText,
     UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
@@ -32,8 +32,10 @@ use crate::{
 mod conversation;
 mod range;
 mod review;
+mod tree;
 
 pub use review::{new_thread, shown_body};
+pub use tree::ListRow;
 
 /// Rows the page keys move.
 const PAGE: usize = 20;
@@ -138,6 +140,10 @@ pub struct DiffView {
     pub full_range: Option<(String, Option<String>)>,
     /// The first commit of the commits the diff is limited to, when it is.
     pub range_start: Option<String>,
+    /// Whether the file list is a tree of directories.
+    pub tree: bool,
+    /// The tree's directories whose files are hidden.
+    pub collapsed_dirs: HashSet<PathBuf>,
 }
 
 /// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
@@ -259,6 +265,8 @@ impl DiffView {
             shown_generated: HashSet::new(),
             full_range: None,
             range_start: None,
+            tree: false,
+            collapsed_dirs: HashSet::new(),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         view.select(0, window, cx);
@@ -430,9 +438,7 @@ impl DiffView {
         self.drafting = None;
         self.lay_out();
         self.move_to(first, window, cx);
-        if let Some(at) = self.listed(cx).iter().position(|i| *i == index) {
-            self.list.scroll_to_item(at, ScrollStrategy::Nearest);
-        }
+        self.reveal_selected(cx);
         window.set_window_title(&self.title());
         cx.notify();
     }
@@ -1252,9 +1258,55 @@ impl DiffView {
             .into_any_element()
     }
 
-    fn file_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// A directory of the file list's tree, which collapses or expands it when clicked.
+    fn dir_row(
+        &self,
+        path: &Path,
+        depth: usize,
+        collapsed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let name = path
+            .file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let dir = path.to_path_buf();
+        h_flex()
+            .id(SharedString::from(format!("dir-{}", path.display())))
+            .w_full()
+            .gap_1()
+            .px_2()
+            .pl(px(8. + 12. * depth as f32))
+            .text_color(theme.muted_foreground)
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(10.))
+                    .child(if collapsed { ">" } else { "v" }),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(format!("{name}/")),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_dir(&dir, cx)))
+            .into_any_element()
+    }
+
+    fn file_row(&self, i: usize, depth: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let file = &self.files[i];
+        let name = if self.tree {
+            file.path
+                .file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+        } else {
+            file.path.display().to_string()
+        };
         let (mark, color) = match file.status {
             Status::Added => ("A", theme.success),
             Status::Modified => ("M", theme.muted_foreground),
@@ -1298,6 +1350,7 @@ impl DiffView {
             .w_full()
             .gap_2()
             .px_2()
+            .pl(px(8. + 12. * depth as f32))
             .when(i == self.selected, |d| d.bg(theme.list_active))
             .child(div().flex_none().text_color(color).child(mark))
             .child(
@@ -1307,7 +1360,7 @@ impl DiffView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(file.path.display().to_string()),
+                    .child(name),
             )
             .child(counts)
             .children(changed.map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
@@ -1655,20 +1708,33 @@ impl Render for DiffView {
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
         let conversation = self.conversation_panel(cx);
-        let progress = self.progress().map(|p| {
-            div()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(border)
-                .text_xs()
-                .text_color(muted)
-                .child(format!(
-                    "{} of {} files viewed, {} of {} lines",
-                    p.viewed_files, p.files, p.viewed_lines, p.lines
-                ))
-        });
-        let listed = self.listed(cx);
+        let summary = match self.progress() {
+            Some(p) => format!(
+                "{} of {} files viewed, {} of {} lines",
+                p.viewed_files, p.files, p.viewed_lines, p.lines
+            ),
+            None => format!("{count} files"),
+        };
+        let progress = h_flex()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(border)
+            .text_xs()
+            .text_color(muted)
+            .child(summary)
+            .child(
+                Checkbox::new("tree")
+                    .label("Tree")
+                    .xsmall()
+                    .checked(self.tree)
+                    .on_click(
+                        cx.listener(|this, checked: &bool, _, cx| this.set_tree(*checked, cx)),
+                    ),
+            );
+        let listed = self.list_rows(cx);
         let unviewed = self.pull.is_some().then(|| {
             Checkbox::new("unviewed-only")
                 .label("Unviewed")
@@ -1699,7 +1765,7 @@ impl Render for DiffView {
                 .flex_none()
                 .border_r_1()
                 .border_color(border)
-                .children(progress)
+                .child(progress)
                 .child(filters)
                 .child(
                     uniform_list(
@@ -1708,7 +1774,16 @@ impl Render for DiffView {
                         cx.processor(move |this, range: Range<usize>, _window, cx| {
                             range
                                 .filter_map(|at| listed.get(at))
-                                .map(|&i| this.file_row(i, cx))
+                                .map(|row| match row {
+                                    ListRow::File { index, depth } => {
+                                        this.file_row(*index, *depth, cx)
+                                    }
+                                    ListRow::Dir {
+                                        path,
+                                        depth,
+                                        collapsed,
+                                    } => this.dir_row(path, *depth, *collapsed, cx),
+                                })
                                 .collect::<Vec<_>>()
                         }),
                     )

@@ -135,6 +135,9 @@ scenario_diff() {
   r=$(gui send '{"command":"get_layout"}')
   check "F8 shows the next file" "$r" '.views[0].path == "src/new.rs"'
   shot new "diff of src/new.rs, all added; src/new.rs selected in the file list"
+  gui click 314 118
+  sleep 0.5
+  shot tree "Tree checked: the file list shows 'v src/' with lib.rs and new.rs indented under it, new.rs selected"
 }
 
 scenario_pull() {

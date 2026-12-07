@@ -50,7 +50,9 @@ unviewed) at once and then on GitHub in the background; when GitHub refuses, the
 and the header shows why (`crates/detente-gui/tests/pulls.rs`). Files marked `linguist-generated`
 or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`/`.min.css`, and
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
-placeholder until Show diff; F7 passes over their changes. Not yet: the tree.
+placeholder until Show diff; F7 passes over their changes. Tree, over the list, shows it as a tree of directories, each
+before its files; clicking one collapses or expands it, and showing a file expands the
+directories it is in.
 
 ## REVIEW-4 Diff view
 

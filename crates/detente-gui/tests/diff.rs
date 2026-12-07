@@ -235,6 +235,60 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_file_list_is_a_tree_of_directories(cx: &mut TestAppContext) {
+    use detente_gui::diff::ListRow;
+    use std::path::PathBuf;
+
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("src/deep")).unwrap();
+    for f in ["src/new.rs", "src/deep/x.rs", "z.rs"] {
+        std::fs::write(d.join(f), "x\n").unwrap();
+    }
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view1 = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let rows = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view1.read(cx).list_rows(cx));
+    let file = |index, depth| ListRow::File { index, depth };
+    let dir_row = |path: &str, depth, collapsed| ListRow::Dir {
+        path: PathBuf::from(path),
+        depth,
+        collapsed,
+    };
+    // a.rs, src/deep/x.rs, src/new.rs, z.rs
+    assert_eq!(rows(vcx), [file(0, 0), file(1, 0), file(2, 0), file(3, 0)]);
+
+    vcx.update(|_, cx| view1.update(cx, |v, cx| v.set_tree(true, cx)));
+    let tree = [
+        file(0, 0),
+        dir_row("src", 0, false),
+        dir_row("src/deep", 1, false),
+        file(1, 2),
+        file(2, 1),
+        file(3, 0),
+    ];
+    assert_eq!(rows(vcx), tree);
+    vcx.update(|_, cx| view1.update(cx, |v, cx| v.toggle_dir(Path::new("src"), cx)));
+    assert_eq!(
+        rows(vcx),
+        [file(0, 0), dir_row("src", 0, true), file(3, 0)],
+        "a collapsed directory hides its files"
+    );
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(rows(vcx), tree, "showing a file expands its directories");
+
+    vcx.update(|window, cx| view1.update(cx, |v, cx| v.set_filter("new", window, cx)));
+    assert_eq!(
+        rows(vcx),
+        [dir_row("src", 0, false), file(2, 1)],
+        "filtered"
+    );
+}
+
+#[gpui::test]
 fn generated_files_are_collapsed_until_shown(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
