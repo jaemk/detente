@@ -96,6 +96,14 @@ actions!(
         NextChange,
         /// Go to the previous change of a diff, across files.
         PreviousChange,
+        /// Move a diff's cursor down a line.
+        LineDown,
+        /// Move a diff's cursor up a line.
+        LineUp,
+        /// Move a diff's cursor down a page.
+        PageDown,
+        /// Move a diff's cursor up a page.
+        PageUp,
         /// Show the next file of a diff.
         NextFile,
         /// Show the previous file of a diff.
@@ -171,6 +179,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-down", NextChange, d),
         KeyBinding::new("shift-f7", PreviousChange, d),
         KeyBinding::new("alt-up", PreviousChange, d),
+        KeyBinding::new("down", LineDown, d),
+        KeyBinding::new("up", LineUp, d),
+        KeyBinding::new("pagedown", PageDown, d),
+        KeyBinding::new("pageup", PageUp, d),
         KeyBinding::new("f8", NextFile, d),
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),

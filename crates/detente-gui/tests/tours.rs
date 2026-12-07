@@ -126,7 +126,7 @@ fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
                 (_, Some(diff)) => diff.read(cx).path().to_path_buf(),
                 _ => unreachable!(),
             };
-            let row = view.diff().and_then(|d| d.read(cx).cursor_row(cx));
+            let row = view.diff().and_then(|d| d.read(cx).cursor_row());
             (path, row)
         })
     };

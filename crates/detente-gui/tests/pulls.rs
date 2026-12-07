@@ -9,7 +9,7 @@ use detente_core::diff::Row;
 use detente_core::github::{
     Client, PullFile, PullRequest, PullState, Repository, ReviewComment, ReviewThread, Side, Viewed,
 };
-use detente_gui::diff::GitHub;
+use detente_gui::diff::{GitHub, Item};
 use detente_gui::instance::{Instance, execute};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -234,8 +234,20 @@ fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     let threads = vcx.update(|_, cx| diff.read(cx).threads());
     assert_eq!(threads, [(3, Some(0..1)), (0, Some(1..2)), (2, None)]);
+    let items = vcx.update(|_, cx| diff.read(cx).items.clone());
+    assert_eq!(
+        items,
+        [
+            Item::Row(0),
+            Item::Threads(vec![3]),
+            Item::Row(1),
+            Item::Threads(vec![0]),
+            Item::Outdated(vec![2])
+        ],
+        "each thread is under its last line, outdated ones at the end"
+    );
 
-    let row = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).cursor_row(cx));
+    let row = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).cursor_row());
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_thread(3, window, cx)));
     assert_eq!(row(vcx), Some(Row::Removed { old: 1 }));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_thread(0, window, cx)));

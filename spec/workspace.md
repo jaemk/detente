@@ -117,15 +117,19 @@ Built: the command `open_diff`: the files changed from `base` to `rev`, or to th
 repository; `base` defaults to the parent of `rev`, or `HEAD`, and nothing changed is refused.
 The tab lists the changed files (added, modified, deleted; a rename is a deletion and an
 addition) in a virtualized list beside the selected file's diff, with every line of both
-versions (`detente_core::diff`, patience line diff), removed lines filled red and added lines
-green with gutter and scrollbar marks, syntax highlighting, the counts of removed and added
-lines, and the cursor's line numbers in each version. A file missing on one side diffs as
+versions (`detente_core::diff`, patience line diff) as virtualized rows: each row's line numbers
+in the old and new version, removed lines filled red and added lines green with a bar at their
+edge, syntax highlighting, the counts of removed and added lines, and the cursor's row outlined
+(moved by keys or a click) with its line numbers in each version below. Not yet: selecting and
+copying text, and scrollbar marks. A file missing on one side diffs as
 empty there; one that is not text shows why. Opening the same diff again reloads its tab, and
 `get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
 Keys, in the `Diff` key context:
 
 | Action | Keys |
 |--------|------|
+| LineDown / LineUp | down / up |
+| PageDown / PageUp (20 rows) | pagedown / pageup |
 | NextChange (the next file's first after the last) | f7, alt-down |
 | PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
 | NextFile / PreviousFile | f8 / shift-f8 |

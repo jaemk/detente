@@ -77,9 +77,9 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
     cx.update(|cx| {
         let diff = w.workspace.read(cx).diff(view).unwrap().read(cx);
         (
-            diff.editor.read(cx).value().to_string(),
+            diff.diff.text.clone(),
             diff.diff.rows.clone(),
-            diff.decorated(cx),
+            diff.filled(),
         )
     })
 }
@@ -135,7 +135,7 @@ fn diffs_show_changes_against_the_work_tree_and_revisions(cx: &mut TestAppContex
     vcx.run_until_parked();
     let row = vcx.update(|_, cx| {
         let diff = w.workspace.read(cx).diff(1).unwrap().read(cx);
-        diff.cursor_row(cx)
+        diff.cursor_row()
     });
     assert_eq!(row, Some(Row::Removed { old: 3 }), "at the first change");
 }
@@ -160,12 +160,7 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
                 .iter()
                 .map(|f| (f.path.clone(), f.status))
                 .collect();
-            (
-                files,
-                diff.selected,
-                diff.cursor_row(cx),
-                diff.error.clone(),
-            )
+            (files, diff.selected, diff.cursor_row(), diff.error.clone())
         })
     };
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
@@ -180,6 +175,16 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
         ]
     );
     assert_eq!((selected, row), (0, Some(Row::Removed { old: 1 })));
+
+    // The arrow keys move a line; the page keys stop at the ends.
+    vcx.simulate_keystrokes("down");
+    assert_eq!(view(vcx).2, Some(Row::Added { new: 1 }));
+    vcx.simulate_keystrokes("up up");
+    assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
+    vcx.simulate_keystrokes("pagedown");
+    assert_eq!(view(vcx).2, Some(Row::Added { new: 4 }));
+    vcx.simulate_keystrokes("pageup");
+    assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
 
     // a.rs has two hunks: lines 1-2 replaced, line 4 added.
     vcx.simulate_keystrokes("f7");
