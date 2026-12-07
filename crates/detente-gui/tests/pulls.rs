@@ -72,6 +72,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         ],
         threads: Vec::new(),
         pending_review: None,
+        reviewed_oid: None,
         labels: Vec::new(),
         reviewers: Vec::new(),
         checks_state: None,
@@ -956,4 +957,118 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
         sent.last().unwrap()["variables"],
         json!({"pull": "PR_12", "body": "Looks good."})
     );
+}
+
+#[gpui::test]
+fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, c1, base_tip) = forked(d);
+    // fix goes on: c2 changes a.rs again, c3 adds d.rs.
+    git(d, &["checkout", "-q", "fix"]);
+    std::fs::write(d.join("a.rs"), "three\n").unwrap();
+    git(d, &["commit", "-qam", "again"]);
+    let c2 = git(d, &["rev-parse", "HEAD"]);
+    std::fs::write(d.join("d.rs"), "d\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "add d"]);
+    let c3 = git(d, &["rev-parse", "HEAD"]);
+
+    let mut pull = pull(&base_tip, &c3, "Fix");
+    pull.reviewed_oid = Some(c1.clone());
+    pull.threads = vec![thread("a.rs", Side::Right, Some(1), "new")];
+    pull.timeline = [&c1, &c2, &c3]
+        .into_iter()
+        .map(|oid| TimelineItem {
+            at: "2026-12-01T00:00:00Z".into(),
+            actor: Some("me".into()),
+            event: Event::Commit {
+                oid: oid.clone(),
+                headline: "c".into(),
+            },
+        })
+        .collect();
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork.clone(),
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let files: Vec<String> = d
+                .files
+                .iter()
+                .map(|f| f.path.display().to_string())
+                .collect();
+            (files, d.base.clone(), d.rev.clone(), d.threads().len())
+        })
+    };
+    let to = |vcx: &mut VisualTestContext, oid: &str, extend: bool| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit_to_commit(oid, extend, window, cx)))
+    };
+    let all = (
+        vec!["a.rs".to_string(), "b.rs".into(), "d.rs".into()],
+        fork.clone(),
+        Some(c3.clone()),
+        1,
+    );
+    assert_eq!(state(vcx), all);
+
+    to(vcx, &c2, false).unwrap();
+    assert_eq!(
+        state(vcx),
+        (vec!["a.rs".into()], format!("{c2}^"), Some(c2.clone()), 0),
+        "one commit, without threads"
+    );
+    let draft = vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_draft(window, cx)));
+    assert_eq!(
+        draft,
+        Err("comments are on all the changes: show them first".into())
+    );
+    to(vcx, &c3, true).unwrap();
+    assert_eq!(
+        state(vcx),
+        (
+            vec!["a.rs".into(), "d.rs".into()],
+            format!("{c2}^"),
+            Some(c3.clone()),
+            0
+        ),
+        "shift extends to a range"
+    );
+    to(vcx, &c1, true).unwrap();
+    assert_eq!(state(vcx).1, format!("{c1}^"), "in either order");
+    assert_eq!(state(vcx).2, Some(c2.clone()));
+    assert_eq!(
+        to(vcx, "feed", false),
+        Err("feed is not a commit of the pull request".into())
+    );
+
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.since_review(window, cx)))
+        .unwrap();
+    assert_eq!(
+        state(vcx),
+        (
+            vec!["a.rs".into(), "d.rs".into()],
+            c1.clone(),
+            Some(c3.clone()),
+            0
+        ),
+        "from the reviewed commit to the head"
+    );
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit(None, window, cx)))
+        .unwrap();
+    assert_eq!(state(vcx), all);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).full_range.clone()), None);
 }

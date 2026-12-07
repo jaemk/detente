@@ -8,7 +8,9 @@ use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use std::path::PathBuf;
 
-use gpui::{AnyElement, App, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb,
+};
 
 use super::{DiffView, GitHub};
 
@@ -107,6 +109,9 @@ impl DiffView {
             .and_then(|p| p.threads.get(index))
             .ok_or("no such thread")?;
         let (id, path) = (thread.id.clone(), PathBuf::from(&thread.path));
+        if self.full_range.is_some() {
+            self.limit(None, window, cx)?;
+        }
         self.shown_generated.insert(path.clone());
         self.show_file(&path, None, window, cx)?;
         if self.expanded.insert(id) {
@@ -270,6 +275,19 @@ impl DiffView {
                 )
                 .children(links)
         });
+        // The commits the diff is limited to.
+        let commits = self.commits();
+        let position =
+            |oid: Option<&str>| commits.iter().position(|(c, _)| Some(c.as_str()) == oid);
+        let shown = match (
+            position(self.range_start.as_deref()),
+            position(self.rev.as_deref()),
+        ) {
+            (Some(first), Some(last)) => first..last + 1,
+            _ => 0..0,
+        };
+        let shown: Vec<&str> = commits[shown].iter().map(|(c, _)| c.as_str()).collect();
+        let active = theme.list_active;
         let items = pull.timeline.iter().enumerate().map(|(i, item)| {
             let date: SharedString = item.at.get(..10).unwrap_or(&item.at).to_owned().into();
             let color = match &item.event {
@@ -277,8 +295,24 @@ impl DiffView {
                 _ => theme.foreground,
             };
             let carded = item.body().is_some();
+            let commit = match &item.event {
+                Event::Commit { oid, .. } => Some(oid.clone()),
+                _ => None,
+            };
+            let limited = commit.as_deref().is_some_and(|c| shown.contains(&c));
             v_flex()
+                .id(("timeline-item", i))
                 .gap_1()
+                .when(limited, |d| d.bg(active).rounded_md())
+                .when_some(commit, |d, oid| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(theme.list_hover))
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            let extend = event.modifiers().shift;
+                            let result = this.limit_to_commit(&oid, extend, window, cx);
+                            this.report(result, cx);
+                        }))
+                })
                 .when(carded, |d| {
                     d.p_2().border_1().rounded_md().border_color(border).bg(bg)
                 })

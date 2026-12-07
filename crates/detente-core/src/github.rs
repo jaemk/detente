@@ -302,6 +302,9 @@ pub struct PullRequest {
     /// The node id of the viewer's pending review, if they have one.
     #[serde(default)]
     pub pending_review: Option<String>,
+    /// The commit the viewer's latest submitted review was on, if they reviewed it.
+    #[serde(default)]
+    pub reviewed_oid: Option<String>,
     #[serde(default)]
     pub labels: Vec<Label>,
     #[serde(default)]
@@ -436,6 +439,7 @@ fn pull_query() -> String {
         nodes {{ {threads} }}
       }}
       reviews(states: [PENDING], first: 1) @include(if: $threads) {{ nodes {{ id }} }}
+      viewerLatestReview @include(if: $threads) {{ state commit {{ oid }} }}
       ... @include(if: $threads) {{ {overview} {timeline} }}
     }}
   }}
@@ -532,6 +536,11 @@ impl Client {
                     events = node["timelineItems"].clone();
                     first.pending_review = node["reviews"]["nodes"][0]["id"]
                         .as_str()
+                        .map(str::to_owned);
+                    let latest = &node["viewerLatestReview"];
+                    first.reviewed_oid = latest["commit"]["oid"]
+                        .as_str()
+                        .filter(|_| latest["state"] != "PENDING")
                         .map(str::to_owned);
                     pull = Some(first);
                 }
@@ -755,6 +764,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         files: Vec::new(),
         threads: Vec::new(),
         pending_review: None,
+        reviewed_oid: None,
         labels: timeline::labels(node),
         reviewers: timeline::reviewers(node),
         checks_state: timeline::checks(node).0,
@@ -958,6 +968,8 @@ mod tests {
             "nodes": [thread("T1", "RIGHT", Some(9))],
         });
         first["data"]["repository"]["pullRequest"]["reviews"] = json!({"nodes": [{"id": "R_1"}]});
+        first["data"]["repository"]["pullRequest"]["viewerLatestReview"] =
+            json!({"state": "COMMENTED", "commit": {"oid": "r1"}});
         let more = json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
             "pageInfo": {"hasNextPage": false, "endCursor": null},
             "nodes": [thread("T2", "LEFT", None)],
@@ -1026,6 +1038,7 @@ mod tests {
         );
         assert!(!pull.threads[0].comments[0].pending);
         assert_eq!(pull.pending_review.as_deref(), Some("R_1"));
+        assert_eq!(pull.reviewed_oid.as_deref(), Some("r1"));
         let sent = sent.lock().unwrap();
         assert_eq!(sent[0]["variables"]["after"], Value::Null);
         assert_eq!(sent[0]["variables"]["threads"], true);
@@ -1484,6 +1497,7 @@ mod tests {
             files: Vec::new(),
             threads: Vec::new(),
             pending_review: None,
+            reviewed_oid: None,
             labels: Vec::new(),
             reviewers: Vec::new(),
             checks_state: None,
