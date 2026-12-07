@@ -136,6 +136,9 @@ Keys, in the `Diff` key context:
 | PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
+| ExtendDown / ExtendUp (select rows; shift-click too) | shift-down / shift-up |
+| ClearSelection | escape |
+| NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
 
 Not yet: side-by-side, collapsed context, word-level changes, highlights and selections in
 diffs, choosing the shown file by command, renames, and computing off the UI thread.

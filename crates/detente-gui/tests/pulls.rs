@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, PullFile, PullRequest, PullState, Repository, ReviewComment, ReviewThread, Side, Viewed,
+    Client, NewThread, PullFile, PullRequest, PullState, Repository, ReviewComment, ReviewEvent,
+    ReviewThread, Side, Viewed,
 };
-use detente_gui::diff::{GitHub, Item};
+use detente_gui::diff::{GitHub, Item, new_thread};
 use detente_gui::instance::{Instance, execute};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -424,7 +425,7 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
         vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text(text, window, cx)))
     };
     let send = |vcx: &mut VisualTestContext| {
-        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.send_reply(cx)));
+        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.send_reply(false, cx)));
         vcx.run_until_parked();
         result
     };
@@ -464,6 +465,246 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
             &json!({"thread": "T_bad"}),
             &json!({"thread": "T_new", "body": "thanks", "review": null}),
             &json!({"thread": "T_bad", "body": "maybe", "review": null}),
+        ]
+    );
+}
+
+#[test]
+fn new_comments_are_on_the_side_of_their_last_line() {
+    let rows = [
+        Row::Same { old: 1, new: 1 },
+        Row::Removed { old: 2 },
+        Row::Added { new: 2 },
+        Row::Added { new: 3 },
+    ];
+    let new = |rows: &[Row]| new_thread("a.rs", rows, "b").unwrap();
+    let thread = |side, line, start_line| NewThread {
+        path: "a.rs".into(),
+        side,
+        line,
+        start_line,
+        body: "b".into(),
+    };
+    assert_eq!(new(&rows), thread(Side::Right, 3, Some(1)));
+    assert_eq!(new(&rows[..2]), thread(Side::Left, 2, Some(1)));
+    assert_eq!(new(&rows[1..3]), thread(Side::Right, 2, None));
+    assert_eq!(new(&rows[3..]), thread(Side::Right, 3, None));
+    assert_eq!(
+        new_thread("a.rs", &[], "b"),
+        Err("no lines are selected".into())
+    );
+}
+
+#[gpui::test]
+fn new_comments_and_replies_go_into_a_review_that_is_submitted_or_discarded(
+    cx: &mut TestAppContext,
+) {
+    cx.update(detente_gui::init);
+    // GitHub starts review PRR_1, answers comments with what was sent (pending), and refuses
+    // reviews submitted with the summary "refuse".
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
+                let comment = json!({"id": "C_p", "author": {"login": "me"}, "body": vars["body"],
+                    "createdAt": "2026-12-06T00:00:00Z", "url": "u", "state": "PENDING"});
+                Ok(if query.contains("submitPullRequestReview") && vars["body"] == "refuse" {
+                    json!({"errors": [{"message": "no"}]})
+                } else if query.contains("addPullRequestReviewThreadReply") {
+                    json!({"data": {"addPullRequestReviewThreadReply": {"comment": comment}}})
+                } else if query.contains("addPullRequestReviewThread") {
+                    json!({"data": {"addPullRequestReviewThread": {"thread": {
+                        "id": "T_added", "path": vars["path"], "diffSide": vars["side"],
+                        "line": vars["line"], "startLine": vars["startLine"],
+                        "originalLine": vars["line"], "isResolved": false, "isOutdated": false,
+                        "comments": {"nodes": [comment]}}}}})
+                } else if query.contains("addPullRequestReview") {
+                    json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![thread("a.rs", Side::Right, Some(1), "new")];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let pull = d.pull.as_ref().unwrap();
+            let threads: Vec<String> = pull.threads.iter().map(|t| t.id.clone()).collect();
+            (
+                threads,
+                pull.pending_review.clone(),
+                d.pending_count(),
+                d.sync_error.clone(),
+                d.notice.clone(),
+            )
+        })
+    };
+    let selected = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).selected_rows());
+
+    // a.rs goes from "one" to "two": the cursor starts on row 0.
+    assert_eq!(selected(vcx), 0..1);
+    vcx.simulate_keystrokes("shift-down");
+    assert_eq!(selected(vcx), 0..2);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(selected(vcx), 1..2, "the cursor stays");
+    vcx.simulate_keystrokes("shift-up alt-c");
+    vcx.run_until_parked();
+    let (drafting, items) = vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        (d.drafting.clone(), d.items.clone())
+    });
+    assert_eq!(drafting, Some(0..2));
+    assert_eq!(
+        items,
+        [
+            Item::Row(0),
+            Item::Row(1),
+            Item::Threads(vec![0]),
+            Item::Draft
+        ],
+        "the box is under the lines' threads"
+    );
+
+    let add = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_draft_text(text, window, cx)));
+        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.add_draft(cx)));
+        vcx.run_until_parked();
+        result
+    };
+    assert_eq!(add(vcx, " "), Err("the comment is empty".into()));
+    add(vcx, "why?").unwrap();
+    assert_eq!(
+        state(vcx),
+        (
+            vec!["T_new".into(), "T_added".into()],
+            Some("PRR_1".into()),
+            1,
+            None,
+            None
+        )
+    );
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).drafting.clone()), None);
+
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(Some(0), window, cx)))
+        .unwrap();
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text("agreed", window, cx)));
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.send_reply(true, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).2, 2, "the reply is pending too");
+
+    let submit = |vcx: &mut VisualTestContext, summary: &str| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.open_finish(true, window, cx);
+                d.set_summary_text(summary, window, cx);
+            })
+        });
+        let result =
+            vcx.update(|_, cx| diff.update(cx, |d, cx| d.submit_review(ReviewEvent::Approve, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    submit(vcx, "refuse").unwrap();
+    let (_, review, pending, error, _) = state(vcx);
+    assert_eq!((review, pending), (Some("PRR_1".into()), 2));
+    assert_eq!(error, Some("could not submit the review: no".into()));
+    assert!(
+        vcx.update(|_, cx| diff.read(cx).finishing),
+        "the box stays open"
+    );
+    submit(vcx, "lgtm").unwrap();
+    assert_eq!(
+        state(vcx),
+        (
+            vec!["T_new".into(), "T_added".into()],
+            None,
+            0,
+            None,
+            Some("submitted the approval".into())
+        )
+    );
+    assert!(!vcx.update(|_, cx| diff.read(cx).finishing));
+
+    // A new review, discarded: its thread goes, the submitted ones stay.
+    let discard = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.discard_review(cx)))
+    };
+    assert_eq!(discard(vcx), Err("no review is pending".into()));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_draft(window, cx)))
+        .unwrap();
+    add(vcx, "hmm").unwrap();
+    assert_eq!(state(vcx).0.len(), 3);
+    discard(vcx).unwrap();
+    vcx.run_until_parked();
+    assert_eq!(
+        state(vcx),
+        (
+            vec!["T_new".into(), "T_added".into()],
+            None,
+            0,
+            None,
+            Some("discarded the pending review".into())
+        )
+    );
+
+    let sent = sent.lock().unwrap();
+    let calls: Vec<(&str, &Value)> = sent
+        .iter()
+        .map(|b| {
+            let query = b["query"].as_str().unwrap();
+            let name = query.split(['(', '{']).nth(2).unwrap_or("").trim();
+            (name, &b["variables"])
+        })
+        .collect();
+    let thread = |body: &str| {
+        json!({"review": "PRR_1", "path": "a.rs", "body": body, "line": 1, "side": "RIGHT",
+            "startLine": null, "startSide": null})
+    };
+    assert_eq!(
+        calls,
+        [
+            ("addPullRequestReview", &json!({"pull": "PR_12"})),
+            ("addPullRequestReviewThread", &thread("why?")),
+            (
+                "addPullRequestReviewThreadReply",
+                &json!({"thread": "T_new", "body": "agreed", "review": "PRR_1"})
+            ),
+            (
+                "submitPullRequestReview",
+                &json!({"review": "PRR_1", "event": "APPROVE", "body": "refuse"})
+            ),
+            (
+                "submitPullRequestReview",
+                &json!({"review": "PRR_1", "event": "APPROVE", "body": "lgtm"})
+            ),
+            ("addPullRequestReview", &json!({"pull": "PR_12"})),
+            ("addPullRequestReviewThread", &thread("hmm")),
+            ("deletePullRequestReview", &json!({"review": "PRR_1"})),
         ]
     );
 }
