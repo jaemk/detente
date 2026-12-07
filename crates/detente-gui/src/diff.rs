@@ -14,10 +14,11 @@ use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, S
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::highlighter::SyntaxHighlighter;
+use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, Global, ListAlignment, ListState,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, ListAlignment, ListState,
     ScrollStrategy, StyledText, UniformListScrollHandle, Window, div, list, prelude::*, px,
     uniform_list,
 };
@@ -85,6 +86,11 @@ pub struct DiffView {
     pub description: bool,
     /// Why the last change sent to GitHub failed.
     pub sync_error: Option<String>,
+    /// The thread (an index into the pull request's) the reply box is open on.
+    pub replying: Option<usize>,
+    /// Whether the reply is being sent.
+    pub sending: bool,
+    reply: Entity<TextareaState>,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -150,6 +156,13 @@ impl DiffView {
             pull: None,
             description: false,
             sync_error: None,
+            replying: None,
+            sending: false,
+            reply: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(4)
+                    .placeholder("Reply to this thread")
+            }),
         };
         view.select(0, window, cx);
         view
@@ -471,6 +484,154 @@ impl DiffView {
         }
     }
 
+    /// The node id of thread `index` of the pull request.
+    fn thread_id(&self, index: usize) -> Result<String, String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        let thread = pull
+            .threads
+            .get(index)
+            .ok_or(format!("no review thread {index}"))?;
+        Ok(thread.id.clone())
+    }
+
+    /// Resolves thread `index` of the pull request, or unresolves it, here and then on GitHub.
+    /// When GitHub refuses, the thread goes back to how it was and the error is shown.
+    pub fn set_resolved(
+        &mut self,
+        index: usize,
+        resolved: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let id = self.thread_id(index)?;
+        let thread = &mut self.pull.as_mut().ok_or("not a pull request")?.threads[index];
+        if thread.resolved == resolved {
+            return Ok(());
+        }
+        thread.resolved = resolved;
+        self.sync_error = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let thread = id.clone();
+        let sent = cx.background_spawn(async move { connect.0()?.set_resolved(&thread, resolved) });
+        cx.spawn(async move |this, cx| {
+            let Err(error) = sent.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let thread = this
+                    .pull
+                    .as_mut()
+                    .and_then(|p| p.threads.iter_mut().find(|t| t.id == id));
+                if let Some(thread) = thread.filter(|t| t.resolved == resolved) {
+                    thread.resolved = !resolved;
+                }
+                let verb = if resolved { "resolve" } else { "unresolve" };
+                this.sync_error = Some(format!("could not {verb} the thread: {error}"));
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Opens the reply box on thread `index` of the pull request, or closes it with `None`.
+    pub fn open_reply(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if let Some(index) = index {
+            self.thread_id(index)?;
+        }
+        if self.replying != index {
+            self.reply
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        self.replying = index;
+        self.lay_out();
+        match index {
+            Some(index) => {
+                let item = self.items.iter().position(|item| match item {
+                    Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
+                    Item::Row(_) => false,
+                });
+                // Revealed once the list has measured the card with its box.
+                if let Some(item) = item {
+                    let lines = self.lines.clone();
+                    window.on_next_frame(move |window, _| {
+                        window.on_next_frame(move |window, _| {
+                            lines.scroll_to_reveal_item(item);
+                            window.refresh();
+                        });
+                        window.refresh();
+                    });
+                }
+                self.reply.update(cx, |state, cx| state.focus(window, cx));
+            }
+            None => window.focus(&self.focus, cx),
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// The text written in the reply box.
+    pub fn reply_text(&self, cx: &App) -> String {
+        self.reply.read(cx).value().to_string()
+    }
+
+    /// Sets the text of the reply box.
+    pub fn set_reply_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.reply
+            .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+    }
+
+    /// Sends the reply box's text as a reply to its thread. Once GitHub has it, the comment
+    /// shows in the thread and the box closes; when GitHub refuses, the box keeps the text and
+    /// the error is shown.
+    pub fn send_reply(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let index = self.replying.ok_or("no reply is open")?;
+        let id = self.thread_id(index)?;
+        let body = self.reply_text(cx).trim().to_owned();
+        if body.is_empty() {
+            return Err("the reply is empty".into());
+        }
+        if self.sending {
+            return Err("a reply is being sent".into());
+        }
+        self.sending = true;
+        self.sync_error = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let thread = id.clone();
+        let sent = cx.background_spawn(async move { connect.0()?.reply(&thread, &body) });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match result {
+                    Ok(comment) => {
+                        let thread = this
+                            .pull
+                            .as_mut()
+                            .and_then(|p| p.threads.iter_mut().find(|t| t.id == id));
+                        if let Some(thread) = thread {
+                            thread.comments.push(comment);
+                        }
+                        if this.replying == Some(index) {
+                            this.replying = None;
+                        }
+                        this.lay_out();
+                    }
+                    Err(error) => this.sync_error = Some(format!("could not reply: {error}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
     /// The pull request's title, state, branches, and description.
     fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
@@ -570,6 +731,7 @@ impl DiffView {
                     .map(|t| self.thread_card(t, cx))
                     .collect();
                 v_flex()
+                    .w_full()
                     .gap_2()
                     .py_2()
                     .pl(px(96.))
@@ -773,6 +935,7 @@ impl DiffView {
                         .child(tags),
                 )
                 .children(comments)
+                .child(self.thread_actions(i, thread.resolved, cx))
                 .when(rows.is_some(), |d| {
                     d.cursor_pointer().on_click(
                         cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
@@ -780,6 +943,66 @@ impl DiffView {
                 })
                 .into_any_element()
         }
+    }
+}
+
+impl DiffView {
+    /// Thread `i`'s reply box when it is open, else its Reply button, and its Resolve or
+    /// Unresolve button.
+    fn thread_actions(&self, i: usize, resolved: bool, cx: &mut Context<Self>) -> AnyElement {
+        let resolve = Button::new(("resolve", i))
+            .ghost()
+            .small()
+            .label(if resolved { "Unresolve" } else { "Resolve" })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Err(error) = this.set_resolved(i, !resolved, cx) {
+                    this.sync_error = Some(error);
+                    cx.notify();
+                }
+            }));
+        let report = |this: &mut Self, result: Result<(), String>, cx: &mut Context<Self>| {
+            if let Err(error) = result {
+                this.sync_error = Some(error);
+                cx.notify();
+            }
+        };
+        if self.replying != Some(i) {
+            let reply = Button::new(("reply", i))
+                .ghost()
+                .small()
+                .label("Reply")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let result = this.open_reply(Some(i), window, cx);
+                    report(this, result, cx);
+                }));
+            return h_flex()
+                .gap_2()
+                .child(reply)
+                .child(resolve)
+                .into_any_element();
+        }
+        let send = Button::new(("send-reply", i))
+            .primary()
+            .small()
+            .label(if self.sending { "Sending..." } else { "Send" })
+            .disabled(self.sending)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let result = this.send_reply(cx);
+                report(this, result, cx);
+            }));
+        let cancel = Button::new(("cancel-reply", i))
+            .ghost()
+            .small()
+            .label("Cancel")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let result = this.open_reply(None, window, cx);
+                report(this, result, cx);
+            }));
+        v_flex()
+            .gap_2()
+            .child(Textarea::new(&self.reply))
+            .child(h_flex().gap_2().child(send).child(cancel).child(resolve))
+            .into_any_element()
     }
 }
 

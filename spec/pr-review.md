@@ -48,8 +48,12 @@ Built: the review threads are read with the pull request (`detente_core::github:
 side, lines, resolved, outdated, and the first 100 comments of each). The shown file's threads
 show under the last line each is on (outdated ones after the last line), each with its lines,
 its comments as Markdown, and whether it is resolved or outdated. The thread at the cursor is
-outlined, and clicking one goes to its first line (`crates/detente-gui/tests/pulls.rs`). Not
-yet: replies, resolving, collapsing resolved threads, and new comments.
+outlined, and clicking one goes to its first line. Each thread has Resolve (or Unresolve),
+which changes it at once and then on GitHub, going back with the error shown when GitHub
+refuses, and Reply, which opens a box under its comments: Send posts the reply right away
+(not in a pending review) and adds it to the thread once GitHub has it; when GitHub refuses,
+the box keeps the text and the error is shown (`crates/detente-gui/tests/pulls.rs`). Not yet:
+replies in a pending review, collapsing resolved threads, and new comments.
 
 ## REVIEW-5 Conversation panel
 
