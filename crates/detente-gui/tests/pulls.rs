@@ -2,11 +2,14 @@
 
 use std::path::Path;
 use std::process::Command as Std;
+use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::{PullFile, PullRequest, PullState, Repository, Viewed};
+use detente_core::github::{Client, PullFile, PullRequest, PullState, Repository, Viewed};
+use detente_gui::diff::GitHub;
 use detente_gui::instance::{Instance, execute};
 use gpui::{TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Std::new("git")
@@ -40,6 +43,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         viewed,
     };
     PullRequest {
+        id: "PR_12".into(),
         repository: Repository {
             owner: "o".into(),
             name: "n".into(),
@@ -64,11 +68,9 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
     }
 }
 
-#[gpui::test]
-fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext) {
-    cx.update(detente_gui::init);
-    let dir = tempfile::tempdir().unwrap();
-    let d = dir.path();
+/// A repository where branch `fix` changes `a.rs` and `b.rs` from the commit it forked from,
+/// and `main` then adds `c.rs`: the fork point, `fix`, and `main`.
+fn forked(d: &Path) -> (String, String, String) {
     git(d, &["init", "-q", "-b", "main"]);
     std::fs::write(d.join("a.rs"), "one\n").unwrap();
     std::fs::write(d.join("b.rs"), "b\n").unwrap();
@@ -86,6 +88,15 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
     git(d, &["add", "."]);
     git(d, &["commit", "-qm", "main"]);
     let base_tip = git(d, &["rev-parse", "HEAD"]);
+    (fork, head, base_tip)
+}
+
+#[gpui::test]
+fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
 
     let open = |title: &str, base: &str| Command::OpenPr {
         repo: d.to_path_buf(),
@@ -167,4 +178,87 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
             .collect::<Vec<_>>()
     });
     assert_eq!(labels[0], "detente: #12 Fix again");
+}
+
+#[gpui::test]
+fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses changes to b.rs.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let refused = body["variables"]["path"] == "b.rs";
+                record.lock().unwrap().push(body);
+                Ok(if refused {
+                    json!({"errors": [{"message": "no"}]})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull(&base_tip, &head, "Fix")),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            let viewed = ["a.rs", "b.rs"].map(|p| diff.viewed(Path::new(p)).unwrap());
+            (viewed, diff.sync_error.clone())
+        })
+    };
+
+    // a.rs is shown first and viewed: the key binding unmarks it.
+    vcx.simulate_keystrokes("alt-v");
+    vcx.run_until_parked();
+    assert_eq!(state(vcx), ([Viewed::Unviewed, Viewed::Dismissed], None));
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_viewed(Path::new("b.rs"), true, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(
+        state(vcx),
+        (
+            [Viewed::Unviewed, Viewed::Dismissed],
+            Some("b.rs: no".into())
+        )
+    );
+    let refused =
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_viewed(Path::new("c.rs"), true, cx)));
+    assert_eq!(
+        refused,
+        Err("c.rs is not a file of the pull request".into())
+    );
+
+    let sent = sent.lock().unwrap();
+    let calls: Vec<(bool, &Value)> = sent
+        .iter()
+        .map(|b| {
+            let query = b["query"].as_str().unwrap();
+            (query.contains("unmarkFileAsViewed"), &b["variables"])
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (true, &json!({"pull": "PR_12", "path": "a.rs"})),
+            (false, &json!({"pull": "PR_12", "path": "b.rs"})),
+        ]
+    );
 }

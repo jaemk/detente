@@ -32,9 +32,11 @@ state, and filters: unviewed only, by extension, by path. Generated, vendored, a
 (by `.gitattributes` `linguist-generated` and common names) are collapsed by default.
 Progress (files and lines viewed) is shown.
 
-Built: the diff view's file list, with files viewed on GitHub marked `viewed` and files changed
-since `changed`. Not yet: the tree, counts, setting the viewed state, filters, collapsing, and
-progress.
+Built: the diff view's file list with a viewed checkbox per file, and files changed since they
+were viewed marked `changed`. Checking a file, or alt-v on the shown one, marks it viewed (or
+unviewed) at once and then on GitHub in the background; when GitHub refuses, the file goes back
+and the header shows why (`crates/detente-gui/tests/pulls.rs`). Not yet: the tree, counts,
+filters, collapsing, and progress.
 
 ## REVIEW-4 Diff view
 

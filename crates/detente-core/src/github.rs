@@ -272,6 +272,9 @@ pub struct PullFile {
 /// A pull request's overview and its changed files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
+    /// The GraphQL node id, which mutations name it by.
+    #[serde(default)]
+    pub id: String,
     pub repository: Repository,
     pub number: u64,
     pub title: String,
@@ -294,7 +297,7 @@ pub struct PullRequest {
 const PULL_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number title body url state isDraft
+      id number title body url state isDraft
       author { login }
       baseRefName headRefName baseRefOid headRefOid
       additions deletions
@@ -369,6 +372,21 @@ impl Client {
         }
         pull.ok_or_else(|| format!("no pull request {repository}#{number}"))
     }
+
+    /// Marks file `path` of the pull request with node id `pull` viewed, or not.
+    pub fn set_viewed(&mut self, pull: &str, path: &str, viewed: bool) -> Result<(), String> {
+        let mutation = if viewed {
+            "markFileAsViewed"
+        } else {
+            "unmarkFileAsViewed"
+        };
+        let query = format!(
+            "mutation($pull: ID!, $path: String!) {{ \
+             {mutation}(input: {{pullRequestId: $pull, path: $path}}) {{ clientMutationId }} }}"
+        );
+        self.graphql(&query, json!({ "pull": pull, "path": path }))
+            .map(drop)
+    }
 }
 
 fn text(node: &Value, key: &str) -> Result<String, String> {
@@ -392,6 +410,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         other => return Err(format!("unknown pull request state {other:?}")),
     };
     Ok(PullRequest {
+        id: text(node, "id")?,
         repository: repository.clone(),
         number: count(node, "number")?,
         title: text(node, "title")?,
@@ -543,7 +562,7 @@ mod tests {
     fn pull_requests_are_read_with_every_file_page() {
         let node = |files: Vec<Value>, next: Option<&str>| {
             json!({"data": {"repository": {"pullRequest": {
-                "number": 12, "title": "Fix", "body": "*why*", "url": "https://github.com/o/n/pull/12",
+                "id": "PR_12", "number": 12, "title": "Fix", "body": "*why*", "url": "https://github.com/o/n/pull/12",
                 "state": "OPEN", "isDraft": true, "author": null,
                 "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0", "headRefOid": "h0",
                 "additions": 4, "deletions": 2,
@@ -573,8 +592,12 @@ mod tests {
             ("Fix", PullState::Open, true, None)
         );
         assert_eq!(
-            (pull.base_oid.as_str(), pull.head_oid.as_str()),
-            ("b0", "h0")
+            (
+                pull.id.as_str(),
+                pull.base_oid.as_str(),
+                pull.head_oid.as_str()
+            ),
+            ("PR_12", "b0", "h0")
         );
         let files: Vec<(&str, Viewed)> = pull
             .files
@@ -613,6 +636,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn files_are_marked_viewed_and_unviewed() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let pages = vec![
+            json!({"data": {"markFileAsViewed": {"clientMutationId": null}}}),
+            json!({"data": {"unmarkFileAsViewed": {"clientMutationId": null}}}),
+            json!({"errors": [{"message": "Resource not accessible"}]}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        assert_eq!(client.set_viewed("PR_1", "a.rs", true), Ok(()));
+        assert_eq!(client.set_viewed("PR_1", "b.rs", false), Ok(()));
+        assert_eq!(
+            client.set_viewed("PR_1", "c.rs", true),
+            Err("Resource not accessible".into())
+        );
+        let sent = sent.lock().unwrap();
+        let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
+        assert!(
+            query(0).contains("markFileAsViewed(input") && !query(0).contains("unmark"),
+            "{}",
+            query(0)
+        );
+        assert!(
+            query(1).contains("unmarkFileAsViewed(input"),
+            "{}",
+            query(1)
+        );
+        assert_eq!(
+            sent[1]["variables"],
+            json!({"pull": "PR_1", "path": "b.rs"})
+        );
+    }
+
     /// Runs git in `dir`, returning its trimmed output.
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
         let out = Std::new("git")
@@ -636,6 +692,7 @@ mod tests {
 
     fn pull(number: u64, base_oid: &str, head_oid: &str) -> PullRequest {
         PullRequest {
+            id: String::new(),
             repository: repository(),
             number,
             title: "t".into(),
@@ -691,7 +748,7 @@ mod tests {
         let head = commit(d, "a.rs", "two\n");
         let answer = |number: u64| {
             json!({"data": {"repository": {"pullRequest": {
-                "number": number, "title": "Fix", "body": "", "url": "u",
+                "id": "PR", "number": number, "title": "Fix", "body": "", "url": "u",
                 "state": "MERGED", "isDraft": false, "author": {"login": "me"},
                 "baseRefName": "main", "headRefName": "fix", "baseRefOid": base, "headRefOid": head,
                 "additions": 1, "deletions": 1,

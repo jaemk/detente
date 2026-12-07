@@ -1197,7 +1197,7 @@ mod tests {
         let head = git(&["rev-parse", "HEAD"]);
         git(&["remote", "add", "origin", "git@github.com:o/n.git"]);
         let answer = json!({"data": {"repository": {"pullRequest": {
-            "number": 2, "title": "Fix", "body": "b", "url": "u", "state": "OPEN",
+            "id": "PR_2", "number": 2, "title": "Fix", "body": "b", "url": "u", "state": "OPEN",
             "isDraft": false, "author": {"login": "me"}, "baseRefName": "main",
             "headRefName": "fix", "baseRefOid": base, "headRefOid": head,
             "additions": 1, "deletions": 1,

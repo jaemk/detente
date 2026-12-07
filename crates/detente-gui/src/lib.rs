@@ -100,6 +100,8 @@ actions!(
         NextFile,
         /// Show the previous file of a diff.
         PreviousFile,
+        /// Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3).
+        ToggleViewed,
         /// Go to the next step of the tour under way (AGENT-5).
         NextStep,
         /// Go to the previous step of the tour under way.
@@ -171,6 +173,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-up", PreviousChange, d),
         KeyBinding::new("f8", NextFile, d),
         KeyBinding::new("shift-f8", PreviousFile, d),
+        KeyBinding::new("alt-v", ToggleViewed, d),
         KeyBinding::new("f9", NextStep, w),
         KeyBinding::new("shift-f9", PreviousStep, w),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
