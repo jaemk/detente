@@ -214,6 +214,9 @@ scenario_pull() {
   key F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment', and Show"
+  gui click 275 362
+  sleep 0.5
+  shot unviewed "with Unviewed checked (beside the Filter files box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
 }
 
 scenario_question() {

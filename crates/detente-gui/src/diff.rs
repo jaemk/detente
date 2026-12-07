@@ -15,7 +15,7 @@ use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, S
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::highlighter::SyntaxHighlighter;
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
@@ -127,6 +127,10 @@ pub struct DiffView {
     pub conversation: bool,
     comment: Entity<TextareaState>,
     timeline_scroll: ScrollHandle,
+    /// Narrows the file list to paths containing its text (REVIEW-3).
+    filter: Entity<InputState>,
+    /// Whether the file list leaves out files marked viewed.
+    pub unviewed_only: bool,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -221,7 +225,10 @@ impl DiffView {
                     .placeholder("Comment on the pull request")
             }),
             timeline_scroll: ScrollHandle::new(),
+            filter: cx.new(|cx| InputState::new(window, cx).placeholder("Filter files")),
+            unviewed_only: false,
         };
+        cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         view.select(0, window, cx);
         view
     }
@@ -389,7 +396,9 @@ impl DiffView {
         self.drafting = None;
         self.lay_out();
         self.move_to(first, window, cx);
-        self.list.scroll_to_item(index, ScrollStrategy::Nearest);
+        if let Some(at) = self.listed(cx).iter().position(|i| *i == index) {
+            self.list.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
         window.set_window_title(&self.title());
         cx.notify();
     }
@@ -505,39 +514,70 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Goes to the next hunk, or the next file's first.
+    /// Goes to the next hunk, or the next listed file's first.
     pub fn next_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.cursor;
         match self.diff.hunks().into_iter().find(|&h| h > at) {
             Some(row) => self.move_to(row, window, cx),
-            None if self.selected + 1 < self.files.len() => {
-                self.select(self.selected + 1, window, cx)
-            }
-            None => {}
+            None => self.step_file(1, window, cx),
         }
     }
 
-    /// Goes to the previous hunk, or the previous file's last.
+    /// Goes to the previous hunk, or the previous listed file's last.
     pub fn previous_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.cursor;
         match self.diff.hunks().into_iter().rfind(|&h| h < at) {
             Some(row) => self.move_to(row, window, cx),
-            None if self.selected > 0 => {
-                self.select(self.selected - 1, window, cx);
-                if let Some(last) = self.diff.hunks().last().copied() {
+            None => {
+                let before = self.selected;
+                self.step_file(-1, window, cx);
+                if self.selected != before
+                    && let Some(last) = self.diff.hunks().last().copied()
+                {
                     self.move_to(last, window, cx);
                 }
             }
-            None => {}
         }
     }
 
-    /// Shows the file `by` files after the shown one, if there is one.
+    /// Shows the listed file `by` files after the shown one (before it when negative), if
+    /// there is one. From a file the filters leave out, the next listed one after it is one on.
     pub fn step_file(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let to = self.selected as isize + by;
-        if to >= 0 && (to as usize) < self.files.len() {
-            self.select(to as usize, window, cx);
+        let listed = self.listed(cx);
+        let to = match listed.iter().position(|i| *i == self.selected) {
+            Some(at) => at as isize + by,
+            None => {
+                let after = listed.iter().filter(|i| **i < self.selected).count() as isize;
+                if by > 0 { after + by - 1 } else { after + by }
+            }
+        };
+        if let Some(&index) = usize::try_from(to).ok().and_then(|to| listed.get(to)) {
+            self.select(index, window, cx);
         }
+    }
+
+    /// The indexes in `files` of the files the list shows: those whose path contains the
+    /// filter's text (ignoring case), without the viewed ones when `unviewed_only`.
+    pub fn listed(&self, cx: &App) -> Vec<usize> {
+        let needle = self.filter.read(cx).value().trim().to_lowercase();
+        self.files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                let unviewed = !self.unviewed_only || self.viewed(&f.path) != Some(Viewed::Viewed);
+                let path = f.path.to_string_lossy().to_lowercase();
+                unviewed && path.contains(&needle)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Sets the file list's filter text.
+    pub fn set_filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |state, cx| {
+            state.set_value(text.to_string(), window, cx)
+        });
+        cx.notify();
     }
 
     /// The byte ranges of the diff's text drawn filled: its removed and added runs of rows.
@@ -1501,6 +1541,30 @@ impl Render for DiffView {
                     p.viewed_files, p.files, p.viewed_lines, p.lines
                 ))
         });
+        let listed = self.listed(cx);
+        let unviewed = self.pull.is_some().then(|| {
+            Checkbox::new("unviewed-only")
+                .label("Unviewed")
+                .small()
+                .checked(self.unviewed_only)
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    this.unviewed_only = *checked;
+                    cx.notify();
+                }))
+        });
+        let filters = h_flex()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.filter).small().cleanable(true)),
+            )
+            .children(unviewed);
         let files = (count > 1 || self.pull.is_some()).then(|| {
             v_flex()
                 .w(px(260.))
@@ -1509,12 +1573,16 @@ impl Render for DiffView {
                 .border_r_1()
                 .border_color(border)
                 .children(progress)
+                .child(filters)
                 .child(
                     uniform_list(
                         "files",
-                        count,
-                        cx.processor(|this, range: Range<usize>, _window, cx| {
-                            range.map(|i| this.file_row(i, cx)).collect::<Vec<_>>()
+                        listed.len(),
+                        cx.processor(move |this, range: Range<usize>, _window, cx| {
+                            range
+                                .filter_map(|at| listed.get(at))
+                                .map(|&i| this.file_row(i, cx))
+                                .collect::<Vec<_>>()
                         }),
                     )
                     .track_scroll(&self.list)

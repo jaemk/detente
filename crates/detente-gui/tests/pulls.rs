@@ -333,6 +333,16 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
     });
     assert_eq!(counts, [(1, 1), (1, 1)]);
     assert_eq!(progress(vcx), (1, 2, 2, 4));
+    let unviewed = |vcx: &mut VisualTestContext, on| {
+        vcx.update(|_, cx| {
+            diff.update(cx, |d, cx| {
+                d.unviewed_only = on;
+                d.listed(cx)
+            })
+        })
+    };
+    assert_eq!(unviewed(vcx, true), [1], "a.rs is viewed");
+    assert_eq!(unviewed(vcx, false), [0, 1]);
 
     // a.rs is shown first and viewed: the key binding unmarks it.
     vcx.simulate_keystrokes("alt-v");
