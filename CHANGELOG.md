@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Releases carry binaries for macOS and Linux (arm64 and x86_64) and a Homebrew formula: `brew tap jaemk/detente https://github.com/jaemk/detente`, then `brew install jaemk/detente/detente`.
+- Releases carry a universal `Detente.app` for macOS and a Homebrew cask for it: `brew install --cask detente` from the tap.
 
 ## [0.1.1] - 2026-12-06
 
