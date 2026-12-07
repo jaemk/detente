@@ -102,7 +102,13 @@ scenario_open() {
     '.outcome == "opened" and .view == 1 and .highlight == 1'
   r=$(gui send '{"command":"get_layout"}')
   check "the layout has the file" "$r" '.views[0].path == "src/lib.rs"'
-  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view"
+  r=$(gui send '{"command":"highlight","view":1,"lines":{"start":77,"end":80},"style":"warning"}')
+  check "highlight answers with its id" "$r" '.outcome == "highlighted" and .highlight == 2'
+  sleep 0.3
+  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view; side panel 'Highlights 2' listing src/lib.rs:9-12 (focus) and src/lib.rs:77-80 (warning), each with a bar in its color"
+  gui click 1300 164
+  sleep 0.3
+  shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines filled in the warning color, the cursor on line 77"
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
   check "a missing file is refused" "\"$r\"" 'test("missing.rs")'
 }

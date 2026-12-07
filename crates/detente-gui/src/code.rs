@@ -103,6 +103,21 @@ pub struct Highlight {
     pub style: Style,
 }
 
+/// Lines kept in view below a location the view goes to.
+const CONTEXT_BELOW: usize = 10;
+
+/// The color a highlight in `style` is drawn in.
+pub(crate) fn style_color(style: Style, theme: &gpui::component::Theme) -> Hsla {
+    match style {
+        Style::Focus => theme.primary,
+        Style::Info => theme.info,
+        Style::Warning => theme.warning,
+        Style::Error => theme.danger,
+        Style::Added => theme.success,
+        Style::Removed => theme.red,
+    }
+}
+
 /// The editor decorations that draw highlights: a fill over the text, a bar in the gutter,
 /// and a mark on the scrollbar.
 struct Decorations {
@@ -369,16 +384,7 @@ impl CodeView {
         let text = self.editor.read(cx).value().to_string();
         let shown = self.shown.borrow().clone();
         let theme = cx.theme();
-        let color = |style: Style| -> Hsla {
-            match style {
-                Style::Focus => theme.primary,
-                Style::Info => theme.info,
-                Style::Warning => theme.warning,
-                Style::Error => theme.danger,
-                Style::Added => theme.success,
-                Style::Removed => theme.red,
-            }
-        };
+        let color = |style: Style| style_color(style, theme);
         let drawn: Vec<(std::ops::Range<usize>, Hsla)> = self
             .highlights
             .iter()
@@ -478,6 +484,24 @@ impl CodeView {
         let at = Position::new(to.line as u32, to.column as u32);
         self.editor
             .update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+        // The editor scrolls only as far as the cursor, so the target would sit on the bottom
+        // edge: passing through a line below it over the next two frames keeps the lines after
+        // it in view (the editor's scroll uses the last frame's layout).
+        let last = self
+            .editor
+            .read(cx)
+            .value()
+            .lines()
+            .count()
+            .saturating_sub(1);
+        let below = Position::new((to.line + CONTEXT_BELOW).min(last) as u32, 0);
+        let editor = self.editor.downgrade();
+        window.on_next_frame(move |window, cx| {
+            let _ = editor.update(cx, |state, cx| state.set_cursor_position(below, window, cx));
+            window.on_next_frame(move |window, cx| {
+                let _ = editor.update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+            });
+        });
         self.location = to;
         self.status = format!(
             "{}:{}",

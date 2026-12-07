@@ -662,3 +662,89 @@ fn highlights_follow_their_file(cx: &mut TestAppContext) {
         "back on a.rs, its highlight returns"
     );
 }
+
+#[gpui::test]
+fn the_highlights_panel_shows_each_highlight(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let mark = |cx: &mut TestAppContext, view, start, end, style| {
+        let lines = lines(start, end);
+        match run(
+            cx,
+            Target::Focused,
+            Command::Highlight { view, lines, style },
+        ) {
+            Ok(Outcome::Highlighted { highlight }) => highlight,
+            other => panic!("{other:?}"),
+        }
+    };
+    let three = mark(cx, 1, 3, 4, Style::Warning);
+    let one = mark(cx, 2, 1, 1, Style::Info);
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let listed = cx.update(|cx| workspace.read(cx).listed_highlights(cx));
+    let listed: Vec<_> = listed
+        .into_iter()
+        .map(|h| (h.view, h.id, h.path, h.lines, h.style))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            (1, three, "a.rs".into(), lines(3, 4), Style::Warning),
+            (2, one, "b.rs".into(), lines(1, 1), Style::Info),
+        ]
+    );
+
+    // View 1 moves to b.rs; showing the a.rs highlight brings its tab and file back.
+    let view = cx.update(|cx| workspace.read(cx).view(1).unwrap().clone());
+    let b = detente_core::navigate::Location {
+        path: "b.rs".into(),
+        line: 0,
+        column: 0,
+    };
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                view.update(cx, |code, cx| code.navigate(b, window, cx))
+            })
+            .unwrap()
+    });
+    let show = |cx: &mut TestAppContext, id| {
+        cx.update(|cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.show_highlight(id, window, cx))
+                })
+                .unwrap()
+        })
+    };
+    show(cx, three).unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        tabs(cx)[0],
+        (
+            vec![(1, "a.rs".into(), None, 2), (2, "b.rs".into(), None, 0),],
+            0
+        ),
+        "view 1 is shown at line 3 of a.rs"
+    );
+    assert_eq!(highlights(cx, 1).1, vec![8..18], "its highlight is drawn");
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                view.update(cx, |code, cx| code.go_back(window, cx))
+            })
+            .unwrap()
+    });
+    assert_eq!(
+        tabs(cx)[0].0[0].1,
+        PathBuf::from("b.rs"),
+        "back returns to b.rs"
+    );
+    assert_eq!(show(cx, 99), Err("no highlight 99".into()));
+}

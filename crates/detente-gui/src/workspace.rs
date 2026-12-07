@@ -1027,6 +1027,7 @@ impl Render for Workspace {
             self.question_panel(cx),
             self.tour_panel(cx),
             self.finding_panel(cx),
+            self.highlight_panel(cx),
         ]
         .into_iter()
         .flatten()
