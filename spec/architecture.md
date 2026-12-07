@@ -22,6 +22,13 @@ resolve/unresolve), reviews, and the timeline; REST fills gaps (e.g. file viewed
 GraphQL, check runs). The token comes from `gh auth token`, else `GITHUB_TOKEN`, else a device
 flow login stored in the platform keychain. The remote's `github.com` URL picks the repository.
 
+Built so far (`detente_core::github`; tests there): the repository from the `upstream`, else
+`origin`, else another `github.com` remote; pull requests named as `N`, `#N`, `OWNER/NAME#N`,
+or a URL; the token from `gh auth token`, else `GITHUB_TOKEN`; and a GraphQL client (`ureq`
+with rustls on ring) reading a pull request's overview and every page of its changed files
+with their viewed state. `cargo run -p detente-core --example pull -- OWNER/NAME#N` prints
+one. Not yet: the device flow login, review threads, reviews, the timeline, and writes.
+
 ## ARCH-4 Code intelligence *(planned)*
 
 - Syntax highlighting and outlines from tree-sitter grammars.
