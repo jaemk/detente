@@ -69,13 +69,15 @@ with a summary. Single comments can also be posted immediately.
 Built: the viewer's pending review is read with the pull request
 (`PullRequest::pending_review`, and `ReviewComment::pending` on its comments). Rows are selected
 with shift-up/down or shift-click; alt-c (or the status bar's Comment) opens a box under them
-for a new comment, on the new side unless the last selected row was removed. Add to review
-starts a review when there is none and adds the comment as a new thread once GitHub has it.
-Pending comments are marked `pending`. The header's Review (with the count pending) opens a
-summary box with Comment, Approve, Request changes, and Discard (with a review pending):
-submitting starts a review when there is none, then clears the pending marks; discarding
-deletes the review and drops its comments, and threads left empty
-(`crates/detente-gui/tests/pulls.rs`). Not yet: single comments on new lines posted at once.
+for a new comment, on the new side unless the last selected row was removed. With no review
+pending, Comment now posts it at once (`Client::comment`: a review of just it, submitted as
+Comment) and Start a review starts one; with one pending (GitHub keeps one per reviewer), Add
+to review adds it. The comment shows as a new thread once GitHub has it. Pending comments are
+marked `pending`. The header's Review (with the count pending) opens a summary box with
+Comment, Approve, Request changes, and Discard (with a review pending): submitting starts a
+review when there is none, then clears the pending marks; discarding deletes the review and
+drops its comments, and threads left empty. Once a comment, reply, or review is sent, its box
+closes and the diff has the focus again (`crates/detente-gui/tests/pulls.rs`).
 
 ## REVIEW-7 Incremental review
 

@@ -657,9 +657,14 @@ impl DiffView {
 
     /// Sends the reply box's text as a reply to its thread: at once, or in the pending review
     /// when `in_review` (starting one when there is none). Once GitHub has it, the comment
-    /// shows in the thread and the box closes; when GitHub refuses, the box keeps the text and
+    /// shows in the thread, the box closes, and the diff has the focus again; when GitHub refuses, the box keeps the text and
     /// the error is shown.
-    pub fn send_reply(&mut self, in_review: bool, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn send_reply(
+        &mut self,
+        in_review: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let index = self.replying.ok_or("no reply is open")?;
         let id = self.thread_id(index)?;
         let body = self.reply_text(cx).trim().to_owned();
@@ -675,7 +680,7 @@ impl DiffView {
         let thread = id.clone();
         let sent = cx.background_spawn(async move {
             if in_review {
-                review::in_review(connect, &pull, review, |client, review| {
+                review::send_in_review(connect, &pull, review, |client, review| {
                     client.reply(&thread, &body, Some(review))
                 })
             } else {
@@ -685,13 +690,14 @@ impl DiffView {
                 )
             }
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
                 match result {
                     Ok(comment) => {
+                        window.focus(&this.focus, cx);
                         let thread = this
                             .pull
                             .as_mut()
@@ -1091,8 +1097,8 @@ impl DiffView {
                     .small()
                     .label(if sending { "Sending..." } else { label })
                     .disabled(sending)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let result = this.send_reply(in_review, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let result = this.send_reply(in_review, window, cx);
                         this.report(result, cx);
                     }))
             };
