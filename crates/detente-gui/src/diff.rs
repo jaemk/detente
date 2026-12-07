@@ -135,6 +135,27 @@ pub struct DiffView {
     pub shown_generated: HashSet<PathBuf>,
 }
 
+/// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
+/// match: `*.ext` by the file's extension, anything else as a substring of the path; a word
+/// starting with `!` must not match.
+pub fn filter_matches(filter: &str, path: &Path) -> bool {
+    let path = path.to_string_lossy().to_lowercase();
+    filter.to_lowercase().split_whitespace().all(|word| {
+        let (negated, word) = match word.strip_prefix('!') {
+            Some(rest) => (true, rest),
+            None => (false, word),
+        };
+        if word.is_empty() {
+            return true;
+        }
+        let matched = match word.strip_prefix('*') {
+            Some(suffix) if suffix.starts_with('.') => path.ends_with(suffix),
+            _ => path.contains(word),
+        };
+        matched != negated
+    })
+}
+
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
 /// side diffs as empty there.
 pub fn compute(repo: &Repo, path: &Path, base: &str, rev: Option<&str>) -> Result<Diff, String> {
@@ -227,7 +248,8 @@ impl DiffView {
                     .placeholder("Comment on the pull request")
             }),
             timeline_scroll: ScrollHandle::new(),
-            filter: cx.new(|cx| InputState::new(window, cx).placeholder("Filter files")),
+            filter: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Filter: path, *.rs, !test")),
             unviewed_only: false,
             shown_generated: HashSet::new(),
         };
@@ -584,17 +606,16 @@ impl DiffView {
         cx.notify();
     }
 
-    /// The indexes in `files` of the files the list shows: those whose path contains the
-    /// filter's text (ignoring case), without the viewed ones when `unviewed_only`.
+    /// The indexes in `files` of the files the list shows: those the filter's text matches
+    /// (see [`filter_matches`]), without the viewed ones when `unviewed_only`.
     pub fn listed(&self, cx: &App) -> Vec<usize> {
-        let needle = self.filter.read(cx).value().trim().to_lowercase();
+        let filter = self.filter.read(cx).value().to_string();
         self.files
             .iter()
             .enumerate()
             .filter(|(_, f)| {
                 let unviewed = !self.unviewed_only || self.viewed(&f.path) != Some(Viewed::Viewed);
-                let path = f.path.to_string_lossy().to_lowercase();
-                unviewed && path.contains(&needle)
+                unviewed && filter_matches(&filter, &f.path)
             })
             .map(|(i, _)| i)
             .collect()
@@ -1321,11 +1342,16 @@ impl DiffView {
                     .opacity(0.7)
                     .text_xs()
                     .text_color(muted)
-                    .child(lines)
-                    .child(tags)
-                    .child(author)
-                    .child(div().flex_1().child(count))
-                    .children(toggle)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(format!("{lines}   {tags}   {author}   {count}")),
+                    )
+                    .children(toggle.map(|t| div().flex_none().child(t)))
                     .when(rows.is_some(), |d| {
                         d.cursor_pointer().on_click(
                             cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
