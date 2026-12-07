@@ -604,7 +604,7 @@ impl DiffView {
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
         let thread = id.clone();
-        let sent = cx.background_spawn(async move { connect.0()?.reply(&thread, &body) });
+        let sent = cx.background_spawn(async move { connect.0()?.reply(&thread, &body, None) });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             let _ = this.update(cx, |this, cx| {
