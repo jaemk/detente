@@ -65,6 +65,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
             file("a.rs", Viewed::Viewed),
             file("b.rs", Viewed::Dismissed),
         ],
+        threads: Vec::new(),
     }
 }
 

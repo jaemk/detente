@@ -44,6 +44,9 @@ Each file's diff, split or unified, with syntax highlighting and expandable cont
 threads show inline at their lines, with replies, resolve/unresolve, and outdated threads
 marked. Selecting a line or range adds a comment; a comment can include a suggested change.
 
+Built: the review threads are read with the pull request (`detente_core::github::ReviewThread`:
+side, lines, resolved, outdated, and the first 100 comments of each). Not yet: showing them.
+
 ## REVIEW-5 Conversation panel
 
 While reading code, a side panel lists the top-level comments and reviews, newest first, and
