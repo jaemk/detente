@@ -26,8 +26,10 @@ Built so far (`detente_core::github`; tests there): the repository from the `ups
 `origin`, else another `github.com` remote; pull requests named as `N`, `#N`, `OWNER/NAME#N`,
 or a URL; the token from `gh auth token`, else `GITHUB_TOKEN`; and a GraphQL client (`ureq`
 with rustls on ring) reading a pull request's overview and every page of its changed files
-with their viewed state. `cargo run -p detente-core --example pull -- OWNER/NAME#N` prints
-one. Not yet: the device flow login, review threads, reviews, the timeline, and writes.
+with their viewed state; and fetching a pull request's base and head commits into the work
+tree (by commit, else by `refs/pull/N/head` and the base branch) and finding the merge base.
+`cargo run -p detente-core --example pull -- OWNER/NAME#N` prints one. Not yet: the device
+flow login, review threads, reviews, the timeline, and writes.
 
 ## ARCH-4 Code intelligence *(planned)*
 
@@ -69,6 +71,6 @@ client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`); and the
 them against workspace windows (WORKSP-1) one at a time. A socket file nobody answers on is
 replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command serves the socket
 unless another app already does, but still opens its own window. Not yet built: client
-identity, events, and commands beyond `ping`, `open`, `open_diff`, `highlight`, `clear`, `get_layout`,
-`set_layout`, `close`, `get_selection`, `ask`, `get_answer`, `cancel_question`, `tour`,
+identity, events, and commands beyond `ping`, `open`, `open_diff`, `open_pr`, `highlight`,
+`clear`, `get_layout`, `set_layout`, `close`, `get_selection`, `ask`, `get_answer`, `cancel_question`, `tour`,
 `get_tour`, `cancel_tour`, `add_findings`, `update_finding`, and `list_findings`.

@@ -18,10 +18,11 @@ Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 
 Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): the stdio server
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
-reconnecting when the connection drops; the session window, made by the first `open`, `open_diff`, `ask`, `tour`, or `add_findings`
-and replaced when the user closed it; the tools `open`, `open_diff` (WORKSP-8),
-`highlight`, `clear`, `layout`, and `close` (AGENT-2), and `get_layout` and `get_selection` (AGENT-3; before the session has a window,
-`get_selection` reads the window the user focused last), and `ask`, `await_answer`, and
+reconnecting when the connection drops; the session window, made by the first `open`,
+`open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
+the tools `open`, `open_diff` (WORKSP-8), `open_pr` (REVIEW-1), `highlight`, `clear`, `layout`,
+and `close` (AGENT-2), and `get_layout` and `get_selection` (AGENT-3; before the session has a
+window, `get_selection` reads the window the user focused last), and `ask`, `await_answer`, and
 `cancel_question` (AGENT-4), `tour`, `await_tour`, and `cancel_tour` (AGENT-5), and
 `add_findings`, `update_finding`, and `list_findings` (AGENT-6). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool

@@ -8,11 +8,14 @@ use std::path::{Path, PathBuf};
 
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::Repo;
+use detente_core::github::{PullRequest, PullState, Viewed};
+use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
     Editor, EditorState, GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
     OverviewRulerDecorationCollection, OverviewRulerLane, Position, RangeDecoration,
     RangeDecorationCollection, RangeDecorationStyle,
 };
+use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
     AnyElement, App, Context, Entity, ScrollStrategy, UniformListScrollHandle, Window, div,
@@ -42,6 +45,10 @@ pub struct DiffView {
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
     list: UniformListScrollHandle,
+    /// The pull request the diff is of (REVIEW-1), from its merge base to its head.
+    pub pull: Option<PullRequest>,
+    /// Whether the pull request's description is shown.
+    pub description: bool,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -111,9 +118,19 @@ impl DiffView {
             gutter,
             ruler,
             list: UniformListScrollHandle::new(),
+            pull: None,
+            description: false,
         };
         view.select(0, window, cx);
         view
+    }
+
+    /// Shows the view as pull request `pull`, with its description open when it has one.
+    pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
+        self.description = !pull.body.trim().is_empty();
+        self.pull = Some(pull);
+        window.set_window_title(&self.title());
+        cx.notify();
     }
 
     /// The path of the file shown.
@@ -297,7 +314,93 @@ impl DiffView {
 
     /// The window title for the view.
     pub fn title(&self) -> String {
-        format!("detente: {} {}", self.path().display(), self.revs())
+        match &self.pull {
+            Some(pull) => format!("detente: #{} {}", pull.number, pull.title),
+            None => format!("detente: {} {}", self.path().display(), self.revs()),
+        }
+    }
+
+    /// Whether the user marked file `path` viewed on GitHub, for a pull request.
+    pub fn viewed(&self, path: &Path) -> Option<Viewed> {
+        let pull = self.pull.as_ref()?;
+        let path = path.to_str()?;
+        pull.files.iter().find(|f| f.path == path).map(|f| f.viewed)
+    }
+
+    /// The pull request's title, state, branches, and description.
+    fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let (state, color) = match (pull.state, pull.draft) {
+            (PullState::Open, true) => ("draft", muted),
+            (PullState::Open, false) => ("open", theme.success),
+            (PullState::Merged, _) => ("merged", theme.info),
+            (PullState::Closed, _) => ("closed", theme.red),
+        };
+        let author = pull.author.as_deref().unwrap_or("ghost");
+        let summary = format!(
+            "{author} wants {} into {}: {} files, +{} -{}",
+            pull.head_ref,
+            pull.base_ref,
+            pull.files.len(),
+            pull.additions,
+            pull.deletions
+        );
+        let has_body = !pull.body.trim().is_empty();
+        let toggle = has_body.then(|| {
+            Button::new("description")
+                .ghost()
+                .label(if self.description {
+                    "Hide description"
+                } else {
+                    "Description"
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.description = !this.description;
+                    cx.notify();
+                }))
+        });
+        let body = (has_body && self.description).then(|| {
+            div()
+                .id("pull-body")
+                .max_h(px(280.))
+                .overflow_y_scroll()
+                .px_3()
+                .pb_2()
+                .child(TextView::markdown(
+                    ("pull-description", pull.number as usize),
+                    pull.body.clone(),
+                ))
+        });
+        v_flex()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .child(div().text_color(color).child(state))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(format!("#{} {}", pull.number, pull.title)),
+                    )
+                    .children(toggle),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .pb_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(summary),
+            )
+            .children(body)
+            .into_any_element()
     }
 
     /// The old and new line numbers of the cursor's row, where it has them.
@@ -313,6 +416,12 @@ impl DiffView {
             Status::Modified => ("M", theme.muted_foreground),
             Status::Deleted => ("D", theme.red),
         };
+        let viewed = match self.viewed(&file.path) {
+            Some(Viewed::Viewed) => "viewed",
+            Some(Viewed::Dismissed) => "changed",
+            _ => "",
+        };
+        let muted = theme.muted_foreground;
         h_flex()
             .id(("file", i))
             .gap_2()
@@ -321,11 +430,13 @@ impl DiffView {
             .child(div().text_color(color).child(mark))
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(file.path.display().to_string()),
             )
+            .child(div().text_xs().text_color(muted).child(viewed))
             .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
             .into_any_element()
     }
@@ -393,7 +504,8 @@ impl Render for DiffView {
                     .child(at)
                     .child(div().text_color(muted).child(place)),
             );
-        let files = (count > 1).then(|| {
+        let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
+        let files = (count > 1 || self.pull.is_some()).then(|| {
             uniform_list(
                 "files",
                 count,
@@ -409,11 +521,20 @@ impl Render for DiffView {
             .border_r_1()
             .border_color(border)
         });
-        h_flex()
+        v_flex()
             .key_context(crate::DIFF_CONTEXT)
             .size_full()
             .bg(bg)
             .text_color(fg)
+            .children(header)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .children(files)
+                    .child(diff),
+            )
             .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousChange, window, cx| {
@@ -424,7 +545,5 @@ impl Render for DiffView {
             .on_action(
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
             )
-            .children(files)
-            .child(diff)
     }
 }

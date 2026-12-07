@@ -7,6 +7,14 @@ Reviewing GitHub pull requests (ARCH-3), built for very large ones (ARCH-5).
 By number in the current repository, by URL, or from a list: review requested from me, mine,
 and recently viewed. `detente review 1234` opens one from the CLI.
 
+Built: `detente review` (CLI-4), the command `open_pr`, and the MCP tool `open_pr`. The client
+(the CLI or the MCP server) reads the pull request and fetches its base and head commits
+(`detente_core::github::load`), so the app only reads git. The window shows it as a diff view
+(WORKSP-8) from the merge base to the head, under a header with its state, number, title,
+author, branches, file and line counts, and its description as Markdown, which can be hidden.
+Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). Not yet: the list of
+pull requests.
+
 ## REVIEW-2 Overview
 
 The pull request's description (rendered Markdown), state, checks, reviewers, and labels, beside
@@ -14,12 +22,19 @@ a timeline of events oldest first: commits, force-pushes (with a link to the ran
 reviews, top-level comments, review requests, label and state changes. Top-level comments can be
 replied to from the timeline.
 
+Built: the description, state, and branches in the pull request's header (REVIEW-1). Not yet:
+checks, reviewers, labels, and the timeline.
+
 ## REVIEW-3 Files
 
 A tree of changed files with additions/deletions, a viewed checkbox synced with GitHub's viewed
 state, and filters: unviewed only, by extension, by path. Generated, vendored, and lock files
 (by `.gitattributes` `linguist-generated` and common names) are collapsed by default.
 Progress (files and lines viewed) is shown.
+
+Built: the diff view's file list, with files viewed on GitHub marked `viewed` and files changed
+since `changed`. Not yet: the tree, counts, setting the viewed state, filters, collapsing, and
+progress.
 
 ## REVIEW-4 Diff view
 

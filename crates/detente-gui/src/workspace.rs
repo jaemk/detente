@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use detente_core::command::{self, Direction, Layout, Lines, Style, ViewInfo};
 use detente_core::git::Repo;
+use detente_core::github::PullRequest;
 use detente_core::navigate::Location;
 use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
@@ -459,7 +460,11 @@ impl Workspace {
         let existing = self.find_tab(pane, cx, |view, cx| {
             view.diff().is_some_and(|v| {
                 let v = v.read(cx);
-                v.repo().root() == repo.root() && v.base == base && v.rev == rev && v.scope == scope
+                v.pull.is_none()
+                    && v.repo().root() == repo.root()
+                    && v.base == base
+                    && v.rev == rev
+                    && v.scope == scope
             })
         });
         let (pane, index, id) = match existing {
@@ -473,6 +478,56 @@ impl Workspace {
                 let target = self.target_pane(pane)?;
                 let files = crate::diff::changed(&repo, &base, rev.as_deref(), scope.as_deref())?;
                 let view = cx.new(|cx| DiffView::new(repo, scope, base, rev, files, window, cx));
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                self.add_tab(target, View::Diff(view))?
+            }
+        };
+        self.activate(pane, index, window, cx);
+        Ok(id)
+    }
+
+    /// Shows pull request `pull`, whose commits are in `repo`, diffed from `base` to its head:
+    /// in the tab showing it (in any pane, unless `pane` is given), updated, else in a new tab
+    /// of pane `pane`. Returns the tab's view id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_pull(
+        &mut self,
+        repo: Repo,
+        pull: PullRequest,
+        base: String,
+        pane: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let rev = Some(pull.head_oid.clone());
+        let existing = self.find_tab(pane, cx, |view, cx| {
+            view.diff().is_some_and(|v| {
+                v.read(cx)
+                    .pull
+                    .as_ref()
+                    .is_some_and(|p| p.repository == pull.repository && p.number == pull.number)
+            })
+        });
+        let (pane, index, id) = match existing {
+            Some((pane, index, id, view)) => {
+                if let Some(view) = view.diff() {
+                    view.update(cx, |view, cx| {
+                        view.base = base;
+                        view.rev = rev;
+                        view.set_pull(pull, window, cx);
+                        view.reload(window, cx)
+                    })?;
+                }
+                (pane, index, id)
+            }
+            None => {
+                let target = self.target_pane(pane)?;
+                let files = crate::diff::changed(&repo, &base, rev.as_deref(), None)?;
+                let view = cx.new(|cx| {
+                    let mut view = DiffView::new(repo, None, base, rev, files, window, cx);
+                    view.set_pull(pull, window, cx);
+                    view
+                });
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
                 self.add_tab(target, View::Diff(view))?
             }
@@ -945,6 +1000,15 @@ fn label(view: &View, cx: &gpui::App) -> String {
         }
         View::Diff(view) => {
             let view = view.read(cx);
+            if let Some(pull) = &view.pull {
+                let title: String = pull.title.chars().take(40).collect();
+                let more = if pull.title.chars().count() > 40 {
+                    "..."
+                } else {
+                    ""
+                };
+                return format!("#{} {title}{more}", pull.number);
+            }
             let scope = view.scope.as_deref().unwrap_or(view.repo().root());
             format!("{} ({})", name(scope), view.revs())
         }

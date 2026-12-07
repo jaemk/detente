@@ -20,9 +20,13 @@ their index stages. A file with no conflicts left is written and staged and prin
 prints `PATH: N conflicts left`. `--dry-run` writes and stages nothing. Exits 0 when everything
 resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unmerged).
 
-## CLI-4 `detente review PR` *(planned)*
+## CLI-4 `detente review [--window ID | --new-window] PR`
 
-Opens the GUI on a pull request by number or URL (REVIEW-1).
+Opens a pull request in the running app (REVIEW-1), starting it as `detente open` does (CLI-5).
+`PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then
+`origin`), `OWNER/NAME#N`, or a URL. The pull request is read with the token of ARCH-3, and its
+commits are fetched into the current repository when missing. Prints `#N TITLE: window W, view
+V`; exits 2 when it can't be read, fetched, or shown (`crates/detente/tests/open.rs`).
 
 ## CLI-5 `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
