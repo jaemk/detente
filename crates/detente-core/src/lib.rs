@@ -23,5 +23,6 @@ pub mod merge;
 pub mod navigate;
 pub mod operation;
 pub mod patch;
+pub mod recent;
 pub mod resolution;
 pub mod settings;

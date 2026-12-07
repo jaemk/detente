@@ -363,6 +363,10 @@ fn review(arg: &str, target: Target) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(recent) = detente_core::recent::path() {
+        // Best effort: the pull request still opens when the file cannot be written.
+        let _ = detente_core::recent::record(&recent, &loaded.pull);
+    }
     let name = format!("#{} {}", loaded.pull.number, loaded.pull.title);
     let open = command::Command::OpenPr {
         repo: loaded.repo.root().to_path_buf(),
@@ -401,7 +405,10 @@ fn list_pulls() -> ExitCode {
         .map(|token| github::Client::new(github::http(token)))
         .and_then(|mut client| github::list(&cwd, &mut client));
     match listed {
-        Ok((repository, lists)) => {
+        Ok((repository, mut lists)) => {
+            if let Some(recent) = detente_core::recent::path() {
+                lists.recent = detente_core::recent::of(&recent, &repository);
+            }
             println!("{repository}\n");
             print!("{}", lists.text());
             ExitCode::SUCCESS
@@ -481,6 +488,7 @@ fn mcp() -> ExitCode {
         client = Some(connected);
         Ok(result)
     })
+    .with_recent(detente_core::recent::path())
     .with_relabel(|new| *label.borrow_mut() = new);
     let input = std::io::BufReader::new(std::io::stdin());
     match server.run(input, std::io::stdout().lock()) {

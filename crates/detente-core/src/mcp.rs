@@ -32,6 +32,8 @@ pub struct Server<'a> {
     github: Box<dyn FnMut() -> Result<github::Client, String> + 'a>,
     /// Changes the label the session's requests carry, when the caller can.
     relabel: Option<Box<dyn FnMut(String) + 'a>>,
+    /// The file of recently viewed pull requests (REVIEW-1), when they are kept.
+    recent: Option<PathBuf>,
     /// The selection last seen, while a client is subscribed to it (AGENT-9).
     watched: Option<Value>,
     /// How often `run` checks a watched selection for changes.
@@ -50,6 +52,7 @@ impl<'a> Server<'a> {
             poll: Duration::from_millis(200),
             github: Box::new(|| Ok(github::Client::new(github::http(github::token()?)))),
             relabel: None,
+            recent: None,
             watched: None,
             watch_every: Duration::from_millis(500),
         }
@@ -61,6 +64,12 @@ impl<'a> Server<'a> {
         make: impl FnMut() -> Result<github::Client, String> + 'a,
     ) -> Self {
         self.github = Box::new(make);
+        self
+    }
+
+    /// Keeps the pull requests `open_pr` shows in the file at `path`, for `list_pull_requests`.
+    pub fn with_recent(mut self, path: Option<PathBuf>) -> Self {
+        self.recent = path;
         self
     }
 
@@ -384,6 +393,10 @@ impl<'a> Server<'a> {
         };
         let mut client = (self.github)()?;
         let loaded = github::load(&dir, &pull, &mut client)?;
+        if let Some(recent) = &self.recent {
+            // Best effort: the pull request still opens when the file cannot be written.
+            let _ = crate::recent::record(recent, &loaded.pull);
+        }
         let open = Command::OpenPr {
             repo: loaded.repo.root().to_path_buf(),
             pull: Box::new(loaded.pull),
@@ -401,10 +414,15 @@ impl<'a> Server<'a> {
         };
         let mut client = (self.github)()?;
         let (repository, lists) = github::list(&dir, &mut client)?;
+        let recent = match &self.recent {
+            Some(recent) => crate::recent::of(recent, &repository),
+            None => Vec::new(),
+        };
         Ok(json!({
             "repository": repository.to_string(),
             "review_requested": lists.review_requested,
             "mine": lists.mine,
+            "recent": recent,
         }))
     }
 
@@ -922,7 +940,7 @@ fn tools() -> Value {
         {
             "name": "list_pull_requests",
             "title": "List pull requests",
-            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each). Opens nothing.",
+            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), and in recent those of it opened in detente lately, open or not, latest first. Opens nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1686,10 +1704,14 @@ mod tests {
             "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
         }}}});
         let sent = RefCell::new(Vec::new());
-        let mut server = Server::new(d.to_path_buf(), app(&sent)).with_github(move || {
-            let answer = answer.clone();
-            Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
-        });
+        let state = tempfile::tempdir().unwrap();
+        let recent = state.path().join("detente").join("recent.json");
+        let mut server = Server::new(d.to_path_buf(), app(&sent))
+            .with_recent(Some(recent.clone()))
+            .with_github(move || {
+                let answer = answer.clone();
+                Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
+            });
         let text = |result: Value| result["content"][0]["text"].as_str().unwrap().to_owned();
         assert_eq!(
             text(call(&mut server, 1, "open_pr", json!({}))),
@@ -1716,6 +1738,11 @@ mod tests {
             (repo, pull.number, pull.title.as_str(), from, *pane),
             (&root, 2, "Fix", &base, Some(1))
         );
+        let viewed: Vec<(String, u64)> = crate::recent::load(&recent)
+            .into_iter()
+            .map(|v| (v.repository, v.pull.number))
+            .collect();
+        assert_eq!(viewed, [("o/n".to_owned(), 2)], "it is recently viewed");
     }
 
     #[test]
@@ -1732,10 +1759,20 @@ mod tests {
             "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"}});
         let answer = json!({"data": {"requested": {"nodes": [pull]}, "mine": {"nodes": []}}});
         let sent = RefCell::new(Vec::new());
-        let mut server = Server::new(d.to_path_buf(), app(&sent)).with_github(move || {
-            let answer = answer.clone();
-            Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
-        });
+        // Pull requests of this repository and another were viewed.
+        let state = tempfile::tempdir().unwrap();
+        let recent = state.path().join("recent.json");
+        let viewed = json!([
+            {"repository": "o/n", "number": 9, "title": "Old", "author": null, "draft": false, "url": "u9"},
+            {"repository": "o/other", "number": 1, "title": "Else", "author": "b", "draft": false, "url": "u1"},
+        ]);
+        std::fs::write(&recent, viewed.to_string()).unwrap();
+        let mut server = Server::new(d.to_path_buf(), app(&sent))
+            .with_recent(Some(recent))
+            .with_github(move || {
+                let answer = answer.clone();
+                Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
+            });
         let listed = call(&mut server, 1, "list_pull_requests", json!({}));
         assert_eq!(
             listed["structuredContent"],
@@ -1744,6 +1781,7 @@ mod tests {
                 "review_requested": [{"number": 3, "title": "T", "author": "a", "draft": false,
                     "updated_at": "2026-12-07T00:00:00Z", "url": "u"}],
                 "mine": [],
+                "recent": [{"number": 9, "title": "Old", "author": null, "draft": false, "url": "u9"}],
             })
         );
         assert!(sent.borrow().is_empty(), "nothing is opened");
