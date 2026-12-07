@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use detente_core::command::Lines;
+use detente_core::command::{Lines, Style};
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::Repo;
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
@@ -42,6 +42,18 @@ const PAGE: usize = 20;
 
 /// Items kept above a row scrolled to from out of view.
 const CONTEXT_ABOVE: usize = 5;
+
+/// Lines of a changed file's new version highlighted in the diff (AGENT-5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// Unique within the window.
+    pub id: u64,
+    pub path: PathBuf,
+    pub lines: Lines,
+    pub style: Style,
+    /// A Markdown note on the lines, listed with the tour step.
+    pub note: Option<String>,
+}
 
 /// How much of a pull request was marked viewed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -132,6 +144,8 @@ pub struct DiffView {
     reply: Entity<TextareaState>,
     /// Where a selection of rows started; the rows from it to the cursor are selected.
     anchor: Option<usize>,
+    /// Lines highlighted while a tour step shows them (AGENT-5).
+    pub marks: Vec<Mark>,
     /// The rows the new comment box is on.
     pub drafting: Option<Range<usize>>,
     draft: Entity<TextareaState>,
@@ -259,6 +273,7 @@ impl DiffView {
                     .placeholder("Reply to this thread")
             }),
             anchor: None,
+            marks: Vec::new(),
             drafting: None,
             draft: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -1398,6 +1413,15 @@ impl DiffView {
                 .child(n.map(|n| n.to_string()).unwrap_or_default())
         };
         let here = row == self.cursor;
+        // The last mark on the line colors its number.
+        let marked = new.and_then(|line| {
+            let path = self.path();
+            self.marks
+                .iter()
+                .rev()
+                .find(|m| m.path == path && (m.lines.start..=m.lines.end).contains(&line))
+                .map(|m| crate::code::style_color(m.style, theme))
+        });
         let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
         let selection = theme.selection;
         let ranges = crate::conflicts::identifiers(&text);
@@ -1428,7 +1452,7 @@ impl DiffView {
             .when_some(color, |d, c| d.bg(c.opacity(0.15)))
             .when(selected, |d| d.bg(selection.opacity(0.5)))
             .child(number(old))
-            .child(number(new))
+            .child(number(new).when_some(marked, |d, c| d.bg(c.opacity(0.35))))
             .child(
                 div()
                     .w(px(3.))

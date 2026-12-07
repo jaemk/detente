@@ -102,7 +102,9 @@ The result is the status (`pending`, `done`, or `cancelled`), the current step, 
 verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
 A file step may list `highlights` (lines, a style defaulting to `info`, and a Markdown note
 making it an annotation, WORKSP-4) placed while the step is shown and cleared when it is left or
-the tour ends. Not yet: highlights in diff steps, and steps on pull requests.
+the tour ends. A diff step's `highlights` are lines of the file's new version: their numbers are
+colored in the diff, and their notes are listed with the step in the panel. Not yet: steps on
+pull requests.
 
 ## AGENT-6 Findings
 
