@@ -4,7 +4,8 @@ use std::path::Path;
 use std::process::Command as Std;
 
 use detente_core::command::{
-    Command, Lines, Outcome, Place, Reaction, Request, Step, Target, TourStatus, Verdict,
+    Command, Lines, Mark, Outcome, Place, Reaction, Request, Step, Style, Target, TourStatus,
+    Verdict,
 };
 use detente_core::diff::Row;
 use detente_gui::instance::{Instance, WorkspaceWindow, execute};
@@ -59,6 +60,7 @@ fn step(repo: &Path, path: &str, lines: Option<Lines>, diff: bool) -> Step {
             diff,
             base: None,
         },
+        highlights: Vec::new(),
     }
 }
 
@@ -194,4 +196,79 @@ fn tours_walk_through_files_and_diffs(cx: &mut TestAppContext) {
         Err("no tour 9".into())
     );
     assert!(vcx.update(|_, cx| ws.read(cx).open_tour().is_none()));
+}
+
+#[gpui::test]
+fn step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let lines = |start, end| Lines { start, end };
+
+    let mut on_diff = step(d, "a.rs", None, true);
+    on_diff.highlights = vec![Mark {
+        lines: lines(1, 1),
+        style: None,
+        note: None,
+    }];
+    assert_eq!(
+        run(
+            cx,
+            Command::Tour {
+                steps: vec![on_diff]
+            }
+        ),
+        Err("step 0: highlights need a file, not a diff".into())
+    );
+
+    let mut first = step(d, "a.rs", Some(lines(1, 1)), false);
+    first.highlights = vec![
+        Mark {
+            lines: lines(3, 4),
+            style: None,
+            note: Some("the *callers*".into()),
+        },
+        Mark {
+            lines: lines(2, 2),
+            style: Some(Style::Warning),
+            note: None,
+        },
+    ];
+    let steps = vec![first, step(d, "b.rs", None, false)];
+    run(cx, Command::Tour { steps }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let marks = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let code = ws.tabs().find_map(|t| t.view.code().cloned()).unwrap();
+            code.read(cx)
+                .highlights
+                .iter()
+                .map(|h| (h.lines, h.style, h.note.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        marks(vcx),
+        [
+            (lines(1, 1), Style::Focus, None),
+            (lines(3, 4), Style::Info, Some("the *callers*".into())),
+            (lines(2, 2), Style::Warning, None),
+        ],
+        "the step's lines, then its highlights"
+    );
+
+    vcx.simulate_keystrokes("f9");
+    assert_eq!(
+        marks(vcx),
+        [(lines(1, 1), Style::Focus, None)],
+        "leaving the step clears its highlights"
+    );
+    vcx.simulate_keystrokes("shift-f9");
+    assert_eq!(marks(vcx).len(), 3, "going back shows them again");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_tour(1, cx)).unwrap());
+    assert_eq!(marks(vcx).len(), 1, "ending the tour clears them");
 }

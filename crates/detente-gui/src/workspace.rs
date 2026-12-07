@@ -821,26 +821,27 @@ impl Workspace {
     }
 
     /// Shows `place` (a tour step's or a finding's): its file as for [`Self::open`], or for a
-    /// diff the changes from its base with the file selected at its first line.
+    /// diff the changes from its base with the file selected at its first line. Returns the
+    /// view's id.
     pub fn show_place(
         &mut self,
         place: command::Place,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
         if !place.diff {
             return self
                 .open(repo, place.rev, place.path, place.lines, None, window, cx)
-                .map(drop);
+                .map(|(view, _)| view);
         }
         let base = place.base.unwrap_or_else(|| "HEAD".into());
         let view = self.open_diff(repo, None, base, place.rev, None, window, cx)?;
         let line = place.lines.map(|l| l.start);
-        match self.diff(view).cloned() {
-            Some(diff) => diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx)),
-            None => Ok(()),
+        if let Some(diff) = self.diff(view).cloned() {
+            diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))?;
         }
+        Ok(view)
     }
 
     /// The first tab (in pane `pane`, else in any) whose view `matches`: its pane, index, id,
