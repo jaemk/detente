@@ -20,7 +20,7 @@ Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): t
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
 reconnecting when the connection drops; the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
-the tools `open`, `open_diff` (WORKSP-8), `open_pr` (REVIEW-1), `highlight`, `clear`, `layout`,
+the tools `open`, `open_diff` (WORKSP-8), `open_pr` (REVIEW-1), `highlight`, `annotate`, `clear`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
 `get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and
@@ -32,7 +32,7 @@ errors. Each request carries the session's label (the repository's directory nam
 working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection,
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
-(`crates/detente-gui/tests/workspace.rs`). Not yet: `annotate`.
+(`crates/detente-gui/tests/workspace.rs`).
 
 ## AGENT-2 Showing
 

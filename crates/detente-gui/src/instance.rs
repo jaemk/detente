@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use detente_core::command::{Command, Outcome, Place, ProposalStatus, Request, Target};
+use detente_core::command::{Command, Outcome, Place, ProposalStatus, Request, Style, Target};
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, Entity, Global, Window};
 
@@ -216,6 +216,33 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     highlight,
                     lines,
                     style,
+                    note: None,
+                };
+                ws.record(view, path, did, cx);
+                Ok::<_, String>(highlight)
+            })?;
+            Ok(Outcome::Highlighted { highlight })
+        }
+        Command::Annotate {
+            view,
+            lines,
+            note,
+            style,
+        } => {
+            let target = window(request.target, false, cx)?;
+            let style = style.unwrap_or(Style::Info);
+            let highlight = target.workspace.update(cx, |ws, cx| {
+                let highlight = ws.annotate(view, lines, note.clone(), style, cx)?;
+                let path = ws
+                    .listed_highlights(cx)
+                    .into_iter()
+                    .find(|h| h.id == highlight)
+                    .map(|h| h.path);
+                let did = Did::Highlighted {
+                    highlight,
+                    lines,
+                    style,
+                    note: Some(note),
                 };
                 ws.record(view, path, did, cx);
                 Ok::<_, String>(highlight)

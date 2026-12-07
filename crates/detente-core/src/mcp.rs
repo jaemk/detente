@@ -107,6 +107,7 @@ impl<'a> Server<'a> {
             "open_diff" => self.open_diff(&args),
             "open_pr" => self.open_pr(&args),
             "highlight" => self.highlight(&args),
+            "annotate" => self.annotate(&args),
             "clear" => self.clear(&args),
             "get_layout" => self
                 .own_window()
@@ -569,6 +570,30 @@ impl<'a> Server<'a> {
         to_value(outcome)
     }
 
+    fn annotate(&mut self, args: &Value) -> Result<Value, String> {
+        let view = int(args, "view")?.ok_or("annotate needs a view")?;
+        let lines = lines(args)?.ok_or("annotate needs start_line")?;
+        let note = string(args, "note")?.ok_or("annotate needs a note")?;
+        let style = match args.get("style") {
+            Some(style) => Some(
+                serde_json::from_value::<Style>(style.clone())
+                    .map_err(|e| format!("style: {e}"))?,
+            ),
+            None => None,
+        };
+        let target = self.own_window()?;
+        let outcome = self.send(
+            target,
+            Command::Annotate {
+                view,
+                lines,
+                note,
+                style,
+            },
+        )?;
+        to_value(outcome)
+    }
+
     fn clear(&mut self, args: &Value) -> Result<Value, String> {
         let view = int(args, "view")?;
         let highlight = int(args, "highlight")?;
@@ -709,6 +734,9 @@ fn tools() -> Value {
         open[key] = value.clone();
         highlight[key] = value.clone();
     }
+    let mut annotate = highlight.clone();
+    annotate["note"] = json!({ "type": "string", "description": "Markdown." });
+    annotate["style"]["description"] = json!("Defaults to info.");
     let tools = json!([
         {
             "name": "open",
@@ -1084,6 +1112,12 @@ fn tools() -> Value {
                 "required": ["proposal"],
             },
         },
+        {
+            "name": "annotate",
+            "title": "Annotate lines",
+            "description": "Highlight lines of the file a view shows with a Markdown note, listed below the editor while the view shows that file (clicking it goes to the lines). Returns the highlight id; clear removes it.",
+            "inputSchema": { "type": "object", "properties": annotate, "required": ["view", "start_line", "note"] },
+        },
     ]);
     let mut all = tools.as_array().cloned().unwrap_or_default();
     all.extend(views.as_array().cloned().unwrap_or_default());
@@ -1244,6 +1278,7 @@ mod tests {
                 }),
                 (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
+                (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Clear { .. }) => Ok(Outcome::Cleared { count: 1 }),
                 (Target::Window(window), Command::SetLayout { layout }) => Ok(Outcome::Layout {
                     window,
@@ -1414,7 +1449,8 @@ mod tests {
                 "get_messages",
                 "propose_patch",
                 "await_patch",
-                "cancel_patch"
+                "cancel_patch",
+                "annotate"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -1665,8 +1701,34 @@ mod tests {
         );
         let cleared = call(&mut server, 4, "clear", json!({"view": 1}));
         assert_eq!(cleared["structuredContent"]["count"], 1);
+        let annotated = call(
+            &mut server,
+            5,
+            "annotate",
+            json!({"view": 1, "start_line": 3, "note": "Reads the *cache*"}),
+        );
+        assert_eq!(annotated["structuredContent"]["highlight"], 3);
+        let unnoted = call(
+            &mut server,
+            6,
+            "annotate",
+            json!({"view": 1, "start_line": 3}),
+        );
+        assert_eq!(unnoted["content"][0]["text"], "annotate needs a note");
 
         let sent = sent.borrow();
+        assert_eq!(
+            sent[3],
+            (
+                Target::Window(5),
+                Command::Annotate {
+                    view: 1,
+                    lines: Lines { start: 3, end: 3 },
+                    note: "Reads the *cache*".into(),
+                    style: None,
+                }
+            )
+        );
         assert_eq!(
             sent[1],
             (

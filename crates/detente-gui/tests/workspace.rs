@@ -317,6 +317,79 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     assert_eq!(highlights(cx, 1), (Vec::new(), Vec::new()));
 }
 
+#[gpui::test]
+fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let annotate = |start, end, note: &str, style| Command::Annotate {
+        view: 1,
+        lines: lines(start, end),
+        note: note.into(),
+        style,
+    };
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let added = |id| Ok(Outcome::Highlighted { highlight: id });
+    assert_eq!(
+        run(cx, Target::Focused, annotate(3, 3, "Third", None)),
+        added(1)
+    );
+    assert_eq!(
+        run(cx, Target::Focused, annotate(1, 1, "  ", None)),
+        Err("the note is empty".into())
+    );
+    assert_eq!(
+        run(
+            cx,
+            Target::Focused,
+            annotate(1, 2, "First *two*\nlines", Some(Style::Warning))
+        ),
+        added(2)
+    );
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let notes = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let ws = w.workspace.read(cx);
+            let code = ws.view(1).unwrap().read(cx);
+            code.notes()
+                .into_iter()
+                .map(|h| (h.lines, h.style, h.note.clone().unwrap()))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        notes(cx),
+        vec![
+            (lines(1, 2), Style::Warning, "First *two*\nlines".into()),
+            (lines(3, 3), Style::Info, "Third".into()),
+        ]
+    );
+    let summaries = cx.update(|cx| {
+        let ws = w.workspace.read(cx);
+        ws.activity.iter().map(|e| e.summary()).collect::<Vec<_>>()
+    });
+    assert_eq!(
+        summaries,
+        [
+            "open a.rs",
+            "annotate a.rs:3 Third",
+            "annotate a.rs:1-2 First *two*"
+        ]
+    );
+    assert_eq!(
+        run(
+            cx,
+            Target::Focused,
+            Command::Clear {
+                view: None,
+                highlight: Some(2)
+            }
+        ),
+        Ok(Outcome::Cleared { count: 1 })
+    );
+    assert_eq!(notes(cx), vec![(lines(3, 3), Style::Info, "Third".into())]);
+}
+
 fn pane(id: Option<u64>, views: &[u64], active: Option<u64>) -> Layout {
     Layout::Pane(Pane {
         pane: id,

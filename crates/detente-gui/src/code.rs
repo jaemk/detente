@@ -16,6 +16,7 @@ use gpui::component::input::{
     OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope,
 };
+use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Hsla, Task, WeakEntity, Window, div, prelude::*,
@@ -101,6 +102,8 @@ pub struct Highlight {
     pub path: PathBuf,
     pub lines: Lines,
     pub style: Style,
+    /// A Markdown note shown with the lines, making the highlight an annotation.
+    pub note: Option<String>,
 }
 
 /// Lines kept in view below a location the view goes to.
@@ -351,13 +354,21 @@ impl CodeView {
             .children(rows)
     }
 
-    /// Highlights `lines` of the shown file.
-    pub fn highlight(&mut self, id: u64, lines: Lines, style: Style, cx: &mut Context<Self>) {
+    /// Highlights `lines` of the shown file, with `note` shown below the editor.
+    pub fn highlight(
+        &mut self,
+        id: u64,
+        lines: Lines,
+        style: Style,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.highlights.push(Highlight {
             id,
             path: self.location.path.clone(),
             lines,
             style,
+            note,
         });
         self.decorate(cx);
     }
@@ -395,6 +406,72 @@ impl CodeView {
             start: rows.start + 1,
             end,
         })
+    }
+
+    /// The annotations of the shown file, by line.
+    pub fn notes(&self) -> Vec<&Highlight> {
+        let shown = self.shown.borrow();
+        let mut notes: Vec<&Highlight> = self
+            .highlights
+            .iter()
+            .filter(|h| h.note.is_some() && h.path == *shown)
+            .collect();
+        notes.sort_by_key(|h| (h.lines.start, h.id));
+        notes
+    }
+
+    /// The shown file's annotations below the editor, each going to its lines when clicked.
+    fn notes_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let notes = self.notes();
+        if notes.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        let rows: Vec<_> = notes
+            .into_iter()
+            .map(|h| {
+                let (id, lines) = (h.id, h.lines);
+                let at = if lines.start == lines.end {
+                    format!("{}", lines.start)
+                } else {
+                    format!("{}-{}", lines.start, lines.end)
+                };
+                h_flex()
+                    .id(("note", id))
+                    .items_start()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_l_2()
+                    .border_color(style_color(h.style, cx.theme()))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Err(error) = this.scroll_to(lines, window, cx) {
+                            this.status = error;
+                        }
+                        cx.notify();
+                    }))
+                    .child(div().flex_none().text_sm().text_color(muted).child(at))
+                    .child(div().flex_1().min_w_0().child(TextView::markdown(
+                        ("note-text", id),
+                        h.note.clone().unwrap_or_default(),
+                    )))
+            })
+            .collect();
+        Some(
+            v_flex()
+                .id("notes")
+                .flex_none()
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .gap_1()
+                .py_1()
+                .border_t_1()
+                .border_color(border)
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     /// Removes the highlights `remove` picks, returning how many.
@@ -674,6 +751,7 @@ impl Render for CodeView {
                         .readonly(self.rev.is_some()),
                 ),
             )
+            .children(self.notes_strip(cx))
             .child(
                 div()
                     .px_2()
