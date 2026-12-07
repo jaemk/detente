@@ -91,6 +91,35 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 highlight: None,
             })
         }
+        Command::OpenPr {
+            repo,
+            pull,
+            base,
+            pane,
+        } => {
+            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
+            for rev in [&base, &pull.head_oid] {
+                if !repo.has_commit(rev) {
+                    return Err(format!("no revision {rev}"));
+                }
+            }
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let view = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    workspace.update(cx, |ws, cx| {
+                        ws.open_pull(repo, *pull, base, pane, window, cx)
+                    })
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Opened {
+                window: target.workspace.read(cx).id,
+                view,
+                highlight: None,
+            })
+        }
         Command::Highlight { view, lines, style } => {
             let target = window(request.target, false, cx)?;
             let highlight = target

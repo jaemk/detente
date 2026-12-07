@@ -69,6 +69,22 @@ enum Command {
         #[arg(long)]
         new_window: bool,
     },
+    /// Show a GitHub pull request in the detente window (CLI-4, REVIEW-1).
+    ///
+    /// Reads it with the token from `gh auth token` or `GITHUB_TOKEN`, fetches its commits
+    /// into the current repository when they are missing, and prints `#N TITLE: window W, view
+    /// V`. Exits 2 when it can't be read or shown.
+    Review {
+        /// `N` or `#N` (of the repository's github.com remote, upstream first),
+        /// `OWNER/NAME#N`, or a URL.
+        pull: String,
+        /// Open in the window with this id.
+        #[arg(long, conflicts_with = "new_window")]
+        window: Option<u64>,
+        /// Open in a new window.
+        #[arg(long)]
+        new_window: bool,
+    },
     /// Serve the agent API over MCP on stdin and stdout (CLI-6, AGENT-1).
     ///
     /// Each server is one agent session with its own window, opened on its first `open`.
@@ -222,6 +238,18 @@ fn main() -> ExitCode {
             };
             open(&paths, rev, target)
         }
+        Some(Command::Review {
+            pull,
+            window,
+            new_window,
+        }) => {
+            let target = match (window, new_window) {
+                (Some(id), _) => Target::Window(id),
+                (None, true) => Target::New,
+                (None, false) => Target::Focused,
+            };
+            review(&pull, target)
+        }
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
         None => open_gui(),
@@ -281,6 +309,60 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+#[cfg(unix)]
+fn review(arg: &str, target: Target) -> ExitCode {
+    use detente_core::command::{self, Outcome};
+    use detente_core::github;
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if github::parse_pull(arg).is_none() {
+        eprintln!("error: {arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)");
+        return ExitCode::from(2);
+    }
+    let loaded = github::token()
+        .map(|token| github::Client::new(github::http(token)))
+        .and_then(|mut client| github::load(&cwd, arg, &mut client));
+    let loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("error: {arg}: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let name = format!("#{} {}", loaded.pull.number, loaded.pull.title);
+    let open = command::Command::OpenPr {
+        repo: loaded.repo.root().to_path_buf(),
+        pull: Box::new(loaded.pull),
+        base: loaded.base,
+        pane: None,
+    };
+    let result = connect().and_then(|mut client| client.call(target, open));
+    match result {
+        Ok(Ok(Outcome::Opened { window, view, .. })) => {
+            println!("{name}: window {window}, view {view}");
+            ExitCode::SUCCESS
+        }
+        Ok(Ok(other)) => {
+            eprintln!("error: {arg}: unexpected reply {other:?}");
+            ExitCode::from(2)
+        }
+        Ok(Err(error)) => {
+            eprintln!("error: {arg}: {error}");
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            eprintln!("error: could not reach the detente app: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn review(_arg: &str, _target: Target) -> ExitCode {
+    eprintln!("error: `detente review` needs a Unix socket, which this platform lacks");
+    ExitCode::from(2)
 }
 
 #[cfg(unix)]

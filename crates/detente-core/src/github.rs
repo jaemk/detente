@@ -126,6 +126,61 @@ impl Repo {
             self.root().display()
         ))
     }
+
+    /// Fetches `pull`'s base and head commits from `source` (a remote name or URL) when they
+    /// are not here: by commit, else by `refs/pull/N/head` and the base branch. Returns the
+    /// merge base the pull request's diff starts from.
+    pub fn fetch_pull(&self, source: &str, pull: &PullRequest) -> Result<String, String> {
+        let fetch = |spec: &str| {
+            self.git(&["fetch", "--no-tags", "--quiet", "--", source, spec])
+                .is_ok()
+        };
+        let wanted = [
+            (&pull.base_oid, format!("refs/heads/{}", pull.base_ref)),
+            (&pull.head_oid, format!("refs/pull/{}/head", pull.number)),
+        ];
+        for (oid, fallback) in wanted {
+            if !self.has_commit(oid) && !fetch(oid) {
+                fetch(&fallback);
+            }
+            if !self.has_commit(oid) {
+                return Err(format!("could not fetch {oid} from {source}"));
+            }
+        }
+        let out = self
+            .git(&["merge-base", "--", &pull.base_oid, &pull.head_oid])
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&out).trim().to_owned())
+    }
+}
+
+/// A pull request ready to show: the work tree it is shown from, the pull request, and the
+/// merge base its diff starts from.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub repo: Repo,
+    pub pull: PullRequest,
+    pub base: String,
+}
+
+/// Reads pull request `arg` (as [`parse_pull`] takes) with `client` and fetches its commits
+/// into the work tree at `dir`. A pull request of another repository than the work tree's
+/// `github.com` remote is fetched by URL.
+pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loaded, String> {
+    let named = parse_pull(arg).ok_or(format!(
+        "{arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
+    ))?;
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let remote = repo.github();
+    let (source, repository) = match (named.repository, remote) {
+        (Some(named), Ok((remote, own))) if named == own => (remote, own),
+        (Some(named), _) => (format!("https://github.com/{named}.git"), named),
+        (None, Ok((remote, own))) => (remote, own),
+        (None, Err(error)) => return Err(error),
+    };
+    let pull = client.pull_request(&repository, named.number)?;
+    let base = repo.fetch_pull(&source, &pull)?;
+    Ok(Loaded { repo, pull, base })
 }
 
 /// The user's GitHub token: `gh auth token`, else `GITHUB_TOKEN`.
@@ -555,6 +610,124 @@ mod tests {
         assert_eq!(
             client.pull_request(&repository(), 3),
             Err("Bad credentials; again".into())
+        );
+    }
+
+    /// Runs git in `dir`, returning its trimmed output.
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = Std::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(dir: &std::path::Path, file: &str, text: &str) -> String {
+        std::fs::write(dir.join(file), text).unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-qm", file]);
+        git(dir, &["rev-parse", "HEAD"])
+    }
+
+    fn pull(number: u64, base_oid: &str, head_oid: &str) -> PullRequest {
+        PullRequest {
+            repository: repository(),
+            number,
+            title: "t".into(),
+            body: String::new(),
+            url: String::new(),
+            state: PullState::Open,
+            draft: false,
+            author: None,
+            base_ref: "main".into(),
+            head_ref: "fix".into(),
+            base_oid: base_oid.into(),
+            head_oid: head_oid.into(),
+            additions: 0,
+            deletions: 0,
+            files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pull_commits_are_fetched_when_missing() {
+        let remote = tempfile::tempdir().unwrap();
+        let r = remote.path();
+        git(r, &["init", "-q", "-b", "main"]);
+        let fork = commit(r, "a.rs", "one\n");
+        let local = tempfile::tempdir().unwrap();
+        let source = r.to_str().unwrap();
+        git(local.path(), &["clone", "-q", source, "."]);
+        // The base moves on, and the head is only a pull request ref.
+        let base = commit(r, "b.rs", "base\n");
+        git(r, &["checkout", "-q", "-b", "fix", &fork]);
+        let head = commit(r, "a.rs", "two\n");
+        git(r, &["update-ref", "refs/pull/7/head", &head]);
+        git(r, &["checkout", "-q", "main"]);
+        git(r, &["branch", "-qD", "fix"]);
+
+        let repo = Repo::discover(local.path()).unwrap();
+        assert!(!repo.has_commit(&base) && !repo.has_commit(&head));
+        assert_eq!(repo.fetch_pull("origin", &pull(7, &base, &head)), Ok(fork));
+        assert!(repo.has_commit(&base) && repo.has_commit(&head));
+        let missing = "0123456789012345678901234567890123456789";
+        assert_eq!(
+            repo.fetch_pull("origin", &pull(8, &base, missing)),
+            Err(format!("could not fetch {missing} from origin"))
+        );
+    }
+
+    #[test]
+    fn loading_reads_the_pull_request_of_the_remote_or_the_one_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        let base = commit(d, "a.rs", "one\n");
+        let head = commit(d, "a.rs", "two\n");
+        let answer = |number: u64| {
+            json!({"data": {"repository": {"pullRequest": {
+                "number": number, "title": "Fix", "body": "", "url": "u",
+                "state": "MERGED", "isDraft": false, "author": {"login": "me"},
+                "baseRefName": "main", "headRefName": "fix", "baseRefOid": base, "headRefOid": head,
+                "additions": 1, "deletions": 1,
+                "files": {"pageInfo": {"hasNextPage": false}, "nodes": [file("a.rs", "UNVIEWED")]},
+            }}}})
+        };
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::new(transport(vec![answer(3), answer(4)], sent.clone()));
+        assert!(
+            load(d, "3", &mut client)
+                .unwrap_err()
+                .ends_with("has no github.com remote")
+        );
+        assert_eq!(
+            load(d, "nope", &mut client).unwrap_err(),
+            "nope: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
+        );
+        git(
+            d,
+            &["remote", "add", "origin", "https://github.com/o/n.git"],
+        );
+        let loaded = load(d, "#3", &mut client).unwrap();
+        assert_eq!(
+            (loaded.pull.number, loaded.base.as_str()),
+            (3, base.as_str())
+        );
+        assert_eq!(loaded.pull.state, PullState::Merged);
+        let other = load(d, "x/y#4", &mut client).unwrap();
+        assert_eq!(other.pull.repository.to_string(), "x/y");
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            (
+                &sent[0]["variables"]["owner"],
+                &sent[1]["variables"]["owner"]
+            ),
+            (&json!("o"), &json!("x"))
         );
     }
 }

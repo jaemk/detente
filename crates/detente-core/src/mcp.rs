@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::command::{self, Command, Layout, Lines, Outcome, Style, Target};
+use crate::github;
 
 /// The protocol version answered when the client asks for none.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -24,6 +25,8 @@ pub struct Server<'a> {
     window: Option<u64>,
     /// How often a waiting `ask` or `await_answer` checks for the answer.
     poll: Duration,
+    /// Makes the GitHub client `open_pr` reads pull requests with.
+    github: Box<dyn FnMut() -> Result<github::Client, String> + 'a>,
 }
 
 impl<'a> Server<'a> {
@@ -36,7 +39,17 @@ impl<'a> Server<'a> {
             dir,
             window: None,
             poll: Duration::from_millis(200),
+            github: Box::new(|| Ok(github::Client::new(github::http(github::token()?)))),
         }
+    }
+
+    /// Reads pull requests with the clients `make` returns instead of GitHub's API.
+    pub fn with_github(
+        mut self,
+        make: impl FnMut() -> Result<github::Client, String> + 'a,
+    ) -> Self {
+        self.github = Box::new(make);
+        self
     }
 
     /// Answers each request line of `input` on `output` until `input` ends.
@@ -83,6 +96,7 @@ impl<'a> Server<'a> {
         let result = match name {
             "open" => self.open(&args),
             "open_diff" => self.open_diff(&args),
+            "open_pr" => self.open_pr(&args),
             "highlight" => self.highlight(&args),
             "clear" => self.clear(&args),
             "get_layout" => self
@@ -184,6 +198,28 @@ impl<'a> Server<'a> {
             pane: int(args, "pane")?,
         };
         let outcome = self.send_making_window(diff)?;
+        to_value(outcome)
+    }
+
+    fn open_pr(&mut self, args: &Value) -> Result<Value, String> {
+        let pull = match args.get("pull") {
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::String(s)) => s.clone(),
+            _ => return Err("open_pr needs a pull request number or URL".into()),
+        };
+        let dir = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let mut client = (self.github)()?;
+        let loaded = github::load(&dir, &pull, &mut client)?;
+        let open = Command::OpenPr {
+            repo: loaded.repo.root().to_path_buf(),
+            pull: Box::new(loaded.pull),
+            base: loaded.base,
+            pane: int(args, "pane")?,
+        };
+        let outcome = self.send_making_window(open)?;
         to_value(outcome)
     }
 
@@ -471,7 +507,8 @@ fn initialize(params: &Value) -> Value {
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
             this session's window and returns the view id; open_diff shows what changed \
             (in the repository, a directory, or a file) between revisions or against the work \
-            tree; highlight and clear mark lines in a \
+            tree; open_pr shows a GitHub pull request and its changes; highlight and clear mark \
+            lines in a \
             view; get_layout and layout read and arrange the window's panes, e.g. to show two \
             files side by side; get_selection reads what the user selected; ask puts a question \
             with options (each optionally pointing at code) in the window and waits for the \
@@ -588,6 +625,20 @@ fn tools() -> Value {
                     "repo": { "type": "string", "description": "Directory relative paths start from." },
                     "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
                 },
+            },
+        },
+        {
+            "name": "open_pr",
+            "title": "Open a pull request",
+            "description": "Show a GitHub pull request in this session's window: its title, state, branches, and description beside the files it changes, diffed from the merge base to its head, with the files the user marked viewed on GitHub marked. Fetches the pull request's commits into the repository when they are missing. Returns the window and view ids.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pull": { "type": ["integer", "string"], "description": "Number (of the repository's github.com remote, upstream first), OWNER/NAME#N, or URL." },
+                    "repo": { "type": "string", "description": "A directory in the repository to fetch into; the server's working directory when omitted." },
+                    "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
+                },
+                "required": ["pull"],
             },
         },
         {
@@ -927,6 +978,14 @@ mod tests {
                     view: 1,
                     highlight: lines.map(|_| 2),
                 }),
+                (target, Command::OpenPr { .. }) => Ok(Outcome::Opened {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                    view: 6,
+                    highlight: None,
+                }),
                 (target, Command::OpenDiff { .. }) => Ok(Outcome::Opened {
                     window: match target {
                         Target::Window(id) => id,
@@ -1044,6 +1103,7 @@ mod tests {
             [
                 "open",
                 "open_diff",
+                "open_pr",
                 "highlight",
                 "clear",
                 "get_layout",
@@ -1109,6 +1169,70 @@ mod tests {
                     )
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn open_pr_loads_the_pull_request_and_sends_it() {
+        let dir = repo();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let out = Std::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        std::fs::write(d.join("a.rs"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        std::fs::write(d.join("a.rs"), "two\n").unwrap();
+        git(&["commit", "-qam", "two"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        git(&["remote", "add", "origin", "git@github.com:o/n.git"]);
+        let answer = json!({"data": {"repository": {"pullRequest": {
+            "number": 2, "title": "Fix", "body": "b", "url": "u", "state": "OPEN",
+            "isDraft": false, "author": {"login": "me"}, "baseRefName": "main",
+            "headRefName": "fix", "baseRefOid": base, "headRefOid": head,
+            "additions": 1, "deletions": 1,
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+        }}}});
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(d.to_path_buf(), app(&sent)).with_github(move || {
+            let answer = answer.clone();
+            Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
+        });
+        let text = |result: Value| result["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(
+            text(call(&mut server, 1, "open_pr", json!({}))),
+            "open_pr needs a pull request number or URL"
+        );
+        let opened = call(&mut server, 2, "open_pr", json!({"pull": 2, "pane": 1}));
+        assert_eq!(
+            opened["structuredContent"],
+            json!({"outcome": "opened", "window": 5, "view": 6})
+        );
+        assert_eq!(server.window, Some(5));
+        let sent = sent.borrow();
+        let Command::OpenPr {
+            repo,
+            pull,
+            base: from,
+            pane,
+        } = &sent[0].1
+        else {
+            panic!("{:?}", sent[0]);
+        };
+        let root = crate::git::Repo::discover(d).unwrap().root().to_path_buf();
+        assert_eq!(
+            (repo, pull.number, pull.title.as_str(), from, *pane),
+            (&root, 2, "Fix", &base, Some(1))
         );
     }
 

@@ -144,6 +144,32 @@ fn refused_paths_fail_and_the_rest_open() {
 }
 
 #[test]
+fn review_refuses_what_is_not_a_pull_request_of_a_github_repository() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = repo();
+    let review = |arg: &str| {
+        Command::cargo_bin("detente")
+            .unwrap()
+            .args(["review", arg])
+            .current_dir(repo.path())
+            .env(ipc::SOCKET_ENV, &socket)
+            .env("GITHUB_TOKEN", "unused")
+            .assert()
+            .code(2)
+    };
+    review("nope").stderr("error: nope: not a pull request (N, #N, OWNER/NAME#N, or a URL)\n");
+    let out = review("12").get_output().stderr.clone();
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.starts_with("error: 12: ") && out.ends_with("has no github.com remote\n"),
+        "{out}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
 fn paths_outside_a_repository_fail() {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("detente.sock");

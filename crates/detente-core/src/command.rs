@@ -334,6 +334,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },
+    /// Opens pull request `pull` (REVIEW-1), whose commits are in the repository at `repo`: its
+    /// overview and the files it changes from `base` (the merge base) to its head, in pane
+    /// `pane`.
+    OpenPr {
+        repo: PathBuf,
+        pull: Box<crate::github::PullRequest>,
+        base: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<u64>,
+    },
     /// Reads the window's layout.
     GetLayout,
     /// Rearranges the window's views into `layout`, which places each view exactly once.
