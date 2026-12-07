@@ -129,6 +129,9 @@ pub const PICKER_CONTEXT: &str = "Picker";
 /// Key context of the code view.
 pub const CODE_CONTEXT: &str = "Code";
 
+/// Key context of the code view's editor (gpui-kit's `Input` context).
+const CODE_EDITOR_CONTEXT: &str = "Code > Input";
+
 /// Key context of the conflict view, outside the result editor.
 pub const CONFLICTS_CONTEXT: &str = "Conflicts";
 /// Key context of the result editor panel.
@@ -168,6 +171,20 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             secondary("cmd-alt-right", "ctrl-alt-right"),
             GoForward,
             Some(CODE_CONTEXT),
+        ),
+        // Also over the editor's indent and outdent on these keys: bound later at the same
+        // depth, these win.
+        KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, Some(CODE_CONTEXT)),
+        KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, Some(CODE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-[", "ctrl-["),
+            GoBack,
+            Some(CODE_EDITOR_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-]", "ctrl-]"),
+            GoForward,
+            Some(CODE_EDITOR_CONTEXT),
         ),
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),

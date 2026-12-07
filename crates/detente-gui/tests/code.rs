@@ -100,6 +100,18 @@ fn go_to_definition_then_back_and_forward(cx: &mut TestAppContext) {
         assert_eq!(v.location, at("lib.rs", 0, 7));
         assert!(v.forward.is_empty());
     });
+
+    // The bracket keys too, over the editor's indent and outdent.
+    cx.simulate_keystrokes(&format!("{}-[", detente_gui::SECONDARY));
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 6)));
+    assert_eq!(
+        text(&view, cx),
+        "fn main() {\n    helper();\n}\n",
+        "not outdented"
+    );
+    cx.simulate_keystrokes(&format!("{}-]", detente_gui::SECONDARY));
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+    assert_eq!(text(&view, cx), "pub fn helper() {}\n", "not indented");
 }
 
 /// `repo()` with a second definition of `helper`, in `util.rs`.
