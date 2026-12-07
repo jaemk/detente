@@ -60,8 +60,10 @@ which changes it at once and then on GitHub, going back with the error shown whe
 refuses, and Reply, which opens a box under its comments: Reply now posts the reply right away
 and Add to review adds it to the pending review (REVIEW-6); either adds it to the thread once
 GitHub has it, and when GitHub refuses, the box keeps the text and the error is shown
-(`crates/detente-gui/tests/pulls.rs`). New comments are REVIEW-6. Not yet: collapsing resolved
-threads and suggested changes.
+(`crates/detente-gui/tests/pulls.rs`). Resolved threads show one line (where, the first
+author, and the comment count) with Show, which expands them, and Hide collapses them again;
+a thread resolved here collapses, and one being replied to shows in full. New comments are
+REVIEW-6. Not yet: suggested changes.
 
 ## REVIEW-5 Conversation panel
 
