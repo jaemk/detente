@@ -161,16 +161,8 @@ pub struct Selected {
     pub text: String,
 }
 
-/// A place in a repository: `path` at `rev` (the work tree when `None`), at `lines`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Anchor {
-    pub repo: PathBuf,
-    pub path: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rev: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lines: Option<Lines>,
-}
+/// What an option of a question shows: a file at lines, or with `diff` its changes.
+pub type Anchor = Place;
 
 /// An option of a question; choosing it in the window shows its anchor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

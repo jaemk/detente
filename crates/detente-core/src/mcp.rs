@@ -363,31 +363,8 @@ impl<'a> Server<'a> {
             .enumerate()
         {
             let label = string(option, "label")?.ok_or(format!("option {i} needs a label"))?;
-            let anchor = match string(option, "path")? {
-                Some(path) => {
-                    let dir = match string(option, "repo")? {
-                        Some(repo) => self.dir.join(repo),
-                        None => self.dir.clone(),
-                    };
-                    let open =
-                        command::open_command(&dir, &path, string(option, "rev")?, lines(option)?)?;
-                    let Command::Open {
-                        repo,
-                        path,
-                        rev,
-                        lines,
-                        ..
-                    } = open
-                    else {
-                        return Err(format!("option {i}: not a location"));
-                    };
-                    Some(command::Anchor {
-                        repo,
-                        path,
-                        rev,
-                        lines,
-                    })
-                }
+            let anchor = match option.get("path") {
+                Some(_) => Some(self.place(option).map_err(|e| format!("option {i}: {e}"))?),
                 None => None,
             };
             options.push(command::Choice { label, anchor });
@@ -813,6 +790,17 @@ fn tools() -> Value {
         fields.remove("view");
     }
     mark["note"]["description"] = json!("Markdown, listed below the file.");
+    let mut choice = json!({
+        "label": { "type": "string" },
+        "path": { "type": "string", "description": "Code this option is about, as for open (PATH:START-END works)." },
+        "rev": { "type": "string" },
+        "repo": { "type": "string" },
+        "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
+        "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+    });
+    for (key, value) in lines.as_object().into_iter().flatten() {
+        choice[key] = value.clone();
+    }
     let step_highlights = json!({
         "type": "array",
         "description": "More lines of the file (not with diff) to highlight while the step is shown, e.g. the callers of the step's lines.",
@@ -970,25 +958,14 @@ fn tools() -> Value {
         {
             "name": "ask",
             "title": "Ask the user",
-            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code when the user picks it, so options can point at the code they are about. Waits for the answer up to timeout_seconds (default 50); if the user has not answered by then, returns status pending with the question id, and await_answer waits again. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about. Waits for the answer up to timeout_seconds (default 50); if the user has not answered by then, returns status pending with the question id, and await_answer waits again. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "question": { "type": "string", "description": "The question, as plain text." },
                     "options": {
                         "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "label": { "type": "string" },
-                                "path": { "type": "string", "description": "Code this option is about, as for open (PATH:START-END works)." },
-                                "rev": { "type": "string" },
-                                "repo": { "type": "string" },
-                                "start_line": { "type": "integer", "minimum": 1 },
-                                "end_line": { "type": "integer", "minimum": 1 },
-                            },
-                            "required": ["label"],
-                        },
+                        "items": { "type": "object", "properties": choice, "required": ["label"] },
                     },
                     "multiple": { "type": "boolean", "description": "Allow choosing several options." },
                     "free_text": { "type": "boolean", "description": "Offer a text box for an answer of the user's own." },
@@ -2198,7 +2175,11 @@ mod tests {
             "ask",
             json!({
                 "question": "Which?",
-                "options": [{"label": "a", "path": "a.rs:2-3"}, {"label": "b"}],
+                "options": [
+                    {"label": "a", "path": "a.rs:2-3"},
+                    {"label": "b"},
+                    {"label": "c", "path": "a.rs", "diff": true, "base": "main"},
+                ],
             }),
         );
         assert_eq!(
@@ -2221,15 +2202,28 @@ mod tests {
                             command::Choice {
                                 label: "a".into(),
                                 anchor: Some(command::Anchor {
-                                    repo: root,
+                                    repo: root.clone(),
                                     path: dir.path().join("a.rs"),
                                     rev: None,
                                     lines: Some(Lines { start: 2, end: 3 }),
+                                    diff: false,
+                                    base: None,
                                 }),
                             },
                             command::Choice {
                                 label: "b".into(),
                                 anchor: None,
+                            },
+                            command::Choice {
+                                label: "c".into(),
+                                anchor: Some(command::Anchor {
+                                    repo: root,
+                                    path: dir.path().join("a.rs"),
+                                    rev: None,
+                                    lines: None,
+                                    diff: true,
+                                    base: Some("main".into()),
+                                }),
                             },
                         ],
                         multiple: false,

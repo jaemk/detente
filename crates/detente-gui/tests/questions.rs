@@ -81,6 +81,8 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
         path: d.join("a.rs"),
         rev: None,
         lines: Some(Lines { start: 2, end: 3 }),
+        diff: false,
+        base: None,
     };
     let missing = Anchor {
         path: "nope.rs".into(),
@@ -157,6 +159,58 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
             answer: answered
         }),
         "an answered question stays answered"
+    );
+}
+
+#[gpui::test]
+fn options_can_show_changes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    std::fs::write(d.join("a.rs"), "zero\none\ntwo\nthree\n").unwrap();
+    let changes = |path: &str| Anchor {
+        repo: d.to_path_buf(),
+        path: path.into(),
+        rev: None,
+        lines: Some(Lines { start: 1, end: 1 }),
+        diff: true,
+        base: None,
+    };
+    assert_eq!(
+        run(
+            cx,
+            ask(vec![choice("x", Some(changes("b.rs")))], false, false)
+        ),
+        Err("option 0: b.rs did not change".into())
+    );
+    run(
+        cx,
+        ask(vec![choice("a", Some(changes("a.rs")))], false, false),
+    )
+    .unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.choose(1, 0, window, cx)).unwrap();
+    });
+    let shown = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let diff = ws.active_view().and_then(|v| v.diff().cloned()).unwrap();
+        let diff = diff.read(cx);
+        (diff.path().to_path_buf(), diff.cursor_row())
+    });
+    assert_eq!(
+        shown,
+        (
+            "a.rs".into(),
+            Some(detente_core::diff::Row::Added { new: 1 })
+        ),
+        "choosing it shows the file's changes at its line"
     );
 }
 

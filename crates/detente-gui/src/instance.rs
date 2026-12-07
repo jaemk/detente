@@ -284,15 +284,10 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         }
         Command::Ask { mut question } => {
             for (i, option) in question.options.iter_mut().enumerate() {
-                let Some(anchor) = &mut option.anchor else {
-                    continue;
-                };
-                let repo = Repo::discover(&anchor.repo).map_err(|e| format!("option {i}: {e}"))?;
-                anchor.path =
-                    within(&repo, &anchor.path).map_err(|e| format!("option {i}: {e}"))?;
-                repo.read(anchor.rev.as_deref(), &anchor.path)
-                    .map_err(|e| format!("option {i}: {}: {e}", anchor.path.display()))?;
-                anchor.repo = repo.root().to_path_buf();
+                if let Some(anchor) = option.anchor.take() {
+                    option.anchor =
+                        Some(check_place(anchor).map_err(|e| format!("option {i}: {e}"))?);
+                }
             }
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
