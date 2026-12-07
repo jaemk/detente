@@ -407,6 +407,49 @@ impl Workspace {
         Ok(id)
     }
 
+    /// Highlights `lines` of the new version of `path` in diff view `view`, for a tour step
+    /// (AGENT-5).
+    pub(crate) fn mark_diff(
+        &mut self,
+        view: u64,
+        path: std::path::PathBuf,
+        lines: Lines,
+        style: Style,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let diff = self
+            .diff(view)
+            .cloned()
+            .ok_or(format!("view {view} is not a diff"))?;
+        let id = self.next_highlight;
+        self.next_highlight += 1;
+        diff.update(cx, |diff, cx| {
+            diff.marks.push(crate::diff::Mark {
+                id,
+                path,
+                lines,
+                style,
+                note,
+            });
+            cx.notify();
+        });
+        Ok(id)
+    }
+
+    /// Removes highlight `highlight` of view `view`, a file or a diff; nothing when the view
+    /// or the highlight is gone.
+    pub(crate) fn clear_mark(&mut self, view: u64, highlight: u64, cx: &mut Context<Self>) {
+        if let Some(diff) = self.diff(view).cloned() {
+            diff.update(cx, |diff, cx| {
+                diff.marks.retain(|m| m.id != highlight);
+                cx.notify();
+            });
+        } else {
+            let _ = self.clear(Some(view), Some(highlight), cx);
+        }
+    }
+
     /// Removes highlight `highlight`, else the highlights of `view`, else every highlight.
     pub fn clear(
         &mut self,

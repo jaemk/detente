@@ -265,6 +265,7 @@ impl Workspace {
         else {
             return;
         };
+        let on_diff = step.place.diff.then(|| step.place.path.clone());
         let view = match self.show_place(step.place, window, cx) {
             Ok(view) => view,
             Err(error) => {
@@ -275,9 +276,10 @@ impl Workspace {
         let mut marks = Vec::new();
         for mark in step.highlights {
             let style = mark.style.unwrap_or(Style::Info);
-            let placed = match mark.note {
-                Some(note) => self.annotate(view, mark.lines, note, style, cx),
-                None => self.highlight(view, mark.lines, style, cx),
+            let placed = match (on_diff.clone(), mark.note) {
+                (Some(path), note) => self.mark_diff(view, path, mark.lines, style, note, cx),
+                (None, Some(note)) => self.annotate(view, mark.lines, note, style, cx),
+                (None, None) => self.highlight(view, mark.lines, style, cx),
             };
             match placed {
                 Ok(highlight) => marks.push((view, highlight)),
@@ -296,7 +298,7 @@ impl Workspace {
         };
         for (view, highlight) in std::mem::take(&mut tour.marks) {
             // The user may have closed the view.
-            let _ = self.clear(Some(view), Some(highlight), cx);
+            self.clear_mark(view, highlight, cx);
         }
     }
 
@@ -310,6 +312,21 @@ impl Workspace {
         let count = tour.steps.len();
         let step = &tour.steps[at];
         let place = step.place.describe();
+        // A file step's notes are listed below its editor; a diff has no such list.
+        let notes: Vec<String> = step
+            .highlights
+            .iter()
+            .filter(|_| step.place.diff)
+            .filter_map(|mark| {
+                let (start, end) = (mark.lines.start, mark.lines.end);
+                let lines = if start == end {
+                    format!("line {start}")
+                } else {
+                    format!("lines {start}-{end}")
+                };
+                Some(format!("{lines}: {}", mark.note.as_ref()?))
+            })
+            .collect();
         let verdict = tour.reactions[at].verdict;
         let judge = |name: &'static str, label: &'static str, v: Verdict| {
             let button =
@@ -346,6 +363,11 @@ impl Workspace {
                 )
                 .child(div().text_xs().text_color(muted).child(place))
                 .child(TextView::markdown(("note", at), step.note.clone()))
+                .children(
+                    notes.into_iter().enumerate().map(|(i, note)| {
+                        div().text_sm().child(TextView::markdown(("mark", i), note))
+                    }),
+                )
                 .child(h_flex().gap_2().child(agree).child(dismiss))
                 .child(Textarea::new(&tour.comment))
                 .child(

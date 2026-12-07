@@ -205,22 +205,6 @@ fn step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
     let d = dir.path();
     let lines = |start, end| Lines { start, end };
 
-    let mut on_diff = step(d, "a.rs", None, true);
-    on_diff.highlights = vec![Mark {
-        lines: lines(1, 1),
-        style: None,
-        note: None,
-    }];
-    assert_eq!(
-        run(
-            cx,
-            Command::Tour {
-                steps: vec![on_diff]
-            }
-        ),
-        Err("step 0: highlights need a file, not a diff".into())
-    );
-
     let mut first = step(d, "a.rs", Some(lines(1, 1)), false);
     first.highlights = vec![
         Mark {
@@ -271,4 +255,60 @@ fn step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
     assert_eq!(marks(vcx).len(), 3, "going back shows them again");
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_tour(1, cx)).unwrap());
     assert_eq!(marks(vcx).len(), 1, "ending the tour clears them");
+}
+
+#[gpui::test]
+fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let lines = |start, end| Lines { start, end };
+    let mut first = step(d, "a.rs", Some(lines(1, 1)), true);
+    first.highlights = vec![
+        Mark {
+            lines: lines(2, 3),
+            style: None,
+            note: Some("moved *down*".into()),
+        },
+        Mark {
+            lines: lines(4, 4),
+            style: Some(Style::Warning),
+            note: None,
+        },
+    ];
+    let steps = vec![first, step(d, "b.rs", None, false)];
+    run(cx, Command::Tour { steps }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let marks = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let diff = ws.tabs().find_map(|t| t.view.diff().cloned()).unwrap();
+            diff.read(cx)
+                .marks
+                .iter()
+                .map(|m| (m.path.clone(), m.lines, m.style, m.note.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        marks(vcx),
+        [
+            (
+                "a.rs".into(),
+                lines(2, 3),
+                Style::Info,
+                Some("moved *down*".into())
+            ),
+            ("a.rs".into(), lines(4, 4), Style::Warning, None),
+        ]
+    );
+    vcx.simulate_keystrokes("f9");
+    assert_eq!(marks(vcx), [], "leaving the step clears its highlights");
+    vcx.simulate_keystrokes("shift-f9");
+    assert_eq!(marks(vcx).len(), 2, "going back shows them again");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_tour(1, cx)).unwrap());
+    assert_eq!(marks(vcx), [], "ending the tour clears them");
 }

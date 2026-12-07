@@ -315,9 +315,6 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .enumerate()
                 .map(|(i, mut step)| {
                     step.place = check_place(step.place).map_err(|e| format!("step {i}: {e}"))?;
-                    if step.place.diff && !step.highlights.is_empty() {
-                        return Err(format!("step {i}: highlights need a file, not a diff"));
-                    }
                     Ok::<_, String>(step)
                 })
                 .collect::<Result<Vec<_>, _>>()?;

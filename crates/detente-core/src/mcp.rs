@@ -517,9 +517,6 @@ impl<'a> Server<'a> {
             let note = string(step, "note")?.ok_or(format!("step {i} needs a note"))?;
             let place = self.place(step).map_err(|e| format!("step {i}: {e}"))?;
             let highlights = marks(step).map_err(|e| format!("step {i}: {e}"))?;
-            if place.diff && !highlights.is_empty() {
-                return Err(format!("step {i}: highlights need a file, not a diff"));
-            }
             steps.push(command::Step {
                 note,
                 place,
@@ -932,7 +929,7 @@ fn tools() -> Value {
     }
     let step_highlights = json!({
         "type": "array",
-        "description": "More lines of the file (not with diff) to highlight while the step is shown, e.g. the callers of the step's lines.",
+        "description": "More lines of the file to highlight while the step is shown, e.g. the callers of the step's lines; with diff, lines of the new version, their notes listed with the step.",
         "items": { "type": "object", "properties": mark, "required": ["start_line"] },
     });
     let tools = json!([
@@ -2227,17 +2224,6 @@ mod tests {
         assert_eq!(refused["content"][0]["text"], "a tour needs steps");
         let refused = call(&mut server, 2, "tour", json!({"steps": [{"path": "a.rs"}]}));
         assert_eq!(refused["content"][0]["text"], "step 0 needs a note");
-        let refused = call(
-            &mut server,
-            2,
-            "tour",
-            json!({"steps": [{"note": "n", "path": "a.rs", "diff": true,
-                "highlights": [{"start_line": 1}]}]}),
-        );
-        assert_eq!(
-            refused["content"][0]["text"],
-            "step 0: highlights need a file, not a diff"
-        );
         let refused = call(
             &mut server,
             2,
