@@ -18,15 +18,19 @@ use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, ListAlignment, ListState,
-    ScrollStrategy, StyledText, UniformListScrollHandle, Window, div, list, prelude::*, px,
-    uniform_list,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Global, ListAlignment,
+    ListState, ScrollStrategy, StyledText, UniformListScrollHandle, Window, div, list, prelude::*,
+    px, uniform_list,
 };
 
 use crate::{
-    LineDown, LineUp, NextChange, NextFile, PageDown, PageUp, PreviousChange, PreviousFile,
-    ToggleViewed,
+    ClearSelection, ExtendDown, ExtendUp, LineDown, LineUp, NewComment, NextChange, NextFile,
+    PageDown, PageUp, PreviousChange, PreviousFile, ToggleViewed,
 };
+
+mod review;
+
+pub use review::new_thread;
 
 /// Rows the page keys move.
 const PAGE: usize = 20;
@@ -39,6 +43,8 @@ pub enum Item {
     Threads(Vec<usize>),
     /// Outdated threads, after the last row.
     Outdated(Vec<usize>),
+    /// The box writing a new comment, after the rows it is on and their threads.
+    Draft,
 }
 
 /// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
@@ -88,9 +94,19 @@ pub struct DiffView {
     pub sync_error: Option<String>,
     /// The thread (an index into the pull request's) the reply box is open on.
     pub replying: Option<usize>,
-    /// Whether the reply is being sent.
+    /// Whether a reply, comment, or review is being sent.
     pub sending: bool,
     reply: Entity<TextareaState>,
+    /// Where a selection of rows started; the rows from it to the cursor are selected.
+    anchor: Option<usize>,
+    /// The rows the new comment box is on.
+    pub drafting: Option<Range<usize>>,
+    draft: Entity<TextareaState>,
+    /// Whether the box submitting the review is open.
+    pub finishing: bool,
+    summary: Entity<TextareaState>,
+    /// What the last change sent to GitHub did, when it is worth saying.
+    pub notice: Option<String>,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -163,6 +179,20 @@ impl DiffView {
                     .rows(4)
                     .placeholder("Reply to this thread")
             }),
+            anchor: None,
+            drafting: None,
+            draft: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(4)
+                    .placeholder("Comment on these lines")
+            }),
+            finishing: false,
+            summary: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(3)
+                    .placeholder("Summary (optional)")
+            }),
+            notice: None,
         };
         view.select(0, window, cx);
         view
@@ -243,17 +273,33 @@ impl DiffView {
         }
         self.items.clear();
         self.item_of_row.clear();
+        let draft_after = self.drafting.as_ref().map(|rows| rows.end - 1);
         for row in 0..self.diff.rows.len() {
             self.item_of_row.push(self.items.len());
             self.items.push(Item::Row(row));
             if let Some(threads) = after.remove(&row) {
                 self.items.push(Item::Threads(threads));
             }
+            if draft_after == Some(row) {
+                self.items.push(Item::Draft);
+            }
         }
         if !outdated.is_empty() {
             self.items.push(Item::Outdated(outdated));
         }
         self.lines.reset(self.items.len());
+    }
+
+    /// Scrolls to item `item` once the list has measured it, two frames on.
+    fn reveal_item_later(&self, item: usize, window: &mut Window) {
+        let lines = self.lines.clone();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, _| {
+                lines.scroll_to_reveal_item(item);
+                window.refresh();
+            });
+            window.refresh();
+        });
     }
 
     fn reveal(&self, row: usize) {
@@ -302,6 +348,7 @@ impl DiffView {
             .update(None, &ropey::Rope::from_str(&diff.text), None);
         self.diff = diff;
         self.error = error;
+        self.drafting = None;
         self.lay_out();
         self.move_to(first, window, cx);
         self.list.scroll_to_item(index, ScrollStrategy::Nearest);
@@ -336,8 +383,14 @@ impl DiffView {
         Ok(())
     }
 
-    /// Moves the cursor to row `row` (the last when past it) and scrolls to it.
-    fn move_to(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Moves the cursor to row `row` (the last when past it) and scrolls to it, clearing the
+    /// selection.
+    fn move_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.anchor = None;
+        self.place_cursor(row, window, cx);
+    }
+
+    fn place_cursor(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = row.min(self.diff.rows.len().saturating_sub(1));
         self.reveal(self.cursor);
         cx.notify();
@@ -347,6 +400,30 @@ impl DiffView {
     pub fn move_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let to = self.cursor.saturating_add_signed(by);
         self.move_to(to, window, cx);
+    }
+
+    /// Moves the cursor `by` rows, selecting the rows from where it was.
+    pub fn extend_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.cursor.saturating_add_signed(by);
+        self.extend_to(to, window, cx);
+    }
+
+    /// Moves the cursor to row `row`, selecting the rows from where it was.
+    pub fn extend_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.anchor = Some(self.anchor.unwrap_or(self.cursor));
+        self.place_cursor(row, window, cx);
+    }
+
+    /// The selected rows: from the selection's start to the cursor, or the cursor's row.
+    pub fn selected_rows(&self) -> Range<usize> {
+        let anchor = self.anchor.unwrap_or(self.cursor);
+        anchor.min(self.cursor)..anchor.max(self.cursor) + 1
+    }
+
+    /// Clears the selection.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.anchor = None;
+        cx.notify();
     }
 
     /// Goes to the next hunk, or the next file's first.
@@ -554,18 +631,10 @@ impl DiffView {
             Some(index) => {
                 let item = self.items.iter().position(|item| match item {
                     Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
-                    Item::Row(_) => false,
+                    Item::Row(_) | Item::Draft => false,
                 });
-                // Revealed once the list has measured the card with its box.
                 if let Some(item) = item {
-                    let lines = self.lines.clone();
-                    window.on_next_frame(move |window, _| {
-                        window.on_next_frame(move |window, _| {
-                            lines.scroll_to_reveal_item(item);
-                            window.refresh();
-                        });
-                        window.refresh();
-                    });
+                    self.reveal_item_later(item, window);
                 }
                 self.reply.update(cx, |state, cx| state.focus(window, cx));
             }
@@ -586,29 +655,41 @@ impl DiffView {
             .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
     }
 
-    /// Sends the reply box's text as a reply to its thread. Once GitHub has it, the comment
+    /// Sends the reply box's text as a reply to its thread: at once, or in the pending review
+    /// when `in_review` (starting one when there is none). Once GitHub has it, the comment
     /// shows in the thread and the box closes; when GitHub refuses, the box keeps the text and
     /// the error is shown.
-    pub fn send_reply(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn send_reply(&mut self, in_review: bool, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.replying.ok_or("no reply is open")?;
         let id = self.thread_id(index)?;
         let body = self.reply_text(cx).trim().to_owned();
         if body.is_empty() {
             return Err("the reply is empty".into());
         }
-        if self.sending {
-            return Err("a reply is being sent".into());
-        }
+        let (pull, review) = self.review_target()?;
         self.sending = true;
         self.sync_error = None;
+        self.notice = None;
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
         let thread = id.clone();
-        let sent = cx.background_spawn(async move { connect.0()?.reply(&thread, &body, None) });
+        let sent = cx.background_spawn(async move {
+            if in_review {
+                review::in_review(connect, &pull, review, |client, review| {
+                    client.reply(&thread, &body, Some(review))
+                })
+            } else {
+                (
+                    None,
+                    connect.0().and_then(|mut c| c.reply(&thread, &body, None)),
+                )
+            }
+        });
         cx.spawn(async move |this, cx| {
-            let result = sent.await;
+            let (review, result) = sent.await;
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
+                this.set_pending_review(review);
                 match result {
                     Ok(comment) => {
                         let thread = this
@@ -634,6 +715,7 @@ impl DiffView {
 
     /// The pull request's title, state, branches, and description.
     fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
+        let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let (state, color) = match (pull.state, pull.draft) {
@@ -694,7 +776,8 @@ impl DiffView {
                             .whitespace_nowrap()
                             .child(format!("#{} {}", pull.number, pull.title)),
                     )
-                    .children(toggle),
+                    .children(toggle)
+                    .child(review),
             )
             .child(
                 div()
@@ -712,6 +795,15 @@ impl DiffView {
                     .text_color(theme.red)
                     .child(error)
             }))
+            .children(self.notice.clone().map(|notice| {
+                div()
+                    .px_3()
+                    .pb_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(notice)
+            }))
+            .children(finish)
             .children(body)
             .into_any_element()
     }
@@ -741,6 +833,7 @@ impl DiffView {
                     .children(cards)
                     .into_any_element()
             }
+            Some(Item::Draft) => self.draft_card(cx),
             None => div().into_any_element(),
         }
     }
@@ -785,6 +878,8 @@ impl DiffView {
                 .child(n.map(|n| n.to_string()).unwrap_or_default())
         };
         let here = row == self.cursor;
+        let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
+        let selection = theme.selection;
         h_flex()
             .id(("row", row))
             .w_full()
@@ -796,6 +891,7 @@ impl DiffView {
                 gpui::transparent_black()
             })
             .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+            .when(selected, |d| d.bg(selection.opacity(0.5)))
             .child(number(old))
             .child(number(new))
             .child(
@@ -812,9 +908,13 @@ impl DiffView {
                     .pl_2()
                     .child(StyledText::new(text).with_highlights(styles)),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
-                this.move_to(row, window, cx)
+                if event.modifiers().shift {
+                    this.extend_to(row, window, cx)
+                } else {
+                    this.move_to(row, window, cx)
+                }
             }))
             .into_any_element()
     }
@@ -873,12 +973,13 @@ impl DiffView {
         let rows = self.thread_rows(thread);
         let at = self.cursor;
         let theme = cx.theme();
-        let (muted, border, active, info, bg) = (
+        let (muted, border, active, info, bg, warning) = (
             theme.muted_foreground,
             theme.border,
             theme.list_active,
             theme.info,
             theme.background,
+            theme.warning,
         );
         {
             let line = |l: Option<u64>| l.map_or("?".into(), |l| l.to_string());
@@ -904,10 +1005,14 @@ impl DiffView {
                 v_flex()
                     .gap_1()
                     .child(
-                        div()
+                        h_flex()
+                            .gap_2()
                             .text_xs()
                             .text_color(muted)
-                            .child(comment.author.clone().unwrap_or("ghost".into())),
+                            .child(comment.author.clone().unwrap_or("ghost".into()))
+                            .when(comment.pending, |d| {
+                                d.child(div().text_color(warning).child("pending"))
+                            }),
                     )
                     .child(TextView::markdown(
                         ("thread-comment", i * 1000 + j),
@@ -960,12 +1065,6 @@ impl DiffView {
                     cx.notify();
                 }
             }));
-        let report = |this: &mut Self, result: Result<(), String>, cx: &mut Context<Self>| {
-            if let Err(error) = result {
-                this.sync_error = Some(error);
-                cx.notify();
-            }
-        };
         if self.replying != Some(i) {
             let reply = Button::new(("reply", i))
                 .ghost()
@@ -973,7 +1072,7 @@ impl DiffView {
                 .label("Reply")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let result = this.open_reply(Some(i), window, cx);
-                    report(this, result, cx);
+                    this.report(result, cx);
                 }));
             return h_flex()
                 .gap_2()
@@ -981,27 +1080,49 @@ impl DiffView {
                 .child(resolve)
                 .into_any_element();
         }
-        let send = Button::new(("send-reply", i))
-            .primary()
-            .small()
-            .label(if self.sending { "Sending..." } else { "Send" })
-            .disabled(self.sending)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let result = this.send_reply(cx);
-                report(this, result, cx);
-            }));
+        let in_review = self
+            .pull
+            .as_ref()
+            .is_some_and(|p| p.pending_review.is_some());
+        let sending = self.sending;
+        let send =
+            |id: &'static str, label: &'static str, in_review: bool, cx: &mut Context<Self>| {
+                Button::new((id, i))
+                    .small()
+                    .label(if sending { "Sending..." } else { label })
+                    .disabled(sending)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let result = this.send_reply(in_review, cx);
+                        this.report(result, cx);
+                    }))
+            };
+        // With a review pending, adding to it leads.
+        let (now, review) = (
+            send("send-reply", "Reply now", false, cx),
+            send("add-reply", "Add to review", true, cx),
+        );
+        let (now, review) = if in_review {
+            (now.ghost(), review.primary())
+        } else {
+            (now.primary(), review.ghost())
+        };
         let cancel = Button::new(("cancel-reply", i))
             .ghost()
             .small()
             .label("Cancel")
             .on_click(cx.listener(move |this, _, window, cx| {
                 let result = this.open_reply(None, window, cx);
-                report(this, result, cx);
+                this.report(result, cx);
             }));
+        let buttons = if in_review {
+            h_flex().gap_2().child(review).child(now)
+        } else {
+            h_flex().gap_2().child(now).child(review)
+        };
         v_flex()
             .gap_2()
             .child(Textarea::new(&self.reply))
-            .child(h_flex().gap_2().child(send).child(cancel).child(resolve))
+            .child(buttons.child(cancel).child(resolve))
             .into_any_element()
     }
 }
@@ -1040,6 +1161,17 @@ impl Render for DiffView {
             .error
             .clone()
             .map(|error| div().px_2().py_1().text_color(muted).child(error));
+        let comment = self.pull.is_some().then(|| {
+            Button::new("new-comment")
+                .ghost()
+                .xsmall()
+                .label("Comment")
+                .tooltip("Comment on the selected lines (alt-c)")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let result = this.open_draft(window, cx);
+                    this.report(result, cx);
+                }))
+        });
         let view = cx.entity().downgrade();
         let rows = list(self.lines.clone(), move |i, _, cx| {
             view.upgrade().map_or_else(
@@ -1081,7 +1213,7 @@ impl Render for DiffView {
                     .py_1()
                     .border_t_1()
                     .border_color(border)
-                    .child(at)
+                    .child(h_flex().gap_2().child(at).children(comment))
                     .child(div().text_color(muted).child(place)),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
@@ -1137,5 +1269,14 @@ impl Render for DiffView {
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
+            .on_action(
+                cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| this.extend_by(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NewComment, window, cx| {
+                let result = this.open_draft(window, cx);
+                this.report(result, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
     }
 }

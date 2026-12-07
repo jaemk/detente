@@ -111,6 +111,14 @@ actions!(
         PreviousFile,
         /// Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3).
         ToggleViewed,
+        /// Move a diff's cursor down a line, selecting the lines it passes.
+        ExtendDown,
+        /// Move a diff's cursor up a line, selecting the lines it passes.
+        ExtendUp,
+        /// Open the box for a new comment on a pull request's selected lines (REVIEW-6).
+        NewComment,
+        /// Clear a diff's selection.
+        ClearSelection,
         /// Go to the next step of the tour under way (AGENT-5).
         NextStep,
         /// Go to the previous step of the tour under way.
@@ -204,6 +212,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("f8", NextFile, d),
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
+        KeyBinding::new("shift-down", ExtendDown, d),
+        KeyBinding::new("shift-up", ExtendUp, d),
+        KeyBinding::new("alt-c", NewComment, d),
+        KeyBinding::new("escape", ClearSelection, d),
         KeyBinding::new("f9", NextStep, w),
         KeyBinding::new("shift-f9", PreviousStep, w),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),

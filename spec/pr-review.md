@@ -50,10 +50,11 @@ show under the last line each is on (outdated ones after the last line), each wi
 its comments as Markdown, and whether it is resolved or outdated. The thread at the cursor is
 outlined, and clicking one goes to its first line. Each thread has Resolve (or Unresolve),
 which changes it at once and then on GitHub, going back with the error shown when GitHub
-refuses, and Reply, which opens a box under its comments: Send posts the reply right away
-(not in a pending review) and adds it to the thread once GitHub has it; when GitHub refuses,
-the box keeps the text and the error is shown (`crates/detente-gui/tests/pulls.rs`). Not yet:
-replies in a pending review, collapsing resolved threads, and new comments.
+refuses, and Reply, which opens a box under its comments: Reply now posts the reply right away
+and Add to review adds it to the pending review (REVIEW-6); either adds it to the thread once
+GitHub has it, and when GitHub refuses, the box keeps the text and the error is shown
+(`crates/detente-gui/tests/pulls.rs`). New comments are REVIEW-6. Not yet: collapsing resolved
+threads and suggested changes.
 
 ## REVIEW-5 Conversation panel
 
@@ -64,6 +65,17 @@ can be collapsed. Selecting a review thread there jumps to its line.
 
 New comments go into a pending review until submitted as Comment, Approve, or Request changes
 with a summary. Single comments can also be posted immediately.
+
+Built: the viewer's pending review is read with the pull request
+(`PullRequest::pending_review`, and `ReviewComment::pending` on its comments). Rows are selected
+with shift-up/down or shift-click; alt-c (or the status bar's Comment) opens a box under them
+for a new comment, on the new side unless the last selected row was removed. Add to review
+starts a review when there is none and adds the comment as a new thread once GitHub has it.
+Pending comments are marked `pending`. The header's Review (with the count pending) opens a
+summary box with Comment, Approve, Request changes, and Discard (with a review pending):
+submitting starts a review when there is none, then clears the pending marks; discarding
+deletes the review and drops its comments, and threads left empty
+(`crates/detente-gui/tests/pulls.rs`). Not yet: single comments on new lines posted at once.
 
 ## REVIEW-7 Incremental review
 

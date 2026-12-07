@@ -1,0 +1,452 @@
+//! New comments on a pull request's lines, in a pending review that is submitted as Comment,
+//! Approve, or Request changes, or discarded (REVIEW-6).
+
+use detente_core::diff::Row;
+use detente_core::github::{Client, NewThread, ReviewEvent, Side};
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::Textarea;
+use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
+
+use super::{DiffView, GitHub, Item};
+
+/// The thread a comment `body` on `rows` of file `path` starts: on the new side, unless the
+/// last row was removed, from the first of the rows with a line on that side to the last.
+pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, String> {
+    let last = *rows.last().ok_or("no lines are selected")?;
+    let side = match last {
+        Row::Removed { .. } => Side::Left,
+        Row::Same { .. } | Row::Added { .. } => Side::Right,
+    };
+    let line_of = |row: &Row| match (side, *row) {
+        (Side::Right, Row::Same { new, .. } | Row::Added { new }) => Some(new as u64),
+        (Side::Left, Row::Same { old, .. } | Row::Removed { old }) => Some(old as u64),
+        _ => None,
+    };
+    let line = line_of(&last).ok_or("the last line has no number")?;
+    let start_line = rows.iter().find_map(line_of).filter(|&start| start != line);
+    Ok(NewThread {
+        path: path.to_owned(),
+        side,
+        line,
+        start_line,
+        body: body.to_owned(),
+    })
+}
+
+/// Runs `send` in pending review `review` of pull request `pull`, starting one when `None`,
+/// with the review's id (once there is one) beside the result.
+pub(super) fn in_review<T>(
+    connect: GitHub,
+    pull: &str,
+    review: Option<String>,
+    send: impl FnOnce(&mut Client, &str) -> Result<T, String>,
+) -> (Option<String>, Result<T, String>) {
+    let mut client = match connect.0() {
+        Ok(client) => client,
+        Err(error) => return (review, Err(error)),
+    };
+    let review = match review {
+        Some(review) => review,
+        None => match client.start_review(pull) {
+            Ok(review) => review,
+            Err(error) => return (None, Err(error)),
+        },
+    };
+    let result = send(&mut client, &review);
+    (Some(review), result)
+}
+
+/// What a review submitted as `event` is called.
+fn event_name(event: ReviewEvent) -> &'static str {
+    match event {
+        ReviewEvent::Comment => "comment",
+        ReviewEvent::Approve => "approval",
+        ReviewEvent::RequestChanges => "request for changes",
+    }
+}
+
+impl DiffView {
+    /// The pull request's node id and pending review, refusing while something is being sent.
+    pub(super) fn review_target(&self) -> Result<(String, Option<String>), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if self.sending {
+            return Err("a comment or review is being sent".into());
+        }
+        Ok((pull.id.clone(), pull.pending_review.clone()))
+    }
+
+    /// Records `review` as the pull request's pending review.
+    pub(super) fn set_pending_review(&mut self, review: Option<String>) {
+        if let (Some(pull), Some(review)) = (self.pull.as_mut(), review) {
+            pull.pending_review = Some(review);
+        }
+    }
+
+    /// The comments in the pending review.
+    pub fn pending_count(&self) -> usize {
+        self.pull.as_ref().map_or(0, |pull| {
+            pull.threads
+                .iter()
+                .flat_map(|t| &t.comments)
+                .filter(|c| c.pending)
+                .count()
+        })
+    }
+
+    /// Opens the box for a new comment on the selected rows.
+    pub fn open_draft(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.pull.as_ref().ok_or("not a pull request")?;
+        if self.diff.rows.is_empty() {
+            return Err("no lines to comment on".into());
+        }
+        let rows = self.selected_rows();
+        if self.drafting.as_ref() != Some(&rows) {
+            self.draft
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        self.drafting = Some(rows);
+        self.lay_out();
+        if let Some(item) = self.items.iter().position(|item| *item == Item::Draft) {
+            self.reveal_item_later(item, window);
+        }
+        self.draft.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+        Ok(())
+    }
+
+    /// Closes the new comment box.
+    pub fn close_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drafting = None;
+        self.lay_out();
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// The text written in the new comment box.
+    pub fn draft_text(&self, cx: &App) -> String {
+        self.draft.read(cx).value().to_string()
+    }
+
+    /// Sets the text of the new comment box.
+    pub fn set_draft_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft
+            .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+    }
+
+    /// Adds the new comment box's text to the pending review, starting one when there is none.
+    /// Once GitHub has it, its thread shows and the box closes; when GitHub refuses, the box
+    /// keeps the text and the error is shown.
+    pub fn add_draft(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let rows = self.drafting.clone().ok_or("no comment is open")?;
+        let body = self.draft_text(cx).trim().to_owned();
+        if body.is_empty() {
+            return Err("the comment is empty".into());
+        }
+        let (pull, review) = self.review_target()?;
+        let path = self.path().to_string_lossy().into_owned();
+        let new = new_thread(&path, &self.diff.rows[rows.clone()], &body)?;
+        self.sending = true;
+        self.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let sent = cx.background_spawn(async move {
+            in_review(connect, &pull, review, |client, review| {
+                client.add_thread(review, &new)
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let (review, result) = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                this.set_pending_review(review);
+                match result {
+                    Ok(thread) => {
+                        if let Some(pull) = this.pull.as_mut() {
+                            pull.threads.push(thread);
+                        }
+                        if this.drafting == Some(rows) {
+                            this.drafting = None;
+                        }
+                        this.lay_out();
+                    }
+                    Err(error) => this.sync_error = Some(format!("could not comment: {error}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Opens the box submitting the review, or closes it.
+    pub fn open_finish(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if open && !self.finishing {
+            self.summary
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            self.summary.update(cx, |state, cx| state.focus(window, cx));
+        }
+        if !open {
+            window.focus(&self.focus, cx);
+        }
+        self.finishing = open;
+        cx.notify();
+    }
+
+    /// The text written in the review's summary box.
+    pub fn summary_text(&self, cx: &App) -> String {
+        self.summary.read(cx).value().to_string()
+    }
+
+    /// Sets the text of the review's summary box.
+    pub fn set_summary_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.summary
+            .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+    }
+
+    /// Submits the pending review (starting one when there is none) as `event`, with the
+    /// summary box's text. Once GitHub has it, its comments are no longer pending; when GitHub
+    /// refuses, the box stays open and the error is shown.
+    pub fn submit_review(
+        &mut self,
+        event: ReviewEvent,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (pull, review) = self.review_target()?;
+        let body = self.summary_text(cx).trim().to_owned();
+        self.sending = true;
+        self.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let sent = cx.background_spawn(async move {
+            in_review(connect, &pull, review, |client, review| {
+                client.submit_review(review, event, &body)
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let (review, result) = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                this.set_pending_review(review);
+                match result {
+                    Ok(()) => {
+                        if let Some(pull) = this.pull.as_mut() {
+                            pull.pending_review = None;
+                            let comments = pull.threads.iter_mut().flat_map(|t| &mut t.comments);
+                            for comment in comments {
+                                comment.pending = false;
+                            }
+                        }
+                        this.finishing = false;
+                        this.notice = Some(format!("submitted the {}", event_name(event)));
+                    }
+                    Err(error) => {
+                        this.sync_error = Some(format!("could not submit the review: {error}"))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Deletes the pending review and its comments. Once GitHub has, they go from the threads
+    /// (and threads left empty go); when GitHub refuses, the error is shown.
+    pub fn discard_review(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let (_, review) = self.review_target()?;
+        let review = review.ok_or("no review is pending")?;
+        self.sending = true;
+        self.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let sent = cx.background_spawn(async move { connect.0()?.discard_review(&review) });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match result {
+                    Ok(()) => {
+                        if let Some(pull) = this.pull.as_mut() {
+                            pull.pending_review = None;
+                            for thread in &mut pull.threads {
+                                thread.comments.retain(|c| !c.pending);
+                            }
+                            pull.threads.retain(|t| !t.comments.is_empty());
+                        }
+                        // Thread indexes may have moved.
+                        this.replying = None;
+                        this.finishing = false;
+                        this.notice = Some("discarded the pending review".into());
+                        this.lay_out();
+                    }
+                    Err(error) => {
+                        this.sync_error = Some(format!("could not discard the review: {error}"))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Reports `result`'s error in the header.
+    pub(super) fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        if let Err(error) = result {
+            self.sync_error = Some(error);
+            cx.notify();
+        }
+    }
+
+    /// The new comment box, under the rows it is on.
+    pub(super) fn draft_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(rows) = self.drafting.clone() else {
+            return div().into_any_element();
+        };
+        let path = self.path().to_string_lossy().into_owned();
+        let lines = match new_thread(&path, &self.diff.rows[rows], "") {
+            Ok(new) => {
+                let side = match new.side {
+                    Side::Left => "old ",
+                    Side::Right => "",
+                };
+                match new.start_line {
+                    Some(start) => format!("new comment on {side}lines {start}-{}", new.line),
+                    None => format!("new comment on {side}line {}", new.line),
+                }
+            }
+            Err(error) => error,
+        };
+        let theme = cx.theme();
+        let add = Button::new("add-draft")
+            .primary()
+            .small()
+            .label(if self.sending {
+                "Sending..."
+            } else {
+                "Add to review"
+            })
+            .disabled(self.sending)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let result = this.add_draft(cx);
+                this.report(result, cx);
+            }));
+        let cancel = Button::new("cancel-draft")
+            .ghost()
+            .small()
+            .label("Cancel")
+            .on_click(cx.listener(|this, _, window, cx| this.close_draft(window, cx)));
+        div()
+            .w_full()
+            .py_2()
+            .pl(px(96.))
+            .pr_4()
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size)
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(720.))
+                    .gap_2()
+                    .p_2()
+                    .border_1()
+                    .rounded_md()
+                    .bg(theme.background)
+                    .border_color(theme.info)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(lines),
+                    )
+                    .child(Textarea::new(&self.draft))
+                    .child(h_flex().gap_2().child(add).child(cancel)),
+            )
+            .into_any_element()
+    }
+
+    /// The header's Review button, opening the box submitting the review.
+    pub(super) fn review_button(&self, cx: &mut Context<Self>) -> Button {
+        let pending = self.pending_count();
+        let label = if pending > 0 {
+            format!("Review ({pending} pending)")
+        } else {
+            "Review".to_owned()
+        };
+        let finishing = self.finishing;
+        Button::new("review").ghost().label(label).on_click(
+            cx.listener(move |this, _, window, cx| this.open_finish(!finishing, window, cx)),
+        )
+    }
+
+    /// The box submitting the review: its summary, how to submit it, and discarding it.
+    pub(super) fn finish_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.finishing {
+            return None;
+        }
+        let sending = self.sending;
+        let submit = |id: &'static str, label: &'static str, event: ReviewEvent| {
+            Button::new(id)
+                .small()
+                .label(label)
+                .disabled(sending)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let result = this.submit_review(event, cx);
+                    this.report(result, cx);
+                }))
+        };
+        let comment = submit("submit-comment", "Comment", ReviewEvent::Comment).primary();
+        let approve = submit("submit-approve", "Approve", ReviewEvent::Approve);
+        let request = submit(
+            "submit-request-changes",
+            "Request changes",
+            ReviewEvent::RequestChanges,
+        );
+        let has_pending = self
+            .pull
+            .as_ref()
+            .is_some_and(|p| p.pending_review.is_some());
+        let discard = has_pending.then(|| {
+            Button::new("discard-review")
+                .ghost()
+                .small()
+                .label("Discard")
+                .disabled(sending)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let result = this.discard_review(cx);
+                    this.report(result, cx);
+                }))
+        });
+        let cancel = Button::new("cancel-review")
+            .ghost()
+            .small()
+            .label("Cancel")
+            .on_click(cx.listener(|this, _, window, cx| this.open_finish(false, window, cx)));
+        Some(
+            v_flex()
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .max_w(px(720.))
+                .child(Textarea::new(&self.summary))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(comment)
+                        .child(approve)
+                        .child(request)
+                        .children(discard)
+                        .child(cancel),
+                )
+                .into_any_element(),
+        )
+    }
+}

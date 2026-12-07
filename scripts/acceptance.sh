@@ -167,7 +167,7 @@ scenario_pull() {
   sleep 0.5
   gui type "Scaling is the point."
   sleep 0.5
-  shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Send, Cancel, and Resolve"
+  shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Reply now (primary), Add to review, Cancel, and Resolve"
   gui click 490 862
   sleep 1
   shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token: ...' in red"
@@ -175,6 +175,17 @@ scenario_pull() {
   key alt+v
   sleep 1
   shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token: ...' in red (the reply box still open)"
+  key shift+Up
+  key alt+c
+  sleep 0.5
+  gui type "Is 3 right?"
+  sleep 0.5
+  shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Add to review and Cancel; status bar has a Comment button"
+  gui click 1456 129
+  sleep 0.5
+  gui type "Mostly fine."
+  sleep 0.5
+  shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
 }
 
 scenario_question() {
