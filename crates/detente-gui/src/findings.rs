@@ -158,6 +158,25 @@ impl Workspace {
         Ok(())
     }
 
+    /// Sets finding `id`'s triage to `status` and its comment to `comment`, as a tour of
+    /// findings does. A selected finding is deselected, its comment box giving way.
+    pub(crate) fn set_triage(
+        &mut self,
+        id: u64,
+        status: Triage,
+        comment: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let found = self.found(id)?;
+        found.status = status;
+        found.comment = comment;
+        if self.selected_finding == Some(id) {
+            self.selected_finding = None;
+        }
+        cx.notify();
+        Ok(())
+    }
+
     /// The findings in the list's order: by severity, then oldest first.
     fn listed(&self) -> Vec<&Found> {
         let mut order: Vec<&Found> = self.findings.iter().collect();
@@ -254,6 +273,7 @@ impl Workspace {
             let detail = selected.then(|| self.finding_detail(f, cx));
             v_flex().gap_1().child(row).children(detail)
         });
+        let touring = self.open_tour().is_some();
         Some(
             v_flex()
                 .id("findings")
@@ -271,6 +291,20 @@ impl Workspace {
                         .child(format!("{open} open of {}", self.findings.len())),
                 )
                 .children(rows)
+                .when(open > 0 && !touring, |d| {
+                    d.child(
+                        h_flex().child(
+                            Button::new("tour-findings")
+                                .ghost()
+                                .label("Tour the open findings")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Err(error) = this.tour_findings(window, cx) {
+                                        log::warn!("{error}");
+                                    }
+                                })),
+                        ),
+                    )
+                })
                 .into_any_element(),
         )
     }

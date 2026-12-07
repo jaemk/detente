@@ -272,3 +272,92 @@ fn findings_are_stepped_and_triaged_with_keys(cx: &mut TestAppContext) {
         "pressing it again reopens"
     );
 }
+
+#[gpui::test]
+fn open_findings_are_toured_and_triaged_by_the_tour(cx: &mut TestAppContext) {
+    use detente_core::command::{TourStatus, Verdict};
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::Low, "b.rs", 1, false),
+        finding(d, Severity::High, "b.rs", 2, false),
+        finding(d, Severity::Medium, "a.rs", 2, true),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    // The medium one is settled already, and the low one has a comment being written.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(3, Triage::Accepted, cx)))
+        .unwrap();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.select_finding(1, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let box_ = vcx.update(|_, cx| ws.read(cx).finding_comment.clone().unwrap());
+    vcx.update(|window, cx| box_.update(cx, |c, cx| c.set_value("hm", window, cx)));
+
+    assert_eq!(
+        run(vcx, Command::TourFindings),
+        Ok(Outcome::TourStarted { window: 1, tour: 1 })
+    );
+    let (notes, of) = vcx.update(|_, cx| {
+        let tour = &ws.read(cx).tours[0];
+        let notes: Vec<String> = tour.steps.iter().map(|s| s.note.clone()).collect();
+        (notes, tour.findings.clone())
+    });
+    assert_eq!(of, [2, 1], "the open ones, most severe first");
+    assert_eq!(notes[0], "**about b.rs** (high)\n\n**why**");
+    let state = |vcx: &mut VisualTestContext| -> Vec<(Triage, Option<String>)> {
+        listed(vcx)
+            .into_iter()
+            .map(|s| (s.status, s.comment))
+            .collect()
+    };
+    let judge = |vcx: &mut VisualTestContext, tour, verdict| {
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.judge(tour, verdict, cx)))
+            .unwrap();
+    };
+
+    judge(vcx, 1, Verdict::Agree);
+    assert_eq!(state(vcx)[1], (Triage::Accepted, None));
+    let comment = vcx.update(|_, cx| ws.read(cx).tours[0].comment.clone());
+    vcx.update(|window, cx| comment.update(cx, |c, cx| c.set_value("ok", window, cx)));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.step_tour(1, window, cx)));
+    assert_eq!(state(vcx)[1], (Triage::Accepted, Some("ok".into())));
+    assert_eq!(
+        vcx.update(|_, cx| comment.read(cx).value().to_string()),
+        "hm",
+        "a step starts from the comment on its finding"
+    );
+
+    judge(vcx, 1, Verdict::Dismiss);
+    assert_eq!(state(vcx)[0], (Triage::Dismissed, Some("hm".into())));
+    judge(vcx, 1, Verdict::Dismiss);
+    assert_eq!(state(vcx)[0].0, Triage::Open, "a cleared verdict reopens");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.finish_tour(1, cx)))
+        .unwrap();
+    let status = vcx.update(|_, cx| ws.read(cx).tours[0].status);
+    assert_eq!(status, TourStatus::Done);
+    assert_eq!(
+        state(vcx),
+        [
+            (Triage::Open, Some("hm".into())),
+            (Triage::Accepted, Some("ok".into())),
+            (Triage::Accepted, None),
+        ]
+    );
+
+    // Only the one still open is toured next; with none open there is no tour.
+    run(vcx, Command::TourFindings).unwrap();
+    assert_eq!(
+        vcx.update(|_, cx| ws.read(cx).tours[1].findings.clone()),
+        [1]
+    );
+    judge(vcx, 2, Verdict::Agree);
+    assert_eq!(
+        run(vcx, Command::TourFindings),
+        Err("no findings are open".into())
+    );
+}

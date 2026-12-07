@@ -119,7 +119,11 @@ in the side column; selecting one shows its code and its body (Markdown), Accept
 toggles, and a comment box (`crates/detente-gui/tests/findings.rs`,
 `crates/detente-core/src/mcp.rs`). F10 and shift-F10 select the next and previous finding in
 the list's order, and secondary-alt-a and secondary-alt-d accept and dismiss the selected one
-(again, reopen it). Not yet: tours of findings, and pending review comments.
+(again, reopen it). `tour_findings` (the command and the MCP tool, and the panel's "Tour the
+open findings" button) starts a tour with a step per open finding, most severe first: agreeing
+with a step accepts its finding, dismissing it dismisses the finding, and the comment written
+on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). Not yet:
+pending review comments.
 
 ## AGENT-7 Proposed patches
 

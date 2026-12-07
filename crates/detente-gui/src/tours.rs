@@ -2,7 +2,7 @@
 //! unfinished tour's current step, its Markdown note, the user's verdict and comment on it,
 //! and buttons to move between steps. Each step shows its file or diff in the window.
 
-use detente_core::command::{Reaction, Step, Style, TourStatus, Verdict};
+use detente_core::command::{Reaction, Severity, Step, Style, TourStatus, Triage, Verdict};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
@@ -25,6 +25,8 @@ pub struct Touring {
     pub comment: Entity<TextareaState>,
     /// The view and id of each highlight the step shown placed, cleared when it is left.
     pub marks: Vec<(u64, u64)>,
+    /// The finding each step is of, in a tour of findings (AGENT-6); empty in other tours.
+    pub findings: Vec<u64>,
 }
 
 impl Workspace {
@@ -56,12 +58,80 @@ impl Workspace {
             status: TourStatus::Pending,
             comment,
             marks: Vec::new(),
+            findings: Vec::new(),
         });
         if first {
             self.show_step(id, window, cx);
         }
         cx.notify();
         Ok(id)
+    }
+
+    /// Starts a tour of the window's open findings in the list's order, each step a finding's
+    /// place with its severity, title, and body. The steps start from the findings' comments,
+    /// and a step's verdict and comment become its finding's triage and comment.
+    pub fn tour_findings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        // The comment being written on the selected finding counts.
+        let states = self.finding_states(cx);
+        let mut open: Vec<_> = states
+            .into_iter()
+            .filter(|f| f.status == Triage::Open)
+            .collect();
+        if open.is_empty() {
+            return Err("no findings are open".into());
+        }
+        open.sort_by_key(|f| (f.finding.severity, f.id));
+        let steps = open
+            .iter()
+            .map(|f| {
+                let severity = match f.finding.severity {
+                    Severity::High => "high",
+                    Severity::Medium => "medium",
+                    Severity::Low => "low",
+                };
+                Step {
+                    note: format!("**{}** ({severity})\n\n{}", f.finding.title, f.finding.body),
+                    place: f.finding.place.clone(),
+                    highlights: Vec::new(),
+                }
+            })
+            .collect();
+        let id = self.tour(steps, window, cx)?;
+        if let Some(tour) = self.tours.iter_mut().find(|t| t.id == id) {
+            tour.findings = open.iter().map(|f| f.id).collect();
+            for (reaction, finding) in tour.reactions.iter_mut().zip(&open) {
+                reaction.comment = finding.comment.clone();
+            }
+            let text = tour.reactions[0].comment.clone().unwrap_or_default();
+            let comment = tour.comment.clone();
+            comment.update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        Ok(id)
+    }
+
+    /// Gives the finding of tour `id`'s step `at` the step's verdict and comment, in a tour of
+    /// findings.
+    fn sync_finding(&mut self, id: u64, at: usize, cx: &mut Context<Self>) {
+        let Some(tour) = self.tours.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let (Some(&finding), Some(reaction)) = (tour.findings.get(at), tour.reactions.get(at))
+        else {
+            return;
+        };
+        let status = match reaction.verdict {
+            Some(Verdict::Agree) => Triage::Accepted,
+            Some(Verdict::Dismiss) => Triage::Dismissed,
+            None => Triage::Open,
+        };
+        let comment = reaction.comment.clone();
+        if let Err(error) = self.set_triage(finding, status, comment, cx) {
+            log::warn!("{error}");
+        }
     }
 
     /// Where tour `id` stands: its status, the step shown, and the reactions, with the comment
@@ -118,6 +188,7 @@ impl Workspace {
         let text = tour.reactions[to].comment.clone().unwrap_or_default();
         let comment = tour.comment.clone();
         comment.update(cx, |state, cx| state.set_value(text, window, cx));
+        self.sync_finding(id, at, cx);
         self.show_step(id, window, cx);
         cx.notify();
         Ok(())
@@ -143,8 +214,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let tour = self.pending_tour(id)?;
-        let reaction = &mut tour.reactions[tour.current];
+        let at = tour.current;
+        let comment = written(&tour.comment, cx);
+        let reaction = &mut tour.reactions[at];
         reaction.verdict = (reaction.verdict != Some(verdict)).then_some(verdict);
+        reaction.comment = comment;
+        self.sync_finding(id, at, cx);
         cx.notify();
         Ok(())
     }
@@ -172,6 +247,7 @@ impl Workspace {
         let at = tour.current;
         tour.reactions[at].comment = written(&tour.comment, cx);
         tour.status = status;
+        self.sync_finding(id, at, cx);
         self.clear_step_marks(id, cx);
         cx.notify();
         Ok(())

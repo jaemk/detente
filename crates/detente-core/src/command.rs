@@ -449,6 +449,9 @@ pub enum Command {
     GetTour { tour: u64 },
     /// Cancels tour `tour` unless the user finished it.
     CancelTour { tour: u64 },
+    /// Walks the user through the window's open findings as a tour (AGENT-6); a step's verdict
+    /// and comment are its finding's triage and comment.
+    TourFindings,
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },
     /// Changes the given fields of finding `finding`.
