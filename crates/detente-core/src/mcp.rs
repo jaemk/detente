@@ -162,6 +162,9 @@ impl<'a> Server<'a> {
                     self.send(target, Command::Scroll { view, lines })
                 })
                 .and_then(to_value),
+            "propose_patch" => self.propose_patch(&args),
+            "await_patch" => self.await_patch(&args),
+            "cancel_patch" => self.cancel_patch(&args),
             "get_messages" => {
                 // Before the session has a window, the one the user last focused.
                 let target = self.window.map_or(Target::Focused, Target::Window);
@@ -299,7 +302,8 @@ impl<'a> Server<'a> {
         if let Outcome::Opened { window, .. }
         | Outcome::Asked { window, .. }
         | Outcome::TourStarted { window, .. }
-        | Outcome::Findings { window, .. } = outcome
+        | Outcome::Findings { window, .. }
+        | Outcome::Proposed { window, .. } = outcome
         {
             self.window = Some(window);
         }
@@ -469,6 +473,40 @@ impl<'a> Server<'a> {
         to_value(outcome)
     }
 
+    fn propose_patch(&mut self, args: &Value) -> Result<Value, String> {
+        let patch = string(args, "patch")?.ok_or("propose_patch needs a patch")?;
+        let dir = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
+        let timeout = timeout(args)?;
+        let propose = Command::ProposePatch {
+            repo: repo.root().to_path_buf(),
+            patch,
+            title: string(args, "title")?,
+        };
+        let Outcome::Proposed { proposal, .. } = self.send_making_window(propose)? else {
+            return Err("the app did not show the patch".into());
+        };
+        let outcome = self.poll_until_settled(Command::GetProposal { proposal }, timeout)?;
+        to_value(outcome)
+    }
+
+    fn await_patch(&mut self, args: &Value) -> Result<Value, String> {
+        let proposal = int(args, "proposal")?.ok_or("await_patch needs a proposal")?;
+        let timeout = timeout(args)?;
+        let outcome = self.poll_until_settled(Command::GetProposal { proposal }, timeout)?;
+        to_value(outcome)
+    }
+
+    fn cancel_patch(&mut self, args: &Value) -> Result<Value, String> {
+        let proposal = int(args, "proposal")?.ok_or("cancel_patch needs a proposal")?;
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::CancelProposal { proposal })?;
+        to_value(outcome)
+    }
+
     fn await_answer(&mut self, args: &Value) -> Result<Value, String> {
         let question = int(args, "question")?.ok_or("await_answer needs a question")?;
         let timeout = timeout(args)?;
@@ -503,6 +541,9 @@ impl<'a> Server<'a> {
                     ..
                 } | Outcome::Tour {
                     status: command::TourStatus::Pending,
+                    ..
+                } | Outcome::Proposal {
+                    status: command::ProposalStatus::Pending,
                     ..
                 }
             );
@@ -1005,6 +1046,44 @@ fn tools() -> Value {
             "description": "Read and clear the messages the user sent from this session's window (before the session opened one, the detente window the user focused last), oldest first: each a note and the selection when it was written (view, file, lines, and text, as get_selection gives). The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS). Call it when the user says they sent something from detente.",
             "inputSchema": { "type": "object", "properties": {} },
         },
+        {
+            "name": "propose_patch",
+            "title": "Propose a patch",
+            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Waits for the decision up to timeout_seconds (default 50); if the user has not decided by then, returns status pending with the proposal id, and await_patch waits again. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again). Fails when the patch does not apply to the work tree.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "patch": { "type": "string", "description": "A unified diff with a/ and b/ prefixes, relative to the repository root." },
+                    "title": { "type": "string", "description": "What the patch does, shown above Accept." },
+                    "repo": { "type": "string", "description": "The repository directory; the server's working directory when omitted." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0 },
+                },
+                "required": ["patch"],
+            },
+        },
+        {
+            "name": "await_patch",
+            "title": "Wait for a patch decision",
+            "description": "Wait again for the user to accept or reject a proposed patch, up to timeout_seconds (default 50).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "proposal": { "type": "integer" },
+                    "timeout_seconds": { "type": "integer", "minimum": 0 },
+                },
+                "required": ["proposal"],
+            },
+        },
+        {
+            "name": "cancel_patch",
+            "title": "Withdraw a patch",
+            "description": "Withdraw a proposed patch the user has not decided on, closing its diff.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "proposal": { "type": "integer" } },
+                "required": ["proposal"],
+            },
+        },
     ]);
     let mut all = tools.as_array().cloned().unwrap_or_default();
     all.extend(views.as_array().cloned().unwrap_or_default());
@@ -1060,6 +1139,30 @@ mod tests {
                     };
                     Ok(Outcome::Answer { question, answer })
                 }
+                (target, Command::ProposePatch { .. }) => Ok(Outcome::Proposed {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                    proposal: 4,
+                    view: 1,
+                }),
+                (_, Command::GetProposal { proposal }) => {
+                    checks += 1;
+                    Ok(Outcome::Proposal {
+                        proposal,
+                        status: match checks {
+                            ..2 => command::ProposalStatus::Pending,
+                            _ => command::ProposalStatus::Accepted,
+                        },
+                        error: None,
+                    })
+                }
+                (_, Command::CancelProposal { proposal }) => Ok(Outcome::Proposal {
+                    proposal,
+                    status: command::ProposalStatus::Cancelled,
+                    error: None,
+                }),
                 (target, Command::Tour { .. }) => Ok(Outcome::TourStarted {
                     window: match target {
                         Target::Window(id) => id,
@@ -1308,7 +1411,10 @@ mod tests {
                 "focus",
                 "scroll",
                 "get_visible",
-                "get_messages"
+                "get_messages",
+                "propose_patch",
+                "await_patch",
+                "cancel_patch"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -1610,6 +1716,49 @@ mod tests {
             targets[2],
             (Target::Window(5), Command::GetSelection { view: Some(4) })
         );
+    }
+
+    #[test]
+    fn propose_patch_waits_for_the_decision() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        server.poll = Duration::from_millis(1);
+        let result = call(
+            &mut server,
+            1,
+            "propose_patch",
+            json!({"patch": "diff --git a/a.rs b/a.rs\n", "title": "Fix"}),
+        );
+        assert_eq!(
+            result["structuredContent"],
+            json!({"outcome": "proposal", "proposal": 4, "status": "accepted"})
+        );
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        assert_eq!(
+            sent.borrow()[0],
+            (
+                Target::New,
+                Command::ProposePatch {
+                    repo: root,
+                    patch: "diff --git a/a.rs b/a.rs\n".into(),
+                    title: Some("Fix".into()),
+                }
+            )
+        );
+        let waited = call(&mut server, 2, "await_patch", json!({"proposal": 4}));
+        assert_eq!(waited["structuredContent"]["status"], "accepted");
+        let cancelled = call(&mut server, 3, "cancel_patch", json!({"proposal": 4}));
+        assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
+        assert_eq!(
+            sent.borrow().last().unwrap(),
+            &(Target::Window(5), Command::CancelProposal { proposal: 4 })
+        );
+        let bare = call(&mut server, 4, "propose_patch", json!({}));
+        assert_eq!(bare["content"][0]["text"], "propose_patch needs a patch");
     }
 
     #[test]

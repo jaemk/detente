@@ -85,6 +85,8 @@ pub struct DiffView {
     pub base: String,
     /// The revision shown, or the work tree when `None`.
     pub rev: Option<String>,
+    /// Names `base..rev` in titles instead, e.g. for a proposed patch.
+    pub label: Option<String>,
     /// The files changed, by path.
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
@@ -229,6 +231,7 @@ impl DiffView {
             focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
             pull: None,
+            label: None,
             description: false,
             sync_error: None,
             replying: None,
@@ -711,6 +714,9 @@ impl DiffView {
 
     /// `base..rev`, with the work tree named.
     pub fn revs(&self) -> String {
+        if let Some(label) = &self.label {
+            return label.clone();
+        }
         format!(
             "{}..{}",
             crate::short_rev(&self.base),

@@ -274,6 +274,19 @@ scenario_findings() {
   shot list "findings panel: 'Overflow' (high) above 'Name is vague' (low)"
 }
 
+scenario_patch() {
+  local r p patch
+  patch=$'diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -11,3 +11,3 @@\n pub fn f3(x: u32) -> u32 {\n-    x * 3\n+    x.saturating_mul(3)\n }\n'
+  r=$(gui send "$(jq -nc --arg repo "$repo" --arg patch "$patch" \
+    '{command:"propose_patch", repo:$repo, patch:$patch, title:"Saturate f3"}')")
+  check "propose_patch answers with a proposal" "$r" '.outcome == "proposed"'
+  p=$(jq -r .proposal <<<"$r")
+  shot proposed "side panel 'Proposed patch' with 'Saturate f3', '1 file', Accept, Reject, Show; the diff of src/lib.rs replaces 'x * 3' with 'x.saturating_mul(3)'"
+  r=$(gui send "{\"command\":\"cancel_proposal\",\"proposal\":$p}")
+  check "cancelling it answers cancelled" "$r" '.status == "cancelled"'
+  check "the work tree is unchanged" "\"$(grep -c 'x \* 3' "$repo/src/lib.rs")\"" '. == "1"'
+}
+
 scenario_settings() {
   local r
   r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --arg rev "$head" \
@@ -316,7 +329,7 @@ scenario_session() {
     '.messages[0].note == "Why is this public?" and .messages[0].selection.path == "src/lib.rs"'
 }
 
-all=(open diff pull question tour findings settings session)
+all=(open diff pull question tour findings patch settings session)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 

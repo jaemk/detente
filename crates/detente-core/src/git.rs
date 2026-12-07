@@ -106,6 +106,39 @@ impl Repo {
     }
 }
 
+impl Repo {
+    /// Runs `git args` with `env` set and `input` on its standard input.
+    pub(crate) fn git_with(
+        &self,
+        args: &[&str],
+        env: &[(&str, &Path)],
+        input: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let command = args.join(" ");
+        let failed = |e: std::io::Error| Error {
+            command: command.clone(),
+            message: e.to_string(),
+        };
+        let mut child = Command::new("git")
+            .args(args)
+            .current_dir(&self.root)
+            .env("GIT_EDITOR", "true")
+            .envs(env.iter().copied())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            // git may exit before reading it all, e.g. on a bad option; its status says why.
+            let _ = stdin.write_all(input);
+        }
+        let out = child.wait_with_output().map_err(failed)?;
+        finish(command, out)
+    }
+}
+
 /// Runs `git` in `dir`. Commands that would open an editor (a merge or rebase continuing)
 /// keep the message git prepared instead.
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
@@ -119,6 +152,11 @@ fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
             command: command.clone(),
             message: e.to_string(),
         })?;
+    finish(command, out)
+}
+
+/// The output of `git command`, or its error when it failed.
+fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> {
     if out.status.success() {
         Ok(out.stdout)
     } else {
