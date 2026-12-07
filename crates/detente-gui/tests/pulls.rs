@@ -346,3 +346,122 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
         ]
     );
 }
+
+#[gpui::test]
+fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses changes to thread T_bad, and answers replies with the comment sent.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let vars = &body["variables"];
+                Ok(if vars["thread"] == "T_bad" {
+                    json!({"errors": [{"message": "no"}]})
+                } else if body["query"].as_str().unwrap().contains("Reply") {
+                    json!({"data": {"addPullRequestReviewThreadReply": {"comment": {
+                        "id": "C_r", "author": {"login": "me"}, "body": vars["body"],
+                        "createdAt": "2026-12-06T00:00:00Z", "url": "u"}}}})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("a.rs", Side::Left, Some(1), "bad"),
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let threads = &d.pull.as_ref().unwrap().threads;
+            let resolved: Vec<bool> = threads.iter().map(|t| t.resolved).collect();
+            let comments: Vec<Vec<String>> = threads
+                .iter()
+                .map(|t| t.comments.iter().map(|c| c.body.clone()).collect())
+                .collect();
+            (resolved, comments, d.replying, d.sync_error.clone())
+        })
+    };
+
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_resolved(0, true, cx)))
+        .unwrap();
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_resolved(1, true, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let (resolved, _, _, error) = state(vcx);
+    assert_eq!(resolved, [true, false], "the refused thread goes back");
+    assert_eq!(error, Some("could not resolve the thread: no".into()));
+
+    let open = |vcx: &mut VisualTestContext, index| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(index, window, cx)))
+    };
+    let write = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text(text, window, cx)))
+    };
+    let send = |vcx: &mut VisualTestContext| {
+        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.send_reply(cx)));
+        vcx.run_until_parked();
+        result
+    };
+    assert_eq!(send(vcx), Err("no reply is open".into()));
+    assert_eq!(open(vcx, Some(9)), Err("no review thread 9".into()));
+    open(vcx, Some(0)).unwrap();
+    write(vcx, "  ");
+    assert_eq!(send(vcx), Err("the reply is empty".into()));
+    write(vcx, "thanks");
+    send(vcx).unwrap();
+    let (_, comments, replying, error) = state(vcx);
+    assert_eq!(comments[0], ["new", "thanks"]);
+    assert_eq!((replying, error), (None, None), "the box closes once sent");
+
+    open(vcx, Some(1)).unwrap();
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).reply_text(cx)),
+        "",
+        "a new box"
+    );
+    write(vcx, "maybe");
+    send(vcx).unwrap();
+    let (_, comments, replying, error) = state(vcx);
+    assert_eq!(comments[1], ["bad"]);
+    assert_eq!(replying, Some(1), "a refused reply stays open");
+    assert_eq!(error, Some("could not reply: no".into()));
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).reply_text(cx)), "maybe");
+    open(vcx, None).unwrap();
+    assert_eq!(state(vcx).2, None);
+
+    let sent = sent.lock().unwrap();
+    let vars: Vec<&Value> = sent.iter().map(|b| &b["variables"]).collect();
+    assert_eq!(
+        vars,
+        [
+            &json!({"thread": "T_new"}),
+            &json!({"thread": "T_bad"}),
+            &json!({"thread": "T_new", "body": "thanks"}),
+            &json!({"thread": "T_bad", "body": "maybe"}),
+        ]
+    );
+}

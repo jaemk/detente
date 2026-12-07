@@ -162,11 +162,19 @@ scenario_pull() {
   shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; src/lib.rs checked, src/new.rs unchecked and marked 'changed'; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 530 745
   sleep 0.5
-  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled"
+  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled, with Reply and Resolve buttons"
+  gui click 492 795
+  sleep 0.5
+  gui type "Scaling is the point."
+  sleep 0.5
+  shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Send, Cancel, and Resolve"
+  gui click 490 862
+  sleep 1
+  shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token: ...' in red"
   focus
   key alt+v
   sleep 1
-  shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token: ...' in red"
+  shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token: ...' in red (the reply box still open)"
 }
 
 scenario_question() {

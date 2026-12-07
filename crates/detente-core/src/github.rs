@@ -340,6 +340,8 @@ pub struct ReviewComment {
     pub url: String,
 }
 
+const COMMENT_FIELDS: &str = "id author { login } body createdAt url";
+
 const THREAD_FIELDS: &str = "pageInfo { hasNextPage endCursor }
         nodes {
           id path diffSide line startLine originalLine isResolved isOutdated
@@ -485,6 +487,31 @@ impl Client {
         self.graphql(&query, json!({ "pull": pull, "path": path }))
             .map(drop)
     }
+
+    /// Replies `body` to the review thread with node id `thread`, returning the comment.
+    pub fn reply(&mut self, thread: &str, body: &str) -> Result<ReviewComment, String> {
+        let query = format!(
+            "mutation($thread: ID!, $body: String!) {{ \
+             addPullRequestReviewThreadReply(input: {{pullRequestReviewThreadId: $thread, body: $body}}) \
+             {{ comment {{ {COMMENT_FIELDS} }} }} }}"
+        );
+        let data = self.graphql(&query, json!({ "thread": thread, "body": body }))?;
+        review_comment(&data["addPullRequestReviewThreadReply"]["comment"])
+    }
+
+    /// Resolves the review thread with node id `thread`, or unresolves it.
+    pub fn set_resolved(&mut self, thread: &str, resolved: bool) -> Result<(), String> {
+        let mutation = if resolved {
+            "resolveReviewThread"
+        } else {
+            "unresolveReviewThread"
+        };
+        let query = format!(
+            "mutation($thread: ID!) {{ \
+             {mutation}(input: {{threadId: $thread}}) {{ thread {{ isResolved }} }} }}"
+        );
+        self.graphql(&query, json!({ "thread": thread })).map(drop)
+    }
 }
 
 fn text(node: &Value, key: &str) -> Result<String, String> {
@@ -538,15 +565,7 @@ fn review_thread(node: &Value) -> Result<ReviewThread, String> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|c| {
-            Ok(ReviewComment {
-                id: text(c, "id")?,
-                author: c["author"]["login"].as_str().map(str::to_owned),
-                body: text(c, "body").unwrap_or_default(),
-                created_at: text(c, "createdAt")?,
-                url: text(c, "url")?,
-            })
-        })
+        .map(review_comment)
         .collect::<Result<Vec<_>, String>>()?;
     Ok(ReviewThread {
         id: text(node, "id")?,
@@ -558,6 +577,16 @@ fn review_thread(node: &Value) -> Result<ReviewThread, String> {
         resolved: node["isResolved"].as_bool().unwrap_or(false),
         outdated: node["isOutdated"].as_bool().unwrap_or(false),
         comments,
+    })
+}
+
+fn review_comment(node: &Value) -> Result<ReviewComment, String> {
+    Ok(ReviewComment {
+        id: text(node, "id")?,
+        author: node["author"]["login"].as_str().map(str::to_owned),
+        body: text(node, "body").unwrap_or_default(),
+        created_at: text(node, "createdAt")?,
+        url: text(node, "url")?,
     })
 }
 
@@ -845,6 +874,46 @@ mod tests {
             sent[1]["variables"],
             json!({"pull": "PR_1", "path": "b.rs"})
         );
+    }
+
+    #[test]
+    fn threads_are_replied_to_resolved_and_unresolved() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let comment = json!({"id": "C_9", "author": {"login": "me"}, "body": "done",
+            "createdAt": "2026-12-06T00:00:00Z", "url": "https://github.com/o/n/pull/1#c9"});
+        let pages = vec![
+            json!({"data": {"addPullRequestReviewThreadReply": {"comment": comment}}}),
+            json!({"data": {"resolveReviewThread": {"thread": {"isResolved": true}}}}),
+            json!({"data": {"unresolveReviewThread": {"thread": {"isResolved": false}}}}),
+            json!({"errors": [{"message": "Resource not accessible"}]}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        assert_eq!(
+            client.reply("T_1", "done"),
+            Ok(ReviewComment {
+                id: "C_9".into(),
+                author: Some("me".into()),
+                body: "done".into(),
+                created_at: "2026-12-06T00:00:00Z".into(),
+                url: "https://github.com/o/n/pull/1#c9".into(),
+            })
+        );
+        assert_eq!(client.set_resolved("T_1", true), Ok(()));
+        assert_eq!(client.set_resolved("T_1", false), Ok(()));
+        assert_eq!(
+            client.set_resolved("T_2", true),
+            Err("Resource not accessible".into())
+        );
+        let sent = sent.lock().unwrap();
+        let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
+        assert!(query(0).contains("addPullRequestReviewThreadReply(input"));
+        assert_eq!(
+            sent[0]["variables"],
+            json!({"thread": "T_1", "body": "done"})
+        );
+        assert!(query(1).contains("resolveReviewThread(input") && !query(1).contains("unresolve"));
+        assert!(query(2).contains("unresolveReviewThread(input"));
+        assert_eq!(sent[2]["variables"], json!({"thread": "T_1"}));
     }
 
     /// Runs git in `dir`, returning its trimmed output.
