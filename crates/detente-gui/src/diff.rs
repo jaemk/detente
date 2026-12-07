@@ -1,8 +1,9 @@
 //! The diff view (WORKSP-8): the files changed between two revisions, or a revision and the
-//! work tree, listed beside a unified diff of the selected one in a read-only editor with
-//! syntax highlighting, removed and added lines filled and marked in the gutter and on the
-//! scrollbar.
+//! work tree, listed beside a unified diff of the selected one: virtualized rows with old and
+//! new line numbers, syntax highlighting, and removed and added lines filled, and a pull
+//! request's review threads under the lines they are on (REVIEW-4).
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,19 +13,32 @@ use detente_core::git::Repo;
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
-use gpui::component::input::{
-    Editor, EditorState, GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
-    OverviewRulerDecorationCollection, OverviewRulerLane, Position, RangeDecoration,
-    RangeDecorationCollection, RangeDecorationStyle,
-};
+use gpui::component::highlighter::SyntaxHighlighter;
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, Entity, Global, ScrollStrategy, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, App, Context, FocusHandle, Focusable, Global, ListAlignment, ListState,
+    ScrollStrategy, StyledText, UniformListScrollHandle, Window, div, list, prelude::*, px,
+    uniform_list,
 };
 
-use crate::{NextChange, NextFile, PreviousChange, PreviousFile, ToggleViewed};
+use crate::{
+    LineDown, LineUp, NextChange, NextFile, PageDown, PageUp, PreviousChange, PreviousFile,
+    ToggleViewed,
+};
+
+/// Rows the page keys move.
+const PAGE: usize = 20;
+
+/// An item of the diff's list: a row, or the review threads under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    Row(usize),
+    /// Threads (indexes into the pull request's) whose last line is the row before.
+    Threads(Vec<usize>),
+    /// Outdated threads, after the last row.
+    Outdated(Vec<usize>),
+}
 
 /// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
 /// their own.
@@ -55,10 +69,15 @@ pub struct DiffView {
     pub diff: Diff,
     /// Why the shown file's diff could not be read.
     pub error: Option<String>,
-    pub editor: Entity<EditorState>,
-    fills: RangeDecorationCollection,
-    gutter: GutterDecorationCollection,
-    ruler: OverviewRulerDecorationCollection,
+    /// The row of the diff the cursor is on.
+    cursor: usize,
+    /// The list's items: every row, with threads after the rows they end on.
+    pub items: Vec<Item>,
+    /// The index in `items` of each row.
+    item_of_row: Vec<usize>,
+    lines: ListState,
+    highlighter: SyntaxHighlighter,
+    focus: FocusHandle,
     list: UniformListScrollHandle,
     /// The pull request the diff is of (REVIEW-1), from its merge base to its head.
     pub pull: Option<PullRequest>,
@@ -112,15 +131,6 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let editor = cx.new(|cx| EditorState::new(window, cx));
-        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
-        let (fills, gutter, ruler) = editor.update(cx, |state, cx| {
-            (
-                state.create_range_decorations_collection(Vec::new(), cx),
-                state.create_gutter_decorations_collection(Vec::new(), cx),
-                state.create_overview_ruler_decorations_collection(Vec::new(), cx),
-            )
-        });
         let mut view = DiffView {
             repo,
             scope,
@@ -130,10 +140,12 @@ impl DiffView {
             selected: 0,
             diff: Diff::default(),
             error: None,
-            editor,
-            fills,
-            gutter,
-            ruler,
+            cursor: 0,
+            items: Vec::new(),
+            item_of_row: Vec::new(),
+            lines: ListState::new(0, ListAlignment::Top, px(400.)),
+            highlighter: SyntaxHighlighter::new("text"),
+            focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
             pull: None,
             description: false,
@@ -147,7 +159,7 @@ impl DiffView {
     pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         self.description = !pull.body.trim().is_empty();
         self.pull = Some(pull);
-        self.decorate(cx);
+        self.lay_out();
         window.set_window_title(&self.title());
         cx.notify();
     }
@@ -205,12 +217,36 @@ impl DiffView {
         }
     }
 
-    /// The byte range of diff row `row` in the editor's text.
-    fn row_bytes(&self, row: usize) -> Range<usize> {
-        let text = self.diff.text.as_str();
-        let start: usize = text.split_inclusive('\n').take(row).map(str::len).sum();
-        let len = text[start..].find('\n').unwrap_or(text.len() - start);
-        start..start + len
+    /// Lists the shown diff's rows with the threads after the rows they end on, keeping the
+    /// scroll position's row.
+    fn lay_out(&mut self) {
+        let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut outdated = Vec::new();
+        for (i, rows) in self.threads() {
+            match rows {
+                Some(rows) => after.entry(rows.end - 1).or_default().push(i),
+                None => outdated.push(i),
+            }
+        }
+        self.items.clear();
+        self.item_of_row.clear();
+        for row in 0..self.diff.rows.len() {
+            self.item_of_row.push(self.items.len());
+            self.items.push(Item::Row(row));
+            if let Some(threads) = after.remove(&row) {
+                self.items.push(Item::Threads(threads));
+            }
+        }
+        if !outdated.is_empty() {
+            self.items.push(Item::Outdated(outdated));
+        }
+        self.lines.reset(self.items.len());
+    }
+
+    fn reveal(&self, row: usize) {
+        if let Some(&item) = self.item_of_row.get(row) {
+            self.lines.scroll_to_reveal_item(item);
+        }
     }
 
     /// The path of the file shown.
@@ -248,14 +284,13 @@ impl DiffView {
         };
         let first = diff.hunks().first().copied().unwrap_or(0);
         let language = crate::language_for(&path).unwrap_or("text");
-        self.editor.update(cx, |state, cx| {
-            state.set_highlighter(language, cx);
-            state.set_value(diff.text.clone(), window, cx);
-            state.set_cursor_position(Position::new(first as u32, 0), window, cx);
-        });
+        self.highlighter = SyntaxHighlighter::new(language);
+        self.highlighter
+            .update(None, &ropey::Rope::from_str(&diff.text), None);
         self.diff = diff;
         self.error = error;
-        self.decorate(cx);
+        self.lay_out();
+        self.move_to(first, window, cx);
         self.list.scroll_to_item(index, ScrollStrategy::Nearest);
         window.set_window_title(&self.title());
         cx.notify();
@@ -288,20 +323,22 @@ impl DiffView {
         Ok(())
     }
 
-    fn cursor_line(&self, cx: &App) -> usize {
-        self.editor.read(cx).cursor_position().line as usize
+    /// Moves the cursor to row `row` (the last when past it) and scrolls to it.
+    fn move_to(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        self.cursor = row.min(self.diff.rows.len().saturating_sub(1));
+        self.reveal(self.cursor);
+        cx.notify();
     }
 
-    fn move_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |state, cx| {
-            state.set_cursor_position(Position::new(row as u32, 0), window, cx)
-        });
-        cx.notify();
+    /// Moves the cursor `by` rows.
+    pub fn move_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.cursor.saturating_add_signed(by);
+        self.move_to(to, window, cx);
     }
 
     /// Goes to the next hunk, or the next file's first.
     pub fn next_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = self.cursor_line(cx);
+        let at = self.cursor;
         match self.diff.hunks().into_iter().find(|&h| h > at) {
             Some(row) => self.move_to(row, window, cx),
             None if self.selected + 1 < self.files.len() => {
@@ -313,7 +350,7 @@ impl DiffView {
 
     /// Goes to the previous hunk, or the previous file's last.
     pub fn previous_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = self.cursor_line(cx);
+        let at = self.cursor;
         match self.diff.hunks().into_iter().rfind(|&h| h < at) {
             Some(row) => self.move_to(row, window, cx),
             None if self.selected > 0 => {
@@ -334,58 +371,13 @@ impl DiffView {
         }
     }
 
-    fn decorate(&self, cx: &mut Context<Self>) {
-        let theme = cx.theme();
-        let changes: Vec<_> = self
-            .diff
+    /// The byte ranges of the diff's text drawn filled: its removed and added runs of rows.
+    pub fn filled(&self) -> Vec<Range<usize>> {
+        self.diff
             .changes()
             .into_iter()
-            .map(|(change, _, bytes)| {
-                let color = match change {
-                    Change::Removed => theme.red,
-                    Change::Added => theme.success,
-                };
-                (bytes, color)
-            })
-            .collect();
-        let fills = changes
-            .iter()
-            .map(|(bytes, color)| {
-                RangeDecoration::new(bytes.clone())
-                    .with_style(RangeDecorationStyle::Fill)
-                    .with_color(color.opacity(0.2))
-            })
-            .collect();
-        let gutter = changes
-            .iter()
-            .map(|(bytes, color)| GutterDecoration::new(bytes.clone()).with_color(*color))
-            .collect();
-        let threads = self.threads().into_iter().filter_map(|(_, rows)| {
-            let rows = rows?;
-            let bytes = self.row_bytes(rows.start).start..self.row_bytes(rows.end - 1).end;
-            Some(
-                OverviewRulerDecoration::new(bytes)
-                    .with_lane(OverviewRulerLane::Right)
-                    .with_color(theme.info),
-            )
-        });
-        let ruler = changes
-            .iter()
-            .map(|(bytes, color)| {
-                OverviewRulerDecoration::new(bytes.clone())
-                    .with_lane(OverviewRulerLane::Left)
-                    .with_color(*color)
-            })
-            .chain(threads)
-            .collect();
-        self.fills.set(fills, cx);
-        self.gutter.set(gutter, cx);
-        self.ruler.set(ruler, cx);
-    }
-
-    /// The byte ranges filled in the editor, in drawing order.
-    pub fn decorated(&self, cx: &App) -> Vec<Range<usize>> {
-        self.fills.get_ranges(cx)
+            .map(|(_, _, bytes)| bytes)
+            .collect()
     }
 
     /// The repository shown.
@@ -564,8 +556,105 @@ impl DiffView {
     }
 
     /// The old and new line numbers of the cursor's row, where it has them.
-    pub fn cursor_row(&self, cx: &App) -> Option<Row> {
-        self.diff.rows.get(self.cursor_line(cx)).copied()
+    pub fn cursor_row(&self) -> Option<Row> {
+        self.diff.rows.get(self.cursor).copied()
+    }
+
+    /// Item `i` of the diff's list.
+    fn item(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        match self.items.get(i).cloned() {
+            Some(Item::Row(row)) => self.row(row, cx),
+            Some(Item::Threads(threads) | Item::Outdated(threads)) => {
+                let cards: Vec<AnyElement> = threads
+                    .into_iter()
+                    .map(|t| self.thread_card(t, cx))
+                    .collect();
+                v_flex()
+                    .gap_2()
+                    .py_2()
+                    .pl(px(96.))
+                    .pr_4()
+                    .font_family(cx.theme().font_family.clone())
+                    .text_size(cx.theme().font_size)
+                    .children(cards)
+                    .into_any_element()
+            }
+            None => div().into_any_element(),
+        }
+    }
+
+    /// Row `row` of the diff: its old and new line numbers, and its line filled when removed
+    /// or added.
+    fn row(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (old, new, change) = match self.diff.rows[row] {
+            Row::Same { old, new } => (Some(old), Some(new), None),
+            Row::Removed { old } => (Some(old), None, Some(Change::Removed)),
+            Row::Added { new } => (None, Some(new), Some(Change::Added)),
+        };
+        let color = change.map(|c| match c {
+            Change::Removed => theme.red,
+            Change::Added => theme.success,
+        });
+        let span = self.diff.spans[row].clone();
+        let mut text = self.diff.text[span.clone()].replace('\t', "    ");
+        if text.is_empty() {
+            // An empty line still takes a line's height.
+            text.push(' ');
+        }
+        // Highlights are of the text as it is; drop them on lines with tabs.
+        let styles = if text.len() == span.len() && !span.is_empty() {
+            self.highlighter
+                .styles(&span, &*theme.highlight_theme)
+                .into_iter()
+                .map(|(r, style)| (r.start - span.start..r.end - span.start, style))
+                .filter(|(r, _)| !r.is_empty())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let number = |n: Option<usize>| {
+            div()
+                .w(px(44.))
+                .flex_none()
+                .pr_2()
+                .text_right()
+                .text_color(theme.muted_foreground)
+                .child(n.map(|n| n.to_string()).unwrap_or_default())
+        };
+        let here = row == self.cursor;
+        h_flex()
+            .id(("row", row))
+            .w_full()
+            .items_start()
+            .border_1()
+            .border_color(if here {
+                theme.info
+            } else {
+                gpui::transparent_black()
+            })
+            .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+            .child(number(old))
+            .child(number(new))
+            .child(
+                div()
+                    .w(px(3.))
+                    .flex_none()
+                    .self_stretch()
+                    .when_some(color, |d, c| d.bg(c)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pl_2()
+                    .child(StyledText::new(text).with_highlights(styles)),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.move_to(row, window, cx)
+            }))
+            .into_any_element()
     }
 
     fn file_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -613,23 +702,23 @@ impl DiffView {
             .into_any_element()
     }
 
-    /// The shown file's review threads, beside the diff; `None` when it has none.
-    fn threads_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pull = self.pull.as_ref()?;
-        let threads = self.threads();
-        if threads.is_empty() {
-            return None;
-        }
-        let at = self.cursor_line(cx);
+    /// Review thread `i` of the pull request: its lines, whether it is resolved or outdated,
+    /// and its comments.
+    fn thread_card(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(thread) = self.pull.as_ref().and_then(|p| p.threads.get(i)) else {
+            return div().into_any_element();
+        };
+        let rows = self.thread_rows(thread);
+        let at = self.cursor;
         let theme = cx.theme();
-        let (muted, border, active, info) = (
+        let (muted, border, active, info, bg) = (
             theme.muted_foreground,
             theme.border,
             theme.list_active,
             theme.info,
+            theme.background,
         );
-        let cards = threads.into_iter().map(|(i, rows)| {
-            let thread = &pull.threads[i];
+        {
             let line = |l: Option<u64>| l.map_or("?".into(), |l| l.to_string());
             let side = match thread.side {
                 Side::Left => "old ",
@@ -665,10 +754,13 @@ impl DiffView {
             });
             v_flex()
                 .id(("thread", i))
+                .w_full()
+                .max_w(px(720.))
                 .gap_2()
                 .p_2()
                 .border_1()
                 .rounded_md()
+                .bg(bg)
                 .border_color(if here { info } else { border })
                 .when(here, |d| d.bg(active))
                 .when(rows.is_none() || thread.resolved, |d| d.opacity(0.7))
@@ -686,21 +778,14 @@ impl DiffView {
                         cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
                     )
                 })
-        });
-        Some(
-            v_flex()
-                .id("threads")
-                .w(px(360.))
-                .h_full()
-                .flex_none()
-                .gap_2()
-                .p_2()
-                .overflow_y_scroll()
-                .border_l_1()
-                .border_color(border)
-                .children(cards)
-                .into_any_element(),
-        )
+                .into_any_element()
+        }
+    }
+}
+
+impl Focusable for DiffView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -716,7 +801,7 @@ impl Render for DiffView {
             theme.success,
         );
         let (removed, added) = self.diff.counts();
-        let at = match self.cursor_row(cx) {
+        let at = match self.cursor_row() {
             Some(Row::Same { old, new }) => format!("{old} -> {new}"),
             Some(Row::Removed { old }) => format!("{old} removed"),
             Some(Row::Added { new }) => format!("{new} added"),
@@ -728,16 +813,26 @@ impl Render for DiffView {
         } else {
             String::new()
         };
-        // The editor stays drawn when the file could not be read, so it keeps the focus.
         let error = self
             .error
             .clone()
             .map(|error| div().px_2().py_1().text_color(muted).child(error));
-        let body = div().flex_1().min_h_0().child(
-            Editor::new(&self.editor)
-                .h(gpui::relative(1.0))
-                .readonly(true),
-        );
+        let view = cx.entity().downgrade();
+        let rows = list(self.lines.clone(), move |i, _, cx| {
+            view.upgrade().map_or_else(
+                || div().into_any_element(),
+                |view| view.update(cx, |this, cx| this.item(i, cx)),
+            )
+        })
+        .size_full();
+        // The list passes no text style on, so the font is set on a wrapper.
+        let body = v_flex()
+            .flex_1()
+            .min_h_0()
+            .py_1()
+            .font_family(theme.mono_font_family.clone())
+            .text_size(theme.mono_font_size)
+            .child(rows);
         let diff = v_flex()
             .flex_1()
             .min_w_0()
@@ -767,7 +862,6 @@ impl Render for DiffView {
                     .child(div().text_color(muted).child(place)),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
-        let threads = self.threads_panel(cx);
         let files = (count > 1 || self.pull.is_some()).then(|| {
             uniform_list(
                 "files",
@@ -786,6 +880,7 @@ impl Render for DiffView {
         });
         v_flex()
             .key_context(crate::DIFF_CONTEXT)
+            .track_focus(&self.focus)
             .size_full()
             .bg(bg)
             .text_color(fg)
@@ -796,9 +891,18 @@ impl Render for DiffView {
                     .min_h_0()
                     .w_full()
                     .children(files)
-                    .child(diff)
-                    .children(threads),
+                    .child(diff),
             )
+            .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
+            .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PageDown, window, cx| {
+                    this.move_by(PAGE as isize, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                this.move_by(-(PAGE as isize), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousChange, window, cx| {

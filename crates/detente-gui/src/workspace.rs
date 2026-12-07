@@ -34,11 +34,11 @@ pub enum View {
 }
 
 impl View {
-    /// The editor showing the view's text.
-    pub fn editor(&self, cx: &gpui::App) -> Entity<gpui::component::input::EditorState> {
+    /// What takes the keyboard when the view is shown: the code view's editor, or the diff.
+    pub fn focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
         match self {
-            View::Code(v) => v.read(cx).editor.clone(),
-            View::Diff(v) => v.read(cx).editor.clone(),
+            View::Code(v) => v.read(cx).editor.focus_handle(cx),
+            View::Diff(v) => v.focus_handle(cx),
         }
     }
 
@@ -322,11 +322,10 @@ impl Workspace {
                 .and_then(|p| p.tabs.get(p.active))
                 .ok_or("nothing is open")?,
         };
-        if tab.view.diff().is_some() {
+        let Some(code) = tab.view.code() else {
             return Err(format!("view {} is a diff, not a file", tab.id));
-        }
-        let editor = tab.view.editor(cx);
-        let editor = editor.read(cx);
+        };
+        let editor = code.read(cx).editor.read(cx);
         let text = editor.text().to_string();
         let range = editor.selected_range();
         let selected = text.get(range.clone()).unwrap_or_default().to_owned();
@@ -615,8 +614,8 @@ impl Workspace {
         self.focused = pane;
         if let Some(view) = self.active_view().cloned() {
             window.set_window_title(&view.title(cx));
-            let editor = view.editor(cx).focus_handle(cx);
-            window.focus(&editor, cx);
+            let focus = view.focus_handle(cx);
+            window.focus(&focus, cx);
         }
         cx.notify();
     }

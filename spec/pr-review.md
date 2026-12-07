@@ -45,11 +45,10 @@ threads show inline at their lines, with replies, resolve/unresolve, and outdate
 marked. Selecting a line or range adds a comment; a comment can include a suggested change.
 
 Built: the review threads are read with the pull request (`detente_core::github::ReviewThread`:
-side, lines, resolved, outdated, and the first 100 comments of each). The editor can't show
-blocks between lines, so the shown file's threads are listed in a column beside the diff, in
-line order with outdated ones last, each with its lines, its comments as Markdown, and whether it
-is resolved or outdated. The thread at the cursor is outlined, clicking one goes to its first
-line, and their lines are marked on the scrollbar (`crates/detente-gui/tests/pulls.rs`). Not
+side, lines, resolved, outdated, and the first 100 comments of each). The shown file's threads
+show under the last line each is on (outdated ones after the last line), each with its lines,
+its comments as Markdown, and whether it is resolved or outdated. The thread at the cursor is
+outlined, and clicking one goes to its first line (`crates/detente-gui/tests/pulls.rs`). Not
 yet: replies, resolving, collapsing resolved threads, and new comments.
 
 ## REVIEW-5 Conversation panel

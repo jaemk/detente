@@ -115,7 +115,7 @@ scenario_diff() {
   r=$(gui send '{"command":"get_layout"}')
   check "the diff shows the first changed file" "$r" \
     '.views[0].path == "src/lib.rs" and .views[0].base != null'
-  shot lib "diff of src/lib.rs: two hunks (f3, f20), removed lines red, added green; file list src/lib.rs, src/new.rs"
+  shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; file list src/lib.rs, src/new.rs"
   focus
   key F8
   r=$(gui send '{"command":"get_layout"}')
@@ -153,10 +153,10 @@ scenario_pull() {
   r=$(gui send '{"command":"get_layout"}')
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
-  shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; src/lib.rs checked, src/new.rs unchecked and marked 'changed'; a threads column on the right: 'line 12' (reviewer, then someone), 'old lines 79-80 resolved' dimmed, 'was line 5 outdated' (ghost) dimmed last; cyan marks on the scrollbar's right lane at both threads"
-  gui click 1320 370
+  shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; src/lib.rs checked, src/new.rs unchecked and marked 'changed'; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  gui click 530 745
   sleep 0.5
-  shot thread "the cursor is on the added line 'x * 3' (status '12 added'), and the line 12 thread is outlined and filled"
+  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled"
   focus
   key alt+v
   sleep 1
