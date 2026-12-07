@@ -116,7 +116,10 @@ diff to it, and shift-clicking another extends that to the commits between; the 
 Since my review (when the reviewed commit is not the head) limits it to the reviewed commit
 through the head. While limited, the header shows the range with All changes, the commits
 shown are marked in the timeline, review threads are hidden, and new comments are refused;
-going to a thread shows all the changes again (`crates/detente-gui/tests/pulls.rs`).
+going to a thread shows all the changes again (`crates/detente-gui/tests/pulls.rs`). The
+reviewed commit and the heads before and after each force-push are fetched with the pull
+request when missing, since a force-push drops them from the branch
+(`crates/detente-core/src/github.rs`).
 
 ## REVIEW-8 Code navigation
 

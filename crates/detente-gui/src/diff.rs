@@ -160,6 +160,7 @@ pub fn filter_matches(filter: &str, path: &Path) -> bool {
             return true;
         }
         let matched = match word.strip_prefix('*') {
+            Some("") => true,
             Some(suffix) if suffix.starts_with('.') => path.ends_with(suffix),
             _ => path.contains(word),
         };

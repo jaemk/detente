@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use super::{DiffView, GitHub};
+use super::{DiffView, GitHub, Item};
 
 /// The color of check or review state `state`.
 fn state_color(state: &str, cx: &App) -> Hsla {
@@ -145,6 +145,14 @@ impl DiffView {
             self.lay_out();
         }
         self.show_thread(index, window, cx);
+        // An outdated thread has no line: it shows after the last.
+        let outdated = self
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Outdated(threads) if threads.contains(&index)));
+        if let Some(item) = outdated {
+            self.reveal_item_later(item, window);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
         Ok(())
