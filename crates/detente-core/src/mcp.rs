@@ -144,6 +144,28 @@ impl<'a> Server<'a> {
                     self.send(target, Command::Close { view })
                 })
                 .and_then(to_value),
+            "focus" => int(&args, "view")
+                .and_then(|view| Ok((view, int(&args, "pane")?)))
+                .and_then(|(view, pane)| {
+                    if view.is_none() && pane.is_none() {
+                        return Err("focus needs a view or a pane".to_string());
+                    }
+                    let target = self.own_window()?;
+                    self.send(target, Command::Focus { view, pane })
+                })
+                .and_then(to_value),
+            "scroll" => int(&args, "view")
+                .and_then(|view| view.ok_or_else(|| "scroll needs a view".to_string()))
+                .and_then(|view| Ok((view, lines(&args)?.ok_or("scroll needs start_line")?)))
+                .and_then(|(view, lines)| {
+                    let target = self.own_window()?;
+                    self.send(target, Command::Scroll { view, lines })
+                })
+                .and_then(to_value),
+            "get_visible" => self
+                .own_window()
+                .and_then(|t| self.send(t, Command::GetVisible))
+                .and_then(to_value),
             _ => Err(format!("unknown tool {name}")),
         };
         match result {
@@ -641,7 +663,7 @@ fn tools() -> Value {
         open[key] = value.clone();
         highlight[key] = value.clone();
     }
-    json!([
+    let tools = json!([
         {
             "name": "open",
             "title": "Open a file",
@@ -937,7 +959,45 @@ fn tools() -> Value {
             "description": "Read this session's findings with the user's triage: status open, accepted, or dismissed, and any comment.",
             "inputSchema": { "type": "object", "properties": {} },
         },
-    ])
+    ]);
+    // In a second list: one is past `json!`'s recursion limit.
+    let views = json!([
+        {
+            "name": "focus",
+            "title": "Focus a view",
+            "description": "Show a view in its pane and focus it, or focus a pane (showing its shown view). Returns the new layout as get_layout does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "view": { "type": "integer" },
+                    "pane": { "type": "integer", "description": "Used when view is omitted." },
+                },
+            },
+        },
+        {
+            "name": "scroll",
+            "title": "Scroll a view",
+            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. Use open to also highlight them. Returns the layout as get_layout does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "view": { "type": "integer" },
+                    "start_line": { "type": "integer", "minimum": 1 },
+                    "end_line": { "type": "integer", "minimum": 1 },
+                },
+                "required": ["view", "start_line"],
+            },
+        },
+        {
+            "name": "get_visible",
+            "title": "Read what is in view",
+            "description": "Read what each pane of this session's window shows: the pane, its shown view and file, and the lines in view (in a diff, of the shown file's new version; its old version when only removed lines are). Use it to see what the user is looking at.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+    ]);
+    let mut all = tools.as_array().cloned().unwrap_or_default();
+    all.extend(views.as_array().cloned().unwrap_or_default());
+    Value::Array(all)
 }
 
 #[cfg(test)]
@@ -1101,6 +1161,36 @@ mod tests {
                     views: Vec::new(),
                     focused: 1,
                 }),
+                (
+                    Target::Window(window),
+                    Command::Focus {
+                        view: Some(view), ..
+                    }
+                    | Command::Scroll { view, .. },
+                ) => Ok(Outcome::Layout {
+                    window,
+                    layout: Layout::Pane(command::Pane {
+                        pane: Some(1),
+                        views: vec![view],
+                        active: Some(view),
+                    }),
+                    views: Vec::new(),
+                    focused: 1,
+                }),
+                (Target::Window(window), Command::GetVisible) => Ok(Outcome::Visible {
+                    window,
+                    panes: vec![command::Visible {
+                        pane: 1,
+                        view: command::ViewInfo {
+                            view: 1,
+                            repo: "/r".into(),
+                            path: "a.rs".into(),
+                            rev: None,
+                            base: None,
+                        },
+                        lines: Some(Lines { start: 1, end: 40 }),
+                    }],
+                }),
                 (target, Command::GetSelection { view }) => Ok(Outcome::Selection {
                     window: match target {
                         Target::Window(id) => id,
@@ -1124,6 +1214,9 @@ mod tests {
                     | Command::ListFindings
                     | Command::SetLayout { .. }
                     | Command::Raise
+                    | Command::Focus { .. }
+                    | Command::Scroll { .. }
+                    | Command::GetVisible
                     | Command::Close { .. },
                 ) => Err("unexpected".into()),
             })
@@ -1190,7 +1283,10 @@ mod tests {
                 "cancel_tour",
                 "add_findings",
                 "update_finding",
-                "list_findings"
+                "list_findings",
+                "focus",
+                "scroll",
+                "get_visible"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -1767,6 +1863,40 @@ mod tests {
         assert_eq!(raised["structuredContent"]["outcome"], "raised");
         assert_eq!(raised["structuredContent"]["raised"], true);
         assert_eq!(sent.borrow().last().unwrap().1, Command::Raise);
+
+        let focused = call(&mut server, 7, "focus", json!({"view": 2}));
+        assert_eq!(focused["structuredContent"]["layout"]["active"], 2);
+        assert_eq!(
+            sent.borrow().last().unwrap().1,
+            Command::Focus {
+                view: Some(2),
+                pane: None
+            }
+        );
+        let bare = call(&mut server, 8, "focus", json!({}));
+        assert_eq!(bare["content"][0]["text"], "focus needs a view or a pane");
+
+        call(
+            &mut server,
+            9,
+            "scroll",
+            json!({"view": 2, "start_line": 10, "end_line": 20}),
+        );
+        assert_eq!(
+            sent.borrow().last().unwrap().1,
+            Command::Scroll {
+                view: 2,
+                lines: Lines { start: 10, end: 20 }
+            }
+        );
+        let lineless = call(&mut server, 10, "scroll", json!({"view": 2}));
+        assert_eq!(lineless["content"][0]["text"], "scroll needs start_line");
+
+        let visible = call(&mut server, 11, "get_visible", json!({}));
+        assert_eq!(
+            visible["structuredContent"]["panes"],
+            json!([{"pane": 1, "view": 1, "repo": "/r", "path": "a.rs", "lines": {"start": 1, "end": 40}}])
+        );
     }
 
     #[test]

@@ -129,6 +129,18 @@ pub struct ViewInfo {
     pub base: Option<String>,
 }
 
+/// What a pane shows: its shown view and the lines in view, of its file, or in a diff, of the
+/// shown file's new version (its old version for removed lines only). `lines` is `None`
+/// before the view is drawn, or when a diff shows no lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Visible {
+    pub pane: u64,
+    #[serde(flatten)]
+    pub view: ViewInfo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Lines>,
+}
+
 /// A place in a repository: `path` at `rev` (the work tree when `None`), at `lines`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Anchor {
@@ -353,6 +365,18 @@ pub enum Command {
     SetLayout { layout: Layout },
     /// Closes view `view`, and its pane when that was its last tab.
     Close { view: u64 },
+    /// Shows view `view` in its pane, else the shown view of pane `pane`, and focuses it.
+    Focus {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<u64>,
+    },
+    /// Scrolls view `view` to `lines`: of its file, or in a diff, of the shown file's new
+    /// version. Nothing is highlighted.
+    Scroll { view: u64, lines: Lines },
+    /// Reads the lines each pane shows.
+    GetVisible,
     /// Reads the selection of view `view` (the focused pane's shown view when `None`).
     GetSelection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -467,6 +491,11 @@ pub enum Outcome {
         question: u64,
         #[serde(flatten)]
         answer: Answer,
+    },
+    /// The lines each pane's shown view shows, pane by pane.
+    Visible {
+        window: u64,
+        panes: Vec<Visible>,
     },
     /// The window's split tree, what each view shows, and the focused pane.
     Layout {

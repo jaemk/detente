@@ -21,8 +21,9 @@ Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): t
 reconnecting when the connection drops; the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
 the tools `open`, `open_diff` (WORKSP-8), `open_pr` (REVIEW-1), `highlight`, `clear`, `layout`,
-`raise` (WORKSP-7), and `close` (AGENT-2), and `get_layout` and `get_selection` (AGENT-3; before the session has a
-window, `get_selection` reads the window the user focused last), and `ask`, `await_answer`, and
+`raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
+`get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
+user focused last), and `ask`, `await_answer`, and
 `cancel_question` (AGENT-4), `tour`, `await_tour`, and `cancel_tour` (AGENT-5), and
 `add_findings`, `update_finding`, and `list_findings` (AGENT-6). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
@@ -30,7 +31,8 @@ errors. Each request carries the session's label (the repository's directory nam
 working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection,
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
-(`crates/detente-gui/tests/workspace.rs`). Not yet: the other tools.
+(`crates/detente-gui/tests/workspace.rs`). Not yet: `annotate`, `propose_patch` (AGENT-7), and
+`get_messages` (AGENT-9).
 
 ## AGENT-2 Showing
 
@@ -53,6 +55,12 @@ suffix. Tools return the ids of the views and marks they made.
 - `get_layout`: panes, tabs, views (repository, revision, path), and which is focused.
 - `get_selection`: the focused view's selection, or a given view's, with its text.
 - `get_visible`: each pane's visible line range.
+
+Built: `focus` shows a view in its pane (or a pane's shown view) and focuses it; `scroll` moves
+a view's cursor to a line without a highlight, in a diff of the shown file's new version;
+`get_visible` gives each pane's shown view and the lines in view, in a diff of the shown file's
+new version (its old version when only removed lines are)
+(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/diff.rs`).
 
 ## AGENT-4 Questions
 

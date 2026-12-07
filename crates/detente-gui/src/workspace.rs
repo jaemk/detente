@@ -452,6 +452,71 @@ impl Workspace {
         Ok((info(tab, cx), Lines::spanning(&text, range), None, selected))
     }
 
+    /// What each pane shows: its shown view and the lines in view.
+    pub fn visible(&self, cx: &gpui::App) -> Vec<command::Visible> {
+        self.panes()
+            .into_iter()
+            .filter_map(|pane| {
+                let tab = pane.tabs.get(pane.active)?;
+                let lines = match &tab.view {
+                    View::Code(code) => code.read(cx).visible_lines(cx),
+                    View::Diff(diff) => diff.read(cx).visible_lines(),
+                };
+                Some(command::Visible {
+                    pane: pane.id,
+                    view: info(tab, cx),
+                    lines,
+                })
+            })
+            .collect()
+    }
+
+    /// Shows view `view` in its pane, else pane `pane`'s shown view, and focuses it.
+    pub fn focus_view(
+        &mut self,
+        view: Option<u64>,
+        pane: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (pane, index) = match (view, pane) {
+            (Some(id), _) => self
+                .panes()
+                .into_iter()
+                .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == id)?)))
+                .ok_or(format!("no view {id}"))?,
+            (None, Some(id)) => self
+                .panes()
+                .into_iter()
+                .find(|p| p.id == id)
+                .map(|p| (p.id, p.active))
+                .ok_or(format!("no pane {id}"))?,
+            (None, None) => return Err("focus needs a view or a pane".into()),
+        };
+        self.activate(pane, index, window, cx);
+        Ok(())
+    }
+
+    /// Scrolls view `view` to `lines` (in a diff, of the shown file's new version).
+    pub fn scroll(
+        &mut self,
+        view: u64,
+        lines: Lines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let tab = self
+            .tabs()
+            .find(|t| t.id == view)
+            .ok_or(format!("no view {view}"))?;
+        match tab.view.clone() {
+            View::Code(code) => code.update(cx, |code, cx| code.scroll_to(lines, window, cx)),
+            View::Diff(diff) => {
+                diff.update(cx, |diff, cx| diff.scroll_to_line(lines.start, window, cx))
+            }
+        }
+    }
+
     /// Rearranges the views into `layout`. Each view must be placed exactly once, and each
     /// pane hold at least one view (unless the window has none). Pane ids given must name
     /// panes of the window; other panes get new ids. Splits of one child are replaced by it.

@@ -71,6 +71,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Asked { window, .. }
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
+        | Outcome::Visible { window, .. }
         | Outcome::Layout { window, .. } => Some(*window),
         Outcome::Pong { .. }
         | Outcome::Highlighted { .. }
@@ -381,6 +382,32 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 text,
             })
         }
+        Command::Focus { view, pane } => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.focus_view(view, pane, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(layout(&target, cx))
+        }
+        Command::Scroll { view, lines } => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.scroll(view, lines, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(layout(&target, cx))
+        }
+        Command::GetVisible => {
+            let target = window(request.target, false, cx)?;
+            Ok(visible(&target, cx))
+        }
         Command::Close { view } => {
             let target = window(request.target, false, cx)?;
             let workspace = target.workspace.clone();
@@ -461,6 +488,14 @@ fn layout(target: &WorkspaceWindow, cx: &App) -> Outcome {
         layout: ws.layout(),
         views: ws.views(cx),
         focused: ws.focused,
+    }
+}
+
+fn visible(target: &WorkspaceWindow, cx: &App) -> Outcome {
+    let ws = target.workspace.read(cx);
+    Outcome::Visible {
+        window: ws.id,
+        panes: ws.visible(cx),
     }
 }
 
