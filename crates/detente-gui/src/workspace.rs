@@ -17,8 +17,8 @@ use crate::findings::Found;
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
-    CloseTab, NextActivity, NextPane, NextStep, PreviousActivity, PreviousPane, PreviousStep,
-    SplitDown, SplitRight, WORKSPACE_CONTEXT,
+    CloseTab, MoveTabToNextPane, MoveTabToPreviousPane, NextActivity, NextPane, NextStep,
+    PreviousActivity, PreviousPane, PreviousStep, SplitDown, SplitRight, WORKSPACE_CONTEXT,
 };
 
 pub struct Tab {
@@ -871,6 +871,67 @@ impl Workspace {
         }
     }
 
+    /// Moves view `view` into pane `to`, before its tab `at` (last when `None` or past the
+    /// end), and shows it there. A pane left without tabs closes.
+    pub fn move_tab(
+        &mut self,
+        view: u64,
+        to: u64,
+        at: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (from, index) = self
+            .panes()
+            .into_iter()
+            .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == view)?)))
+            .ok_or(format!("no view {view}"))?;
+        if self.pane_mut(to).is_none() {
+            return Err(format!("no pane {to}"));
+        }
+        let Some(p) = self.pane_mut(from) else {
+            return Err(format!("no pane {from}"));
+        };
+        let tab = p.tabs.remove(index);
+        if index < p.active || p.active >= p.tabs.len() {
+            p.active = p.active.saturating_sub(1);
+        }
+        let emptied = p.tabs.is_empty();
+        let Some(p) = self.pane_mut(to) else {
+            return Err(format!("no pane {to}"));
+        };
+        // A move within a pane counts places without the tab moved.
+        let at = at
+            .map(|at| if from == to && at > index { at - 1 } else { at })
+            .unwrap_or(p.tabs.len())
+            .min(p.tabs.len());
+        p.tabs.insert(at, tab);
+        if emptied {
+            let root = std::mem::replace(&mut self.root, empty_pane(0));
+            self.root = self.prune(root).unwrap_or_else(|| empty_pane(to));
+        }
+        self.activate(to, at, window, cx);
+        Ok(())
+    }
+
+    /// Moves the focused pane's shown tab to the pane `by` panes after it, in depth-first
+    /// order, wrapping. With one pane, nothing moves.
+    pub fn move_tab_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let panes = self.panes();
+        let Some(at) = panes.iter().position(|p| p.id == self.focused) else {
+            return;
+        };
+        let Some(view) = panes[at].tabs.get(panes[at].active).map(|t| t.id) else {
+            return;
+        };
+        let to = panes[(at as isize + by).rem_euclid(panes.len() as isize) as usize].id;
+        if to != self.focused
+            && let Err(error) = self.move_tab(view, to, None, window, cx)
+        {
+            log::warn!("{error}");
+        }
+    }
+
     /// Focuses the pane `by` panes after the focused one, in depth-first order, wrapping.
     pub fn focus_pane(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let panes = self.panes();
@@ -936,6 +997,21 @@ impl Workspace {
                 .when(shown, |d| d.bg(active))
                 .when(!shown, |d| d.text_color(muted))
                 .child(label(&tab.view, cx))
+                .on_drag(
+                    DraggedTab {
+                        view,
+                        label: label(&tab.view, cx),
+                    },
+                    |tab, _, _, cx| cx.new(|_| tab.clone()),
+                )
+                .drag_over::<DraggedTab>(move |style, _, _, _| {
+                    style.border_l_2().border_color(primary)
+                })
+                .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
+                    if let Err(error) = this.move_tab(tab.view, id, Some(i), window, cx) {
+                        log::warn!("{error}");
+                    }
+                }))
                 .child(
                     div()
                         .id(("close", view))
@@ -974,6 +1050,12 @@ impl Workspace {
                     cx.notify();
                 }
             }))
+            .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(primary.opacity(0.08)))
+            .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
+                if let Err(error) = this.move_tab(tab.view, id, None, window, cx) {
+                    log::warn!("{error}");
+                }
+            }))
             .when(marked, |d| d.child(div().h(px(2.)).bg(primary)))
             .when(!pane.tabs.is_empty(), |d| {
                 d.child(
@@ -987,6 +1069,28 @@ impl Workspace {
             })
             .child(body)
             .into_any_element()
+    }
+}
+
+/// A tab being dragged to another place in its pane or to another pane.
+#[derive(Clone)]
+pub struct DraggedTab {
+    pub view: u64,
+    pub label: String,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.list_active)
+            .text_color(theme.foreground)
+            .child(self.label.clone())
     }
 }
 
@@ -1176,6 +1280,12 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousPane, window, cx| this.focus_pane(-1, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &MoveTabToNextPane, window, cx| {
+                this.move_tab_by(1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveTabToPreviousPane, window, cx| {
+                this.move_tab_by(-1, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NextStep, window, cx| this.step_tour(1, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),
