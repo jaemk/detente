@@ -28,7 +28,8 @@ each with its line. Grouping by file and a preview pane *(planned)*.
 
 ## NAVIGA-3 History
 
-Back and forward (secondary-alt-left/right; mouse buttons 4/5 *(planned)*) move through
+Back and forward (secondary-[ and secondary-], or secondary-alt-left/right; mouse buttons 4/5
+*(planned)*) move through
 visited locations in the code view. Across views, including in and out of conflict and PR
 views *(planned)*.
 
