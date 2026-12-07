@@ -460,4 +460,5 @@ fn filter_words_match_paths_extensions_and_exclusions() {
     assert!(!m("!test", "tests/a.rs"));
     assert!(m("!*.lock", "a.rs"));
     assert!(m("! *.rs", "a.rs"), "a bare ! is ignored");
+    assert!(m("*", "a.rs"), "a bare * matches all");
 }

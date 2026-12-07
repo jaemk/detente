@@ -284,6 +284,11 @@ fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
         vcx.update(|_, cx| (diff.read(cx).path().to_owned(), diff.read(cx).collapsed(3)));
     assert_eq!((path.to_str(), collapsed), (Some("a.rs"), false));
     assert_eq!(row(vcx), Some(Row::Removed { old: 1 }));
+    // An outdated thread has no line, but is expanded and revealed all the same.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(2, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| diff.read(cx).collapsed(2)));
     let missing = vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(9, window, cx)));
     assert_eq!(missing, Err("no such thread".into()));
 }

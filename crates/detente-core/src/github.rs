@@ -151,6 +151,17 @@ impl Repo {
                 return Err(format!("could not fetch {oid} from {source}"));
             }
         }
+        // Earlier heads, for diffs since a review and across force-pushes (REVIEW-7): fetched
+        // when they can be, as a force-push may have left them unreachable.
+        let pushed = pull.timeline.iter().flat_map(|item| match &item.event {
+            Event::ForcePushed { before, after } => [before.as_ref(), after.as_ref()],
+            _ => [None, None],
+        });
+        for oid in pull.reviewed_oid.iter().chain(pushed.flatten()) {
+            if !self.has_commit(oid) {
+                fetch(oid);
+            }
+        }
         let out = self
             .git(&["merge-base", "--", &pull.base_oid, &pull.head_oid])
             .map_err(|e| e.to_string())?;
@@ -1523,10 +1534,31 @@ mod tests {
         git(r, &["checkout", "-q", "main"]);
         git(r, &["branch", "-qD", "fix"]);
 
+        // The head reviewed was force-pushed away; GitHub still serves it by commit.
+        git(r, &["checkout", "-q", "-b", "old", &fork]);
+        let reviewed = commit(r, "a.rs", "old\n");
+        git(r, &["checkout", "-q", "main"]);
+        git(r, &["branch", "-qD", "old"]);
+        git(r, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+
         let repo = Repo::discover(local.path()).unwrap();
         assert!(!repo.has_commit(&base) && !repo.has_commit(&head));
-        assert_eq!(repo.fetch_pull("origin", &pull(7, &base, &head)), Ok(fork));
+        let mut seven = pull(7, &base, &head);
+        seven.reviewed_oid = Some(reviewed.clone());
+        seven.timeline = vec![TimelineItem {
+            at: "t".into(),
+            actor: None,
+            event: Event::ForcePushed {
+                before: Some("0123456789012345678901234567890123456789".into()),
+                after: Some(head.clone()),
+            },
+        }];
+        assert_eq!(repo.fetch_pull("origin", &seven), Ok(fork));
         assert!(repo.has_commit(&base) && repo.has_commit(&head));
+        assert!(
+            repo.has_commit(&reviewed),
+            "earlier heads too, when they can be"
+        );
         let missing = "0123456789012345678901234567890123456789";
         assert_eq!(
             repo.fetch_pull("origin", &pull(8, &base, missing)),
