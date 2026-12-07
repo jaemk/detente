@@ -83,7 +83,10 @@ and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at
 its line. Alt-1 to alt-9 choose the open question's options and secondary-enter answers it
 (also from its text box); once a question closes, the focus moves to the next one's text box,
-else the focused pane's view, else the window. Not yet: patch anchors.
+else the focused pane's view, else the window. An option may instead carry a `patch`, a unified
+diff checked against the work tree as for `propose_patch` (AGENT-7): choosing it shows the patch
+as a diff in a tab named `option: LABEL` without applying it, again in the same tab when that is
+still open, and those tabs close with the question.
 
 ## AGENT-5 Tours
 
@@ -147,7 +150,7 @@ view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
 `crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the
 patch in a text box in the panel; Save checks it as when proposed (keeping the box open with the
 error when it fails), shows it in the diff view, and from then on the result carries it as
-`edited`, which Accept applies. Not yet: patch anchors in questions.
+`edited`, which Accept applies. A question's options can show patches too (AGENT-4).
 
 ## AGENT-8 Repository and GitHub actions
 

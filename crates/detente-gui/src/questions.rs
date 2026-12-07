@@ -2,6 +2,7 @@
 //! open question, its options, and a text box when it takes a text answer.
 
 use detente_core::command::{Answer, Question};
+use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::text::TextView;
@@ -20,6 +21,8 @@ pub struct Asked {
     pub chosen: Vec<usize>,
     /// The text answer, for a question that takes one.
     pub text: Option<Entity<TextareaState>>,
+    /// The diff views showing options' patches, by option index; closed with the question.
+    pub patch_views: Vec<(usize, u64)>,
 }
 
 impl Workspace {
@@ -71,6 +74,7 @@ impl Workspace {
             answer: Answer::Pending,
             chosen: Vec::new(),
             text,
+            patch_views: Vec::new(),
         });
         cx.notify();
         Ok(id)
@@ -97,6 +101,7 @@ impl Workspace {
     /// Moves the focus on from a question closed: to the next question's text box, else the
     /// focused pane's view, else the window, so its keys keep working.
     pub(crate) fn focus_after_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_option_views(window, cx);
         if let Some(text) = self.open_question().and_then(|q| q.text.clone()) {
             window.focus(&text.focus_handle(cx), cx);
             return;
@@ -110,6 +115,66 @@ impl Workspace {
         } else if let Some(focus) = &self.focus {
             window.focus(focus, cx);
         }
+    }
+
+    /// Closes the diff views showing the patches of closed questions' options.
+    pub fn close_option_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let views: Vec<u64> = self
+            .questions
+            .iter_mut()
+            .filter(|q| q.answer != Answer::Pending)
+            .flat_map(|q| std::mem::take(&mut q.patch_views))
+            .map(|(_, view)| view)
+            .collect();
+        for view in views {
+            if self.tabs().any(|t| t.id == view)
+                && let Err(error) = self.close(view, window, cx)
+            {
+                log::warn!("{error}");
+            }
+        }
+    }
+
+    /// Shows the patch of option `index` of question `id` as a diff of the work tree before
+    /// and after it, in the view already showing it when that is still open.
+    fn show_option_patch(
+        &mut self,
+        id: u64,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let asked = self.pending(id)?;
+        let Some(option) = asked.question.options.get(index) else {
+            return Err(format!("no option {index}"));
+        };
+        let Some(patch) = option.patch.clone() else {
+            return Ok(());
+        };
+        let label = format!("option: {}", option.label);
+        let shown = asked
+            .patch_views
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, view)| *view);
+        if let Some(view) = shown
+            && self.tabs().any(|t| t.id == view)
+        {
+            return self.focus_view(Some(view), None, window, cx);
+        }
+        let repo = Repo::discover(&patch.repo).map_err(|e| e.to_string())?;
+        let (base, proposed) = repo.patch_trees(&patch.patch).map_err(|e| e.to_string())?;
+        let view = self.open_diff(repo, None, base, Some(proposed), None, window, cx)?;
+        if let Some(diff) = self.diff(view) {
+            diff.update(cx, |diff, cx| {
+                diff.label = Some(label);
+                cx.notify();
+            });
+        }
+        let asked = self.pending(id)?;
+        asked.patch_views.retain(|(i, _)| *i != index);
+        asked.patch_views.push((index, view));
+        Ok(())
     }
 
     /// The open question's key bindings on `root`: alt-1 to alt-9 choose an option, and
@@ -196,6 +261,9 @@ impl Workspace {
         {
             log::warn!("could not show option {index}: {error}");
         }
+        if let Err(error) = self.show_option_patch(id, index, window, cx) {
+            log::warn!("could not show option {index}: {error}");
+        }
         cx.notify();
         Ok(())
     }
@@ -270,6 +338,7 @@ impl Workspace {
                     let diff = if a.diff { " (changes)" } else { "" };
                     format!("{}{lines}{rev}{diff}", a.path.display())
                 });
+                let place = place.or(option.patch.as_ref().map(|_| "a patch".to_string()));
                 h_flex()
                     .id(("option", i))
                     .gap_2()
