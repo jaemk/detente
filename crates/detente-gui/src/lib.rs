@@ -133,6 +133,14 @@ actions!(
         NextStep,
         /// Go to the previous step of the tour under way.
         PreviousStep,
+        /// Select the next finding, in the list's order (AGENT-6).
+        NextFinding,
+        /// Select the previous finding.
+        PreviousFinding,
+        /// Accept the selected finding, or reopen it when accepted.
+        AcceptFinding,
+        /// Dismiss the selected finding, or reopen it when dismissed.
+        DismissFinding,
         /// Go to the next entry of the activity list (WORKSP-10).
         NextActivity,
         /// Go to the previous entry of the activity list.
@@ -235,6 +243,10 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-c", "ctrl-c"), CopyRows, d),
         KeyBinding::new("f9", NextStep, w),
         KeyBinding::new("shift-f9", PreviousStep, w),
+        KeyBinding::new("f10", NextFinding, w),
+        KeyBinding::new("shift-f10", PreviousFinding, w),
+        KeyBinding::new(secondary("cmd-alt-a", "ctrl-alt-a"), AcceptFinding, w),
+        KeyBinding::new(secondary("cmd-alt-d", "ctrl-alt-d"), DismissFinding, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),

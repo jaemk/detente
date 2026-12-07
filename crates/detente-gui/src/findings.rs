@@ -158,6 +158,40 @@ impl Workspace {
         Ok(())
     }
 
+    /// The findings in the list's order: by severity, then oldest first.
+    fn listed(&self) -> Vec<&Found> {
+        let mut order: Vec<&Found> = self.findings.iter().collect();
+        order.sort_by_key(|f| (f.finding.severity, f.id));
+        order
+    }
+
+    /// Selects the finding `by` places from the selected one in the list's order (the first
+    /// or last when none is selected), when there is one.
+    pub fn step_finding(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self.listed().iter().map(|f| f.id).collect();
+        let at = self
+            .selected_finding
+            .and_then(|id| ids.iter().position(|&i| i == id));
+        let to = match at {
+            Some(at) => at as isize + by,
+            None if by > 0 => 0,
+            None => ids.len() as isize - 1,
+        };
+        if to >= 0
+            && let Some(&id) = ids.get(to as usize)
+            && let Err(error) = self.select_finding(id, window, cx)
+        {
+            log::warn!("{error}");
+        }
+    }
+
+    /// Sets the selected finding's triage as [`Self::triage`] does, when one is selected.
+    pub fn triage_selected(&mut self, status: Triage, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected_finding {
+            let _ = self.triage(id, status, cx);
+        }
+    }
+
     /// The panel listing the window's findings, if there are any.
     pub(crate) fn finding_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.findings.is_empty() {
@@ -166,8 +200,7 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, active) = (theme.muted_foreground, theme.list_active);
         let (danger, warning) = (theme.danger, theme.warning);
-        let mut order: Vec<&Found> = self.findings.iter().collect();
-        order.sort_by_key(|f| (f.finding.severity, f.id));
+        let order = self.listed();
         let open = order.iter().filter(|f| f.status == Triage::Open).count();
         let rows = order.into_iter().map(|f| {
             let id = f.id;

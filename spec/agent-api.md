@@ -115,8 +115,9 @@ the same names. A finding's place is as for a tour step (AGENT-5) and is checked
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
 in the side column; selecting one shows its code and its body (Markdown), Accept and Dismiss
 toggles, and a comment box (`crates/detente-gui/tests/findings.rs`,
-`crates/detente-core/src/mcp.rs`). Not yet: tours of findings, key bindings in the list, and
-pending review comments.
+`crates/detente-core/src/mcp.rs`). F10 and shift-F10 select the next and previous finding in
+the list's order, and secondary-alt-a and secondary-alt-d accept and dismiss the selected one
+(again, reopen it). Not yet: tours of findings, and pending review comments.
 
 ## AGENT-7 Proposed patches
 

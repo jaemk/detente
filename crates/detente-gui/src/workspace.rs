@@ -20,10 +20,11 @@ use crate::findings::Found;
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
-    CloseTab, GoBack, GoForward, MessageAgent, MoveTabToNextPane, MoveTabToPreviousPane,
-    NextActivity, NextPane, NextStep, PreviousActivity, PreviousPane, PreviousStep, SplitDown,
-    SplitRight, WORKSPACE_CONTEXT,
+    AcceptFinding, CloseTab, DismissFinding, GoBack, GoForward, MessageAgent, MoveTabToNextPane,
+    MoveTabToPreviousPane, NextActivity, NextFinding, NextPane, NextStep, PreviousActivity,
+    PreviousFinding, PreviousPane, PreviousStep, SplitDown, SplitRight, WORKSPACE_CONTEXT,
 };
+use detente_core::command::Triage;
 
 pub struct Tab {
     pub id: u64,
@@ -1546,6 +1547,18 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &NextFinding, window, cx| this.step_finding(1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PreviousFinding, window, cx| {
+                this.step_finding(-1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &AcceptFinding, _, cx| {
+                this.triage_selected(Triage::Accepted, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DismissFinding, _, cx| {
+                this.triage_selected(Triage::Dismissed, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
