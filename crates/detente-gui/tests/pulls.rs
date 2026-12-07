@@ -10,7 +10,7 @@ use detente_core::github::{
     Client, Event, NewThread, PullFile, PullRequest, PullState, Repository, ReviewComment,
     ReviewEvent, ReviewThread, Side, TimelineItem, Viewed,
 };
-use detente_gui::diff::{GitHub, Item, new_thread};
+use detente_gui::diff::{GitHub, Item, new_thread, shown_body};
 use detente_gui::instance::{Instance, execute};
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -562,6 +562,56 @@ fn new_comments_are_on_the_side_of_their_last_line() {
     assert_eq!(
         new_thread("a.rs", &[], "b"),
         Err("no lines are selected".into())
+    );
+}
+
+#[gpui::test]
+fn suggested_changes_quote_the_new_lines(cx: &mut TestAppContext) {
+    assert_eq!(
+        shown_body("Try:\n```suggestion\nx\n```\nok"),
+        "Try:\nSuggested change:\n\n```\nx\n```\nok"
+    );
+    assert_eq!(shown_body("```rust\nx\n```"), "```rust\nx\n```");
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull(&base_tip, &head, "Fix")),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let suggest = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.suggest(window, cx)))
+    };
+    let draft = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).draft_text(cx));
+
+    assert_eq!(suggest(vcx), Err("no comment box is open".into()));
+    // a.rs goes from "one" to "two": row 0 removed, row 1 added.
+    vcx.simulate_keystrokes("shift-down alt-c");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_draft_text("Rather:", window, cx)));
+    suggest(vcx).unwrap();
+    assert_eq!(
+        draft(vcx),
+        "Rather:\n```suggestion\ntwo\n```\n",
+        "the new line only"
+    );
+
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
+    vcx.simulate_keystrokes("escape up alt-c");
+    assert_eq!(
+        suggest(vcx),
+        Err("a suggestion replaces new lines, and the last line is removed".into())
     );
 }
 

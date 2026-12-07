@@ -32,7 +32,7 @@ use crate::{
 mod conversation;
 mod review;
 
-pub use review::new_thread;
+pub use review::{new_thread, shown_body};
 
 /// Rows the page keys move.
 const PAGE: usize = 20;
@@ -1374,7 +1374,7 @@ impl DiffView {
                     )
                     .child(TextView::markdown(
                         ("thread-comment", i * 1000 + j),
-                        comment.body.clone(),
+                        review::shown_body(&comment.body),
                     ))
             });
             v_flex()

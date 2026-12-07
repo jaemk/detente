@@ -34,6 +34,20 @@ pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, Str
     })
 }
 
+/// Comment `body` as shown: each `suggestion` block headed "Suggested change" (REVIEW-4).
+pub fn shown_body(body: &str) -> String {
+    let mut shown = String::with_capacity(body.len());
+    for line in body.split_inclusive('\n') {
+        match line.trim_start().strip_prefix("```suggestion") {
+            Some(rest) if rest.trim().is_empty() => {
+                shown.push_str("Suggested change:\n\n```\n");
+            }
+            _ => shown.push_str(line),
+        }
+    }
+    shown
+}
+
 /// Runs `send` in pending review `review` of pull request `pull`, starting one when `None`,
 /// with the review's id (once there is one) beside the result.
 pub(super) fn send_in_review<T>(
@@ -136,6 +150,34 @@ impl DiffView {
     pub fn set_draft_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.draft
             .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+    }
+
+    /// Adds a suggested change to the new comment box: the new lines it is on in a
+    /// `suggestion` block, which GitHub offers to commit (REVIEW-4). Refused on old lines.
+    pub fn suggest(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let rows = self.drafting.clone().ok_or("no comment box is open")?;
+        let thread = new_thread("", &self.diff.rows[rows.clone()], "")?;
+        if thread.side == Side::Left {
+            return Err("a suggestion replaces new lines, and the last line is removed".into());
+        }
+        let lines: String = rows
+            .filter(|&row| !matches!(self.diff.rows[row], Row::Removed { .. }))
+            .map(|row| self.rows_text(row..row + 1))
+            .collect();
+        let draft = self.draft_text(cx);
+        let gap = if draft.is_empty() || draft.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        self.set_draft_text(
+            &format!("{draft}{gap}```suggestion\n{lines}```\n"),
+            window,
+            cx,
+        );
+        self.draft.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+        Ok(())
     }
 
     /// Posts the new comment box's text: in the pending review when `in_review` (starting one
@@ -374,6 +416,15 @@ impl DiffView {
                 .child(post("comment-now", "Comment now", false).primary())
                 .child(post("add-draft", "Start a review", true).ghost())
         };
+        let suggest = Button::new("suggest")
+            .ghost()
+            .small()
+            .label("Suggest")
+            .tooltip("Add a suggested change of these lines")
+            .on_click(cx.listener(|this, _, window, cx| {
+                let result = this.suggest(window, cx);
+                this.report(result, cx);
+            }));
         let cancel = Button::new("cancel-draft")
             .ghost()
             .small()
@@ -403,7 +454,7 @@ impl DiffView {
                             .child(lines),
                     )
                     .child(Textarea::new(&self.draft))
-                    .child(buttons.child(cancel)),
+                    .child(buttons.child(suggest).child(cancel)),
             )
             .into_any_element()
     }

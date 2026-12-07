@@ -70,7 +70,9 @@ GitHub has it, and when GitHub refuses, the box keeps the text and the error is 
 (`crates/detente-gui/tests/pulls.rs`). Resolved threads show one line (where, the first
 author, and the comment count) with Show, which expands them, and Hide collapses them again;
 a thread resolved here collapses, and one being replied to shows in full. New comments are
-REVIEW-6. Not yet: suggested changes.
+REVIEW-6; the new comment box's Suggest adds the new lines it is on in a `suggestion` block
+(refused when the last line is removed), and comments show such blocks headed "Suggested
+change" (`crates/detente-gui/tests/pulls.rs`). Not yet: committing a suggestion from here.
 
 ## REVIEW-5 Conversation panel
 
