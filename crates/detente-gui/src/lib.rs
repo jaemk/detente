@@ -20,6 +20,7 @@ pub mod highlights;
 pub mod instance;
 pub mod messages;
 pub mod proposals;
+pub mod pulls;
 pub mod questions;
 pub mod settings;
 pub mod tours;
@@ -147,6 +148,8 @@ actions!(
         PreviousActivity,
         /// Write a message to the agent with the selection (AGENT-9).
         MessageAgent,
+        /// List the shown repository's pull requests, or close the list (REVIEW-1).
+        ListPulls,
         /// Choose the open question's first option (AGENT-4).
         ChooseOption1,
         /// Choose the open question's second option.
@@ -270,6 +273,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
+        KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, w),
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),

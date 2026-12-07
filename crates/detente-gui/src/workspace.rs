@@ -144,6 +144,8 @@ pub struct Workspace {
     pub messages: Vec<command::Message>,
     /// The message being written, if one is.
     pub composing: Option<crate::messages::Composing>,
+    /// The pull requests listed in the side panel (REVIEW-1), while they are.
+    pub pull_list: Option<crate::pulls::PullList>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
     pub(crate) next_proposal: u64,
@@ -192,6 +194,7 @@ impl Workspace {
             revisit: Vec::new(),
             messages: Vec::new(),
             composing: None,
+            pull_list: None,
             proposals: Vec::new(),
             next_proposal: 1,
             focus: None,
@@ -1479,6 +1482,7 @@ impl Render for Workspace {
             self.tour_panel(cx),
             self.finding_panel(cx),
             self.message_panel(cx),
+            self.pull_list_panel(cx),
             self.activity_panel(cx),
         ]
         .into_iter()
@@ -1568,6 +1572,13 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::ListPulls, _, cx| {
+                if this.pull_list.is_some() {
+                    this.close_pull_list(cx);
+                } else if let Err(error) = this.list_pulls(cx) {
+                    log::info!("{error}");
+                }
+            }))
             .map(|root| self.question_keys(root, cx))
             .on_action(cx.listener(|this, _: &NextActivity, window, cx| {
                 if let Err(error) = this.step_activity(true, window, cx) {
