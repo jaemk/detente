@@ -480,6 +480,10 @@ pub struct Request {
     pub id: u64,
     #[serde(default)]
     pub target: Target,
+    /// The label of the agent session sending it (AGENT-1): the window the command runs in
+    /// belongs to the session while its connection stays open, and is titled with the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     #[serde(flatten)]
     pub command: Command,
 }

@@ -25,6 +25,70 @@ pub struct Instance {
 
 impl Global for Instance {}
 
+/// Runs `request`, which came on app connection `connection`, and when it is an agent
+/// session's, gives the window it ran in to the session (AGENT-1).
+pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Outcome, String> {
+    let session = request.session.clone();
+    let target = request.target;
+    let result = execute(request, cx);
+    if let (Some(label), Ok(outcome)) = (session, &result) {
+        let id = outcome_window(outcome).or(match target {
+            Target::Window(id) => Some(id),
+            _ => None,
+        });
+        if let Some(window) = id.and_then(|id| find_window(id, cx)) {
+            let workspace = window.workspace.clone();
+            let _ = window.handle.update(cx, |_, window, cx| {
+                workspace.update(cx, |ws, cx| ws.attach(label, connection, window, cx))
+            });
+        }
+    }
+    result
+}
+
+/// Marks the windows of the agent session that sent on `connection` disconnected, now that
+/// the connection closed.
+pub fn connection_closed(connection: u64, cx: &mut App) {
+    let windows = cx
+        .try_global::<Instance>()
+        .map(|i| i.windows.clone())
+        .unwrap_or_default();
+    for window in windows {
+        let workspace = window.workspace.clone();
+        let _ = window.handle.update(cx, |_, window, cx| {
+            workspace.update(cx, |ws, cx| ws.detach(connection, window, cx))
+        });
+    }
+}
+
+/// The window an outcome names, when it names one.
+fn outcome_window(outcome: &Outcome) -> Option<u64> {
+    match outcome {
+        Outcome::Opened { window, .. }
+        | Outcome::Raised { window, .. }
+        | Outcome::Selection { window, .. }
+        | Outcome::Asked { window, .. }
+        | Outcome::TourStarted { window, .. }
+        | Outcome::Findings { window, .. }
+        | Outcome::Layout { window, .. } => Some(*window),
+        Outcome::Pong { .. }
+        | Outcome::Highlighted { .. }
+        | Outcome::Cleared { .. }
+        | Outcome::Tour { .. }
+        | Outcome::Answer { .. } => None,
+    }
+}
+
+/// The open window with id `id`.
+fn find_window(id: u64, cx: &App) -> Option<WorkspaceWindow> {
+    let alive = cx.windows();
+    cx.try_global::<Instance>()?
+        .windows
+        .iter()
+        .find(|w| alive.contains(&w.handle) && w.workspace.read(cx).id == id)
+        .cloned()
+}
+
 /// Runs `request`'s command in the window it targets.
 pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
     match request.command {
@@ -437,23 +501,38 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
     use std::sync::mpsc;
 
     type Reply = mpsc::Sender<Result<Outcome, String>>;
-    let (send, receive) = async_channel::unbounded::<(Request, Reply)>();
+    enum Message {
+        Request(u64, Request, Reply),
+        Closed(u64),
+    }
+    let (send, receive) = async_channel::unbounded::<Message>();
     cx.spawn(async move |cx| {
-        while let Ok((request, reply)) = receive.recv().await {
-            let result = cx.update(|cx| execute(request, cx));
-            let _ = reply.send(result);
+        while let Ok(message) = receive.recv().await {
+            match message {
+                Message::Request(connection, request, reply) => {
+                    let result = cx.update(|cx| execute_on(connection, request, cx));
+                    let _ = reply.send(result);
+                }
+                Message::Closed(connection) => cx.update(|cx| connection_closed(connection, cx)),
+            }
         }
     })
     .detach();
     std::thread::spawn(move || {
-        let served = server.serve(move |request| {
-            let (reply, result) = mpsc::channel();
-            send.send_blocking((request, reply))
-                .map_err(|_| "the app is exiting".to_string())?;
-            result
-                .recv()
-                .unwrap_or_else(|_| Err("the app is exiting".into()))
-        });
+        let close = send.clone();
+        let served = server.serve_connections(
+            move |connection, request| {
+                let (reply, result) = mpsc::channel();
+                send.send_blocking(Message::Request(connection, request, reply))
+                    .map_err(|_| "the app is exiting".to_string())?;
+                result
+                    .recv()
+                    .unwrap_or_else(|_| Err("the app is exiting".into()))
+            },
+            move |connection| {
+                let _ = close.send_blocking(Message::Closed(connection));
+            },
+        );
         if let Err(error) = served {
             log::error!("stopped serving {}: {error}", server.path().display());
         }

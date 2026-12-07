@@ -105,6 +105,9 @@ enum Command {
         /// Send to a new window.
         #[arg(long)]
         new_window: bool,
+        /// Send as the agent session with this label (AGENT-1).
+        #[arg(long)]
+        session: Option<String>,
     },
 }
 
@@ -266,13 +269,14 @@ fn main() -> ExitCode {
             command,
             window,
             new_window,
+            session,
         }) => {
             let target = match (window, new_window) {
                 (Some(id), _) => Target::Window(id),
                 (None, true) => Target::New,
                 (None, false) => Target::Focused,
             };
-            send(&command, target)
+            send(&command, target, session)
         }
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
@@ -384,7 +388,7 @@ fn review(arg: &str, target: Target) -> ExitCode {
 }
 
 #[cfg(unix)]
-fn send(json: &str, target: Target) -> ExitCode {
+fn send(json: &str, target: Target, session: Option<String>) -> ExitCode {
     let command: detente_core::command::Command = match serde_json::from_str(json) {
         Ok(command) => command,
         Err(error) => {
@@ -392,7 +396,11 @@ fn send(json: &str, target: Target) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match connect().and_then(|mut client| client.call(target, command)) {
+    let connected = connect().map(|client| match session {
+        Some(label) => client.with_session(label),
+        None => client,
+    });
+    match connected.and_then(|mut client| client.call(target, command)) {
         Ok(Ok(outcome)) => match serde_json::to_string(&outcome) {
             Ok(json) => {
                 println!("{json}");
@@ -415,7 +423,7 @@ fn send(json: &str, target: Target) -> ExitCode {
 }
 
 #[cfg(not(unix))]
-fn send(_json: &str, _target: Target) -> ExitCode {
+fn send(_json: &str, _target: Target, _session: Option<String>) -> ExitCode {
     eprintln!("error: `detente send` needs a Unix socket, which this platform lacks");
     ExitCode::from(2)
 }
@@ -432,13 +440,14 @@ fn mcp() -> ExitCode {
     use detente_core::mcp::Server;
 
     let cwd = std::env::current_dir().unwrap_or_default();
+    let label = session_label(&cwd);
     let mut client: Option<Client> = None;
     let mut server = Server::new(cwd, move |target, command| {
         // A connection that fails is dropped, and the next call reconnects (and restarts the
         // app if it exited).
         let mut connected = match client.take() {
             Some(client) => client,
-            None => connect()?,
+            None => connect()?.with_session(label.clone()),
         };
         let result = connected.call(target, command)?;
         client = Some(connected);
@@ -451,6 +460,18 @@ fn mcp() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// An agent session's label (AGENT-1): the name of the repository containing `dir`, else of
+/// `dir`.
+#[cfg(unix)]
+fn session_label(dir: &std::path::Path) -> String {
+    let root = detente_core::git::Repo::discover(dir)
+        .map(|repo| repo.root().to_path_buf())
+        .unwrap_or_else(|_| dir.to_path_buf());
+    root.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "agent".into())
 }
 
 #[cfg(not(unix))]

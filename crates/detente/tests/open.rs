@@ -74,6 +74,7 @@ fn opens_each_path_in_one_window() {
     let expect = |target, path: &Path, lines| Request {
         id: 0,
         target,
+        session: None,
         command: Cmd::Open {
             repo: root.clone(),
             path: path.to_path_buf(),

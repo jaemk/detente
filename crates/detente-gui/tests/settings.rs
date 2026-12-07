@@ -14,6 +14,7 @@ fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outc
     let request = Request {
         id: 1,
         target,
+        session: None,
         command,
     };
     let result = cx.update(|cx| instance::execute(request, cx));

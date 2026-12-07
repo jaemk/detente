@@ -80,4 +80,21 @@ fn tools_drive_the_app() {
 
     let targets: Vec<Target> = seen.lock().unwrap().iter().map(|r| r.target).collect();
     assert_eq!(targets, [Target::New, Target::Window(4)]);
+    let label = std::fs::canonicalize(repo.path())
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let sessions: Vec<Option<String>> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.session.clone())
+        .collect();
+    assert_eq!(
+        sessions,
+        [Some(label.clone()), Some(label)],
+        "the session is labeled with its repository's name"
+    );
 }
