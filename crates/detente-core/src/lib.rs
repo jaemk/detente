@@ -23,3 +23,4 @@ pub mod merge;
 pub mod navigate;
 pub mod operation;
 pub mod resolution;
+pub mod settings;

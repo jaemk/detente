@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use detente_core::command::{Command, Outcome, Place, Request, Target};
 use detente_core::git::Repo;
-use gpui::{AnyWindowHandle, App, Entity, Global};
+use gpui::{AnyWindowHandle, App, Entity, Global, Window};
 
 use crate::workspace::Workspace;
 
@@ -47,7 +47,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let (view, highlight) = target
                 .handle
                 .update(cx, |_, window, cx| {
-                    window.activate_window();
+                    bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
                         ws.open(repo, rev, path, lines, pane, window, cx)
                     })
@@ -79,7 +79,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let view = target
                 .handle
                 .update(cx, |_, window, cx| {
-                    window.activate_window();
+                    bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
                         ws.open_diff(repo, path, base, rev, pane, window, cx)
                     })
@@ -108,7 +108,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let view = target
                 .handle
                 .update(cx, |_, window, cx| {
-                    window.activate_window();
+                    bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
                         ws.open_pull(repo, *pull, base, pane, window, cx)
                     })
@@ -133,6 +133,17 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .workspace
                 .update(cx, |ws, cx| ws.clear(view, highlight, cx))?;
             Ok(Outcome::Cleared { count })
+        }
+        Command::Raise => {
+            let target = window(request.target, false, cx)?;
+            let raised = target
+                .handle
+                .update(cx, |_, window, cx| bring_forward(window, cx))
+                .map_err(|e| e.to_string())?;
+            Ok(Outcome::Raised {
+                window: target.workspace.read(cx).id,
+                raised,
+            })
         }
         Command::GetLayout => {
             let target = window(request.target, false, cx)?;
@@ -166,7 +177,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let question = target
                 .handle
                 .update(cx, |_, window, cx| {
-                    window.activate_window();
+                    bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| ws.ask(question, window, cx))
                 })
                 .map_err(|e| e.to_string())??;
@@ -189,7 +200,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let tour = target
                 .handle
                 .update(cx, |_, window, cx| {
-                    window.activate_window();
+                    bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| ws.tour(steps, window, cx))
                 })
                 .map_err(|e| e.to_string())??;
@@ -289,6 +300,18 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
+    }
+}
+
+/// Brings `window` to the foreground and returns true, or, when the settings turn raising off,
+/// asks for the user's attention and returns false.
+fn bring_forward(window: &mut Window, cx: &App) -> bool {
+    if crate::settings::settings(cx).raise {
+        window.activate_window();
+        true
+    } else {
+        window.request_attention();
+        false
     }
 }
 

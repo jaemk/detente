@@ -99,6 +99,10 @@ window is behind others. A setting turns this off: `raise` then marks the window
 attention (the platform's urgency hint or dock bounce) without taking focus, and says so in its
 result.
 
+Built: the `raise` command (`raised: false` when the setting is off), and the same choice for
+the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, `tour`). Not
+yet: badges, the activity list, and "follow agent".
+
 ## WORKSP-10 Activity
 
 A collapsible side panel lists what the agent did in the window, newest last: each open,
@@ -159,6 +163,10 @@ agent's work is incremental.
 - Color overrides in the settings file (WORKSP-12): theme colors (background, foreground,
   highlight styles of WORKSP-4) and syntax colors by token kind.
 
+Built: syntax highlighting, and the light and dark themes (gpui-component's defaults) chosen by
+the `theme` setting, following each window's appearance when it is `system`
+(`crates/detente-gui/src/settings.rs`). Not yet: color overrides.
+
 ## WORKSP-12 Settings and key bindings
 
 Settings live in `$XDG_CONFIG_HOME/detente/config.toml` (`~/.config/detente/config.toml`
@@ -178,3 +186,15 @@ A vim mode, off by default and turned on by a setting, makes code views modal:
 - Insert mode edits work tree files (NAVIGA-9); other revisions stay read-only.
 
 Every vim motion and command is an action, so the settings file rebinds them like any other.
+
+Built (`detente_core::settings`, `crates/detente-gui/src/settings.rs`; tests there and in
+`crates/detente-gui/tests/settings.rs`): the file (or the one `DETENTE_CONFIG` names), read at
+start and again within a second of changing; a missing file is the defaults, and a file that
+does not parse, or has a key it does not know, is logged and keeps the settings in effect. Keys:
+
+```toml
+theme = "system"  # or "light", "dark"
+raise = true      # false: the agent's windows ask for attention instead of coming forward
+```
+
+Not yet: color overrides, key bindings, and vim mode.
