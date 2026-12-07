@@ -838,6 +838,76 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
 }
 
 #[gpui::test]
+fn tabs_move_between_panes_and_within_one(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let secondary = detente_gui::SECONDARY;
+
+    vcx.simulate_keystrokes(&format!("{secondary}-\\"));
+    assert_eq!(
+        layout(vcx).0,
+        row(vec![
+            pane(Some(1), &[1, 2], Some(2)),
+            pane(Some(2), &[3], Some(3))
+        ])
+    );
+    vcx.simulate_keystrokes(&format!("{secondary}-k shift-left"));
+    assert_eq!(
+        layout(vcx),
+        (pane(Some(1), &[1, 2, 3], Some(3)), 1),
+        "the emptied pane closes"
+    );
+    vcx.simulate_keystrokes(&format!("{secondary}-k shift-right"));
+    assert_eq!(layout(vcx).1, 1, "with one pane, nothing moves");
+
+    vcx.simulate_keystrokes(&format!("{secondary}-\\"));
+    let move_tab = |cx: &mut VisualTestContext, view, to, at| {
+        cx.update(|window, cx| workspace.update(cx, |ws, cx| ws.move_tab(view, to, at, window, cx)))
+    };
+    move_tab(vcx, 1, 3, Some(0)).unwrap();
+    assert_eq!(
+        layout(vcx),
+        (
+            row(vec![
+                pane(Some(1), &[2], Some(2)),
+                pane(Some(3), &[1, 3], Some(1))
+            ]),
+            3
+        ),
+        "a tab dropped on another goes before it"
+    );
+    move_tab(vcx, 1, 3, None).unwrap();
+    assert_eq!(
+        layout(vcx).0,
+        row(vec![
+            pane(Some(1), &[2], Some(2)),
+            pane(Some(3), &[3, 1], Some(1))
+        ]),
+        "and on the pane, last"
+    );
+    move_tab(vcx, 1, 3, Some(0)).unwrap();
+    assert_eq!(
+        layout(vcx).0,
+        row(vec![
+            pane(Some(1), &[2], Some(2)),
+            pane(Some(3), &[1, 3], Some(1))
+        ])
+    );
+    assert_eq!(move_tab(vcx, 9, 3, None), Err("no view 9".into()));
+    assert_eq!(move_tab(vcx, 1, 9, None), Err("no pane 9".into()));
+}
+
+#[gpui::test]
 fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

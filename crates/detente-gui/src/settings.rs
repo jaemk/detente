@@ -1,12 +1,15 @@
 //! The app's settings (WORKSP-12), read from the settings file and read again when it changes.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use detente_core::settings::{Colors, Palette, Settings, ThemeChoice};
 use gpui::component::theme::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
-use gpui::{App, Global, Window, WindowAppearance};
+use gpui::{
+    Action, App, Global, KeyBinding, KeyBindingContextPredicate, NoAction, Window, WindowAppearance,
+};
 
 /// The settings in effect, the file they come from, and why it could not be read, if it could
 /// not (the previous settings then stay).
@@ -18,7 +21,11 @@ pub struct AppSettings {
     modified: Option<SystemTime>,
     /// The colors the themes were last given.
     colors: Option<Colors>,
+    /// The key bindings before the settings changed any, and the settings' changes in effect.
+    keys: Option<(Vec<KeyBinding>, Keys)>,
 }
+
+type Keys = BTreeMap<String, BTreeMap<String, String>>;
 
 impl Global for AppSettings {}
 
@@ -33,7 +40,65 @@ pub fn settings(cx: &App) -> Settings {
 pub fn set(settings: Settings, cx: &mut App) {
     cx.default_global::<AppSettings>().settings = settings;
     apply_theme(None, cx);
+    apply_keys(cx);
     cx.refresh_windows();
+}
+
+/// Binds keys as the settings say, over the bindings in place before they first changed any.
+/// A binding that cannot be made is skipped, and the reason is logged and kept in
+/// [`AppSettings::error`].
+fn apply_keys(cx: &mut App) {
+    let keys = settings(cx).keys;
+    let state = cx.default_global::<AppSettings>();
+    let defaults = match &state.keys {
+        Some((_, applied)) if *applied == keys => return,
+        Some((defaults, _)) => defaults.clone(),
+        None if keys.is_empty() => return,
+        None => {
+            let keymap = cx.key_bindings();
+            let defaults: Vec<KeyBinding> = keymap.borrow().bindings().cloned().collect();
+            defaults
+        }
+    };
+    let mut bindings = Vec::new();
+    let mut errors = Vec::new();
+    for (context, keys) in &keys {
+        for (keystrokes, action) in keys {
+            match binding(context, keystrokes, action, cx) {
+                Ok(binding) => bindings.push(binding),
+                Err(error) => errors.push(format!("keys.{context}.\"{keystrokes}\": {error}")),
+            }
+        }
+    }
+    cx.clear_key_bindings();
+    cx.bind_keys(defaults.iter().cloned());
+    cx.bind_keys(bindings);
+    let state = cx.default_global::<AppSettings>();
+    state.keys = Some((defaults, keys));
+    if !errors.is_empty() {
+        let error = errors.join("; ");
+        log::error!("key bindings not made: {error}");
+        state.error = Some(error);
+    }
+}
+
+/// The binding of `keystrokes` to the action named `action` (in the `detente` namespace
+/// unless it names one; none when empty) in key context `context` (any when `global`).
+fn binding(context: &str, keystrokes: &str, action: &str, cx: &App) -> Result<KeyBinding, String> {
+    let action: Box<dyn Action> = match action {
+        "" => Box::new(NoAction),
+        name if name.contains("::") => cx.build_action(name, None).map_err(|e| e.to_string())?,
+        name => cx
+            .build_action(&format!("detente::{name}"), None)
+            .map_err(|e| e.to_string())?,
+    };
+    let context = match context {
+        "global" => None,
+        context => Some(Rc::new(
+            KeyBindingContextPredicate::parse(context).map_err(|e| e.to_string())?,
+        )),
+    };
+    KeyBinding::load(keystrokes, action, context, false, None, cx).map_err(|e| e.to_string())
 }
 
 /// Reads the settings file at `path` and puts it in effect. A file that cannot be read keeps

@@ -95,6 +95,10 @@ actions!(
         NextPane,
         /// Focus the previous pane.
         PreviousPane,
+        /// Move the focused pane's shown tab to the next pane.
+        MoveTabToNextPane,
+        /// Move the focused pane's shown tab to the previous pane.
+        MoveTabToPreviousPane,
         /// Go to the next change of a diff, across files (WORKSP-8).
         NextChange,
         /// Go to the previous change of a diff, across files.
@@ -237,6 +241,16 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(
             secondary("cmd-k cmd-left", "ctrl-k ctrl-left"),
             PreviousPane,
+            w,
+        ),
+        KeyBinding::new(
+            secondary("cmd-k shift-right", "ctrl-k shift-right"),
+            MoveTabToNextPane,
+            w,
+        ),
+        KeyBinding::new(
+            secondary("cmd-k shift-left", "ctrl-k shift-left"),
+            MoveTabToPreviousPane,
             w,
         ),
     ]

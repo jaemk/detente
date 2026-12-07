@@ -30,6 +30,10 @@ pub struct Settings {
     pub raise: bool,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
     pub colors: Colors,
+    /// Key bindings added to or removed from the defaults: by key context (`global` for
+    /// bindings in every context), keystrokes to an action name, or to `""` to remove the
+    /// bindings of those keystrokes there.
+    pub keys: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for Settings {
@@ -38,6 +42,7 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             raise: true,
             colors: Colors::default(),
+            keys: BTreeMap::new(),
         }
     }
 }

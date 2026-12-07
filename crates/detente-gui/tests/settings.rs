@@ -130,6 +130,68 @@ fn the_settings_file_is_read_again_when_it_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn keys_are_bound_and_unbound_by_the_settings(cx: &mut TestAppContext) {
+    use detente_gui::instance::Instance;
+    use gpui::VisualTestContext;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    std::fs::write(dir.path().join("b.rs"), "b\n").unwrap();
+    std::fs::write(dir.path().join("c.rs"), "c\n").unwrap();
+    for path in ["a.rs", "b.rs", "c.rs"] {
+        let open = Command::Open {
+            repo: dir.path().to_path_buf(),
+            path: path.into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        };
+        run(cx, Target::Focused, open).unwrap();
+    }
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let panes = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).panes().len());
+    let set = |cx: &mut VisualTestContext, text: &str| {
+        let settings = Settings::parse(text).unwrap();
+        cx.update(|_, cx| settings::set(settings, cx));
+        cx.run_until_parked();
+    };
+    let error = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<settings::AppSettings>().error.clone())
+    };
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let split = format!("{}-\\", detente_gui::SECONDARY);
+
+    set(
+        vcx,
+        &format!("[keys.Workspace]\n\"alt-s\" = \"SplitRight\"\n'{split}' = \"\"\n"),
+    );
+    assert_eq!(error(vcx), None);
+    vcx.simulate_keystrokes(&split);
+    assert_eq!(panes(vcx), 1, "the default binding is removed");
+    vcx.simulate_keystrokes("alt-s");
+    assert_eq!(panes(vcx), 2, "the new one splits");
+
+    set(
+        vcx,
+        "[keys.Workspace]\n\"alt-s\" = \"SplitRigth\"\n[keys.global]\n\"alt-q\" = \"Quit\"\n",
+    );
+    let message = error(vcx).unwrap();
+    assert!(message.contains("keys.Workspace.\"alt-s\""), "{message}");
+    assert!(message.contains("SplitRigth"), "{message}");
+    vcx.simulate_keystrokes("alt-s");
+    assert_eq!(panes(vcx), 2, "a binding that cannot be made is skipped");
+
+    set(vcx, "");
+    // To the first pane, which has two tabs to split.
+    vcx.simulate_keystrokes(&format!("{0}-k {0}-left", detente_gui::SECONDARY));
+    vcx.simulate_keystrokes(&split);
+    assert_eq!(panes(vcx), 3, "without settings the defaults are back");
+}
+
+#[gpui::test]
 fn colors_replace_the_theme_s_own(cx: &mut TestAppContext) {
     use gpui::Hsla;
     use gpui::component::theme::{Colorize, Theme};

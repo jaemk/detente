@@ -40,8 +40,10 @@ in the `Workspace` key context:
 | SplitRight | secondary-\ |
 | SplitDown | secondary-alt-\ |
 | NextPane / PreviousPane | secondary-k secondary-right / secondary-k secondary-left |
+| MoveTabToNextPane / MoveTabToPreviousPane | secondary-k shift-right / secondary-k shift-left |
 
-Not yet: moving tabs between panes by drag or key.
+A tab dragged onto another tab goes before it, in that pane or another; dragged onto a pane,
+it goes last. A pane left without tabs closes.
 
 ## WORKSP-3 Views
 
@@ -214,8 +216,16 @@ focus = "#89b4fa"   # and info, warning, error, added, removed
 [colors.dark.syntax]  # by token kind (`detente_core::settings::SYNTAX_KINDS`)
 keyword = "#cba6f7"
 string = "#a6e3a1"
+
+[keys.Diff]       # by key context: Workspace, Code, Conflicts, ResultEditor, Diff, Picker, or global
+j = "LineDown"    # an action of `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name`
+k = "LineUp"
+down = ""         # removes the bindings of these keys in this context
 ```
 
 A color that is not a color, or a token kind that is not one, is an error like an unknown key.
+A key binding that cannot be made (an unknown action, keystroke, or context) is logged and
+skipped; the others apply. Key bindings from the file take precedence over the defaults in the
+same context, and when the file changes they replace the ones it made before.
 
-Not yet: key bindings and vim mode.
+Not yet: vim mode.
