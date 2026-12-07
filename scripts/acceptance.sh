@@ -128,6 +128,9 @@ scenario_diff() {
     '.views[0].path == "src/lib.rs" and .views[0].base != null'
   shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; file list src/lib.rs, src/new.rs"
   focus
+  key F7
+  sleep 0.5
+  shot next-change "F7 scrolled to the f20 hunk: lines 75-79 above it at the top, removed old line 80 outlined, added new line 80 below"
   key F8
   r=$(gui send '{"command":"get_layout"}')
   check "F8 shows the next file" "$r" '.views[0].path == "src/new.rs"'
@@ -207,6 +210,10 @@ scenario_pull() {
   gui click 1300 129
   sleep 0.5
   shot conversation "the header's 'Conversation (5)' opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Timeline of 5 dated lines (commit, review request, 'reviewer requested changes' in red with 'See the f3 thread.' in a card, 'someone commented' with 'Answered there.', label added); a comment box with Comment at the bottom"
+  focus
+  key F7
+  sleep 0.5
+  shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment', and Show"
 }
 
 scenario_question() {

@@ -3,7 +3,7 @@
 //! new line numbers, syntax highlighting, and removed and added lines filled, and a pull
 //! request's review threads under the lines they are on (REVIEW-4).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,8 +20,8 @@ use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
-    ListAlignment, ListState, ScrollHandle, ScrollStrategy, StyledText, UniformListScrollHandle,
-    Window, div, list, prelude::*, px, relative, uniform_list,
+    ListAlignment, ListOffset, ListState, ScrollHandle, ScrollStrategy, StyledText,
+    UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
 use crate::{
@@ -36,6 +36,9 @@ pub use review::new_thread;
 
 /// Rows the page keys move.
 const PAGE: usize = 20;
+
+/// Items kept above a row scrolled to from out of view.
+const CONTEXT_ABOVE: usize = 5;
 
 /// An item of the diff's list: a row, or the review threads under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +99,8 @@ pub struct DiffView {
     pub sync_error: Option<String>,
     /// The thread (an index into the pull request's) the reply box is open on.
     pub replying: Option<usize>,
+    /// Resolved threads shown in full, by node id; the others show one line (REVIEW-4).
+    pub expanded: HashSet<String>,
     /// Whether a reply, comment, or review is being sent.
     pub sending: bool,
     reply: Entity<TextareaState>,
@@ -179,6 +184,7 @@ impl DiffView {
             description: false,
             sync_error: None,
             replying: None,
+            expanded: HashSet::new(),
             sending: false,
             reply: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -315,9 +321,19 @@ impl DiffView {
         });
     }
 
+    /// Scrolls row `row` into view. The list places only rows it has measured, so a row it has
+    /// not (far below, or above the top) goes to the top with a few rows of context above it.
     fn reveal(&self, row: usize) {
-        if let Some(&item) = self.item_of_row.get(row) {
+        let Some(&item) = self.item_of_row.get(row) else {
+            return;
+        };
+        if self.lines.bounds_for_item(item).is_some() {
             self.lines.scroll_to_reveal_item(item);
+        } else {
+            self.lines.scroll_to(ListOffset {
+                item_ix: item.saturating_sub(CONTEXT_ABOVE),
+                offset_in_item: px(0.),
+            });
         }
     }
 
@@ -625,6 +641,27 @@ impl DiffView {
         Ok(thread.id.clone())
     }
 
+    /// Whether thread `index` of the pull request shows one line: resolved, not expanded, and
+    /// not being replied to.
+    pub fn collapsed(&self, index: usize) -> bool {
+        self.pull
+            .as_ref()
+            .and_then(|p| p.threads.get(index))
+            .is_some_and(|t| t.resolved && !self.expanded.contains(&t.id))
+            && self.replying != Some(index)
+    }
+
+    /// Shows resolved thread `index` in full, or collapses it again.
+    pub fn toggle_thread(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
+        let id = self.thread_id(index)?;
+        if !self.expanded.remove(&id) {
+            self.expanded.insert(id);
+        }
+        self.lay_out();
+        cx.notify();
+        Ok(())
+    }
+
     /// Resolves thread `index` of the pull request, or unresolves it, here and then on GitHub.
     /// When GitHub refuses, the thread goes back to how it was and the error is shown.
     pub fn set_resolved(
@@ -639,6 +676,9 @@ impl DiffView {
             return Ok(());
         }
         thread.resolved = resolved;
+        // A thread resolved here collapses.
+        self.expanded.remove(&id);
+        self.lay_out();
         self.sync_error = None;
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
@@ -656,6 +696,7 @@ impl DiffView {
                 if let Some(thread) = thread.filter(|t| t.resolved == resolved) {
                     thread.resolved = !resolved;
                 }
+                this.lay_out();
                 let verb = if resolved { "resolve" } else { "unresolve" };
                 this.sync_error = Some(format!("could not {verb} the thread: {error}"));
                 cx.notify();
@@ -1127,6 +1168,55 @@ impl DiffView {
             .collect::<Vec<_>>()
             .join(", ");
             let here = rows.as_ref().is_some_and(|r| r.contains(&at));
+            let toggle = thread.resolved.then(|| {
+                let collapsed = self.collapsed(i);
+                Button::new(("toggle-thread", i))
+                    .ghost()
+                    .xsmall()
+                    .label(if collapsed { "Show" } else { "Hide" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let result = this.toggle_thread(i, cx);
+                        this.report(result, cx);
+                    }))
+            });
+            if self.collapsed(i) {
+                // One line: where, the tags, the first comment's author, and the comment count.
+                let first = thread.comments.first();
+                let author = first
+                    .and_then(|c| c.author.clone())
+                    .unwrap_or("ghost".into());
+                let count = match thread.comments.len() {
+                    1 => "1 comment".to_string(),
+                    n => format!("{n} comments"),
+                };
+                return h_flex()
+                    .id(("thread", i))
+                    .w_full()
+                    .max_w(px(720.))
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_1()
+                    .rounded_md()
+                    .bg(bg)
+                    .border_color(if here { info } else { border })
+                    .when(here, |d| d.bg(active))
+                    .opacity(0.7)
+                    .text_xs()
+                    .text_color(muted)
+                    .child(lines)
+                    .child(tags)
+                    .child(author)
+                    .child(div().flex_1().child(count))
+                    .children(toggle)
+                    .when(rows.is_some(), |d| {
+                        d.cursor_pointer().on_click(
+                            cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
+                        )
+                    })
+                    .into_any_element();
+            }
             let comments = thread.comments.iter().enumerate().map(|(j, comment)| {
                 v_flex()
                     .gap_1()
@@ -1163,7 +1253,8 @@ impl DiffView {
                         .text_xs()
                         .text_color(muted)
                         .child(lines)
-                        .child(tags),
+                        .child(div().flex_1().child(tags))
+                        .children(toggle),
                 )
                 .children(comments)
                 .child(self.thread_actions(i, thread.resolved, cx))

@@ -424,6 +424,23 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
     assert_eq!(resolved, [true, false], "the refused thread goes back");
     assert_eq!(error, Some("could not resolve the thread: no".into()));
 
+    // Resolved threads show one line until expanded, and while replied to.
+    let collapsed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.collapsed(0), d.collapsed(1))
+        })
+    };
+    assert_eq!(collapsed(vcx), (true, false));
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.toggle_thread(0, cx)))
+        .unwrap();
+    assert_eq!(collapsed(vcx), (false, false));
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.toggle_thread(0, cx)))
+        .unwrap();
+    assert_eq!(collapsed(vcx), (true, false));
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.toggle_thread(9, cx)))
+        .unwrap_err();
+
     let open = |vcx: &mut VisualTestContext, index| {
         vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(index, window, cx)))
     };
@@ -439,6 +456,11 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
     assert_eq!(send(vcx), Err("no reply is open".into()));
     assert_eq!(open(vcx, Some(9)), Err("no review thread 9".into()));
     open(vcx, Some(0)).unwrap();
+    assert_eq!(
+        collapsed(vcx),
+        (false, false),
+        "a thread replied to shows in full"
+    );
     write(vcx, "  ");
     assert_eq!(send(vcx), Err("the reply is empty".into()));
     write(vcx, "thanks");
