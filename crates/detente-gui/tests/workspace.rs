@@ -836,6 +836,13 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
         Some("repo - detente: b.rs @ work tree")
     );
     assert_eq!(session(cx, 0), None);
+
+    // A session that set its label retitles its window with its next command (`set_label`).
+    on(cx, 3, Some("fix"), Target::Window(2), Command::GetLayout).unwrap();
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("fix - detente: b.rs @ work tree")
+    );
 }
 
 #[gpui::test]
