@@ -292,22 +292,97 @@ pub struct PullRequest {
     pub additions: u64,
     pub deletions: u64,
     pub files: Vec<PullFile>,
+    /// The review threads, oldest first.
+    #[serde(default)]
+    pub threads: Vec<ReviewThread>,
 }
 
-const PULL_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
+/// The side of a diff a review thread is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// The base: the thread's lines are old lines.
+    Left,
+    /// The head: the thread's lines are new lines.
+    Right,
+}
+
+/// A review thread: comments on lines of a file of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewThread {
+    /// The GraphQL node id.
+    pub id: String,
+    pub path: String,
+    pub side: Side,
+    /// The last line commented on, on `side` at the head; `None` when outdated.
+    pub line: Option<u64>,
+    /// The first line, for a thread on several lines.
+    pub start_line: Option<u64>,
+    /// The last line at the commit commented on.
+    pub original_line: Option<u64>,
+    pub resolved: bool,
+    /// Whether the lines changed after the comments.
+    pub outdated: bool,
+    /// The first 100 comments, oldest first.
+    pub comments: Vec<ReviewComment>,
+}
+
+/// A comment of a review thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub id: String,
+    /// The author's login; `None` for a deleted account.
+    pub author: Option<String>,
+    /// In Markdown.
+    pub body: String,
+    /// RFC 3339.
+    pub created_at: String,
+    pub url: String,
+}
+
+const THREAD_FIELDS: &str = "pageInfo { hasNextPage endCursor }
+        nodes {
+          id path diffSide line startLine originalLine isResolved isOutdated
+          comments(first: 100) { nodes { id author { login } body createdAt url } }
+        }";
+
+/// The overview, a page of files, and with `$threads` the first page of review threads.
+fn pull_query() -> String {
+    format!(
+        "query($owner: String!, $name: String!, $number: Int!, $after: String, $threads: Boolean!) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequest(number: $number) {{
       id number title body url state isDraft
-      author { login }
+      author {{ login }}
       baseRefName headRefName baseRefOid headRefOid
       additions deletions
-      files(first: 100, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { path additions deletions viewerViewedState }
-      }
-    }
-  }
-}";
+      files(first: 100, after: $after) {{
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ path additions deletions viewerViewedState }}
+      }}
+      reviewThreads(first: 50) @include(if: $threads) {{
+        {THREAD_FIELDS}
+      }}
+    }}
+  }}
+}}"
+    )
+}
+
+/// A later page of review threads.
+fn threads_query() -> String {
+    format!(
+        "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequest(number: $number) {{
+      reviewThreads(first: 50, after: $after) {{
+        {THREAD_FIELDS}
+      }}
+    }}
+  }}
+}}"
+    )
+}
 
 impl Client {
     pub fn new(transport: Box<Transport>) -> Client {
@@ -327,7 +402,7 @@ impl Client {
         Ok(response["data"].clone())
     }
 
-    /// Pull request `number` of `repository`, with every changed file.
+    /// Pull request `number` of `repository`, with every changed file and review thread.
     pub fn pull_request(
         &mut self,
         repository: &Repository,
@@ -335,14 +410,16 @@ impl Client {
     ) -> Result<PullRequest, String> {
         let mut after = Value::Null;
         let mut pull: Option<PullRequest> = None;
+        let mut threads = Value::Null;
         loop {
             let data = self.graphql(
-                PULL_QUERY,
+                &pull_query(),
                 json!({
                     "owner": repository.owner,
                     "name": repository.name,
                     "number": number,
                     "after": after,
+                    "threads": pull.is_none(),
                 }),
             )?;
             let node = &data["repository"]["pullRequest"];
@@ -361,6 +438,7 @@ impl Client {
                 None => {
                     let mut first = overview(repository, node)?;
                     first.files = page;
+                    threads = node["reviewThreads"].clone();
                     pull = Some(first);
                 }
             }
@@ -370,7 +448,27 @@ impl Client {
             }
             after = info["endCursor"].clone();
         }
-        pull.ok_or_else(|| format!("no pull request {repository}#{number}"))
+        let mut pull = pull.ok_or_else(|| format!("no pull request {repository}#{number}"))?;
+        loop {
+            for node in threads["nodes"].as_array().into_iter().flatten() {
+                pull.threads.push(review_thread(node)?);
+            }
+            let info = &threads["pageInfo"];
+            if info["hasNextPage"].as_bool() != Some(true) {
+                break;
+            }
+            let data = self.graphql(
+                &threads_query(),
+                json!({
+                    "owner": repository.owner,
+                    "name": repository.name,
+                    "number": number,
+                    "after": info["endCursor"],
+                }),
+            )?;
+            threads = data["repository"]["pullRequest"]["reviewThreads"].clone();
+        }
+        Ok(pull)
     }
 
     /// Marks file `path` of the pull request with node id `pull` viewed, or not.
@@ -426,6 +524,40 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         additions: count(node, "additions")?,
         deletions: count(node, "deletions")?,
         files: Vec::new(),
+        threads: Vec::new(),
+    })
+}
+
+fn review_thread(node: &Value) -> Result<ReviewThread, String> {
+    let side = match node["diffSide"].as_str() {
+        Some("LEFT") => Side::Left,
+        Some("RIGHT") => Side::Right,
+        other => return Err(format!("unknown diff side {other:?}")),
+    };
+    let comments = node["comments"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            Ok(ReviewComment {
+                id: text(c, "id")?,
+                author: c["author"]["login"].as_str().map(str::to_owned),
+                body: text(c, "body").unwrap_or_default(),
+                created_at: text(c, "createdAt")?,
+                url: text(c, "url")?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(ReviewThread {
+        id: text(node, "id")?,
+        path: text(node, "path")?,
+        side,
+        line: node["line"].as_u64(),
+        start_line: node["startLine"].as_u64(),
+        original_line: node["originalLine"].as_u64(),
+        resolved: node["isResolved"].as_bool().unwrap_or(false),
+        outdated: node["isOutdated"].as_bool().unwrap_or(false),
+        comments,
     })
 }
 
@@ -572,13 +704,33 @@ mod tests {
                 },
             }}}})
         };
+        let thread = |id: &str, side: &str, line: Option<u64>| {
+            json!({
+                "id": id, "path": "a.rs", "diffSide": side, "line": line, "startLine": null,
+                "originalLine": 7, "isResolved": line.is_none(), "isOutdated": line.is_none(),
+                "comments": {"nodes": [
+                    {"id": "C1", "author": {"login": "me"}, "body": "why?", "createdAt": "2026-12-01T00:00:00Z", "url": "u1"},
+                    {"id": "C2", "author": null, "body": "because", "createdAt": "2026-12-02T00:00:00Z", "url": "u2"},
+                ]},
+            })
+        };
+        let mut first = node(vec![file("a.rs", "VIEWED")], Some("c1"));
+        first["data"]["repository"]["pullRequest"]["reviewThreads"] = json!({
+            "pageInfo": {"hasNextPage": true, "endCursor": "t1"},
+            "nodes": [thread("T1", "RIGHT", Some(9))],
+        });
+        let more = json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "pageInfo": {"hasNextPage": false, "endCursor": null},
+            "nodes": [thread("T2", "LEFT", None)],
+        }}}}});
         let sent = Arc::new(Mutex::new(Vec::new()));
         let pages = vec![
-            node(vec![file("a.rs", "VIEWED")], Some("c1")),
+            first,
             node(
                 vec![file("b.rs", "DISMISSED"), file("c.rs", "UNVIEWED")],
                 None,
             ),
+            more,
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         let pull = client.pull_request(&repository(), 12).unwrap();
@@ -612,10 +764,36 @@ mod tests {
                 ("c.rs", Viewed::Unviewed)
             ]
         );
+        let threads: Vec<_> = pull
+            .threads
+            .iter()
+            .map(|t| (t.id.as_str(), t.side, t.line, t.original_line, t.outdated))
+            .collect();
+        assert_eq!(
+            threads,
+            [
+                ("T1", Side::Right, Some(9), Some(7), false),
+                ("T2", Side::Left, None, Some(7), true)
+            ]
+        );
+        let comment = &pull.threads[0].comments[1];
+        assert_eq!(
+            (comment.author.as_deref(), comment.body.as_str()),
+            (None, "because")
+        );
         let sent = sent.lock().unwrap();
         assert_eq!(sent[0]["variables"]["after"], Value::Null);
+        assert_eq!(sent[0]["variables"]["threads"], true);
         assert_eq!(sent[1]["variables"]["after"], "c1");
         assert_eq!(sent[1]["variables"]["number"], 12);
+        assert_eq!(sent[1]["variables"]["threads"], false);
+        assert!(
+            sent[2]["query"]
+                .as_str()
+                .unwrap()
+                .contains("reviewThreads(first: 50, after: $after)")
+        );
+        assert_eq!(sent[2]["variables"]["after"], "t1");
     }
 
     #[test]
@@ -708,6 +886,7 @@ mod tests {
             additions: 0,
             deletions: 0,
             files: Vec::new(),
+            threads: Vec::new(),
         }
     }
 
