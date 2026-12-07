@@ -1515,6 +1515,7 @@ dependencies = [
  "gpui-kit",
  "log",
  "lsp-types",
+ "serde_json",
  "tempfile",
 ]
 

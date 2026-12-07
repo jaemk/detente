@@ -5,11 +5,13 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::Repo;
-use detente_core::github::{PullRequest, PullState, Viewed};
+use detente_core::github::{self, Client, PullRequest, PullState, Viewed};
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{
     Editor, EditorState, GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
     OverviewRulerDecorationCollection, OverviewRulerLane, Position, RangeDecoration,
@@ -18,11 +20,24 @@ use gpui::component::input::{
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, Entity, ScrollStrategy, UniformListScrollHandle, Window, div,
+    AnyElement, App, Context, Entity, Global, ScrollStrategy, UniformListScrollHandle, Window, div,
     prelude::*, px, uniform_list,
 };
 
-use crate::{NextChange, NextFile, PreviousChange, PreviousFile};
+use crate::{NextChange, NextFile, PreviousChange, PreviousFile, ToggleViewed};
+
+/// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
+/// their own.
+#[derive(Clone)]
+pub struct GitHub(pub Arc<dyn Fn() -> Result<Client, String> + Send + Sync>);
+
+impl Global for GitHub {}
+
+impl Default for GitHub {
+    fn default() -> Self {
+        GitHub(Arc::new(|| Ok(Client::new(github::http(github::token()?)))))
+    }
+}
 
 pub struct DiffView {
     repo: Repo,
@@ -49,6 +64,8 @@ pub struct DiffView {
     pub pull: Option<PullRequest>,
     /// Whether the pull request's description is shown.
     pub description: bool,
+    /// Why the last change sent to GitHub failed.
+    pub sync_error: Option<String>,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -120,6 +137,7 @@ impl DiffView {
             list: UniformListScrollHandle::new(),
             pull: None,
             description: false,
+            sync_error: None,
         };
         view.select(0, window, cx);
         view
@@ -327,6 +345,66 @@ impl DiffView {
         pull.files.iter().find(|f| f.path == path).map(|f| f.viewed)
     }
 
+    /// Marks file `path` of the pull request viewed, or not, here and then on GitHub. When
+    /// GitHub refuses, the file goes back to how it was and the error is shown.
+    pub fn set_viewed(
+        &mut self,
+        path: &Path,
+        viewed: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let shown = path.display().to_string();
+        let pull = self.pull.as_mut().ok_or("not a pull request")?;
+        let file = pull
+            .files
+            .iter_mut()
+            .find(|f| f.path == shown)
+            .ok_or(format!("{shown} is not a file of the pull request"))?;
+        let was = file.viewed;
+        let now = if viewed {
+            Viewed::Viewed
+        } else {
+            Viewed::Unviewed
+        };
+        if was == now {
+            return Ok(());
+        }
+        file.viewed = now;
+        self.sync_error = None;
+        cx.notify();
+        let (id, connect) = (pull.id.clone(), cx.default_global::<GitHub>().clone());
+        let path = shown.clone();
+        let sent = cx.background_spawn(async move { connect.0()?.set_viewed(&id, &path, viewed) });
+        cx.spawn(async move |this, cx| {
+            let Err(error) = sent.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let file = this
+                    .pull
+                    .as_mut()
+                    .and_then(|p| p.files.iter_mut().find(|f| f.path == shown));
+                if let Some(file) = file.filter(|f| f.viewed == now) {
+                    file.viewed = was;
+                }
+                this.sync_error = Some(format!("{shown}: {error}"));
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Marks the shown file viewed, or unviewed when it is.
+    pub fn toggle_viewed(&mut self, cx: &mut Context<Self>) {
+        let path = self.path().to_path_buf();
+        let viewed = self.viewed(&path) == Some(Viewed::Viewed);
+        if let Err(error) = self.set_viewed(&path, !viewed, cx) {
+            self.sync_error = Some(error);
+            cx.notify();
+        }
+    }
+
     /// The pull request's title, state, branches, and description.
     fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
@@ -399,6 +477,14 @@ impl DiffView {
                     .text_color(muted)
                     .child(summary),
             )
+            .children(self.sync_error.clone().map(|error| {
+                div()
+                    .px_3()
+                    .pb_2()
+                    .text_sm()
+                    .text_color(theme.red)
+                    .child(error)
+            }))
             .children(body)
             .into_any_element()
     }
@@ -416,11 +502,20 @@ impl DiffView {
             Status::Modified => ("M", theme.muted_foreground),
             Status::Deleted => ("D", theme.red),
         };
-        let viewed = match self.viewed(&file.path) {
-            Some(Viewed::Viewed) => "viewed",
-            Some(Viewed::Dismissed) => "changed",
-            _ => "",
-        };
+        let state = self.viewed(&file.path);
+        let changed = (state == Some(Viewed::Dismissed)).then_some("changed");
+        let path = file.path.clone();
+        let check = state.map(|state| {
+            Checkbox::new(("viewed", i))
+                .checked(state == Viewed::Viewed)
+                .tooltip("Viewed")
+                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    if let Err(error) = this.set_viewed(&path, *checked, cx) {
+                        this.sync_error = Some(error);
+                        cx.notify();
+                    }
+                }))
+        });
         let muted = theme.muted_foreground;
         h_flex()
             .id(("file", i))
@@ -436,7 +531,8 @@ impl DiffView {
                     .whitespace_nowrap()
                     .child(file.path.display().to_string()),
             )
-            .child(div().text_xs().text_color(muted).child(viewed))
+            .children(changed.map(|c| div().text_xs().text_color(muted).child(c)))
+            .children(check)
             .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
             .into_any_element()
     }
@@ -545,5 +641,6 @@ impl Render for DiffView {
             .on_action(
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
     }
 }
