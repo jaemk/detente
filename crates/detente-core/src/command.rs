@@ -344,6 +344,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },
+    /// Brings the window to the foreground, or, when the settings turn that off (WORKSP-7),
+    /// asks for the user's attention instead.
+    Raise,
     /// Reads the window's layout.
     GetLayout,
     /// Rearranges the window's views into `layout`, which places each view exactly once.
@@ -410,6 +413,12 @@ pub enum Outcome {
         view: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         highlight: Option<u64>,
+    },
+    /// The window raised, or, when `raised` is false, the window that asked for attention
+    /// because the settings turn raising off.
+    Raised {
+        window: u64,
+        raised: bool,
     },
     /// The highlight added, unique within its window.
     Highlighted {

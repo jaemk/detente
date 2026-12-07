@@ -18,6 +18,7 @@ pub mod findings;
 pub mod highlights;
 pub mod instance;
 pub mod questions;
+pub mod settings;
 pub mod tours;
 pub mod workspace;
 
@@ -316,7 +317,20 @@ pub fn open_window<V: Render>(
         app_id: Some("detente".into()),
         ..Default::default()
     };
-    gpui::open_window(options, cx, |window, cx| cx.new(|cx| build(window, cx)))
+    gpui::open_window(options, cx, |window, cx| {
+        settings::apply_theme(Some(window), cx);
+        window
+            .observe_window_appearance(|window, cx| settings::apply_theme(Some(window), cx))
+            .detach();
+        cx.new(|cx| build(window, cx))
+    })
+}
+
+/// Reads the settings file, and again whenever it changes.
+fn watch_settings(cx: &mut App) {
+    if let Some(path) = detente_core::settings::path() {
+        settings::watch(path, cx);
+    }
 }
 
 /// What to show for the repository containing `dir`: its unmerged files, or a message.
@@ -362,6 +376,7 @@ pub fn serve() -> anyhow::Result<()> {
     let report = failed.clone();
     application().run(move |cx| {
         init(cx);
+        watch_settings(cx);
         match serve_socket(cx) {
             Ok(true) => {}
             Ok(false) => cx.quit(),
@@ -382,6 +397,7 @@ pub fn run(dir: &Path) {
     let loaded = load(dir);
     application().run(move |cx| {
         init(cx);
+        watch_settings(cx);
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");
         }

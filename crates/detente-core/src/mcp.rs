@@ -104,6 +104,10 @@ impl<'a> Server<'a> {
                 .and_then(|t| self.send(t, Command::GetLayout))
                 .and_then(to_value),
             "layout" => self.set_layout(&args),
+            "raise" => self
+                .own_window()
+                .and_then(|t| self.send(t, Command::Raise))
+                .and_then(to_value),
             "get_selection" => int(&args, "view")
                 .and_then(|view| {
                     // Before the session has a window, the one the user last focused.
@@ -707,6 +711,12 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "raise",
+            "title": "Raise the window",
+            "description": "Bring this session's window to the foreground, e.g. to show the user something while it is behind other windows. When the user turned raising off in their settings, the window asks for attention instead (an urgency hint or dock bounce) and the result has raised: false.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+        {
             "name": "get_selection",
             "title": "Read the user's selection",
             "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. Use it when the user refers to code they selected or the place their cursor is.",
@@ -1023,6 +1033,10 @@ mod tests {
                     views: Vec::new(),
                     focused: 1,
                 }),
+                (Target::Window(window), Command::Raise) => Ok(Outcome::Raised {
+                    window,
+                    raised: true,
+                }),
                 (Target::Window(window), Command::Close { view }) => Ok(Outcome::Layout {
                     window,
                     layout: Layout::Pane(command::Pane {
@@ -1054,6 +1068,7 @@ mod tests {
                     | Command::GetLayout
                     | Command::ListFindings
                     | Command::SetLayout { .. }
+                    | Command::Raise
                     | Command::Close { .. },
                 ) => Err("unexpected".into()),
             })
@@ -1108,6 +1123,7 @@ mod tests {
                 "clear",
                 "get_layout",
                 "layout",
+                "raise",
                 "get_selection",
                 "close",
                 "ask",
@@ -1654,6 +1670,11 @@ mod tests {
         assert_eq!(sent.borrow().last().unwrap().1, Command::Close { view: 1 });
         let bare = call(&mut server, 5, "close", json!({}));
         assert_eq!(bare["content"][0]["text"], "close needs a view");
+
+        let raised = call(&mut server, 6, "raise", json!({}));
+        assert_eq!(raised["structuredContent"]["outcome"], "raised");
+        assert_eq!(raised["structuredContent"]["raised"], true);
+        assert_eq!(sent.borrow().last().unwrap().1, Command::Raise);
     }
 
     #[test]

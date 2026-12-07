@@ -5,7 +5,7 @@
 # only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
 #
 # Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
-# Scenarios: open diff pull question tour findings
+# Scenarios: open diff pull question tour findings settings
 #
 # Writes local/acceptance/: report.md (each screenshot and what it should show), the
 # screenshots, and each scenario's app log. Exits 1 when a check fails.
@@ -20,6 +20,9 @@ rm -rf "$out"
 mkdir -p "$out"
 export GUI_STATE="$out/state" GUI_DISPLAY=${ACCEPTANCE_DISPLAY:-:98} GUI_OFFLINE=1
 export DISPLAY=$GUI_DISPLAY
+# The suite's own settings file, so the user's does not change what it shows; absent, the
+# defaults.
+export DETENTE_CONFIG="$out/config.toml"
 gui() { bash "$root/scripts/gui.sh" "$@"; }
 
 failed=0
@@ -250,7 +253,27 @@ scenario_findings() {
   shot list "findings panel: 'Overflow' (high) above 'Name is vague' (low)"
 }
 
-all=(open diff pull question tour findings)
+scenario_settings() {
+  local r
+  r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --arg rev "$head" \
+    '{command:"open_diff", repo:$repo, base:$base, rev:$rev}')")
+  check "open_diff opens a view" "$r" '.outcome == "opened"'
+  r=$(gui send '{"command":"raise"}')
+  check "raise raises by default" "$r" '.outcome == "raised" and .raised == true'
+  printf 'theme = "dark"\nraise = false\n' >"$DETENTE_CONFIG"
+  sleep 1.5
+  r=$(gui send '{"command":"raise"}')
+  check "with raise = false, raise asks for attention" "$r" '.raised == false'
+  shot dark "the src/lib.rs diff in the dark theme: dark background, light text, readable red and green rows"
+  printf 'theme = "light"\n' >"$DETENTE_CONFIG"
+  sleep 1.5
+  r=$(gui send '{"command":"raise"}')
+  check "raise is back on" "$r" '.raised == true'
+  shot light "the same diff in the light theme"
+  rm -f "$DETENTE_CONFIG"
+}
+
+all=(open diff pull question tour findings settings)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 
