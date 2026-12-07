@@ -140,6 +140,9 @@ pub struct DiffView {
     summary: Entity<TextareaState>,
     /// What the last change sent to GitHub did, when it is worth saying.
     pub notice: Option<String>,
+    /// The comments whose suggestions were committed here (REVIEW-4), by node id, with the
+    /// commit; `None` while it is being sent.
+    pub committed: HashMap<String, Option<String>>,
     /// Whether the pull request's conversation shows beside the diff.
     pub conversation: bool,
     comment: Entity<TextareaState>,
@@ -269,6 +272,7 @@ impl DiffView {
                     .placeholder("Summary (optional)")
             }),
             notice: None,
+            committed: HashMap::new(),
             conversation: false,
             comment: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -293,6 +297,9 @@ impl DiffView {
     /// Shows the view as pull request `pull`, with its description open when it has one.
     pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         self.description = !pull.body.trim().is_empty();
+        if self.pull.as_ref().map(|p| &p.head_oid) != Some(&pull.head_oid) {
+            self.committed.clear();
+        }
         self.pull = Some(pull);
         self.full_range = None;
         self.range_start = None;
@@ -909,6 +916,100 @@ impl DiffView {
                 this.lay_out();
                 let verb = if resolved { "resolve" } else { "unresolve" };
                 this.sync_error = Some(format!("could not {verb} the thread: {error}"));
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// The suggested change in comment `comment` of thread `index`, when it can be committed:
+    /// the thread is on the new lines, current, and not resolved.
+    pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
+        let thread = self.pull.as_ref()?.threads.get(index)?;
+        if thread.side != Side::Right || thread.outdated || thread.resolved {
+            return None;
+        }
+        thread.line?;
+        github::suggestion(&thread.comments.get(comment)?.body)
+    }
+
+    /// Commits the suggested change in comment `comment` of thread `index` to the pull
+    /// request's head branch on GitHub (REVIEW-4). The file is read at the head shown here and
+    /// the commit expects that head, so it fails if the branch has moved since. Once GitHub has
+    /// it, the notice names the commit; when GitHub refuses, the error is shown.
+    pub fn commit_suggestion(
+        &mut self,
+        index: usize,
+        comment: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        let thread = pull
+            .threads
+            .get(index)
+            .ok_or_else(|| format!("no review thread {index}"))?;
+        let id = thread
+            .comments
+            .get(comment)
+            .ok_or_else(|| format!("no comment {comment} in the thread"))?
+            .id
+            .clone();
+        let suggested = self
+            .suggestion(index, comment)
+            .ok_or("the comment has no suggestion that can be committed")?;
+        if !self.committed.is_empty() {
+            return Err(
+                "a suggestion was committed: open the pull request again to commit another".into(),
+            );
+        }
+        let repository = pull
+            .head_repository
+            .clone()
+            .ok_or("the pull request's head repository is gone")?;
+        let end = thread.line.unwrap_or_default();
+        let start = thread.start_line.unwrap_or(end);
+        let path = thread.path.clone();
+        let text = self
+            .repo
+            .read(Some(&pull.head_oid), Path::new(&path))
+            .map_err(|e| e.to_string())?;
+        let changed = github::apply_suggestion(&text, start, end, &suggested)?;
+        if changed == text {
+            return Err("the file already has the suggestion".into());
+        }
+        let (branch, head) = (pull.head_ref.clone(), pull.head_oid.clone());
+        self.committed.insert(id.clone(), None);
+        self.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let sent = cx.background_spawn(async move {
+            connect.0()?.commit_file(
+                &repository,
+                &branch,
+                &head,
+                &path,
+                changed.as_bytes(),
+                "Apply suggestion from code review",
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(oid) => {
+                        let short = oid.get(..7).unwrap_or(&oid).to_owned();
+                        this.notice = Some(format!(
+                            "committed the suggestion as {short}; open the pull request again to see it"
+                        ));
+                        this.committed.insert(id, Some(oid));
+                    }
+                    Err(error) => {
+                        this.committed.remove(&id);
+                        this.sync_error = Some(format!("could not commit the suggestion: {error}"));
+                    }
+                }
                 cx.notify();
             });
         })
@@ -1552,24 +1653,33 @@ impl DiffView {
                     })
                     .into_any_element();
             }
-            let comments = thread.comments.iter().enumerate().map(|(j, comment)| {
-                v_flex()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(comment.author.clone().unwrap_or("ghost".into()))
-                            .when(comment.pending, |d| {
-                                d.child(div().text_color(warning).child("pending"))
-                            }),
-                    )
-                    .child(TextView::markdown(
-                        ("thread-comment", i * 1000 + j),
-                        review::shown_body(&comment.body),
-                    ))
-            });
+            let comments: Vec<_> = thread
+                .comments
+                .iter()
+                .enumerate()
+                .map(|(j, comment)| {
+                    let commit = self
+                        .suggestion(i, j)
+                        .map(|_| self.commit_button(i, j, &comment.id, cx));
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(comment.author.clone().unwrap_or("ghost".into()))
+                                .when(comment.pending, |d| {
+                                    d.child(div().text_color(warning).child("pending"))
+                                }),
+                        )
+                        .child(TextView::markdown(
+                            ("thread-comment", i * 1000 + j),
+                            review::shown_body(&comment.body),
+                        ))
+                        .children(commit)
+                })
+                .collect();
             v_flex()
                 .id(("thread", i))
                 .w_full()
@@ -1604,6 +1714,28 @@ impl DiffView {
 }
 
 impl DiffView {
+    /// The button committing the suggestion in comment `j` of thread `i`, or what became of it.
+    fn commit_button(&self, i: usize, j: usize, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (label, done) = match self.committed.get(id) {
+            Some(Some(_)) => ("Committed", true),
+            Some(None) => ("Committing...", true),
+            None => ("Commit suggestion", false),
+        };
+        h_flex()
+            .child(
+                Button::new(("commit-suggestion", i * 1000 + j))
+                    .ghost()
+                    .small()
+                    .label(label)
+                    .disabled(done)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let result = this.commit_suggestion(i, j, cx);
+                        this.report(result, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// Thread `i`'s reply box when it is open, else its Reply button, and its Resolve or
     /// Unresolve button.
     fn thread_actions(&self, i: usize, resolved: bool, cx: &mut Context<Self>) -> AnyElement {

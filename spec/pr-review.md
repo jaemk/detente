@@ -77,7 +77,11 @@ author, and the comment count) with Show, which expands them, and Hide collapses
 a thread resolved here collapses, and one being replied to shows in full. New comments are
 REVIEW-6; the new comment box's Suggest adds the new lines it is on in a `suggestion` block
 (refused when the last line is removed), and comments show such blocks headed "Suggested
-change" (`crates/detente-gui/tests/pulls.rs`). Not yet: committing a suggestion from here.
+change". A comment with a suggestion on a current, unresolved thread on the new lines has
+Commit suggestion, which replaces the thread's lines with it in the file at the head shown and
+commits that to the head branch on GitHub, expecting that head (so it fails if the branch has
+moved); the notice names the commit, and another suggestion waits until the pull request is
+opened again (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/github.rs`).
 
 ## REVIEW-5 Conversation panel
 

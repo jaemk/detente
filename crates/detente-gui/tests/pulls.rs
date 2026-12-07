@@ -64,6 +64,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         head_ref: "fix".into(),
         base_oid: base_oid.into(),
         head_oid: head_oid.into(),
+        head_repository: Some("o/n".into()),
         additions: 2,
         deletions: 2,
         files: vec![
@@ -542,6 +543,122 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
             &json!({"thread": "T_new", "body": "thanks", "review": null}),
             &json!({"thread": "T_bad", "body": "maybe", "review": null}),
         ]
+    );
+}
+
+#[gpui::test]
+fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses the first commit and makes the next one.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let mut sent = record.lock().unwrap();
+                sent.push(body);
+                Ok(if sent.len() == 1 {
+                    json!({"errors": [{"message": "moved"}]})
+                } else {
+                    json!({"data": {"createCommitOnBranch": {"commit": {"oid": "abcdef0123"}}}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    let suggest = "Better:\n```suggestion\nTWO\n```\n";
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), suggest),
+        thread("a.rs", Side::Left, Some(1), suggest),
+        thread("a.rs", Side::Right, Some(1), "no suggestion"),
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let suggestions =
+        vcx.update(|_, cx| [0, 1, 2].map(|i| diff.read(cx).suggestion(i, 0).is_some()));
+    assert_eq!(suggestions, [true, false, false], "only new lines take one");
+    let commit = |vcx: &mut VisualTestContext, i| {
+        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.commit_suggestion(i, 0, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let committed = d
+                .committed
+                .get("C_Better:\n```suggestion\nTWO\n```\n")
+                .cloned();
+            (committed, d.notice.clone(), d.sync_error.clone())
+        })
+    };
+    let none = Err("the comment has no suggestion that can be committed".to_owned());
+    assert_eq!(commit(vcx, 1), none);
+    assert_eq!(commit(vcx, 2), none);
+    assert_eq!(commit(vcx, 9), Err("no review thread 9".into()));
+
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pull.as_mut().unwrap().head_repository = None));
+    assert_eq!(
+        commit(vcx, 0),
+        Err("the pull request's head repository is gone".into())
+    );
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.pull.as_mut().unwrap().head_repository = Some("ann/n".into())
+        })
+    });
+
+    commit(vcx, 0).unwrap();
+    assert_eq!(
+        state(vcx),
+        (
+            None,
+            None,
+            Some("could not commit the suggestion: moved".into())
+        )
+    );
+    commit(vcx, 0).unwrap();
+    assert_eq!(
+        state(vcx),
+        (
+            Some(Some("abcdef0123".into())),
+            Some(
+                "committed the suggestion as abcdef0; open the pull request again to see it".into()
+            ),
+            None
+        )
+    );
+    assert_eq!(
+        commit(vcx, 0),
+        Err("a suggestion was committed: open the pull request again to commit another".into())
+    );
+
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[1]["variables"]["input"],
+        json!({
+            "branch": {"repositoryNameWithOwner": "ann/n", "branchName": "fix"},
+            "expectedHeadOid": head,
+            "message": {"headline": "Apply suggestion from code review"},
+            "fileChanges": {"additions": [{"path": "a.rs", "contents": "VFdPCg=="}]},
+        })
     );
 }
 

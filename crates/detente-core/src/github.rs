@@ -366,6 +366,10 @@ pub struct PullRequest {
     pub head_ref: String,
     pub base_oid: String,
     pub head_oid: String,
+    /// The repository the head branch is in (`OWNER/NAME`, a fork's for a pull request from
+    /// one); `None` when it was deleted.
+    #[serde(default)]
+    pub head_repository: Option<String>,
     pub additions: u64,
     pub deletions: u64,
     pub files: Vec<PullFile>,
@@ -502,6 +506,7 @@ fn pull_query() -> String {
       id number title body url state isDraft
       author {{ login }}
       baseRefName headRefName baseRefOid headRefOid
+      headRepository {{ nameWithOwner }}
       additions deletions
       files(first: 100, after: $after) {{
         pageInfo {{ hasNextPage endCursor }}
@@ -839,6 +844,98 @@ impl Client {
         );
         self.graphql(&query, json!({ "thread": thread })).map(drop)
     }
+
+    /// Commits `contents` as file `path` to branch `branch` of repository `repository`
+    /// (`OWNER/NAME`) with message `headline`, when the branch's head is still
+    /// `expected_head`. Returns the new commit's oid.
+    pub fn commit_file(
+        &mut self,
+        repository: &str,
+        branch: &str,
+        expected_head: &str,
+        path: &str,
+        contents: &[u8],
+        headline: &str,
+    ) -> Result<String, String> {
+        let query = "mutation($input: CreateCommitOnBranchInput!) { \
+             createCommitOnBranch(input: $input) { commit { oid } } }";
+        let input = json!({
+            "branch": { "repositoryNameWithOwner": repository, "branchName": branch },
+            "expectedHeadOid": expected_head,
+            "message": { "headline": headline },
+            "fileChanges": { "additions": [{ "path": path, "contents": base64(contents) }] },
+        });
+        let data = self.graphql(query, json!({ "input": input }))?;
+        data["createCommitOnBranch"]["commit"]["oid"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "GitHub sent no commit".to_owned())
+    }
+}
+
+/// `bytes` in standard base64, padded.
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(DIGITS[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The lines of the first `suggestion` block in comment `body`, each ending in a line break.
+pub fn suggestion(body: &str) -> Option<String> {
+    let mut lines = body.split_inclusive('\n');
+    lines.find(|line| {
+        line.trim_start()
+            .strip_prefix("```suggestion")
+            .is_some_and(|rest| rest.trim().is_empty())
+    })?;
+    let mut suggested = String::new();
+    for line in lines {
+        if line.trim_start().starts_with("```") {
+            return Some(suggested);
+        }
+        suggested.push_str(line);
+        if !line.ends_with('\n') {
+            suggested.push('\n');
+        }
+    }
+    None
+}
+
+/// `text` with lines `start` to `end` (1-based, inclusive) replaced by `replacement` (lines
+/// each ending in a line break, as [`suggestion`] gives).
+pub fn apply_suggestion(
+    text: &str,
+    start: u64,
+    end: u64,
+    replacement: &str,
+) -> Result<String, String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let (start, end) = (start as usize, end as usize);
+    if start == 0 || end < start || end > lines.len() {
+        return Err(format!("lines {start}-{end} are not in the file"));
+    }
+    let mut out: String = lines[..start - 1].concat();
+    let mut replacement = replacement.to_owned();
+    if end == lines.len() && !lines[end - 1].ends_with('\n') && replacement.ends_with('\n') {
+        // Keep a file without a last line break without one.
+        replacement.pop();
+    }
+    out.push_str(&replacement);
+    out.push_str(&lines[end..].concat());
+    Ok(out)
 }
 
 fn text(node: &Value, key: &str) -> Result<String, String> {
@@ -875,6 +972,9 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         head_ref: text(node, "headRefName")?,
         base_oid: text(node, "baseRefOid")?,
         head_oid: text(node, "headRefOid")?,
+        head_repository: node["headRepository"]["nameWithOwner"]
+            .as_str()
+            .map(str::to_owned),
         additions: count(node, "additions")?,
         deletions: count(node, "deletions")?,
         files: Vec::new(),
@@ -1338,6 +1438,7 @@ mod tests {
             "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
             "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
             "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0", "headRefOid": "h0",
+            "headRepository": {"nameWithOwner": "ann/n"},
             "additions": 1, "deletions": 1,
             "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
             "labels": {"nodes": [{"name": "bug", "color": "d73a4a"}]},
@@ -1375,6 +1476,7 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let mut client = Client::new(transport(vec![first, second], sent.clone()));
         let pull = client.pull_request(&repository(), 12).unwrap();
+        assert_eq!(pull.head_repository.as_deref(), Some("ann/n"));
         assert_eq!(
             pull.labels,
             [Label {
@@ -1656,6 +1758,7 @@ mod tests {
             head_ref: "fix".into(),
             base_oid: base_oid.into(),
             head_oid: head_oid.into(),
+            head_repository: None,
             additions: 0,
             deletions: 0,
             files: Vec::new(),
@@ -1668,6 +1771,81 @@ mod tests {
             checks: Vec::new(),
             timeline: Vec::new(),
         }
+    }
+
+    #[test]
+    fn base64_is_padded() {
+        let cases = [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("hi\n?>", "aGkKPz4="),
+        ];
+        for (text, encoded) in cases {
+            assert_eq!(base64(text.as_bytes()), encoded, "{text:?}");
+        }
+        assert_eq!(base64(&[0xff, 0xfe, 0xfd]), "//79");
+    }
+
+    #[test]
+    fn suggestions_are_read_and_applied() {
+        let body = "Try:\n```suggestion\nlet a = 1;\nlet b = 2;\n```\nok";
+        let suggested = suggestion(body).unwrap();
+        assert_eq!(suggested, "let a = 1;\nlet b = 2;\n");
+        assert_eq!(suggestion("```suggestion\n```"), Some(String::new()));
+        assert_eq!(suggestion("```rust\nx\n```"), None);
+        assert_eq!(suggestion("```suggestion\nunclosed"), None);
+
+        let text = "one\ntwo\nthree\n";
+        assert_eq!(
+            apply_suggestion(text, 2, 2, &suggested).unwrap(),
+            "one\nlet a = 1;\nlet b = 2;\nthree\n"
+        );
+        assert_eq!(
+            apply_suggestion(text, 1, 3, "").unwrap(),
+            "",
+            "an empty suggestion deletes the lines"
+        );
+        assert_eq!(
+            apply_suggestion("one\ntwo", 2, 2, "2\n").unwrap(),
+            "one\n2",
+            "no last line break is added"
+        );
+        assert_eq!(
+            apply_suggestion(text, 3, 4, "x\n"),
+            Err("lines 3-4 are not in the file".into())
+        );
+    }
+
+    #[test]
+    fn files_are_committed_to_the_head_branch() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let pages = vec![
+            json!({"data": {"createCommitOnBranch": {"commit": {"oid": "c1"}}}}),
+            json!({"errors": [{"message": "Expected branch to point to \"h0\""}]}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let oid = client
+            .commit_file("o/n", "fix", "h0", "src/a.rs", b"foo", "Apply suggestion")
+            .unwrap();
+        assert_eq!(oid, "c1");
+        assert!(
+            client
+                .commit_file("o/n", "fix", "h0", "src/a.rs", b"foo", "Apply suggestion")
+                .unwrap_err()
+                .contains("Expected branch")
+        );
+        assert_eq!(
+            sent.lock().unwrap()[0]["variables"]["input"],
+            json!({
+                "branch": {"repositoryNameWithOwner": "o/n", "branchName": "fix"},
+                "expectedHeadOid": "h0",
+                "message": {"headline": "Apply suggestion"},
+                "fileChanges": {"additions": [{"path": "src/a.rs", "contents": "Zm9v"}]},
+            })
+        );
     }
 
     #[test]
