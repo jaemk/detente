@@ -403,6 +403,73 @@ fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "fn helper() {}\nfn main() { helper(); }\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "b"]);
+    std::fs::write(
+        d.join("b.rs"),
+        "fn fresh() {}\nfn helper() {}\nfn main() { fresh(); }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("c.rs"), "fn fresh() {}\n").unwrap();
+    git(d, &["add", "c.rs"]);
+    assert_eq!(run(cx, diff(d, "b.rs", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let rows = cx.update(|cx| view.read(cx).diff.rows.clone());
+    let removed = rows
+        .iter()
+        .position(|r| matches!(r, Row::Removed { .. }))
+        .unwrap();
+    let added = rows
+        .iter()
+        .position(|r| matches!(r, Row::Added { .. }))
+        .unwrap();
+    let base = cx.update(|cx| view.read(cx).base.clone());
+    let definition = |cx: &mut TestAppContext, row, name: &str| {
+        cx.update(|cx| view.update(cx, |v, cx| v.open_definition(row, name.into(), cx)));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let ws = w.workspace.read(cx);
+            let code = ws
+                .tabs()
+                .filter_map(|t| Some((t.id, t.view.code()?.read(cx))))
+                .last()
+                .map(|(id, c)| {
+                    (
+                        id,
+                        c.rev.clone(),
+                        c.location.path.clone(),
+                        c.location.line,
+                        c.choices.len(),
+                    )
+                });
+            (code, view.read(cx).status.clone().unwrap_or_default())
+        })
+    };
+
+    // The removed line is in the base revision.
+    let (code, status) = definition(cx, removed, "main");
+    assert_eq!(code, Some((2, Some(base.clone()), "b.rs".into(), 1, 0)));
+    assert_eq!(
+        status,
+        format!("main: b.rs:2 in {}", &base[..base.len().min(7)])
+    );
+
+    // An added line is in the work tree; the shown file's definition comes first.
+    let (code, status) = definition(cx, added, "fresh");
+    assert_eq!(code, Some((3, None, "b.rs".into(), 0, 2)));
+    assert_eq!(status, "fresh: 2 definitions in the work tree");
+
+    let (_, status) = definition(cx, added, "nowhere");
+    assert_eq!(status, "no definition of nowhere in the work tree");
+}
+
+#[gpui::test]
 fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

@@ -20,7 +20,7 @@ use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
-    ListAlignment, ListOffset, ListState, ScrollHandle, SharedString, StyledText,
+    InteractiveText, ListAlignment, ListOffset, ListState, ScrollHandle, SharedString, StyledText,
     UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
@@ -77,6 +77,16 @@ impl Default for GitHub {
     }
 }
 
+/// Asks the window to show the definitions of `name` in revision `rev` (the work tree when
+/// `None`), emitted on secondary-click of an identifier in a row (REVIEW-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenDefinition {
+    pub rev: Option<String>,
+    pub name: String,
+}
+
+impl gpui::EventEmitter<OpenDefinition> for DiffView {}
+
 pub struct DiffView {
     repo: Repo,
     /// The file or directory the diff is limited to; the whole repository when `None`.
@@ -87,6 +97,8 @@ pub struct DiffView {
     pub rev: Option<String>,
     /// Names `base..rev` in titles instead, e.g. for a proposed patch.
     pub label: Option<String>,
+    /// What the last definition search found (REVIEW-8), shown in the status bar.
+    pub status: Option<String>,
     /// The files changed, by path.
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
@@ -232,6 +244,7 @@ impl DiffView {
             list: UniformListScrollHandle::new(),
             pull: None,
             label: None,
+            status: None,
             description: false,
             sync_error: None,
             replying: None,
@@ -710,6 +723,16 @@ impl DiffView {
     /// The repository shown.
     pub fn repo(&self) -> &Repo {
         &self.repo
+    }
+
+    /// Asks for `name`'s definitions in the revision row `row` is from: `base` for a removed
+    /// row, else `rev` (REVIEW-8).
+    pub fn open_definition(&mut self, row: usize, name: String, cx: &mut Context<Self>) {
+        let rev = match self.diff.rows.get(row) {
+            Some(Row::Removed { .. }) => Some(self.base.clone()),
+            _ => self.rev.clone(),
+        };
+        cx.emit(OpenDefinition { rev, name });
     }
 
     /// `base..rev`, with the work tree named.
@@ -1276,6 +1299,21 @@ impl DiffView {
         let here = row == self.cursor;
         let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
         let selection = theme.selection;
+        let ranges = crate::conflicts::identifiers(&text);
+        let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
+        let view = cx.entity().downgrade();
+        let text = InteractiveText::new(
+            ("row-text", row),
+            StyledText::new(text).with_highlights(styles),
+        )
+        .on_click(ranges, move |ix, window, cx| {
+            if !window.modifiers().secondary(cx) {
+                return;
+            }
+            if let Some(name) = names.get(ix).cloned() {
+                let _ = view.update(cx, |view, cx| view.open_definition(row, name, cx));
+            }
+        });
         h_flex()
             .id(("row", row))
             .w_full()
@@ -1297,13 +1335,7 @@ impl DiffView {
                     .self_stretch()
                     .when_some(color, |d, c| d.bg(c)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pl_2()
-                    .child(StyledText::new(text).with_highlights(styles)),
-            )
+            .child(div().flex_1().min_w_0().pl_2().child(text))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 if event.modifiers().shift {
@@ -1760,7 +1792,13 @@ impl Render for DiffView {
                     .py_1()
                     .border_t_1()
                     .border_color(border)
-                    .child(h_flex().gap_2().child(at).children(comment))
+                    .child(
+                        h_flex().gap_2().child(at).children(comment).children(
+                            self.status
+                                .clone()
+                                .map(|s| div().text_color(muted).child(s)),
+                        ),
+                    )
                     .child(div().text_color(muted).child(place)),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));

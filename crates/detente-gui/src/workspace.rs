@@ -628,6 +628,65 @@ impl Workspace {
         }
     }
 
+    /// Searches for the definitions a diff view asks for off the UI thread, then shows them in
+    /// a code view tab of the focused pane, with the picker when there are several; the diff's
+    /// status bar says what was found (REVIEW-8).
+    fn open_definition(
+        &mut self,
+        diff: &Entity<DiffView>,
+        event: &crate::diff::OpenDefinition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (repo, here) = {
+            let d = diff.read(cx);
+            (d.repo().clone(), d.path().to_path_buf())
+        };
+        let (rev, name) = (event.rev.clone(), event.name.clone());
+        let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
+        let found =
+            cx.background_spawn(async move { search.definitions(wanted.as_deref(), &query) });
+        let diff = diff.downgrade();
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let shown = rev
+                    .as_deref()
+                    .map_or("the work tree".into(), crate::short_rev);
+                let status = match found {
+                    Err(error) => error.to_string(),
+                    Ok(found) if found.is_empty() => format!("no definition of {name} in {shown}"),
+                    Ok(mut found) => {
+                        found.sort_by_key(|l| l.path != here);
+                        let status = match found.as_slice() {
+                            [to] => {
+                                format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1)
+                            }
+                            many => format!("{name}: {} definitions in {shown}", many.len()),
+                        };
+                        match this.show(repo, rev, found[0].clone(), None, window, cx) {
+                            Ok(view) => {
+                                if found.len() > 1
+                                    && let Some(code) = this.view(view).cloned()
+                                {
+                                    code.update(cx, |code, cx| code.choose(found, window, cx));
+                                }
+                                status
+                            }
+                            Err(error) => error,
+                        }
+                    }
+                };
+                let _ = diff.update(cx, |diff, cx| {
+                    diff.status = Some(status);
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Shows `location` in the tab showing its file, else in a new tab of pane `pane` (the
     /// focused one when `None`).
     fn show(
@@ -700,6 +759,8 @@ impl Workspace {
                 let files = crate::diff::changed(&repo, &base, rev.as_deref(), scope.as_deref())?;
                 let view = cx.new(|cx| DiffView::new(repo, scope, base, rev, files, window, cx));
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&view, window, Self::open_definition)
+                    .detach();
                 self.add_tab(target, View::Diff(view))?
             }
         };
@@ -750,6 +811,8 @@ impl Workspace {
                     view
                 });
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&view, window, Self::open_definition)
+                    .detach();
                 self.add_tab(target, View::Diff(view))?
             }
         };
