@@ -235,7 +235,7 @@ pub enum Answer {
 
 /// A place to show: `path` of `repo` at `rev` (the work tree when `None`) scrolled to `lines`,
 /// or with `diff` the changes to it from `base` (defaulting as for `open_diff`) with `lines` in
-/// the new version.
+/// the new version, or with `pull` the changes to it in that pull request, shown in the window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub repo: PathBuf,
@@ -248,17 +248,30 @@ pub struct Place {
     pub diff: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// The number of a pull request shown in the window, whose view shows the place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<u64>,
 }
 
 impl Place {
-    /// `path:start-end`, with ` (changes)` for a diff.
+    /// `path:start-end`, with ` (changes)` for a diff and ` (#N)` for a pull request.
     pub fn describe(&self) -> String {
         let lines = self
             .lines
             .map(|l| format!(":{}-{}", l.start, l.end))
             .unwrap_or_default();
-        let diff = if self.diff { " (changes)" } else { "" };
-        format!("{}{lines}{diff}", self.path.display())
+        let kind = match self.pull {
+            Some(number) => format!(" (#{number})"),
+            None if self.diff => " (changes)".into(),
+            None => String::new(),
+        };
+        format!("{}{lines}{kind}", self.path.display())
+    }
+
+    /// Why the place cannot be shown, from its fields alone.
+    pub fn problem(&self) -> Option<&'static str> {
+        (self.pull.is_some() && (self.rev.is_some() || self.base.is_some()))
+            .then_some("a place in a pull request takes no rev or base")
     }
 }
 

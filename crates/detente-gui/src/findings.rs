@@ -125,6 +125,10 @@ impl Workspace {
         if findings.is_empty() {
             return Err("no findings to add".into());
         }
+        for (i, finding) in findings.iter().enumerate() {
+            self.check_shown(&finding.place, cx)
+                .map_err(|e| format!("finding {i}: {e}"))?;
+        }
         if self.finding_comment.is_none() {
             let comment = cx.new(|cx| {
                 TextareaState::new(window, cx)

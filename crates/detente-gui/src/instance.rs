@@ -566,7 +566,13 @@ fn diff_base(repo: &Repo, base: Option<String>, rev: Option<&str>) -> Result<Str
 fn check_place(mut place: Place) -> Result<Place, String> {
     let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
     place.path = within(&repo, &place.path)?;
-    if place.diff {
+    if let Some(problem) = place.problem() {
+        return Err(problem.into());
+    }
+    if place.pull.is_some() {
+        // The window checks it against the pull request it shows.
+        place.diff = true;
+    } else if place.diff {
         let base = diff_base(&repo, place.base.take(), place.rev.as_deref())?;
         let changed = repo
             .changed(&base, place.rev.as_deref(), Some(&place.path))
