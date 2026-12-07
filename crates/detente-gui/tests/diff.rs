@@ -233,6 +233,47 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn generated_files_are_collapsed_until_shown(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("Cargo.lock"), "lock\n").unwrap();
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view1 = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = view1.read(cx);
+            (d.path().display().to_string(), d.generated_collapsed())
+        })
+    };
+    let generated: Vec<bool> =
+        vcx.update(|_, cx| view1.read(cx).files.iter().map(|f| f.generated).collect());
+    assert_eq!(generated, [true, false, false], "Cargo.lock, a.rs, b.rs");
+    assert_eq!(state(vcx), ("Cargo.lock".into(), true));
+
+    // F7 passes over a collapsed file's changes.
+    vcx.simulate_keystrokes("f7");
+    assert_eq!(state(vcx), ("a.rs".into(), false));
+    vcx.simulate_keystrokes("shift-f7");
+    assert_eq!(state(vcx), ("Cargo.lock".into(), true));
+    vcx.simulate_keystrokes("shift-f7 f7");
+    assert_eq!(state(vcx), ("a.rs".into(), false), "past it again");
+
+    vcx.simulate_keystrokes("f8 f8");
+    assert_eq!(state(vcx).0, "b.rs");
+    vcx.simulate_keystrokes("shift-f8 shift-f8");
+    vcx.update(|_, cx| view1.update(cx, |d, cx| d.show_generated(cx)));
+    assert_eq!(state(vcx), ("Cargo.lock".into(), false), "shown on request");
+    vcx.simulate_keystrokes("f8 shift-f8");
+    assert_eq!(state(vcx), ("Cargo.lock".into(), false), "and stays shown");
+}
+
+#[gpui::test]
 fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

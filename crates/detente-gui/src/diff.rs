@@ -131,6 +131,8 @@ pub struct DiffView {
     filter: Entity<InputState>,
     /// Whether the file list leaves out files marked viewed.
     pub unviewed_only: bool,
+    /// Generated files whose diff is shown; the others show a placeholder (REVIEW-3).
+    pub shown_generated: HashSet<PathBuf>,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -227,6 +229,7 @@ impl DiffView {
             timeline_scroll: ScrollHandle::new(),
             filter: cx.new(|cx| InputState::new(window, cx).placeholder("Filter files")),
             unviewed_only: false,
+            shown_generated: HashSet::new(),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         view.select(0, window, cx);
@@ -517,7 +520,12 @@ impl DiffView {
     /// Goes to the next hunk, or the next listed file's first.
     pub fn next_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.cursor;
-        match self.diff.hunks().into_iter().find(|&h| h > at) {
+        let hunks = if self.generated_collapsed() {
+            Vec::new()
+        } else {
+            self.diff.hunks()
+        };
+        match hunks.into_iter().find(|&h| h > at) {
             Some(row) => self.move_to(row, window, cx),
             None => self.step_file(1, window, cx),
         }
@@ -526,7 +534,12 @@ impl DiffView {
     /// Goes to the previous hunk, or the previous listed file's last.
     pub fn previous_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.cursor;
-        match self.diff.hunks().into_iter().rfind(|&h| h < at) {
+        let hunks = if self.generated_collapsed() {
+            Vec::new()
+        } else {
+            self.diff.hunks()
+        };
+        match hunks.into_iter().rfind(|&h| h < at) {
             Some(row) => self.move_to(row, window, cx),
             None => {
                 let before = self.selected;
@@ -554,6 +567,21 @@ impl DiffView {
         if let Some(&index) = usize::try_from(to).ok().and_then(|to| listed.get(to)) {
             self.select(index, window, cx);
         }
+    }
+
+    /// Whether the shown file is generated, vendored, or a lock file and its diff is not
+    /// shown (REVIEW-3).
+    pub fn generated_collapsed(&self) -> bool {
+        self.files
+            .get(self.selected)
+            .is_some_and(|f| f.generated && !self.shown_generated.contains(&f.path))
+    }
+
+    /// Shows the diff of the shown generated file.
+    pub fn show_generated(&mut self, cx: &mut Context<Self>) {
+        let path = self.path().to_path_buf();
+        self.shown_generated.insert(path);
+        cx.notify();
     }
 
     /// The indexes in `files` of the files the list shows: those whose path contains the
@@ -1211,6 +1239,9 @@ impl DiffView {
             )
             .child(counts)
             .children(changed.map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
+            .when(file.generated, |d| {
+                d.child(div().flex_none().text_xs().text_color(muted).child("gen"))
+            })
             .children(check.map(|c| div().flex_none().child(c)))
             .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
             .into_any_element()
@@ -1498,6 +1529,25 @@ impl Render for DiffView {
                     .child(rows),
             )
             .child(self.ruler(cx));
+        let body = if self.generated_collapsed() {
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(muted)
+                .child("Generated file, diff not shown")
+                .child(
+                    Button::new("show-generated")
+                        .small()
+                        .label("Show diff")
+                        .on_click(cx.listener(|this, _, _, cx| this.show_generated(cx))),
+                )
+                .into_any_element()
+        } else {
+            body.into_any_element()
+        };
         let diff = v_flex()
             .flex_1()
             .min_w_0()

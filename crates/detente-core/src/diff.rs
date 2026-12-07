@@ -25,6 +25,9 @@ pub struct Changed {
     /// Lines added and removed; 0 for a binary file.
     pub additions: usize,
     pub deletions: usize,
+    /// Whether the file is generated, vendored, or a lock file (REVIEW-3): by the work tree's
+    /// `linguist-generated` or `linguist-vendored` attribute, else by its name.
+    pub generated: bool,
 }
 
 impl Repo {
@@ -74,6 +77,7 @@ impl Repo {
                 status,
                 additions,
                 deletions,
+                generated: false,
             });
         }
         if rev.is_none() {
@@ -87,12 +91,88 @@ impl Repo {
                     path,
                     status: Status::Added,
                     deletions: 0,
+                    generated: false,
                 }
             }));
         }
         changed.sort_by(|a, b| a.path.cmp(&b.path));
+        self.mark_generated(&mut changed)?;
         Ok(changed)
     }
+
+    /// Sets `generated` on each of `files` by its attributes, else its name.
+    fn mark_generated(&self, files: &mut [Changed]) -> Result<(), Error> {
+        let mut attributes: HashMap<String, bool> = HashMap::new();
+        for chunk in files.chunks(500) {
+            let mut args = vec![
+                "check-attr".to_string(),
+                "-z".into(),
+                "linguist-generated".into(),
+                "linguist-vendored".into(),
+                "--".into(),
+            ];
+            args.extend(chunk.iter().map(|f| f.path.to_string_lossy().into_owned()));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = self.git(&args)?;
+            // `path NUL attribute NUL value NUL` for each path and attribute.
+            let fields: Vec<String> = out
+                .split(|b| *b == 0)
+                .map(|f| String::from_utf8_lossy(f).into_owned())
+                .collect();
+            for [path, _, value] in fields.as_chunks::<3>().0 {
+                let set = match value.as_str() {
+                    "set" | "true" => Some(true),
+                    "unset" | "false" => Some(false),
+                    _ => None,
+                };
+                if let Some(set) = set {
+                    let entry = attributes.entry(path.clone()).or_insert(set);
+                    *entry |= set;
+                }
+            }
+        }
+        for file in files {
+            let path = file.path.to_string_lossy();
+            file.generated = attributes
+                .get(path.as_ref())
+                .copied()
+                .unwrap_or_else(|| generated_by_name(&file.path));
+        }
+        Ok(())
+    }
+}
+
+/// Lock files, and files under vendored or generated directories or with minified names.
+fn generated_by_name(path: &Path) -> bool {
+    const LOCKS: &[&str] = &[
+        "Cargo.lock",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lockb",
+        "Gemfile.lock",
+        "composer.lock",
+        "poetry.lock",
+        "Pipfile.lock",
+        "uv.lock",
+        "go.sum",
+        "flake.lock",
+        "mix.lock",
+        "pubspec.lock",
+        "Podfile.lock",
+    ];
+    const DIRS: &[&str] = &["vendor", "node_modules", "third_party", "dist"];
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    LOCKS.contains(&name.as_ref())
+        || name.ends_with(".min.js")
+        || name.ends_with(".min.css")
+        || path
+            .parent()
+            .is_some_and(|p| p.iter().any(|c| DIRS.iter().any(|d| c == *d)))
 }
 
 /// The lines of a file's contents, as git counts them: 0 for a binary file (one with a NUL).
@@ -347,6 +427,57 @@ mod tests {
                 ("bin".to_string(), 0, 0),
                 ("src/new.rs".to_string(), 1, 0),
             ]
+        );
+    }
+
+    #[test]
+    fn generated_files_are_marked_by_attribute_and_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join("a.rs"), "x\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        for dir in ["gen", "vendor/lib", "src"] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        let files = [
+            ".gitattributes",
+            "Cargo.lock",
+            "app.min.js",
+            "gen/out.rs",
+            "src/main.rs",
+            "src/schema.rs",
+            "vendor/lib/x.c",
+            "yarn.lock",
+        ];
+        for f in files {
+            std::fs::write(d.join(f), "x\n").unwrap();
+        }
+        std::fs::write(
+            d.join(".gitattributes"),
+            "gen/** linguist-generated\nsrc/schema.rs linguist-generated=true\nyarn.lock -linguist-generated\n",
+        )
+        .unwrap();
+
+        let repo = Repo::discover(d).unwrap();
+        let generated: Vec<String> = repo
+            .changed("HEAD", None, None)
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.generated)
+            .map(|c| c.path.display().to_string())
+            .collect();
+        assert_eq!(
+            generated,
+            [
+                "Cargo.lock",
+                "app.min.js",
+                "gen/out.rs",
+                "src/schema.rs",
+                "vendor/lib/x.c"
+            ],
+            "yarn.lock is unmarked by its attribute"
         );
     }
 
