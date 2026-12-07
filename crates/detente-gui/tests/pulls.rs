@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, NewThread, PullFile, PullRequest, PullState, Repository, ReviewComment, ReviewEvent,
-    ReviewThread, Side, Viewed,
+    Client, Event, NewThread, PullFile, PullRequest, PullState, Repository, ReviewComment,
+    ReviewEvent, ReviewThread, Side, TimelineItem, Viewed,
 };
 use detente_gui::diff::{GitHub, Item, new_thread};
 use detente_gui::instance::{Instance, execute};
@@ -750,5 +750,96 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
             ("addPullRequestReviewThread", &thread("hmm")),
             ("deletePullRequestReview", &json!({"review": "PRR_1"})),
         ]
+    );
+}
+
+#[gpui::test]
+fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub answers comments with what was sent, and refuses "refuse".
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let vars = &body["variables"];
+                Ok(if vars["body"] == "refuse" {
+                    json!({"errors": [{"message": "no"}]})
+                } else {
+                    json!({"data": {"addComment": {"commentEdge": {"node": {
+                        "__typename": "IssueComment", "id": "IC_9",
+                        "createdAt": "2026-12-07T00:00:00Z", "author": {"login": "me"},
+                        "body": vars["body"], "url": "u"}}}}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.timeline = vec![TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("ann".into()),
+        event: Event::Commit {
+            oid: head.clone(),
+            headline: "fix".into(),
+        },
+    }];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    assert!(!vcx.update(|_, cx| diff.read(cx).conversation));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| diff.read(cx).conversation));
+
+    let post = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(text, window, cx)));
+        let result = vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let summaries: Vec<String> = d
+                .pull
+                .as_ref()
+                .unwrap()
+                .timeline
+                .iter()
+                .map(|i| i.summary())
+                .collect();
+            (summaries, d.comment_text(cx), d.sync_error.clone())
+        })
+    };
+    assert_eq!(post(vcx, "  "), Err("the comment is empty".into()));
+    post(vcx, "refuse").unwrap();
+    let (summaries, text, error) = state(vcx);
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(text, "refuse", "a refused comment stays in the box");
+    assert_eq!(error, Some("could not comment: no".into()));
+    post(vcx, "Looks good.").unwrap();
+    let (summaries, text, error) = state(vcx);
+    assert_eq!(summaries[1], "me commented");
+    assert_eq!((text.as_str(), error), ("", None));
+    let sent = sent.lock().unwrap();
+    assert_eq!(
+        sent.last().unwrap()["variables"],
+        json!({"pull": "PR_12", "body": "Looks good."})
     );
 }

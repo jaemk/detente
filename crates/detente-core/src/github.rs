@@ -683,6 +683,17 @@ impl Client {
         Ok(thread)
     }
 
+    /// Posts top-level comment `body` on the pull request with node id `pull`, returning it as
+    /// a timeline item.
+    pub fn add_comment(&mut self, pull: &str, body: &str) -> Result<TimelineItem, String> {
+        let query = "mutation($pull: ID!, $body: String!) { \
+             addComment(input: {subjectId: $pull, body: $body}) { commentEdge { node { \
+             __typename id createdAt author { login } body url } } } }";
+        let data = self.graphql(query, json!({ "pull": pull, "body": body }))?;
+        let node = &data["addComment"]["commentEdge"]["node"];
+        timeline::item(node)?.ok_or_else(|| "GitHub sent no comment".to_owned())
+    }
+
     /// Deletes the pending review with node id `review` and its comments.
     pub fn discard_review(&mut self, review: &str) -> Result<(), String> {
         let query = "mutation($review: ID!) { \
@@ -1344,6 +1355,37 @@ mod tests {
             serde_json::to_value(&pull.timeline[7]).unwrap(),
             json!({"at": at, "actor": "ann", "kind": "merged", "commit": "m1"})
         );
+    }
+
+    #[test]
+    fn top_level_comments_are_added() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let pages = vec![
+            json!({"data": {"addComment": {"commentEdge": {"node": {"__typename": "IssueComment",
+                "id": "IC_1", "createdAt": "2026-12-07T00:00:00Z", "author": {"login": "me"},
+                "body": "ok", "url": "u"}}}}}),
+            json!({"errors": [{"message": "no"}]}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let item = client.add_comment("PR_1", "ok").unwrap();
+        assert_eq!(item.actor.as_deref(), Some("me"));
+        assert_eq!(
+            item.event,
+            Event::Comment {
+                id: "IC_1".into(),
+                body: "ok".into(),
+                url: "u".into()
+            }
+        );
+        assert_eq!(client.add_comment("PR_1", "ok"), Err("no".into()));
+        let sent = sent.lock().unwrap();
+        assert!(
+            sent[0]["query"]
+                .as_str()
+                .unwrap()
+                .contains("addComment(input")
+        );
+        assert_eq!(sent[0]["variables"], json!({"pull": "PR_1", "body": "ok"}));
     }
 
     #[test]

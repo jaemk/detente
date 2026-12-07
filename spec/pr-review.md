@@ -26,8 +26,11 @@ Built: the description, state, and branches in the pull request's header (REVIEW
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
 of the timeline (commits, force-pushes, submitted reviews, comments, review requests, labels,
 closing, reopening, merging, draft changes, renames, and dismissals) are read with the pull
-request (`detente_core::github::TimelineItem`, with a one-line `summary`). Not yet: showing
-them, and replying to top-level comments.
+request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header's
+Conversation button shows them in a panel beside the diff, with review and comment bodies as
+Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
+timeline once GitHub has it. Not yet: links to force-push range diffs, and quoting a comment in
+a reply.
 
 ## REVIEW-3 Files
 
