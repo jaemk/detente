@@ -125,6 +125,8 @@ actions!(
         NewComment,
         /// Clear a diff's selection.
         ClearSelection,
+        /// Copy a diff's selected rows, or the cursor's row, to the clipboard.
+        CopyRows,
         /// Go to the next step of the tour under way (AGENT-5).
         NextStep,
         /// Go to the previous step of the tour under way.
@@ -226,6 +228,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-up", ExtendUp, d),
         KeyBinding::new("alt-c", NewComment, d),
         KeyBinding::new("escape", ClearSelection, d),
+        KeyBinding::new(secondary("cmd-c", "ctrl-c"), CopyRows, d),
         KeyBinding::new("f9", NextStep, w),
         KeyBinding::new("shift-f9", PreviousStep, w),
         KeyBinding::new("alt-]", NextActivity, w),

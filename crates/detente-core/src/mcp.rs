@@ -719,7 +719,7 @@ fn tools() -> Value {
         {
             "name": "get_selection",
             "title": "Read the user's selection",
-            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. Use it when the user refers to code they selected or the place their cursor is.",
+            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. Use it when the user refers to code they selected or the place their cursor is.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "view": { "type": "integer", "description": "View id; the focused pane's shown view when omitted." } },
@@ -1060,6 +1060,7 @@ mod tests {
                         base: None,
                     },
                     lines: Lines { start: 2, end: 3 },
+                    base_lines: None,
                     text: "two\nthree".into(),
                 }),
                 (

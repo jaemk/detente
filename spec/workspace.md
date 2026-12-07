@@ -81,8 +81,10 @@ user can point at code in the window and ask about it in the agent's terminal wi
 
 Built: the command `get_selection`, for a view or the focused pane's shown view: what the view
 shows, the lines the selection spans (the cursor's line when nothing is selected), and the
-selected text (`crates/detente-gui/tests/workspace.rs`). Not yet: character columns, and
-selections in the conflict view.
+selected text (`crates/detente-gui/tests/workspace.rs`). In a diff view, the selected rows (the
+cursor's when none are): `lines` in `rev` and `base_lines` in `base`, or both in `base` for removed
+rows only (`crates/detente-gui/tests/diff.rs`). Not yet: character columns, and selections in
+the conflict view.
 
 ## WORKSP-6 History
 
@@ -135,8 +137,9 @@ addition) in a virtualized list beside the selected file's diff, with every line
 versions (`detente_core::diff`, patience line diff) as virtualized rows: each row's line numbers
 in the old and new version, removed lines filled red and added lines green with a bar at their
 edge, syntax highlighting, the counts of removed and added lines, and the cursor's row outlined
-(moved by keys or a click) with its line numbers in each version below. Not yet: selecting and
-copying text, and scrollbar marks. A file missing on one side diffs as
+(moved by keys or a click) with its line numbers in each version below. Selected rows (the cursor's when none are) copy to the clipboard as text. A strip beside
+the rows marks each run of removed or added rows and the cursor, in proportion to the file;
+clicking a mark goes to its rows. Not yet: selecting text within lines. A file missing on one side diffs as
 empty there; one that is not text shows why. Opening the same diff again reloads its tab, and
 `get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
 Keys, in the `Diff` key context:
@@ -151,10 +154,10 @@ Keys, in the `Diff` key context:
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
 | ExtendDown / ExtendUp (select rows; shift-click too) | shift-down / shift-up |
 | ClearSelection | escape |
+| CopyRows | secondary-c |
 | NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
 
-Not yet: side-by-side, collapsed context, word-level changes, highlights and selections in
-diffs, choosing the shown file by command, renames, and computing off the UI thread.
+Not yet: side-by-side, collapsed context, word-level changes, highlights in diffs, choosing the shown file by command, renames, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 

@@ -372,11 +372,12 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         Command::GetSelection { view } => {
             let target = window(request.target, false, cx)?;
             let ws = target.workspace.read(cx);
-            let (view, lines, text) = ws.selection(view, cx)?;
+            let (view, lines, base_lines, text) = ws.selection(view, cx)?;
             Ok(Outcome::Selection {
                 window: ws.id,
                 view,
                 lines,
+                base_lines,
                 text,
             })
         }

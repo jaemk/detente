@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use detente_core::command::Lines;
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::Repo;
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
@@ -18,14 +19,14 @@ use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Global, ListAlignment,
-    ListState, ScrollHandle, ScrollStrategy, StyledText, UniformListScrollHandle, Window, div,
-    list, prelude::*, px, uniform_list,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
+    ListAlignment, ListState, ScrollHandle, ScrollStrategy, StyledText, UniformListScrollHandle,
+    Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
 use crate::{
-    ClearSelection, ExtendDown, ExtendUp, LineDown, LineUp, NewComment, NextChange, NextFile,
-    PageDown, PageUp, PreviousChange, PreviousFile, ToggleViewed,
+    ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, NewComment, NextChange,
+    NextFile, PageDown, PageUp, PreviousChange, PreviousFile, ToggleViewed,
 };
 
 mod conversation;
@@ -432,6 +433,47 @@ impl DiffView {
         anchor.min(self.cursor)..anchor.max(self.cursor) + 1
     }
 
+    /// The text of `rows`, a line each.
+    pub fn rows_text(&self, rows: Range<usize>) -> String {
+        rows.filter_map(|row| self.diff.spans.get(row))
+            .map(|span| format!("{}\n", &self.diff.text[span.clone()]))
+            .collect()
+    }
+
+    /// The selection: the lines the selected rows (the cursor's when none are) span in the
+    /// new and the old version, where they have any, and their text when rows are selected.
+    pub fn selection(&self) -> (Option<Lines>, Option<Lines>, String) {
+        let rows = self.selected_rows();
+        let span = |numbers: Vec<usize>| {
+            Some(Lines {
+                start: *numbers.iter().min()?,
+                end: *numbers.iter().max()?,
+            })
+        };
+        let picked = |new: bool| {
+            let numbers = rows
+                .clone()
+                .filter_map(|row| match (self.diff.rows.get(row)?, new) {
+                    (Row::Same { new, .. } | Row::Added { new }, true) => Some(*new),
+                    (Row::Same { old, .. } | Row::Removed { old }, false) => Some(*old),
+                    _ => None,
+                })
+                .collect();
+            span(numbers)
+        };
+        let text = match self.anchor {
+            Some(_) => self.rows_text(rows.clone()),
+            None => String::new(),
+        };
+        (picked(true), picked(false), text)
+    }
+
+    /// Copies the selected rows' text (the cursor's row when none are) to the clipboard.
+    pub fn copy(&self, cx: &mut App) {
+        let text = self.rows_text(self.selected_rows());
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
     /// Clears the selection.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.anchor = None;
@@ -828,6 +870,70 @@ impl DiffView {
             .into_any_element()
     }
 
+    /// The runs of removed or added rows, in order: each run's rows and change.
+    pub fn marks(&self) -> Vec<(Range<usize>, Change)> {
+        let mut marks: Vec<(Range<usize>, Change)> = Vec::new();
+        for (i, row) in self.diff.rows.iter().enumerate() {
+            let change = match row {
+                Row::Same { .. } => continue,
+                Row::Removed { .. } => Change::Removed,
+                Row::Added { .. } => Change::Added,
+            };
+            match marks.last_mut() {
+                Some((rows, c)) if rows.end == i && *c == change => rows.end = i + 1,
+                _ => marks.push((i..i + 1, change)),
+            }
+        }
+        marks
+    }
+
+    /// A strip beside the rows marking where the changes and the cursor are, in proportion
+    /// to the file; clicking a change goes to it.
+    fn ruler(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let total = self.diff.rows.len().max(1) as f32;
+        let (red, green, info) = (theme.red, theme.success, theme.info);
+        let mark = |rows: &Range<usize>| {
+            div()
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(relative(rows.start as f32 / total))
+                .h(relative(rows.len() as f32 / total))
+                .min_h(px(2.))
+        };
+        let changes: Vec<AnyElement> = self
+            .marks()
+            .into_iter()
+            .map(|(rows, change)| {
+                let start = rows.start;
+                mark(&rows)
+                    .id(("mark", start))
+                    .cursor_pointer()
+                    .bg(match change {
+                        Change::Removed => red,
+                        Change::Added => green,
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.move_to(start, window, cx);
+                        window.focus(&this.focus, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let cursor = self.cursor;
+        div()
+            .relative()
+            .w(px(8.))
+            .h_full()
+            .flex_none()
+            .border_l_1()
+            .border_color(theme.border)
+            .children(changes)
+            .child(mark(&(cursor..cursor + 1)).h(px(2.)).bg(info))
+            .into_any_element()
+    }
+
     /// The old and new line numbers of the cursor's row, where it has them.
     pub fn cursor_row(&self) -> Option<Row> {
         self.diff.rows.get(self.cursor).copied()
@@ -1201,13 +1307,21 @@ impl Render for DiffView {
         })
         .size_full();
         // The list passes no text style on, so the font is set on a wrapper.
-        let body = v_flex()
+        let body = h_flex()
             .flex_1()
             .min_h_0()
-            .py_1()
-            .font_family(theme.mono_font_family.clone())
-            .text_size(theme.mono_font_size)
-            .child(rows);
+            .items_start()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .py_1()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(theme.mono_font_size)
+                    .child(rows),
+            )
+            .child(self.ruler(cx));
         let diff = v_flex()
             .flex_1()
             .min_w_0()
@@ -1300,5 +1414,6 @@ impl Render for DiffView {
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
+            .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))
     }
 }

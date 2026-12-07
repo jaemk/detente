@@ -553,6 +553,7 @@ fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
             view,
             lines,
             text,
+            ..
         }) => (window, view.view, view.path, lines, text),
         other => panic!("{other:?}"),
     };
