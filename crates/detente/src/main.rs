@@ -440,19 +440,22 @@ fn mcp() -> ExitCode {
     use detente_core::mcp::Server;
 
     let cwd = std::env::current_dir().unwrap_or_default();
-    let label = session_label(&cwd);
+    // The label `set_label` changes, which the next request carries.
+    let label = std::cell::RefCell::new(session_label(&cwd));
     let mut client: Option<Client> = None;
-    let mut server = Server::new(cwd, move |target, command| {
+    let mut server = Server::new(cwd, |target, command| {
         // A connection that fails is dropped, and the next call reconnects (and restarts the
         // app if it exited).
         let mut connected = match client.take() {
             Some(client) => client,
-            None => connect()?.with_session(label.clone()),
+            None => connect()?,
         };
+        connected.set_session(label.borrow().clone());
         let result = connected.call(target, command)?;
         client = Some(connected);
         Ok(result)
-    });
+    })
+    .with_relabel(|new| *label.borrow_mut() = new);
     match server.run(std::io::stdin().lock(), std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

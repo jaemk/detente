@@ -211,6 +211,11 @@ impl Client {
         self
     }
 
+    /// Sends later requests as agent session `label`'s.
+    pub fn set_session(&mut self, label: impl Into<String>) {
+        self.session = Some(label.into());
+    }
+
     /// Sends `command` for `target` and waits for its result. The outer error is the
     /// connection failing; the inner one is the app refusing the command.
     pub fn call(

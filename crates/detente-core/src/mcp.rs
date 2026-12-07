@@ -27,6 +27,8 @@ pub struct Server<'a> {
     poll: Duration,
     /// Makes the GitHub client `open_pr` reads pull requests with.
     github: Box<dyn FnMut() -> Result<github::Client, String> + 'a>,
+    /// Changes the label the session's requests carry, when the caller can.
+    relabel: Option<Box<dyn FnMut(String) + 'a>>,
 }
 
 impl<'a> Server<'a> {
@@ -40,6 +42,7 @@ impl<'a> Server<'a> {
             window: None,
             poll: Duration::from_millis(200),
             github: Box::new(|| Ok(github::Client::new(github::http(github::token()?)))),
+            relabel: None,
         }
     }
 
@@ -49,6 +52,12 @@ impl<'a> Server<'a> {
         make: impl FnMut() -> Result<github::Client, String> + 'a,
     ) -> Self {
         self.github = Box::new(make);
+        self
+    }
+
+    /// Lets `set_label` change the session's label with `relabel`.
+    pub fn with_relabel(mut self, relabel: impl FnMut(String) + 'a) -> Self {
+        self.relabel = Some(Box::new(relabel));
         self
     }
 
@@ -115,6 +124,7 @@ impl<'a> Server<'a> {
                     self.send(target, Command::GetSelection { view })
                 })
                 .and_then(to_value),
+            "set_label" => self.set_label(&args),
             "ask" => self.ask(&args),
             "await_answer" => self.await_answer(&args),
             "cancel_question" => self.cancel_question(&args),
@@ -154,6 +164,28 @@ impl<'a> Server<'a> {
             Ok(result) => result,
             Err(e) => Err(format!("could not reach the detente app: {e}")),
         }
+    }
+
+    /// Changes the session's label, and retitles its window by sending it a request.
+    fn set_label(&mut self, args: &Value) -> Result<Value, String> {
+        let label = string(args, "label")?
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .ok_or("set_label needs a label")?;
+        let relabel = self
+            .relabel
+            .as_mut()
+            .ok_or("this session cannot change its label")?;
+        relabel(label.clone());
+        if let Some(id) = self.window {
+            match self.send(Target::Window(id), Command::GetLayout) {
+                Err(e) if e == format!("no window {id}") => self.window = None,
+                other => {
+                    other?;
+                }
+            }
+        }
+        Ok(json!({ "label": label, "window": self.window }))
     }
 
     /// The session's window, or an error when nothing has been opened.
@@ -717,6 +749,18 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
+            "name": "set_label",
+            "title": "Set the session label",
+            "description": "Name this session, e.g. after the task it works on. The label starts as the repository's name and is shown before the session window's title. Returns the label and the window, if the session has one.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "label": { "type": "string", "description": "The new label." },
+                },
+                "required": ["label"],
+            },
+        },
+        {
             "name": "get_selection",
             "title": "Read the user's selection",
             "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. Use it when the user refers to code they selected or the place their cursor is.",
@@ -1033,6 +1077,16 @@ mod tests {
                     views: Vec::new(),
                     focused: 1,
                 }),
+                (Target::Window(window), Command::GetLayout) => Ok(Outcome::Layout {
+                    window,
+                    layout: Layout::Pane(command::Pane {
+                        pane: Some(1),
+                        views: Vec::new(),
+                        active: None,
+                    }),
+                    views: Vec::new(),
+                    focused: 1,
+                }),
                 (Target::Window(window), Command::Raise) => Ok(Outcome::Raised {
                     window,
                     raised: true,
@@ -1125,6 +1179,7 @@ mod tests {
                 "get_layout",
                 "layout",
                 "raise",
+                "set_label",
                 "get_selection",
                 "close",
                 "ask",
@@ -1317,6 +1372,42 @@ mod tests {
         let targets: Vec<Target> = sent.borrow().iter().map(|(t, _)| *t).collect();
         assert_eq!(targets, [Target::Window(9), Target::New]);
         assert_eq!(server.window, Some(5));
+    }
+
+    #[test]
+    fn set_label_relabels_the_session_and_retitles_its_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let labels = RefCell::new(Vec::new());
+        let mut plain = Server::new(dir.path().to_path_buf(), app(&sent));
+        let refused = call(&mut plain, 1, "set_label", json!({ "label": "x" }));
+        assert_eq!(refused["isError"], true);
+        drop(plain);
+
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent))
+            .with_relabel(|label| labels.borrow_mut().push(label));
+        let empty = call(&mut server, 2, "set_label", json!({ "label": "  " }));
+        assert_eq!(empty["isError"], true);
+        let before = call(&mut server, 3, "set_label", json!({ "label": " review " }));
+        assert_eq!(
+            before["structuredContent"],
+            json!({ "label": "review", "window": null })
+        );
+        assert!(sent.borrow().is_empty(), "nothing is sent without a window");
+
+        call(&mut server, 4, "open", json!({ "path": "a.rs" }));
+        let after = call(&mut server, 5, "set_label", json!({ "label": "fix" }));
+        assert_eq!(
+            after["structuredContent"],
+            json!({ "label": "fix", "window": 5 })
+        );
+        assert_eq!(
+            sent.borrow().last().unwrap(),
+            &(Target::Window(5), Command::GetLayout),
+            "a request to the window retitles it"
+        );
+        drop(server);
+        assert_eq!(*labels.borrow(), ["review", "fix"]);
     }
 
     #[test]

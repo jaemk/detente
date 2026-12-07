@@ -27,6 +27,16 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     highlight: None,
                 }),
                 Cmd::Highlight { .. } => Ok(Outcome::Highlighted { highlight: 8 }),
+                Cmd::GetLayout => Ok(Outcome::Layout {
+                    window: 4,
+                    layout: detente_core::command::Layout::Pane(detente_core::command::Pane {
+                        pane: Some(1),
+                        views: vec![1],
+                        active: Some(1),
+                    }),
+                    views: Vec::new(),
+                    focused: 1,
+                }),
                 _ => Err("unsupported".into()),
             }
         })
@@ -55,6 +65,7 @@ fn tools_drive_the_app() {
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "open", "arguments": {"path": "a.rs:2"}}}),
         json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "highlight", "arguments": {"view": 1, "start_line": 5}}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "set_label", "arguments": {"label": "fixing a.rs"}}}),
     ]
     .map(|m| m.to_string() + "\n")
     .concat();
@@ -74,12 +85,16 @@ fn tools_drive_the_app() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(replies.len(), 3);
+    assert_eq!(replies.len(), 4);
     assert_eq!(replies[1]["result"]["structuredContent"]["view"], 1);
     assert_eq!(replies[2]["result"]["structuredContent"]["highlight"], 8);
+    assert_eq!(
+        replies[3]["result"]["structuredContent"]["label"],
+        "fixing a.rs"
+    );
 
     let targets: Vec<Target> = seen.lock().unwrap().iter().map(|r| r.target).collect();
-    assert_eq!(targets, [Target::New, Target::Window(4)]);
+    assert_eq!(targets, [Target::New, Target::Window(4), Target::Window(4)]);
     let label = std::fs::canonicalize(repo.path())
         .unwrap()
         .file_name()
@@ -94,7 +109,11 @@ fn tools_drive_the_app() {
         .collect();
     assert_eq!(
         sessions,
-        [Some(label.clone()), Some(label)],
-        "the session is labeled with its repository's name"
+        [
+            Some(label.clone()),
+            Some(label),
+            Some("fixing a.rs".to_string())
+        ],
+        "the session is labeled with its repository's name until it sets one"
     );
 }
