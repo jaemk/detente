@@ -5,7 +5,10 @@ use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::{Client, PullFile, PullRequest, PullState, Repository, Viewed};
+use detente_core::diff::Row;
+use detente_core::github::{
+    Client, PullFile, PullRequest, PullState, Repository, ReviewComment, ReviewThread, Side, Viewed,
+};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::{Instance, execute};
 use gpui::{TestAppContext, VisualTestContext};
@@ -179,6 +182,74 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
             .collect::<Vec<_>>()
     });
     assert_eq!(labels[0], "detente: #12 Fix again");
+}
+
+fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread {
+    ReviewThread {
+        id: format!("T_{body}"),
+        path: path.into(),
+        side,
+        line,
+        start_line: None,
+        original_line: Some(1),
+        resolved: false,
+        outdated: line.is_none(),
+        comments: vec![ReviewComment {
+            id: format!("C_{body}"),
+            author: Some("me".into()),
+            body: body.into(),
+            created_at: "2026-12-01T00:00:00Z".into(),
+            url: "u".into(),
+        }],
+    }
+}
+
+#[gpui::test]
+fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    // a.rs goes from "one" to "two": row 0 is old line 1, row 1 new line 1.
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("b.rs", Side::Right, Some(1), "other file"),
+        thread("a.rs", Side::Left, None, "outdated"),
+        thread("a.rs", Side::Left, Some(1), "old"),
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let threads = vcx.update(|_, cx| diff.read(cx).threads());
+    assert_eq!(threads, [(3, Some(0..1)), (0, Some(1..2)), (2, None)]);
+
+    let row = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).cursor_row(cx));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_thread(3, window, cx)));
+    assert_eq!(row(vcx), Some(Row::Removed { old: 1 }));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_thread(0, window, cx)));
+    assert_eq!(row(vcx), Some(Row::Added { new: 1 }));
+    // Outdated threads and other files' threads have no line to go to.
+    for other in [1, 2] {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_thread(other, window, cx)));
+        assert_eq!(row(vcx), Some(Row::Added { new: 1 }));
+    }
+
+    vcx.simulate_keystrokes("f8");
+    vcx.run_until_parked();
+    let threads = vcx.update(|_, cx| diff.read(cx).threads());
+    assert_eq!(threads, [(1, Some(1..2))], "b.rs shows its own");
 }
 
 #[gpui::test]
