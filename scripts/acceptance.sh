@@ -20,9 +20,11 @@ rm -rf "$out"
 mkdir -p "$out"
 export GUI_STATE="$out/state" GUI_DISPLAY=${ACCEPTANCE_DISPLAY:-:98} GUI_OFFLINE=1
 export DISPLAY=$GUI_DISPLAY
-# The suite's own settings file, so the user's does not change what it shows; absent, the
-# defaults.
+# The suite's own settings file, so the user's does not change what it shows, pinned to the
+# light theme so shots do not follow the display's appearance.
 export DETENTE_CONFIG="$out/config.toml"
+settings_light() { printf 'theme = "light"\n' >"$DETENTE_CONFIG"; }
+settings_light
 gui() { bash "$root/scripts/gui.sh" "$@"; }
 
 failed=0
@@ -270,7 +272,7 @@ scenario_settings() {
   r=$(gui send '{"command":"raise"}')
   check "raise is back on" "$r" '.raised == true'
   shot light "the same diff in the light theme"
-  rm -f "$DETENTE_CONFIG"
+  settings_light
 }
 
 all=(open diff pull question tour findings settings)
