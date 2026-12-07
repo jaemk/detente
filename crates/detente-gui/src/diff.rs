@@ -519,20 +519,22 @@ impl DiffView {
         let muted = theme.muted_foreground;
         h_flex()
             .id(("file", i))
+            .w_full()
             .gap_2()
             .px_2()
             .when(i == self.selected, |d| d.bg(theme.list_active))
-            .child(div().text_color(color).child(mark))
+            .child(div().flex_none().text_color(color).child(mark))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .text_ellipsis()
                     .child(file.path.display().to_string()),
             )
-            .children(changed.map(|c| div().text_xs().text_color(muted).child(c)))
-            .children(check)
+            .children(changed.map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
+            .children(check.map(|c| div().flex_none().child(c)))
             .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
             .into_any_element()
     }
