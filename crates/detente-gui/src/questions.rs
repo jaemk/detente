@@ -3,7 +3,7 @@
 
 use detente_core::command::{Answer, Question};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
@@ -44,6 +44,23 @@ impl Workspace {
         });
         if let Some(text) = &text {
             cx.observe(text, |_, _, cx| cx.notify()).detach();
+            // The box takes secondary-enter before the window's binding sees it.
+            cx.subscribe_in(
+                text,
+                window,
+                move |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter {
+                        secondary: true, ..
+                    } = event
+                    {
+                        match this.submit(id, cx) {
+                            Ok(_) => this.focus_after_question(window, cx),
+                            Err(error) => log::warn!("{error}"),
+                        }
+                    }
+                },
+            )
+            .detach();
             if self.open_question().is_none() {
                 window.focus(&text.focus_handle(cx), cx);
             }
@@ -57,6 +74,62 @@ impl Workspace {
         });
         cx.notify();
         Ok(id)
+    }
+
+    /// Chooses option `index` of the open question, when there is one with that option.
+    pub fn choose_open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.open_question().map(|q| q.id) {
+            let _ = self.choose(id, index, window, cx);
+        }
+    }
+
+    /// Answers the open question, as its Answer button does.
+    pub fn submit_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open_question().map(|q| q.id) else {
+            return;
+        };
+        match self.submit(id, cx) {
+            Ok(_) => self.focus_after_question(window, cx),
+            Err(error) => log::warn!("{error}"),
+        }
+    }
+
+    /// Moves the focus on from a question closed: to the next question's text box, else the
+    /// focused pane's view, else the window, so its keys keep working.
+    pub(crate) fn focus_after_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.open_question().and_then(|q| q.text.clone()) {
+            window.focus(&text.focus_handle(cx), cx);
+            return;
+        }
+        let shown = self
+            .panes()
+            .into_iter()
+            .any(|p| p.id == self.focused && !p.tabs.is_empty());
+        if shown {
+            let _ = self.focus_view(None, Some(self.focused), window, cx);
+        } else if let Some(focus) = &self.focus {
+            window.focus(focus, cx);
+        }
+    }
+
+    /// The open question's key bindings on `root`: alt-1 to alt-9 choose an option, and
+    /// secondary-enter answers.
+    pub(crate) fn question_keys(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::{
+            AnswerQuestion, ChooseOption1, ChooseOption2, ChooseOption3, ChooseOption4,
+            ChooseOption5, ChooseOption6, ChooseOption7, ChooseOption8, ChooseOption9,
+        };
+        macro_rules! choose {
+            ($root:expr, $($action:ident => $index:expr),*) => {
+                $root$(.on_action(cx.listener(|this, _: &$action, window, cx| {
+                    this.choose_open($index, window, cx)
+                })))*
+            };
+        }
+        choose!(root, ChooseOption1 => 0, ChooseOption2 => 1, ChooseOption3 => 2,
+            ChooseOption4 => 3, ChooseOption5 => 4, ChooseOption6 => 5, ChooseOption7 => 6,
+            ChooseOption8 => 7, ChooseOption9 => 8)
+        .on_action(cx.listener(|this, _: &AnswerQuestion, window, cx| this.submit_open(window, cx)))
     }
 
     /// Where question `id` stands.
@@ -254,17 +327,17 @@ impl Workspace {
                                 .primary()
                                 .label("Answer")
                                 .disabled(!ready)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Err(error) = this.submit(id, cx) {
-                                        log::warn!("{error}");
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    match this.submit(id, cx) {
+                                        Ok(_) => this.focus_after_question(window, cx),
+                                        Err(error) => log::warn!("{error}"),
                                     }
                                 })),
                         )
                         .child(Button::new("dismiss").ghost().label("Dismiss").on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                if let Err(error) = this.dismiss(id, cx) {
-                                    log::warn!("{error}");
-                                }
+                            cx.listener(move |this, _, window, cx| match this.dismiss(id, cx) {
+                                Ok(_) => this.focus_after_question(window, cx),
+                                Err(error) => log::warn!("{error}"),
                             }),
                         )),
                 )

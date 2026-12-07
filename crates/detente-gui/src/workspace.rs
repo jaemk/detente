@@ -147,6 +147,9 @@ pub struct Workspace {
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
     pub(crate) next_proposal: u64,
+    /// The window's own focus, so its key bindings work when no view or box has the focus;
+    /// made on the first render.
+    pub(crate) focus: Option<gpui::FocusHandle>,
 }
 
 /// An agent session's hold on a window.
@@ -191,6 +194,7 @@ impl Workspace {
             composing: None,
             proposals: Vec::new(),
             next_proposal: 1,
+            focus: None,
         }
     }
 
@@ -1498,8 +1502,10 @@ impl Render for Workspace {
         });
         let bar = self.disconnected_bar(cx);
         let body = h_flex().flex_1().min_h_0().w_full();
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         v_flex()
             .key_context(WORKSPACE_CONTEXT)
+            .track_focus(&focus)
             .size_full()
             .bg(bg)
             .text_color(fg)
@@ -1562,6 +1568,7 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
+            .map(|root| self.question_keys(root, cx))
             .on_action(cx.listener(|this, _: &NextActivity, window, cx| {
                 if let Err(error) = this.step_activity(true, window, cx) {
                     log::info!("{error}");

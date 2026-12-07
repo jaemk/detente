@@ -81,7 +81,9 @@ Answer and Dismiss buttons. Answers are `answered` (option indexes and labels in
 and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 (`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). An option's anchor
 is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at
-its line. Not yet: patch anchors, and key bindings in the panel.
+its line. Alt-1 to alt-9 choose the open question's options and secondary-enter answers it
+(also from its text box); once a question closes, the focus moves to the next one's text box,
+else the focused pane's view, else the window. Not yet: patch anchors.
 
 ## AGENT-5 Tours
 
