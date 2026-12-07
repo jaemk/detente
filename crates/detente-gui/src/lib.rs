@@ -19,6 +19,7 @@ pub mod findings;
 pub mod highlights;
 pub mod instance;
 pub mod messages;
+pub mod proposals;
 pub mod questions;
 pub mod settings;
 pub mod tours;

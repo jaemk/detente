@@ -143,6 +143,9 @@ pub struct Workspace {
     pub messages: Vec<command::Message>,
     /// The message being written, if one is.
     pub composing: Option<crate::messages::Composing>,
+    /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
+    pub proposals: Vec<crate::proposals::Proposing>,
+    pub(crate) next_proposal: u64,
 }
 
 /// An agent session's hold on a window.
@@ -185,6 +188,8 @@ impl Workspace {
             revisit: Vec::new(),
             messages: Vec::new(),
             composing: None,
+            proposals: Vec::new(),
+            next_proposal: 1,
         }
     }
 
@@ -1375,6 +1380,7 @@ impl Render for Workspace {
         );
         let panels: Vec<AnyElement> = [
             self.question_panel(cx),
+            self.proposal_panel(cx),
             self.tour_panel(cx),
             self.finding_panel(cx),
             self.message_panel(cx),

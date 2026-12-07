@@ -25,13 +25,14 @@ the tools `open`, `open_diff` (WORKSP-8), `open_pr` (REVIEW-1), `highlight`, `cl
 `get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and
 `cancel_question` (AGENT-4), `tour`, `await_tour`, and `cancel_tour` (AGENT-5), and
-`add_findings`, `update_finding`, and `list_findings` (AGENT-6). Tool
+`add_findings`, `update_finding`, and `list_findings` (AGENT-6), and `propose_patch`,
+`await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. Each request carries the session's label (the repository's directory name, else the
 working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection,
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
-(`crates/detente-gui/tests/workspace.rs`). Not yet: `annotate` and `propose_patch` (AGENT-7).
+(`crates/detente-gui/tests/workspace.rs`). Not yet: `annotate`.
 
 ## AGENT-2 Showing
 
@@ -119,6 +120,17 @@ pending review comments.
 `propose_patch` shows a unified diff as a diff view without applying it. The user accepts,
 rejects, or edits it; an accepted patch is applied with `git apply`. Waiting works as in
 AGENT-4; the result is the outcome and the patch as applied.
+
+Built: the commands `propose_patch`, `get_proposal`, and `cancel_proposal`, and the MCP tools
+`propose_patch`, `await_patch`, and `cancel_patch`, which wait as in AGENT-4. The patch is
+checked with `git apply --check` and diffed from the work tree before it to after it (trees
+written through a temporary index, so nothing changes) in a tab named after the patch's title.
+The side panel shows the oldest pending patch: its title, how many files it changes, and Accept,
+Reject, and Show; Accept applies it, and if that fails it stays pending with the error. The
+result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
+view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
+`crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Not yet: editing a
+patch before accepting it, and patch anchors in questions.
 
 ## AGENT-8 Repository and GitHub actions
 

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use detente_core::command::{Command, Outcome, Place, Request, Target};
+use detente_core::command::{Command, Outcome, Place, ProposalStatus, Request, Target};
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, Entity, Global, Window};
 
@@ -73,11 +73,13 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Findings { window, .. }
         | Outcome::Visible { window, .. }
         | Outcome::Messages { window, .. }
+        | Outcome::Proposed { window, .. }
         | Outcome::Layout { window, .. } => Some(*window),
         Outcome::Pong { .. }
         | Outcome::Highlighted { .. }
         | Outcome::Cleared { .. }
         | Outcome::Tour { .. }
+        | Outcome::Proposal { .. }
         | Outcome::Answer { .. } => None,
     }
 }
@@ -404,6 +406,39 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 })
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
+        }
+        Command::ProposePatch { repo, patch, title } => {
+            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let (proposal, view) = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    bring_forward(window, cx);
+                    workspace.update(cx, |ws, cx| ws.propose(repo, patch, title, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Proposed {
+                window: target.workspace.read(cx).id,
+                proposal,
+                view,
+            })
+        }
+        Command::GetProposal { proposal } => {
+            let target = window(request.target, false, cx)?;
+            target.workspace.read(cx).proposal(proposal)
+        }
+        Command::CancelProposal { proposal } => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| {
+                        ws.decide(proposal, ProposalStatus::Cancelled, window, cx)
+                    })
+                })
+                .map_err(|e| e.to_string())?
         }
         Command::GetMessages => {
             let target = window(request.target, false, cx)?;

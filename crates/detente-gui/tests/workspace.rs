@@ -686,6 +686,103 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn proposed_patches_are_shown_then_applied_or_rejected(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // a.rs is "one\ntwo\nthree\nfour\n" in the work tree.
+    let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,4 +1,4 @@
+ one
+-two
++TWO
+ three
+ four
+";
+    let propose = |patch: &str| Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: patch.into(),
+        title: Some("Shout".into()),
+    };
+    assert_eq!(
+        run(cx, Target::Focused, propose(patch)),
+        Ok(Outcome::Proposed {
+            window: 1,
+            proposal: 1,
+            view: 1
+        })
+    );
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let files = cx.update(|cx| {
+        let diff = w.workspace.read(cx).diff(1).unwrap().read(cx);
+        assert_eq!(diff.revs(), "proposed: Shout");
+        diff.files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(files, [PathBuf::from("a.rs")]);
+    let a = || std::fs::read_to_string(d.join("a.rs")).unwrap();
+    assert_eq!(a(), "one\ntwo\nthree\nfour\n", "not applied yet");
+    let status = |cx: &mut TestAppContext, proposal| match run(
+        cx,
+        Target::Focused,
+        Command::GetProposal { proposal },
+    ) {
+        Ok(Outcome::Proposal { status, error, .. }) => (status, error),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(status(cx, 1), (ProposalStatus::Pending, None));
+    let stale = run(cx, Target::Focused, propose(&patch.replace("-two", "-six")));
+    assert!(stale.unwrap_err().starts_with("git apply --check"));
+
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let decide = |vcx: &mut VisualTestContext, id, to| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.decide(id, to, window, cx)))
+            .unwrap();
+    };
+    decide(vcx, 1, ProposalStatus::Accepted);
+    assert_eq!(a(), "one\nTWO\nthree\nfour\n");
+    assert!(
+        vcx.update(|_, cx| ws.read(cx).diff(1).is_none()),
+        "its diff closes"
+    );
+
+    let back = patch.replace("-two\n+TWO", "-TWO\n+two");
+    run(vcx, Target::Focused, propose(&back)).unwrap();
+    decide(vcx, 2, ProposalStatus::Rejected);
+    assert_eq!(a(), "one\nTWO\nthree\nfour\n");
+    run(
+        vcx,
+        Target::Focused,
+        Command::CancelProposal { proposal: 2 },
+    )
+    .unwrap();
+    assert_eq!(status(vcx, 2).0, ProposalStatus::Rejected, "decided stays");
+
+    // The work tree changes before it is accepted: it stays pending with the error.
+    run(vcx, Target::Focused, propose(&back)).unwrap();
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    decide(vcx, 3, ProposalStatus::Accepted);
+    let (pending, error) = status(vcx, 3);
+    assert_eq!(pending, ProposalStatus::Pending);
+    assert!(error.unwrap().starts_with("git apply"));
+    run(
+        vcx,
+        Target::Focused,
+        Command::CancelProposal { proposal: 3 },
+    )
+    .unwrap();
+    assert_eq!(status(vcx, 3).0, ProposalStatus::Cancelled);
+    assert_eq!(a(), "changed\n");
+}
+
+#[gpui::test]
 fn unsaved_views_are_not_closed(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

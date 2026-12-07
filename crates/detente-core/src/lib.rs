@@ -22,5 +22,6 @@ pub mod mcp;
 pub mod merge;
 pub mod navigate;
 pub mod operation;
+pub mod patch;
 pub mod resolution;
 pub mod settings;

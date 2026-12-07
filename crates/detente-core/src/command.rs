@@ -323,6 +323,20 @@ pub struct Reaction {
     pub comment: Option<String>,
 }
 
+/// Where a proposed patch stands (AGENT-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalStatus {
+    /// The user has not decided.
+    Pending,
+    /// The user accepted it, and it was applied to the work tree.
+    Accepted,
+    /// The user rejected it.
+    Rejected,
+    /// The agent cancelled it.
+    Cancelled,
+}
+
 /// Where a tour stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -399,6 +413,19 @@ pub enum Command {
     GetVisible,
     /// Reads the messages the user sent from the window since the last read, and clears them.
     GetMessages,
+    /// Shows `patch`, a unified diff against the work tree of the repository at `repo`, as a
+    /// diff without applying it, until the user accepts it (applying it) or rejects it, or it
+    /// is cancelled.
+    ProposePatch {
+        repo: PathBuf,
+        patch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    /// Reads where proposed patch `proposal` stands.
+    GetProposal { proposal: u64 },
+    /// Cancels proposed patch `proposal` unless the user accepted or rejected it.
+    CancelProposal { proposal: u64 },
     /// Reads the selection of view `view` (the focused pane's shown view when `None`).
     GetSelection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -513,6 +540,19 @@ pub enum Outcome {
         question: u64,
         #[serde(flatten)]
         answer: Answer,
+    },
+    /// The patch proposed, unique within its window, and the diff view showing it.
+    Proposed {
+        window: u64,
+        proposal: u64,
+        view: u64,
+    },
+    /// Where a proposed patch stands; `error` says why accepting it last failed.
+    Proposal {
+        proposal: u64,
+        status: ProposalStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// The messages the user sent from a window, oldest first.
     Messages {
