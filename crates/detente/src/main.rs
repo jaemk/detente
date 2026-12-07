@@ -73,11 +73,12 @@ enum Command {
     ///
     /// Reads it with the token from `gh auth token` or `GITHUB_TOKEN`, fetches its commits
     /// into the current repository when they are missing, and prints `#N TITLE: window W, view
-    /// V`. Exits 2 when it can't be read or shown.
+    /// V`. Without a pull request, prints the open ones that ask for your review and your own.
+    /// Exits 2 when it can't be read or shown.
     Review {
         /// `N` or `#N` (of the repository's github.com remote, upstream first),
         /// `OWNER/NAME#N`, or a URL.
-        pull: String,
+        pull: Option<String>,
         /// Open in the window with this id.
         #[arg(long, conflicts_with = "new_window")]
         window: Option<u64>,
@@ -263,7 +264,10 @@ fn main() -> ExitCode {
                 (None, true) => Target::New,
                 (None, false) => Target::Focused,
             };
-            review(&pull, target)
+            match pull {
+                Some(pull) => review(&pull, target),
+                None => list_pulls(),
+            }
         }
         Some(Command::Send {
             command,
@@ -382,6 +386,28 @@ fn review(arg: &str, target: Target) -> ExitCode {
         }
         Err(error) => {
             eprintln!("error: could not reach the detente app: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Prints the open pull requests of the current repository that ask for the user's review, and
+/// the user's own (REVIEW-1).
+fn list_pulls() -> ExitCode {
+    use detente_core::github;
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let listed = github::token()
+        .map(|token| github::Client::new(github::http(token)))
+        .and_then(|mut client| github::list(&cwd, &mut client));
+    match listed {
+        Ok((repository, lists)) => {
+            println!("{repository}\n");
+            print!("{}", lists.text());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
             ExitCode::from(2)
         }
     }

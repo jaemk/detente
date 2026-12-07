@@ -12,8 +12,10 @@ Built: `detente review` (CLI-4), the command `open_pr`, and the MCP tool `open_p
 (`detente_core::github::load`), so the app only reads git. The window shows it as a diff view
 (WORKSP-8) from the merge base to the head, under a header with its state, number, title,
 author, branches, file and line counts, and its description as Markdown, which can be hidden.
-Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). Not yet: the list of
-pull requests.
+Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). `detente review`
+without a pull request, and the MCP tool `list_pull_requests`, list the repository's open pull
+requests that ask for the viewer's review and the viewer's own, most recently updated first
+(`detente_core::github::list`). Not yet: recently viewed, and a list in the window.
 
 ## REVIEW-2 Overview
 

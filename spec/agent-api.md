@@ -20,7 +20,7 @@ Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): t
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
 reconnecting when the connection drops; the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
-the tools `open`, `open_diff` (WORKSP-8), `open_pr` (REVIEW-1), `highlight`, `annotate`, `clear`, `layout`,
+the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1), `highlight`, `annotate`, `clear`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
 `get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and

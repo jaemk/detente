@@ -169,6 +169,68 @@ impl Repo {
     }
 }
 
+/// A pull request in a list (REVIEW-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullSummary {
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub draft: bool,
+    /// When it last changed, as GitHub gives it (RFC 3339).
+    pub updated_at: String,
+    pub url: String,
+}
+
+/// The open pull requests of a repository the viewer has to do with.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PullLists {
+    /// Those that ask for the viewer's review.
+    pub review_requested: Vec<PullSummary>,
+    /// The viewer's own.
+    pub mine: Vec<PullSummary>,
+}
+
+impl PullLists {
+    /// The lists as text: a heading for each, then `#N TITLE (AUTHOR)` lines, `draft` marked,
+    /// or `none`.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for (heading, pulls) in [
+            ("Review requested", &self.review_requested),
+            ("Mine", &self.mine),
+        ] {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(heading);
+            out.push_str(":\n");
+            if pulls.is_empty() {
+                out.push_str("  none\n");
+            }
+            for pull in pulls {
+                out.push_str(&format!("  #{} {}", pull.number, pull.title));
+                if let Some(author) = &pull.author {
+                    out.push_str(&format!(" ({author})"));
+                }
+                if pull.draft {
+                    out.push_str(" draft");
+                }
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
+/// The `github.com` repository of the work tree at `dir`, and the open pull requests in it the
+/// viewer has to do with.
+pub fn list(dir: &std::path::Path, client: &mut Client) -> Result<(Repository, PullLists), String> {
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let (_, repository) = repo.github()?;
+    let lists = client.pulls(&repository)?;
+    Ok((repository, lists))
+}
+
 /// A pull request ready to show: the work tree it is shown from, the pull request, and the
 /// merge base its diff starts from.
 #[derive(Debug, Clone)]
@@ -600,6 +662,49 @@ impl Client {
             events = data["repository"]["pullRequest"]["timelineItems"].clone();
         }
         Ok(pull)
+    }
+
+    /// The open pull requests of `repository` that ask for the viewer's review, and the
+    /// viewer's own, most recently updated first (up to 50 of each).
+    pub fn pulls(&mut self, repository: &Repository) -> Result<PullLists, String> {
+        let query = "query($requested: String!, $mine: String!) { \
+             requested: search(type: ISSUE, query: $requested, first: 50) { nodes { ...pull } } \
+             mine: search(type: ISSUE, query: $mine, first: 50) { nodes { ...pull } } } \
+             fragment pull on PullRequest { number title url isDraft updatedAt author { login } }";
+        let search =
+            |filter: &str| format!("repo:{repository} is:pr is:open {filter} sort:updated-desc");
+        let data = self.graphql(
+            query,
+            json!({
+                "requested": search("review-requested:@me"),
+                "mine": search("author:@me"),
+            }),
+        )?;
+        let list = |key: &str| -> Result<Vec<PullSummary>, String> {
+            data[key]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                // Search can return issues, which match no fragment and come back empty.
+                .filter(|node| node.get("number").is_some())
+                .map(|node| {
+                    Ok(PullSummary {
+                        number: node["number"]
+                            .as_u64()
+                            .ok_or("a pull request has no number")?,
+                        title: node["title"].as_str().unwrap_or_default().to_owned(),
+                        author: node["author"]["login"].as_str().map(str::to_owned),
+                        draft: node["isDraft"].as_bool().unwrap_or(false),
+                        updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
+                        url: node["url"].as_str().unwrap_or_default().to_owned(),
+                    })
+                })
+                .collect()
+        };
+        Ok(PullLists {
+            review_requested: list("requested")?,
+            mine: list("mine")?,
+        })
     }
 
     /// Marks file `path` of the pull request with node id `pull` viewed, or not.
@@ -1378,6 +1483,54 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&pull.timeline[7]).unwrap(),
             json!({"at": at, "actor": "ann", "kind": "merged", "commit": "m1"})
+        );
+    }
+
+    #[test]
+    fn pull_requests_are_listed_by_review_requested_and_mine() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let pull = |n: u64, draft| {
+            json!({"number": n, "title": format!("T{n}"), "url": format!("u{n}"),
+                "isDraft": draft, "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"}})
+        };
+        let pages = vec![json!({"data": {
+            "requested": {"nodes": [pull(3, false), {}]},
+            "mine": {"nodes": [pull(5, true)]},
+        }})];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let repository = Repository {
+            owner: "o".into(),
+            name: "n".into(),
+        };
+        let lists = client.pulls(&repository).unwrap();
+        assert_eq!(
+            lists.review_requested,
+            [PullSummary {
+                number: 3,
+                title: "T3".into(),
+                author: Some("a".into()),
+                draft: false,
+                updated_at: "2026-12-07T00:00:00Z".into(),
+                url: "u3".into(),
+            }]
+        );
+        assert_eq!(lists.mine.len(), 1);
+        assert!(lists.mine[0].draft);
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            sent[0]["variables"],
+            json!({
+                "requested": "repo:o/n is:pr is:open review-requested:@me sort:updated-desc",
+                "mine": "repo:o/n is:pr is:open author:@me sort:updated-desc",
+            })
+        );
+        assert_eq!(
+            lists.text(),
+            "Review requested:\n  #3 T3 (a)\n\nMine:\n  #5 T5 (a) draft\n"
+        );
+        assert_eq!(
+            PullLists::default().text(),
+            "Review requested:\n  none\n\nMine:\n  none\n"
         );
     }
 
