@@ -846,6 +846,86 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
 }
 
 #[gpui::test]
+fn back_and_forward_go_through_the_views_shown(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let secondary = detente_gui::SECONDARY;
+    let back = format!("{secondary}-[");
+    let forward = format!("{secondary}-]");
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let ws = workspace.read(cx);
+            let id = ws.shown().unwrap();
+            let path = ws.view(id).unwrap().read(cx).location.path.clone();
+            (id, path)
+        })
+    };
+
+    assert_eq!(shown(vcx), (3, "a.rs".into()));
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx), (2, "b.rs".into()));
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx), (1, "a.rs".into()));
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(
+        shown(vcx),
+        (1, "a.rs".into()),
+        "nothing before the first view"
+    );
+    vcx.simulate_keystrokes(&forward);
+    assert_eq!(shown(vcx), (2, "b.rs".into()));
+
+    // Inside a code view, its own history comes first.
+    vcx.update(|window, cx| {
+        let view = workspace.read(cx).view(2).unwrap().clone();
+        view.update(cx, |view, cx| {
+            let to = detente_core::navigate::Location {
+                path: "a.rs".into(),
+                line: 0,
+                column: 0,
+            };
+            view.navigate(to, window, cx)
+        })
+    });
+    assert_eq!(shown(vcx), (2, "a.rs".into()));
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx), (2, "b.rs".into()), "back within the view");
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx), (1, "a.rs".into()), "then to the view before");
+
+    // The other keys work too, and closed views are skipped.
+    vcx.simulate_keystrokes(&format!("{secondary}-alt-right"));
+    assert_eq!(shown(vcx), (2, "b.rs".into()));
+    vcx.simulate_keystrokes(&format!("{secondary}-alt-right"));
+    assert_eq!(shown(vcx), (2, "a.rs".into()), "forward within the view");
+    vcx.simulate_keystrokes(&format!("{secondary}-alt-right"));
+    assert_eq!(shown(vcx).0, 3);
+    vcx.update(|window, cx| workspace.update(cx, |ws, cx| ws.close(2, window, cx)))
+        .unwrap();
+    assert_eq!(shown(vcx).0, 3);
+    vcx.simulate_keystrokes(&format!("{secondary}-alt-left"));
+    assert_eq!(shown(vcx).0, 1, "the closed view is skipped");
+
+    // Showing a view drops what was ahead.
+    vcx.update(|window, cx| workspace.update(cx, |ws, cx| ws.activate(1, 1, window, cx)));
+    assert_eq!(shown(vcx).0, 3);
+    vcx.simulate_keystrokes(&forward);
+    assert_eq!(shown(vcx).0, 3, "nothing ahead");
+    vcx.simulate_keystrokes(&back);
+    assert_eq!(shown(vcx).0, 1);
+}
+
+#[gpui::test]
 fn tabs_move_between_panes_and_within_one(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

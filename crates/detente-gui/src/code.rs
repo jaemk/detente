@@ -597,7 +597,12 @@ impl Render for CodeView {
             .bg(bg)
             .text_color(fg)
             .key_context(crate::CODE_CONTEXT)
+            // With nothing to go back or forward to in the view, the workspace goes to the view
+            // shown before (NAVIGA-3).
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                if this.back.is_empty() {
+                    cx.propagate();
+                }
                 this.go_back(window, cx);
                 cx.notify();
             }))
@@ -606,6 +611,9 @@ impl Render for CodeView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
+                if this.forward.is_empty() {
+                    cx.propagate();
+                }
                 this.go_forward(window, cx);
                 cx.notify();
             }))
