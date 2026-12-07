@@ -54,6 +54,33 @@ impl DiffView {
             .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
     }
 
+    /// Adds `body` to the comment box quoted (each line after `> `), then a blank line, and
+    /// focuses the box.
+    pub fn quote(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let quoted: String = body
+            .trim_end()
+            .lines()
+            .map(|line| {
+                if line.is_empty() {
+                    ">\n".to_owned()
+                } else {
+                    format!("> {line}\n")
+                }
+            })
+            .collect();
+        let text = self.comment_text(cx);
+        let gap = if text.is_empty() || text.ends_with("\n\n") {
+            ""
+        } else if text.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        self.set_comment_text(&format!("{text}{gap}{quoted}\n"), window, cx);
+        self.comment.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
     /// Posts the comment box's text as a top-level comment. Once GitHub has it, it ends the
     /// timeline and the box empties; when GitHub refuses, the box keeps the text and the error
     /// is shown.
@@ -300,6 +327,23 @@ impl DiffView {
                 _ => None,
             };
             let limited = commit.as_deref().is_some_and(|c| shown.contains(&c));
+            let pushed = match &item.event {
+                Event::ForcePushed {
+                    before: Some(before),
+                    after: Some(after),
+                } => Some((before.clone(), after.clone())),
+                _ => None,
+            };
+            let quote = item.body().map(|body| {
+                let body = body.to_owned();
+                Button::new(("quote", i))
+                    .ghost()
+                    .xsmall()
+                    .label("Quote")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.quote(&body, window, cx);
+                    }))
+            });
             v_flex()
                 .id(("timeline-item", i))
                 .gap_1()
@@ -310,6 +354,14 @@ impl DiffView {
                         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             let extend = event.modifiers().shift;
                             let result = this.limit_to_commit(&oid, extend, window, cx);
+                            this.report(result, cx);
+                        }))
+                })
+                .when_some(pushed, |d, range| {
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(theme.list_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let result = this.limit(Some(range.clone()), window, cx);
                             this.report(result, cx);
                         }))
                 })
@@ -335,6 +387,7 @@ impl DiffView {
                     item.body()
                         .map(|body| TextView::markdown(("timeline", i), body.to_owned())),
                 )
+                .children(quote.map(|q| h_flex().child(q)))
         });
         let sending = self.sending;
         let post = Button::new("post-comment")

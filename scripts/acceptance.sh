@@ -212,7 +212,7 @@ scenario_pull() {
   sleep 0.3
   gui click 994 129
   sleep 0.5
-  shot conversation "the header's 'Conversation (5)' opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with src/lib.rs:12 (reviewer: Why **multiply** here?), src/lib.rs:80 resolved and dimmed, src/lib.rs:5 outdated (ghost: Typo.); Timeline of 5 dated lines (commit, review request, 'reviewer requested changes' in red with 'See the f3 thread.' in a card, 'someone commented' with 'Answered there.', label added); a comment box with Comment at the bottom"
+  shot conversation "the header's 'Conversation (5)' opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with src/lib.rs:12 (reviewer: Why **multiply** here?), src/lib.rs:80 resolved and dimmed, src/lib.rs:5 outdated (ghost: Typo.); Timeline of 5 dated lines (commit, review request, 'reviewer requested changes' in red with 'See the f3 thread.' in a card, 'someone commented' with 'Answered there.' (each card with Quote), label added); a comment box with Comment at the bottom"
   focus
   key F7
   sleep 0.5

@@ -922,6 +922,15 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     vcx.run_until_parked();
     assert!(vcx.update(|_, cx| diff.read(cx).conversation));
 
+    // Quoting adds a comment's lines after "> ", apart from what is written.
+    let quote = |vcx: &mut VisualTestContext, body: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.quote(body, window, cx)));
+        vcx.update(|_, cx| diff.read(cx).comment_text(cx))
+    };
+    assert_eq!(quote(vcx, "a\n\nb\n"), "> a\n>\n> b\n\n");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("Yes", window, cx)));
+    assert_eq!(quote(vcx, "c"), "Yes\n\n> c\n\n");
+
     let post = |vcx: &mut VisualTestContext, text: &str| {
         vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(text, window, cx)));
         let result = vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)));
