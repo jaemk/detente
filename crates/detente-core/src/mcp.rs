@@ -244,6 +244,10 @@ impl<'a> Server<'a> {
             "cancel_question" => self.cancel_question(&args),
             "tour" => self.tour(&args),
             "tour_findings" => self.tour_findings(&args),
+            "review_findings" => self
+                .own_window()
+                .and_then(|t| self.send(t, Command::ReviewFindings))
+                .and_then(to_value),
             "await_tour" => self.await_tour(&args),
             "cancel_tour" => self.cancel_tour(&args),
             "add_findings" => self.add_findings(&args),
@@ -932,6 +936,12 @@ fn tools() -> Value {
         "description": "More lines of the file to highlight while the step is shown, e.g. the callers of the step's lines; with diff, lines of the new version, their notes listed with the step.",
         "items": { "type": "object", "properties": mark, "required": ["start_line"] },
     });
+    let review_findings = json!({
+        "name": "review_findings",
+        "title": "Add accepted findings to the review",
+        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version with its title, body, and the user's comment. Only findings with lines in files the pull request changes are added; the user submits the review. Returns the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding is on its files.",
+        "inputSchema": { "type": "object", "properties": {} },
+    });
     let tools = json!([
         {
             "name": "open",
@@ -1327,6 +1337,7 @@ fn tools() -> Value {
         },
     ]);
     let mut all = tools.as_array().cloned().unwrap_or_default();
+    all.push(review_findings);
     all.extend(views.as_array().cloned().unwrap_or_default());
     Value::Array(all)
 }
@@ -1484,10 +1495,12 @@ mod tests {
                         })
                         .collect(),
                 }),
-                (Target::Window(window), Command::ListFindings) => Ok(Outcome::Findings {
-                    window,
-                    findings: Vec::new(),
-                }),
+                (Target::Window(window), Command::ListFindings | Command::ReviewFindings) => {
+                    Ok(Outcome::Findings {
+                        window,
+                        findings: Vec::new(),
+                    })
+                }
                 (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
@@ -1583,6 +1596,7 @@ mod tests {
                     Command::Ping
                     | Command::GetLayout
                     | Command::ListFindings
+                    | Command::ReviewFindings
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -1657,6 +1671,7 @@ mod tests {
                 "add_findings",
                 "update_finding",
                 "list_findings",
+                "review_findings",
                 "focus",
                 "scroll",
                 "get_visible",
@@ -2212,6 +2227,28 @@ mod tests {
         assert_eq!(done["structuredContent"]["status"], "done");
         assert_eq!(done["structuredContent"]["tour"], 3);
         assert_eq!(sent.borrow()[1], (Target::Window(5), Command::TourFindings));
+    }
+
+    #[test]
+    fn review_findings_runs_in_the_session_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let early = call(&mut server, 1, "review_findings", json!({}));
+        assert_eq!(
+            early["content"][0]["text"],
+            "nothing is open yet; call open first"
+        );
+        call(&mut server, 2, "open", json!({"path": "a.rs"}));
+        let done = call(&mut server, 3, "review_findings", json!({}));
+        assert_eq!(
+            done["structuredContent"],
+            json!({"outcome": "findings", "window": 5, "findings": []})
+        );
+        assert_eq!(
+            sent.borrow()[1],
+            (Target::Window(5), Command::ReviewFindings)
+        );
     }
 
     #[test]

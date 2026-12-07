@@ -1081,7 +1081,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     let comment = vcx.update(|_, cx| ws.read(cx).finding_comment.clone().unwrap());
     vcx.update(|window, cx| comment.update(cx, |c, cx| c.set_value("agreed", window, cx)));
 
-    assert_eq!(review(vcx), Ok(3));
+    assert_eq!(review(vcx), Ok(vec![1, 2, 5]));
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let in_review: Vec<u64> = ws
@@ -1114,11 +1114,18 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     );
 
     // The one refused is sent again, in the same review; with none left there is nothing to add.
-    assert_eq!(review(vcx), Ok(1));
+    // The command does the same and lists those being sent.
+    let Ok(Outcome::Findings { findings, .. }) = run(vcx, Command::ReviewFindings) else {
+        panic!("the command did not list the findings");
+    };
+    assert_eq!(findings.iter().map(|f| f.id).collect::<Vec<_>>(), [5]);
     assert_eq!(state(vcx).0, [1, 2]);
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(5, Triage::Dismissed, cx)))
         .unwrap();
-    assert!(review(vcx).is_err());
+    assert_eq!(
+        run(vcx, Command::ReviewFindings),
+        Err("no accepted findings are on the pull request's files".into())
+    );
     let sent = sent.lock().unwrap();
     let calls: Vec<Value> = sent
         .iter()

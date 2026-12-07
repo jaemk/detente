@@ -132,8 +132,8 @@ request shown (the focused pane's, else the first), the panel's "Add N accepted 
 adds the accepted findings with lines in files it changes to its pending review, starting one
 when there is none: each a comment on those lines in the new version, of the title, the body,
 and the user's comment. Those GitHub takes are listed as `in_review` and are not added again;
-the rest stay accepted with the refusal shown (`crates/detente-gui/tests/pulls.rs`). Not yet: a
-command and MCP tool for it.
+the rest stay accepted with the refusal shown (`crates/detente-gui/tests/pulls.rs`). The
+command and MCP tool `review_findings` do the same and return the findings being sent.
 
 ## AGENT-7 Proposed patches
 
