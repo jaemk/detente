@@ -588,6 +588,50 @@ fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn views_are_focused_and_scrolled_and_what_is_in_view_read(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let focus = |view, pane| Command::Focus { view, pane };
+    let Ok(Outcome::Layout { layout, .. }) = run(cx, Target::Focused, focus(Some(1), None)) else {
+        panic!("focus");
+    };
+    assert_eq!(layout, pane(Some(1), &[1, 2], Some(1)));
+    assert_eq!(
+        run(cx, Target::Focused, focus(Some(9), None)),
+        Err("no view 9".into())
+    );
+    assert_eq!(
+        run(cx, Target::Focused, focus(None, Some(9))),
+        Err("no pane 9".into())
+    );
+
+    let scroll = |view, lines| Command::Scroll { view, lines };
+    run(cx, Target::Focused, scroll(2, lines(3, 4))).unwrap();
+    assert_eq!(tabs(cx)[0].0[1].3, 2, "the cursor is on the first line");
+    assert_eq!(tabs(cx)[0].1, 0, "the shown view stays");
+    assert_eq!(
+        run(cx, Target::Focused, scroll(2, lines(9, 9))),
+        Err("lines 9-9 are not in the file".into())
+    );
+
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    VisualTestContext::from_window(w.handle, cx).run_until_parked();
+    let Ok(Outcome::Visible { window, panes }) = run(cx, Target::Focused, Command::GetVisible)
+    else {
+        panic!("visible");
+    };
+    assert_eq!(window, 1);
+    let shown: Vec<_> = panes
+        .iter()
+        .map(|p| (p.pane, p.view.view, p.view.path.clone(), p.lines))
+        .collect();
+    assert_eq!(shown, [(1, 1, PathBuf::from("b.rs"), Some(lines(1, 1)))]);
+}
+
+#[gpui::test]
 fn unsaved_views_are_not_closed(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

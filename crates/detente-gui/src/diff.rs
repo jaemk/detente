@@ -471,6 +471,28 @@ impl DiffView {
         Ok(())
     }
 
+    /// Moves the cursor to line `line` of the shown file's new version and scrolls to it.
+    pub fn scroll_to_line(
+        &mut self,
+        line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let row = self
+            .diff
+            .rows
+            .iter()
+            .position(
+                |row| matches!(row, Row::Same { new, .. } | Row::Added { new } if *new == line),
+            )
+            .ok_or(format!(
+                "line {line} is not in the new version of {}",
+                self.path().display()
+            ))?;
+        self.move_to(row, window, cx);
+        Ok(())
+    }
+
     /// Moves the cursor to row `row` (the last when past it) and scrolls to it, clearing the
     /// selection.
     fn move_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -519,6 +541,38 @@ impl DiffView {
     /// new and the old version, where they have any, and their text when rows are selected.
     pub fn selection(&self) -> (Option<Lines>, Option<Lines>, String) {
         let rows = self.selected_rows();
+        let (new, old) = self.row_lines(rows.clone());
+        let text = match self.anchor {
+            Some(_) => self.rows_text(rows),
+            None => String::new(),
+        };
+        (new, old, text)
+    }
+
+    /// The lines in view: of the shown file's new version, or its old one when only removed
+    /// lines are. `None` before the diff is drawn.
+    pub fn visible_lines(&self) -> Option<Lines> {
+        let top = self.lines.logical_scroll_top().item_ix;
+        let mut rows = Vec::new();
+        for (ix, item) in self.items.iter().enumerate().skip(top) {
+            if self.lines.item_is_below_viewport(ix) != Some(false) {
+                break;
+            }
+            if let Item::Row(row) = item {
+                rows.push(*row);
+            }
+        }
+        match self.row_lines(rows.into_iter()) {
+            (Some(new), _) => Some(new),
+            (None, old) => old,
+        }
+    }
+
+    /// The new and old lines `rows` span.
+    fn row_lines(
+        &self,
+        rows: impl Iterator<Item = usize> + Clone,
+    ) -> (Option<Lines>, Option<Lines>) {
         let span = |numbers: Vec<usize>| {
             Some(Lines {
                 start: *numbers.iter().min()?,
@@ -536,11 +590,7 @@ impl DiffView {
                 .collect();
             span(numbers)
         };
-        let text = match self.anchor {
-            Some(_) => self.rows_text(rows.clone()),
-            None => String::new(),
-        };
-        (picked(true), picked(false), text)
+        (picked(true), picked(false))
     }
 
     /// Copies the selected rows' text (the cursor's row when none are) to the clipboard.

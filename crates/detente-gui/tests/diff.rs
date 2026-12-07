@@ -442,6 +442,24 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         Ok(Outcome::Cleared { count: 0 }),
         "clearing the window skips diffs"
     );
+    let scroll = |line| Command::Scroll {
+        view: 1,
+        lines: Lines {
+            start: line,
+            end: line,
+        },
+    };
+    assert!(run(cx, scroll(1)).is_ok());
+    assert_eq!(
+        run(cx, scroll(2)),
+        Err("line 2 is not in the new version of new.rs".into())
+    );
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    VisualTestContext::from_window(w.handle, cx).run_until_parked();
+    let Ok(Outcome::Visible { panes, .. }) = run(cx, Command::GetVisible) else {
+        panic!("visible");
+    };
+    assert_eq!(panes[0].lines, Some(Lines { start: 1, end: 1 }));
     let Ok(Outcome::Layout { views, .. }) = run(cx, Command::Close { view: 1 }) else {
         panic!("not closed");
     };

@@ -362,6 +362,41 @@ impl CodeView {
         self.decorate(cx);
     }
 
+    /// Moves the cursor to the start of `lines` of the shown file and scrolls to them,
+    /// remembering where it was to go back to.
+    pub fn scroll_to(
+        &mut self,
+        lines: Lines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let text = self.editor.read(cx).value().to_string();
+        if lines.byte_range(&text).is_none() {
+            return Err(format!(
+                "lines {}-{} are not in the file",
+                lines.start, lines.end
+            ));
+        }
+        let to = Location {
+            path: self.location.path.clone(),
+            line: lines.start - 1,
+            column: 0,
+        };
+        self.navigate(to, window, cx);
+        Ok(())
+    }
+
+    /// The lines in view, `None` before the editor is drawn.
+    pub fn visible_lines(&self, cx: &App) -> Option<Lines> {
+        let editor = self.editor.read(cx);
+        let rows = editor.visible_row_range()?;
+        let end = rows.end.min(editor.value().lines().count().max(1));
+        (rows.start < end).then(|| Lines {
+            start: rows.start + 1,
+            end,
+        })
+    }
+
     /// Removes the highlights `remove` picks, returning how many.
     pub fn clear_highlights(
         &mut self,
