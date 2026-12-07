@@ -221,3 +221,54 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
         Err("no finding 9".into())
     );
 }
+
+#[gpui::test]
+fn findings_are_stepped_and_triaged_with_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::Low, "b.rs", 1, false),
+        finding(d, Severity::High, "b.rs", 2, false),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    // The keys work wherever the focus is in the window, e.g. a file.
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(vcx, open).unwrap();
+    let selected = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).selected_finding);
+
+    vcx.simulate_keystrokes("f10");
+    assert_eq!(
+        selected(vcx),
+        Some(2),
+        "the list starts with the most severe"
+    );
+    vcx.simulate_keystrokes("f10");
+    assert_eq!(selected(vcx), Some(1));
+    vcx.simulate_keystrokes("f10");
+    assert_eq!(selected(vcx), Some(1), "past the end stays on the last");
+    let accept = format!("{}-alt-a", detente_gui::SECONDARY);
+    let dismiss = format!("{}-alt-d", detente_gui::SECONDARY);
+    vcx.simulate_keystrokes(&accept);
+    vcx.simulate_keystrokes("shift-f10");
+    assert_eq!(selected(vcx), Some(2));
+    vcx.simulate_keystrokes(&dismiss);
+    let triage: Vec<Triage> = listed(vcx).iter().map(|s| s.status).collect();
+    assert_eq!(triage, [Triage::Accepted, Triage::Dismissed]);
+    vcx.simulate_keystrokes(&dismiss);
+    assert_eq!(
+        listed(vcx)[1].status,
+        Triage::Open,
+        "pressing it again reopens"
+    );
+}
