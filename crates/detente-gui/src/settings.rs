@@ -1,10 +1,11 @@
 //! The app's settings (WORKSP-12), read from the settings file and read again when it changes.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use detente_core::settings::{Settings, ThemeChoice};
-use gpui::component::theme::{Theme, ThemeMode};
+use detente_core::settings::{Colors, Palette, Settings, ThemeChoice};
+use gpui::component::theme::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use gpui::{App, Global, Window, WindowAppearance};
 
 /// The settings in effect, the file they come from, and why it could not be read, if it could
@@ -15,6 +16,8 @@ pub struct AppSettings {
     pub path: Option<PathBuf>,
     pub error: Option<String>,
     modified: Option<SystemTime>,
+    /// The colors the themes were last given.
+    colors: Option<Colors>,
 }
 
 impl Global for AppSettings {}
@@ -100,7 +103,58 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
             }
         }
     };
-    if Theme::global(cx).mode != mode {
+    let colors = settings(cx).colors;
+    let state = cx.default_global::<AppSettings>();
+    if state.colors.as_ref() != Some(&colors) {
+        state.colors = Some(colors.clone());
+        let registry = ThemeRegistry::global(cx);
+        let light = themed(registry.default_light_theme(), &colors.light);
+        let dark = themed(registry.default_dark_theme(), &colors.dark);
+        let theme = Theme::global_mut(cx);
+        theme.light_theme = light;
+        theme.dark_theme = dark;
         Theme::change(mode, window, cx);
+    } else if Theme::global(cx).mode != mode {
+        Theme::change(mode, window, cx);
+    }
+}
+
+/// `config` with the colors of `palette` in place of its own.
+fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
+    if *palette == Palette::default() {
+        return config.clone();
+    }
+    let mut value = match serde_json::to_value(&**config) {
+        Ok(value) => value,
+        Err(error) => {
+            log::error!("colors not applied: {error}");
+            return config.clone();
+        }
+    };
+    for (name, color) in palette.theme_colors() {
+        let key = match name {
+            "focus" => "primary.background",
+            "info" => "info.background",
+            "warning" => "warning.background",
+            "error" => "danger.background",
+            "added" => "success.background",
+            "removed" => "base.red",
+            other => other,
+        };
+        value["colors"][key] = color.into();
+    }
+    for (kind, color) in &palette.syntax {
+        let style = &mut value["highlight"]["syntax"][kind.as_str()];
+        if !style.is_object() {
+            *style = serde_json::json!({});
+        }
+        style["color"] = color.as_str().into();
+    }
+    match serde_json::from_value(value) {
+        Ok(config) => Rc::new(config),
+        Err(error) => {
+            log::error!("colors not applied: {error}");
+            config.clone()
+        }
     }
 }

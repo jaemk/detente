@@ -172,7 +172,10 @@ agent's work is incremental.
 
 Built: syntax highlighting, and the light and dark themes (gpui-component's defaults) chosen by
 the `theme` setting, following each window's appearance when it is `system`
-(`crates/detente-gui/src/settings.rs`). Not yet: color overrides.
+(`crates/detente-gui/src/settings.rs`), and color overrides per theme (`[colors.light]`,
+`[colors.dark]`; WORKSP-12) laid over gpui-component's theme files. The highlight styles share
+their colors with the rest of the window: `focus` is the primary color, `error` the danger
+color, `added` the success color, and `removed` the red.
 
 ## WORKSP-12 Settings and key bindings
 
@@ -202,6 +205,17 @@ does not parse, or has a key it does not know, is logged and keeps the settings 
 ```toml
 theme = "system"  # or "light", "dark"
 raise = true      # false: the agent's windows ask for attention instead of coming forward
+
+[colors.dark]     # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+focus = "#89b4fa"   # and info, warning, error, added, removed
+
+[colors.dark.syntax]  # by token kind (`detente_core::settings::SYNTAX_KINDS`)
+keyword = "#cba6f7"
+string = "#a6e3a1"
 ```
 
-Not yet: color overrides, key bindings, and vim mode.
+A color that is not a color, or a token kind that is not one, is an error like an unknown key.
+
+Not yet: key bindings and vim mode.
