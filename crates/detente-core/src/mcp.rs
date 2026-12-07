@@ -421,7 +421,15 @@ impl<'a> Server<'a> {
         {
             let note = string(step, "note")?.ok_or(format!("step {i} needs a note"))?;
             let place = self.place(step).map_err(|e| format!("step {i}: {e}"))?;
-            steps.push(command::Step { note, place });
+            let highlights = marks(step).map_err(|e| format!("step {i}: {e}"))?;
+            if place.diff && !highlights.is_empty() {
+                return Err(format!("step {i}: highlights need a file, not a diff"));
+            }
+            steps.push(command::Step {
+                note,
+                place,
+                highlights,
+            });
         }
         if steps.is_empty() {
             return Err("a tour needs steps".into());
@@ -752,6 +760,28 @@ fn lines(args: &Value) -> Result<Option<Lines>, String> {
     }))
 }
 
+/// A tour step's `highlights`: each with lines, and optionally a `style` and a `note`.
+fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
+    let Some(items) = step.get("highlights") else {
+        return Ok(Vec::new());
+    };
+    let items = items.as_array().ok_or("highlights must be an array")?;
+    let mut marks = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let lines = lines(item)?.ok_or(format!("highlight {i} needs start_line"))?;
+        let style = match item.get("style") {
+            Some(style) => Some(
+                serde_json::from_value::<Style>(style.clone())
+                    .map_err(|e| format!("highlight {i}: style: {e}"))?,
+            ),
+            None => None,
+        };
+        let note = string(item, "note")?.filter(|n| !n.trim().is_empty());
+        marks.push(command::Mark { lines, style, note });
+    }
+    Ok(marks)
+}
+
 fn tools() -> Value {
     let lines = json!({
         "start_line": { "type": "integer", "minimum": 1, "description": "First line, 1-based." },
@@ -778,6 +808,16 @@ fn tools() -> Value {
     let mut annotate = highlight.clone();
     annotate["note"] = json!({ "type": "string", "description": "Markdown." });
     annotate["style"]["description"] = json!("Defaults to info.");
+    let mut mark = annotate.clone();
+    if let Some(fields) = mark.as_object_mut() {
+        fields.remove("view");
+    }
+    mark["note"]["description"] = json!("Markdown, listed below the file.");
+    let step_highlights = json!({
+        "type": "array",
+        "description": "More lines of the file (not with diff) to highlight while the step is shown, e.g. the callers of the step's lines.",
+        "items": { "type": "object", "properties": mark, "required": ["start_line"] },
+    });
     let tools = json!([
         {
             "name": "open",
@@ -1001,6 +1041,7 @@ fn tools() -> Value {
                                 "end_line": { "type": "integer", "minimum": 1 },
                                 "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
                                 "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+                                "highlights": step_highlights,
                             },
                             "required": ["note", "path"],
                         },
@@ -1977,6 +2018,27 @@ mod tests {
         assert_eq!(refused["content"][0]["text"], "a tour needs steps");
         let refused = call(&mut server, 2, "tour", json!({"steps": [{"path": "a.rs"}]}));
         assert_eq!(refused["content"][0]["text"], "step 0 needs a note");
+        let refused = call(
+            &mut server,
+            2,
+            "tour",
+            json!({"steps": [{"note": "n", "path": "a.rs", "diff": true,
+                "highlights": [{"start_line": 1}]}]}),
+        );
+        assert_eq!(
+            refused["content"][0]["text"],
+            "step 0: highlights need a file, not a diff"
+        );
+        let refused = call(
+            &mut server,
+            2,
+            "tour",
+            json!({"steps": [{"note": "n", "path": "a.rs", "highlights": [{"note": "x"}]}]}),
+        );
+        assert_eq!(
+            refused["content"][0]["text"],
+            "step 0: highlight 0 needs start_line"
+        );
 
         let pending = call(
             &mut server,
@@ -1984,7 +2046,9 @@ mod tests {
             "tour",
             json!({
                 "steps": [
-                    {"note": "here", "path": "a.rs:2-3"},
+                    {"note": "here", "path": "a.rs:2-3", "highlights": [
+                        {"start_line": 5, "end_line": 6, "style": "warning", "note": "caller"},
+                    ]},
                     {"note": "*changed*", "path": "b.rs", "diff": true, "base": "main"},
                 ],
                 "timeout_seconds": 0,
@@ -2014,22 +2078,26 @@ mod tests {
                 diff,
                 base: base.map(Into::into),
             },
+            highlights: Vec::new(),
         };
+        let mut first = step(
+            "here",
+            "a.rs",
+            Some(Lines { start: 2, end: 3 }),
+            false,
+            None,
+        );
+        first.highlights = vec![command::Mark {
+            lines: Lines { start: 5, end: 6 },
+            style: Some(Style::Warning),
+            note: Some("caller".into()),
+        }];
         assert_eq!(
             sent.borrow()[0],
             (
                 Target::New,
                 Command::Tour {
-                    steps: vec![
-                        step(
-                            "here",
-                            "a.rs",
-                            Some(Lines { start: 2, end: 3 }),
-                            false,
-                            None
-                        ),
-                        step("*changed*", "b.rs", None, true, Some("main")),
-                    ]
+                    steps: vec![first, step("*changed*", "b.rs", None, true, Some("main")),]
                 }
             )
         );

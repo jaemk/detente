@@ -254,12 +254,26 @@ impl Place {
     }
 }
 
-/// A stop on a tour (AGENT-5): a place and a Markdown note.
+/// A stop on a tour (AGENT-5): a place, a Markdown note, and for a file, lines to highlight
+/// while it is shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub note: String,
     #[serde(flatten)]
     pub place: Place,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlights: Vec<Mark>,
+}
+
+/// Lines of a tour step's file highlighted in `style` (`info` when `None`), with an optional
+/// Markdown note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub lines: Lines,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// How much a finding matters.

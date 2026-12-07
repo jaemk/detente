@@ -97,7 +97,9 @@ oldest open tour below any question: the step number, its place, its note, Agree
 toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move.
 The result is the status (`pending`, `done`, or `cancelled`), the current step, and each step's
 verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
-Not yet: highlights in steps, and steps on pull requests.
+A file step may list `highlights` (lines, a style defaulting to `info`, and a Markdown note
+making it an annotation, WORKSP-4) placed while the step is shown and cleared when it is left or
+the tour ends. Not yet: highlights in diff steps, and steps on pull requests.
 
 ## AGENT-6 Findings
 

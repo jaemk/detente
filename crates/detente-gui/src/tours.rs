@@ -2,7 +2,7 @@
 //! unfinished tour's current step, its Markdown note, the user's verdict and comment on it,
 //! and buttons to move between steps. Each step shows its file or diff in the window.
 
-use detente_core::command::{Reaction, Step, TourStatus, Verdict};
+use detente_core::command::{Reaction, Step, Style, TourStatus, Verdict};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
@@ -23,6 +23,8 @@ pub struct Touring {
     pub status: TourStatus,
     /// The comment on the step shown, saved into `reactions` when the user moves on.
     pub comment: Entity<TextareaState>,
+    /// The view and id of each highlight the step shown placed, cleared when it is left.
+    pub marks: Vec<(u64, u64)>,
 }
 
 impl Workspace {
@@ -53,6 +55,7 @@ impl Workspace {
             current: 0,
             status: TourStatus::Pending,
             comment,
+            marks: Vec::new(),
         });
         if first {
             self.show_step(id, window, cx);
@@ -169,12 +172,15 @@ impl Workspace {
         let at = tour.current;
         tour.reactions[at].comment = written(&tour.comment, cx);
         tour.status = status;
+        self.clear_step_marks(id, cx);
         cx.notify();
         Ok(())
     }
 
-    /// Shows tour `id`'s current step in the window.
+    /// Shows tour `id`'s current step in the window, with its highlights in place of the last
+    /// step's.
     fn show_step(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_step_marks(id, cx);
         let Some(step) = self
             .tours
             .iter()
@@ -183,8 +189,38 @@ impl Workspace {
         else {
             return;
         };
-        if let Err(error) = self.show_place(step.place, window, cx) {
-            log::warn!("could not show step: {error}");
+        let view = match self.show_place(step.place, window, cx) {
+            Ok(view) => view,
+            Err(error) => {
+                log::warn!("could not show step: {error}");
+                return;
+            }
+        };
+        let mut marks = Vec::new();
+        for mark in step.highlights {
+            let style = mark.style.unwrap_or(Style::Info);
+            let placed = match mark.note {
+                Some(note) => self.annotate(view, mark.lines, note, style, cx),
+                None => self.highlight(view, mark.lines, style, cx),
+            };
+            match placed {
+                Ok(highlight) => marks.push((view, highlight)),
+                Err(error) => log::warn!("could not highlight step: {error}"),
+            }
+        }
+        if let Some(tour) = self.tours.iter_mut().find(|t| t.id == id) {
+            tour.marks = marks;
+        }
+    }
+
+    /// Removes the highlights tour `id`'s step shown placed.
+    fn clear_step_marks(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        for (view, highlight) in std::mem::take(&mut tour.marks) {
+            // The user may have closed the view.
+            let _ = self.clear(Some(view), Some(highlight), cx);
         }
     }
 
