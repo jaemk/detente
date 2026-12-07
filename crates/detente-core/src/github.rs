@@ -8,6 +8,10 @@ use serde_json::{Value, json};
 
 use crate::git::Repo;
 
+mod timeline;
+
+pub use timeline::{Check, Event, Label, Reviewer, TimelineItem};
+
 /// A repository on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Repository {
@@ -298,6 +302,19 @@ pub struct PullRequest {
     /// The node id of the viewer's pending review, if they have one.
     #[serde(default)]
     pub pending_review: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<Label>,
+    #[serde(default)]
+    pub reviewers: Vec<Reviewer>,
+    /// The head commit's combined check state (`success`, `failure`, `pending`, ...), if it has
+    /// checks.
+    #[serde(default)]
+    pub checks_state: Option<String>,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+    /// Events oldest first: commits, force-pushes, reviews, comments, and changes.
+    #[serde(default)]
+    pub timeline: Vec<TimelineItem>,
 }
 
 /// The side of a diff a review thread is on.
@@ -400,8 +417,10 @@ fn thread_fields() -> String {
 /// viewer's pending review.
 fn pull_query() -> String {
     let threads = thread_fields();
+    let (overview, timeline) = (timeline::OVERVIEW_FIELDS, timeline::TIMELINE_FIELDS);
     format!(
-        "query($owner: String!, $name: String!, $number: Int!, $after: String, $threads: Boolean!) {{
+        "query($owner: String!, $name: String!, $number: Int!, $after: String, $threads: Boolean!,
+  $timelineAfter: String) {{
   repository(owner: $owner, name: $name) {{
     pullRequest(number: $number) {{
       id number title body url state isDraft
@@ -417,9 +436,22 @@ fn pull_query() -> String {
         nodes {{ {threads} }}
       }}
       reviews(states: [PENDING], first: 1) @include(if: $threads) {{ nodes {{ id }} }}
+      ... @include(if: $threads) {{ {overview} {timeline} }}
     }}
   }}
 }}"
+    )
+}
+
+/// A later page of timeline items.
+fn timeline_query() -> String {
+    format!(
+        "query($owner: String!, $name: String!, $number: Int!, $timelineAfter: String) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequest(number: $number) {{ {} }}
+  }}
+}}",
+        timeline::TIMELINE_FIELDS
     )
 }
 
@@ -467,6 +499,7 @@ impl Client {
         let mut after = Value::Null;
         let mut pull: Option<PullRequest> = None;
         let mut threads = Value::Null;
+        let mut events = Value::Null;
         loop {
             let data = self.graphql(
                 &pull_query(),
@@ -476,6 +509,7 @@ impl Client {
                     "number": number,
                     "after": after,
                     "threads": pull.is_none(),
+                    "timelineAfter": null,
                 }),
             )?;
             let node = &data["repository"]["pullRequest"];
@@ -495,6 +529,7 @@ impl Client {
                     let mut first = overview(repository, node)?;
                     first.files = page;
                     threads = node["reviewThreads"].clone();
+                    events = node["timelineItems"].clone();
                     first.pending_review = node["reviews"]["nodes"][0]["id"]
                         .as_str()
                         .map(str::to_owned);
@@ -526,6 +561,23 @@ impl Client {
                 }),
             )?;
             threads = data["repository"]["pullRequest"]["reviewThreads"].clone();
+        }
+        loop {
+            pull.timeline.extend(timeline::items(&events)?);
+            let info = &events["pageInfo"];
+            if info["hasNextPage"].as_bool() != Some(true) {
+                break;
+            }
+            let data = self.graphql(
+                &timeline_query(),
+                json!({
+                    "owner": repository.owner,
+                    "name": repository.name,
+                    "number": number,
+                    "timelineAfter": info["endCursor"],
+                }),
+            )?;
+            events = data["repository"]["pullRequest"]["timelineItems"].clone();
         }
         Ok(pull)
     }
@@ -692,6 +744,11 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         files: Vec::new(),
         threads: Vec::new(),
         pending_review: None,
+        labels: timeline::labels(node),
+        reviewers: timeline::reviewers(node),
+        checks_state: timeline::checks(node).0,
+        checks: timeline::checks(node).1,
+        timeline: Vec::new(),
     })
 }
 
@@ -1134,6 +1191,162 @@ mod tests {
     }
 
     #[test]
+    fn checks_reviewers_labels_and_the_timeline_are_read() {
+        let at = "2026-12-01T00:00:00Z";
+        let actor = json!({"login": "ann"});
+        let first = json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
+            "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
+            "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0", "headRefOid": "h0",
+            "additions": 1, "deletions": 1,
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+            "labels": {"nodes": [{"name": "bug", "color": "d73a4a"}]},
+            "latestReviews": {"nodes": [
+                {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED"},
+                {"author": {"login": "cy"}, "state": "APPROVED"}]},
+            "reviewRequests": {"nodes": [
+                {"requestedReviewer": {"login": "bob"}},
+                {"requestedReviewer": {"name": "core"}}]},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
+                "contexts": {"nodes": [
+                    {"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE", "status": "COMPLETED", "detailsUrl": "d"},
+                    {"__typename": "CheckRun", "name": "lint", "conclusion": null, "status": "IN_PROGRESS", "detailsUrl": null},
+                    {"__typename": "StatusContext", "context": "ci/legacy", "state": "SUCCESS", "targetUrl": "t"}]}}}}]},
+            "timelineItems": {"pageInfo": {"hasNextPage": true, "endCursor": "e1"}, "nodes": [
+                {"__typename": "PullRequestCommit", "commit": {"oid": "c1", "messageHeadline": "fix it",
+                    "committedDate": at, "author": {"name": "Ann", "user": null}}},
+                {"__typename": "HeadRefForcePushedEvent", "createdAt": at, "actor": actor,
+                    "beforeCommit": {"oid": "c1"}, "afterCommit": {"oid": "c2"}},
+                {"__typename": "PullRequestReview", "id": "R1", "submittedAt": at, "createdAt": at,
+                    "author": {"login": "bob"}, "state": "CHANGES_REQUESTED", "body": "no", "url": "r"},
+                {"__typename": "PullRequestReview", "id": "R2", "submittedAt": null, "createdAt": at,
+                    "author": {"login": "me"}, "state": "PENDING", "body": "", "url": "r"},
+                {"__typename": "SomethingNew", "createdAt": at},
+                {"__typename": "LabeledEvent", "createdAt": at, "actor": actor, "label": {"name": "bug"}}]},
+        }}}});
+        let second = json!({"data": {"repository": {"pullRequest": {"timelineItems": {
+            "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
+                {"__typename": "IssueComment", "id": "IC1", "createdAt": at, "author": actor, "body": "ok", "url": "c"},
+                {"__typename": "ReviewRequestedEvent", "createdAt": at, "actor": actor,
+                    "requestedReviewer": {"name": "core"}},
+                {"__typename": "RenamedTitleEvent", "createdAt": at, "actor": actor,
+                    "previousTitle": "Fx", "currentTitle": "Fix"},
+                {"__typename": "MergedEvent", "createdAt": at, "actor": actor, "commit": {"oid": "m1"}}]}}}}});
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::new(transport(vec![first, second], sent.clone()));
+        let pull = client.pull_request(&repository(), 12).unwrap();
+        assert_eq!(
+            pull.labels,
+            [Label {
+                name: "bug".into(),
+                color: "d73a4a".into()
+            }]
+        );
+        let reviewer = |name: &str, state: Option<&str>| Reviewer {
+            name: name.into(),
+            state: state.map(Into::into),
+        };
+        assert_eq!(
+            pull.reviewers,
+            [
+                reviewer("cy", Some("approved")),
+                reviewer("bob", None),
+                reviewer("core", None)
+            ],
+            "a re-requested reviewer shows as requested"
+        );
+        assert_eq!(pull.checks_state.as_deref(), Some("failure"));
+        let checks: Vec<(&str, &str)> = pull
+            .checks
+            .iter()
+            .map(|c| (c.name.as_str(), c.state.as_str()))
+            .collect();
+        assert_eq!(
+            checks,
+            [
+                ("test", "failure"),
+                ("lint", "pending"),
+                ("ci/legacy", "success")
+            ]
+        );
+        let events: Vec<(Option<&str>, &Event)> = pull
+            .timeline
+            .iter()
+            .map(|i| (i.actor.as_deref(), &i.event))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    Some("Ann"),
+                    &Event::Commit {
+                        oid: "c1".into(),
+                        headline: "fix it".into()
+                    }
+                ),
+                (
+                    Some("ann"),
+                    &Event::ForcePushed {
+                        before: Some("c1".into()),
+                        after: Some("c2".into())
+                    }
+                ),
+                (
+                    Some("bob"),
+                    &Event::Review {
+                        id: "R1".into(),
+                        state: "changes_requested".into(),
+                        body: "no".into(),
+                        url: "r".into()
+                    }
+                ),
+                (
+                    Some("ann"),
+                    &Event::Labeled {
+                        label: "bug".into()
+                    }
+                ),
+                (
+                    Some("ann"),
+                    &Event::Comment {
+                        id: "IC1".into(),
+                        body: "ok".into(),
+                        url: "c".into()
+                    }
+                ),
+                (
+                    Some("ann"),
+                    &Event::ReviewRequested {
+                        reviewer: Some("core".into())
+                    }
+                ),
+                (
+                    Some("ann"),
+                    &Event::Renamed {
+                        from: "Fx".into(),
+                        to: "Fix".into()
+                    }
+                ),
+                (
+                    Some("ann"),
+                    &Event::Merged {
+                        commit: Some("m1".into())
+                    }
+                ),
+            ],
+            "pending reviews and unknown events are skipped"
+        );
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent[1]["variables"]["timelineAfter"], "e1");
+        assert!(sent[1]["query"].as_str().unwrap().contains("timelineItems"));
+        // Events serialize with their kind beside their time and actor.
+        assert_eq!(
+            serde_json::to_value(&pull.timeline[7]).unwrap(),
+            json!({"at": at, "actor": "ann", "kind": "merged", "commit": "m1"})
+        );
+    }
+
+    #[test]
     fn comments_are_posted_at_once_as_a_review_of_one() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let thread = json!({"id": "T_9", "path": "a.rs", "diffSide": "RIGHT", "line": 4,
@@ -1229,6 +1442,11 @@ mod tests {
             files: Vec::new(),
             threads: Vec::new(),
             pending_review: None,
+            labels: Vec::new(),
+            reviewers: Vec::new(),
+            checks_state: None,
+            checks: Vec::new(),
+            timeline: Vec::new(),
         }
     }
 
