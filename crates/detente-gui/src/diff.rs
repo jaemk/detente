@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod conversation;
+mod range;
 mod review;
 
 pub use review::{new_thread, shown_body};
@@ -133,6 +134,10 @@ pub struct DiffView {
     pub unviewed_only: bool,
     /// Generated files whose diff is shown; the others show a placeholder (REVIEW-3).
     pub shown_generated: HashSet<PathBuf>,
+    /// The pull request's full range, while the diff is limited to part of it (REVIEW-7).
+    pub full_range: Option<(String, Option<String>)>,
+    /// The first commit of the commits the diff is limited to, when it is.
+    pub range_start: Option<String>,
 }
 
 /// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
@@ -252,6 +257,8 @@ impl DiffView {
                 .new(|cx| InputState::new(window, cx).placeholder("Filter: path, *.rs, !test")),
             unviewed_only: false,
             shown_generated: HashSet::new(),
+            full_range: None,
+            range_start: None,
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         view.select(0, window, cx);
@@ -262,6 +269,8 @@ impl DiffView {
     pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         self.description = !pull.body.trim().is_empty();
         self.pull = Some(pull);
+        self.full_range = None;
+        self.range_start = None;
         self.lay_out();
         window.set_window_title(&self.title());
         cx.notify();
@@ -269,9 +278,9 @@ impl DiffView {
 
     /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its
     /// `threads` with the diff rows each is on: in row order, then outdated ones (no rows) by
-    /// their original line.
+    /// their original line. None while the diff is limited to part of the pull request.
     pub fn threads(&self) -> Vec<(usize, Option<Range<usize>>)> {
-        let Some(pull) = &self.pull else {
+        let Some(pull) = self.pull.as_ref().filter(|_| self.full_range.is_none()) else {
             return Vec::new();
         };
         let path = self.path();
@@ -950,6 +959,46 @@ impl DiffView {
             pull.additions,
             pull.deletions
         );
+        // While limited: what is shown and All changes; else Since my review, when there is a
+        // review of an older head.
+        let range = if self.full_range.is_some() {
+            Some(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(theme.warning)
+                            .child(format!("showing {}", self.revs())),
+                    )
+                    .child(
+                        Button::new("all-changes")
+                            .ghost()
+                            .xsmall()
+                            .label("All changes")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let result = this.limit(None, window, cx);
+                                this.report(result, cx);
+                            })),
+                    ),
+            )
+        } else {
+            pull.reviewed_oid
+                .as_ref()
+                .filter(|oid| **oid != pull.head_oid)
+                .map(|_| {
+                    h_flex().child(
+                        Button::new("since-review")
+                            .ghost()
+                            .xsmall()
+                            .label("Since my review")
+                            .tooltip("Changes from the commit you last reviewed to the head")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let result = this.since_review(window, cx);
+                                this.report(result, cx);
+                            })),
+                    )
+                })
+        };
         let has_body = !pull.body.trim().is_empty();
         let toggle = has_body.then(|| {
             Button::new("description")
@@ -998,12 +1047,14 @@ impl DiffView {
                     .child(review),
             )
             .child(
-                div()
+                h_flex()
+                    .gap_2()
                     .px_3()
                     .pb_2()
                     .text_sm()
                     .text_color(muted)
-                    .child(summary),
+                    .child(summary)
+                    .children(range),
             )
             .children(self.sync_error.clone().map(|error| {
                 div()

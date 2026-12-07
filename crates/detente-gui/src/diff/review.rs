@@ -115,6 +115,9 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.pull.as_ref().ok_or("not a pull request")?;
+        if self.full_range.is_some() {
+            return Err("comments are on all the changes: show them first".into());
+        }
         if self.diff.rows.is_empty() {
             return Err("no lines to comment on".into());
         }

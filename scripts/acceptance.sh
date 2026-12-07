@@ -220,6 +220,9 @@ scenario_pull() {
   gui click 275 362
   sleep 0.5
   shot unviewed "with Unviewed checked (beside the 'Filter: path, *.rs, !test' box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
+  gui click 970 764
+  sleep 0.5
+  shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
 }
 
 scenario_question() {

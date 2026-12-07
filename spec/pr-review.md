@@ -107,6 +107,14 @@ closes and the diff has the focus again (`crates/detente-gui/tests/pulls.rs`).
 Diffs can be limited to one commit, a commit range, or the changes since my last review
 (across force-pushes, by comparing the reviewed head to the current head).
 
+Built: the commit the viewer's latest submitted review was on is read with the pull request
+(`PullRequest::reviewed_oid`). Clicking a commit in the conversation's timeline limits the
+diff to it, and shift-clicking another extends that to the commits between; the header's
+Since my review (when the reviewed commit is not the head) limits it to the reviewed commit
+through the head. While limited, the header shows the range with All changes, the commits
+shown are marked in the timeline, review threads are hidden, and new comments are refused;
+going to a thread shows all the changes again (`crates/detente-gui/tests/pulls.rs`).
+
 ## REVIEW-8 Code navigation
 
 Diffs support NAVIGA-1 to NAVIGA-7 within the PR's head and base revisions (NAVIGA-8), without
