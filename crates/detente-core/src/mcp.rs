@@ -243,6 +243,7 @@ impl<'a> Server<'a> {
             "await_answer" => self.await_answer(&args),
             "cancel_question" => self.cancel_question(&args),
             "tour" => self.tour(&args),
+            "tour_findings" => self.tour_findings(&args),
             "await_tour" => self.await_tour(&args),
             "cancel_tour" => self.cancel_tour(&args),
             "add_findings" => self.add_findings(&args),
@@ -509,6 +510,16 @@ impl<'a> Server<'a> {
         let timeout = timeout(args)?;
         let Outcome::TourStarted { tour, .. } = self.send_making_window(Command::Tour { steps })?
         else {
+            return Err("the app did not start the tour".into());
+        };
+        let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
+        to_value(outcome)
+    }
+
+    fn tour_findings(&mut self, args: &Value) -> Result<Value, String> {
+        let timeout = timeout(args)?;
+        let target = self.own_window()?;
+        let Outcome::TourStarted { tour, .. } = self.send(target, Command::TourFindings)? else {
             return Err("the app did not start the tour".into());
         };
         let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
@@ -1147,6 +1158,17 @@ fn tools() -> Value {
             },
         },
         {
+            "name": "tour_findings",
+            "title": "Walk the user through the findings",
+            "description": "Start a tour of this session's open findings, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Waits and returns as tour does; await_tour and cancel_tour take the tour id. Fails when no finding is open.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long to wait before returning pending; default 50." },
+                },
+            },
+        },
+        {
             "name": "add_findings",
             "title": "Add review findings",
             "description": "Add findings (e.g. from a code review) to the findings list in this session's window. Each has a severity, a title, a Markdown body, and the code it is about: a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. Returns the findings added with their ids.",
@@ -1364,13 +1386,15 @@ mod tests {
                     error: None,
                     edited: None,
                 }),
-                (target, Command::Tour { .. }) => Ok(Outcome::TourStarted {
-                    window: match target {
-                        Target::Window(id) => id,
-                        _ => 5,
-                    },
-                    tour: 3,
-                }),
+                (target, Command::Tour { .. } | Command::TourFindings) => {
+                    Ok(Outcome::TourStarted {
+                        window: match target {
+                            Target::Window(id) => id,
+                            _ => 5,
+                        },
+                        tour: 3,
+                    })
+                }
                 (_, Command::GetTour { tour }) => {
                     checks += 1;
                     Ok(Outcome::Tour {
@@ -1608,6 +1632,7 @@ mod tests {
                 "tour",
                 "await_tour",
                 "cancel_tour",
+                "tour_findings",
                 "add_findings",
                 "update_finding",
                 "list_findings",
@@ -2148,6 +2173,24 @@ mod tests {
         let targets: Vec<Target> = sent.borrow().iter().map(|(t, _)| *t).collect();
         assert_eq!(targets[0], Target::Focused);
         assert_eq!(targets[2], Target::Window(5));
+    }
+
+    #[test]
+    fn tour_findings_tours_the_session_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        server.poll = Duration::from_millis(1);
+        let early = call(&mut server, 1, "tour_findings", json!({}));
+        assert_eq!(
+            early["content"][0]["text"],
+            "nothing is open yet; call open first"
+        );
+        call(&mut server, 2, "open", json!({"path": "a.rs"}));
+        let done = call(&mut server, 3, "tour_findings", json!({}));
+        assert_eq!(done["structuredContent"]["status"], "done");
+        assert_eq!(done["structuredContent"]["tour"], 3);
+        assert_eq!(sent.borrow()[1], (Target::Window(5), Command::TourFindings));
     }
 
     #[test]

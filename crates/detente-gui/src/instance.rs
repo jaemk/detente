@@ -329,6 +329,21 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 tour,
             })
         }
+        Command::TourFindings => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            let tour = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    bring_forward(window, cx);
+                    workspace.update(cx, |ws, cx| ws.tour_findings(window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::TourStarted {
+                window: target.workspace.read(cx).id,
+                tour,
+            })
+        }
         Command::GetTour { tour } => {
             let target = window(request.target, false, cx)?;
             tour_outcome(&target, tour, cx)
