@@ -227,6 +227,7 @@ fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
         thread("a.rs", Side::Left, None, "outdated"),
         thread("a.rs", Side::Left, Some(1), "old"),
     ];
+    pull.threads[3].resolved = true;
     run(
         cx,
         Command::OpenPr {
@@ -271,6 +272,19 @@ fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let threads = vcx.update(|_, cx| diff.read(cx).threads());
     assert_eq!(threads, [(1, Some(1..2))], "b.rs shows its own");
+
+    // The conversation lists the threads; going to one shows its file and it in full.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| diff.read(cx).collapsed(3)));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(3, window, cx)))
+        .unwrap();
+    let (path, collapsed) =
+        vcx.update(|_, cx| (diff.read(cx).path().to_owned(), diff.read(cx).collapsed(3)));
+    assert_eq!((path.to_str(), collapsed), (Some("a.rs"), false));
+    assert_eq!(row(vcx), Some(Row::Removed { old: 1 }));
+    let missing = vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(9, window, cx)));
+    assert_eq!(missing, Err("no such thread".into()));
 }
 
 #[gpui::test]

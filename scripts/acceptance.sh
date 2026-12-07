@@ -200,23 +200,26 @@ scenario_pull() {
   gui type "Is 3 right?"
   sleep 0.5
   shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, and Cancel; status bar has a Comment button"
-  gui click 1456 129
+  gui click 1096 129
   sleep 0.5
   gui type "Mostly fine."
   sleep 0.5
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
   gui click 442 313
   sleep 0.3
-  gui click 1300 129
+  gui click 994 129
   sleep 0.5
-  shot conversation "the header's 'Conversation (5)' opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Timeline of 5 dated lines (commit, review request, 'reviewer requested changes' in red with 'See the f3 thread.' in a card, 'someone commented' with 'Answered there.', label added); a comment box with Comment at the bottom"
+  shot conversation "the header's 'Conversation (5)' opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with src/lib.rs:12 (reviewer: Why **multiply** here?), src/lib.rs:80 resolved and dimmed, src/lib.rs:5 outdated (ghost: Typo.); Timeline of 5 dated lines (commit, review request, 'reviewer requested changes' in red with 'See the f3 thread.' in a card, 'someone commented' with 'Answered there.', label added); a comment box with Comment at the bottom"
   focus
   key F7
   sleep 0.5
-  shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment', and Show"
+  shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and Show"
+  gui click 820 652
+  sleep 0.5
+  shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads put the cursor on line 79 (status '79 -> 79') and expanded the thread in full (with Hide and Unresolve)"
   gui click 275 362
   sleep 0.5
-  shot unviewed "with Unviewed checked (beside the Filter files box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
+  shot unviewed "with Unviewed checked (beside the 'Filter: path, *.rs, !test' box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
 }
 
 scenario_question() {

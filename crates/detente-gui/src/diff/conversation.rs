@@ -6,6 +6,8 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use std::path::PathBuf;
+
 use gpui::{AnyElement, App, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb};
 
 use super::{DiffView, GitHub};
@@ -88,6 +90,31 @@ impl DiffView {
             });
         })
         .detach();
+        Ok(())
+    }
+
+    /// Shows the file of thread `index` of the pull request at the thread's first line, in full
+    /// (expanding it and its file when collapsed), and gives the diff the focus (REVIEW-5).
+    pub fn go_to_thread(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let thread = self
+            .pull
+            .as_ref()
+            .and_then(|p| p.threads.get(index))
+            .ok_or("no such thread")?;
+        let (id, path) = (thread.id.clone(), PathBuf::from(&thread.path));
+        self.shown_generated.insert(path.clone());
+        self.show_file(&path, None, window, cx)?;
+        if self.expanded.insert(id) {
+            self.lay_out();
+        }
+        self.show_thread(index, window, cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
         Ok(())
     }
 
@@ -174,6 +201,75 @@ impl DiffView {
                         })),
                 )
             });
+        let open = pull.threads.iter().filter(|t| !t.resolved).count();
+        let threads = (!pull.threads.is_empty()).then(|| {
+            let links = pull.threads.iter().enumerate().map(|(i, thread)| {
+                let at = match thread.line.or(thread.original_line) {
+                    Some(line) => format!("{}:{line}", thread.path),
+                    None => thread.path.clone(),
+                };
+                let first = thread.comments.first();
+                let author = first
+                    .and_then(|c| c.author.clone())
+                    .unwrap_or("ghost".into());
+                let excerpt = first
+                    .and_then(|c| c.body.lines().find(|l| !l.trim().is_empty()))
+                    .unwrap_or("")
+                    .to_owned();
+                let state = if thread.resolved {
+                    Some("resolved")
+                } else if thread.outdated {
+                    Some("outdated")
+                } else {
+                    None
+                };
+                v_flex()
+                    .id(("thread-link", i))
+                    .px_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.list_hover))
+                    .when(thread.resolved, |d| d.text_color(muted))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_color(muted)
+                                    .child(at),
+                            )
+                            .children(state.map(|s| div().flex_none().text_color(muted).child(s))),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(format!("{author}: {excerpt}")),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let result = this.go_to_thread(i, window, cx);
+                        this.report(result, cx);
+                    }))
+            });
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex().gap_2().child(heading("Threads")).child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!("{open} open of {}", pull.threads.len())),
+                    ),
+                )
+                .children(links)
+        });
         let items = pull.timeline.iter().enumerate().map(|(i, item)| {
             let date: SharedString = item.at.get(..10).unwrap_or(&item.at).to_owned().into();
             let color = match &item.event {
@@ -235,6 +331,7 @@ impl DiffView {
                         .children(checks)
                         .children(reviewers)
                         .children(labels)
+                        .children(threads)
                         .child(heading("Timeline"))
                         .children(items),
                 )

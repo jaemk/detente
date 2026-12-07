@@ -42,15 +42,15 @@ Progress (files and lines viewed) is shown.
 Built: the diff view's file list with each file's added and removed lines (`git diff --numstat`;
 an untracked file's lines) and a viewed checkbox, and files changed since they were viewed
 marked `changed`. Over the list of a pull request's files, the files viewed and their lines of
-all changed lines. A box over the list filters it by path (a substring, ignoring case), and for
+all changed lines. A box over the list filters it, ignoring case, by words that must all match: `*.ext` by
+extension, `!word` excluding, anything else a substring of the path, and for
 a pull request Unviewed leaves out viewed files; F8 and shift-F8, and F7 and shift-F7 past a
 file's ends, step through the files listed (`crates/detente-gui/tests/diff.rs`). Checking a file, or alt-v on the shown one, marks it viewed (or
 unviewed) at once and then on GitHub in the background; when GitHub refuses, the file goes back
 and the header shows why (`crates/detente-gui/tests/pulls.rs`). Files marked `linguist-generated`
 or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`/`.min.css`, and
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
-placeholder until Show diff; F7 passes over their changes. Not yet: the tree, and filtering by
-extension apart from the path.
+placeholder until Show diff; F7 passes over their changes. Not yet: the tree.
 
 ## REVIEW-4 Diff view
 
@@ -76,6 +76,11 @@ REVIEW-6. Not yet: suggested changes.
 
 While reading code, a side panel lists the top-level comments and reviews, newest first, and
 can be collapsed. Selecting a review thread there jumps to its line.
+
+Built: the panel lists the review threads (where, the first author and comment line, resolved
+or outdated, and the count open); clicking one shows its file at its first line, expanding the
+thread and the file when collapsed, and gives the diff the focus
+(`crates/detente-gui/tests/pulls.rs`). The timeline is REVIEW-2's.
 
 ## REVIEW-6 Pending review
 

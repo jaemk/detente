@@ -221,6 +221,8 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     assert_eq!(view(vcx).1, 2, "from a file left out, the next listed one");
     vcx.simulate_keystrokes("alt-up alt-up");
     assert_eq!(view(vcx).1, 2, "nothing listed before it");
+    vcx.update(|window, cx| view1.update(cx, |d, cx| d.set_filter("*.RS !src", window, cx)));
+    assert_eq!(listed(vcx), [0], "by extension, without a path");
     vcx.update(|window, cx| view1.update(cx, |d, cx| d.set_filter("", window, cx)));
     assert_eq!(listed(vcx), [0, 1, 2]);
 
@@ -390,4 +392,18 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         panic!("not closed");
     };
     assert!(views.is_empty());
+}
+
+#[test]
+fn filter_words_match_paths_extensions_and_exclusions() {
+    use detente_gui::diff::filter_matches;
+    let m = |f: &str, p: &str| filter_matches(f, Path::new(p));
+    assert!(m("", "a.rs"));
+    assert!(m("SRC/", "src/a.rs"));
+    assert!(m("*.rs", "src/a.rs"));
+    assert!(!m("*.rs", "a.rs.orig"), "extension at the end");
+    assert!(!m("*.rs src", "a.rs"), "every word");
+    assert!(!m("!test", "tests/a.rs"));
+    assert!(m("!*.lock", "a.rs"));
+    assert!(m("! *.rs", "a.rs"), "a bare ! is ignored");
 }
