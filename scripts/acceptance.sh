@@ -152,6 +152,17 @@ scenario_pull() {
       {id: "T3", path: "src/lib.rs", side: "right", line: null, start_line: null, original_line: 5,
        resolved: false, outdated: true, comments: [
         {id: "C4", author: null, body: "Typo.", created_at: "2026-12-01T00:00:00Z", url: "u"}]}
+    ],
+    labels: [{name: "bug", color: "d73a4a"}, {name: "needs review", color: "0e8a16"}],
+    reviewers: [{name: "reviewer", state: "changes_requested"}, {name: "core", state: null}],
+    checks_state: "failure",
+    checks: [{name: "test", state: "failure", url: null}, {name: "lint", state: "success", url: null}],
+    timeline: [
+      {at: "2026-12-01T00:00:00Z", actor: "someone", kind: "commit", oid: $head, headline: "fix f3 and f20, add new"},
+      {at: "2026-12-01T01:00:00Z", actor: "someone", kind: "review_requested", reviewer: "reviewer"},
+      {at: "2026-12-01T02:00:00Z", actor: "reviewer", kind: "review", id: "R1", state: "changes_requested", body: "See the **f3** thread.", url: "u"},
+      {at: "2026-12-01T03:00:00Z", actor: "someone", kind: "comment", id: "IC1", body: "Answered there.", url: "u"},
+      {at: "2026-12-01T04:00:00Z", actor: "someone", kind: "labeled", label: "needs review"}
     ]}')
   r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --argjson pull "$pull" \
     '{command:"open_pr", repo:$repo, pull:$pull, base:$base}')")
@@ -186,6 +197,11 @@ scenario_pull() {
   gui type "Mostly fine."
   sleep 0.5
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
+  gui click 442 313
+  sleep 0.3
+  gui click 1300 129
+  sleep 0.5
+  shot conversation "the header's 'Conversation (5)' opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Timeline of 5 dated lines (commit, review request, 'reviewer requested changes' in red with 'See the f3 thread.' in a card, 'someone commented' with 'Answered there.', label added); a comment box with Comment at the bottom"
 }
 
 scenario_question() {

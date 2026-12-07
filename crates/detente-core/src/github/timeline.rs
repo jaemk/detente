@@ -278,7 +278,7 @@ pub(super) fn items(timeline: &Value) -> Result<Vec<TimelineItem>, String> {
     Ok(items)
 }
 
-fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
+pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
     let kind = node["__typename"].as_str().unwrap_or_default();
     let actor = node["actor"]["login"].as_str().map(str::to_owned);
     let at = || text(node, "createdAt");

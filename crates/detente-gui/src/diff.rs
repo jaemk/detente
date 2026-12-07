@@ -19,8 +19,8 @@ use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Global, ListAlignment,
-    ListState, ScrollStrategy, StyledText, UniformListScrollHandle, Window, div, list, prelude::*,
-    px, uniform_list,
+    ListState, ScrollHandle, ScrollStrategy, StyledText, UniformListScrollHandle, Window, div,
+    list, prelude::*, px, uniform_list,
 };
 
 use crate::{
@@ -28,6 +28,7 @@ use crate::{
     PageDown, PageUp, PreviousChange, PreviousFile, ToggleViewed,
 };
 
+mod conversation;
 mod review;
 
 pub use review::new_thread;
@@ -107,6 +108,10 @@ pub struct DiffView {
     summary: Entity<TextareaState>,
     /// What the last change sent to GitHub did, when it is worth saying.
     pub notice: Option<String>,
+    /// Whether the pull request's conversation shows beside the diff.
+    pub conversation: bool,
+    comment: Entity<TextareaState>,
+    timeline_scroll: ScrollHandle,
 }
 
 /// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
@@ -193,6 +198,13 @@ impl DiffView {
                     .placeholder("Summary (optional)")
             }),
             notice: None,
+            conversation: false,
+            comment: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(3)
+                    .placeholder("Comment on the pull request")
+            }),
+            timeline_scroll: ScrollHandle::new(),
         };
         view.select(0, window, cx);
         view
@@ -722,6 +734,7 @@ impl DiffView {
     /// The pull request's title, state, branches, and description.
     fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
+        let conversation = self.conversation_button(pull, cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let (state, color) = match (pull.state, pull.draft) {
@@ -783,6 +796,7 @@ impl DiffView {
                             .child(format!("#{} {}", pull.number, pull.title)),
                     )
                     .children(toggle)
+                    .child(conversation)
                     .child(review),
             )
             .child(
@@ -1223,6 +1237,7 @@ impl Render for DiffView {
                     .child(div().text_color(muted).child(place)),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
+        let conversation = self.conversation_panel(cx);
         let files = (count > 1 || self.pull.is_some()).then(|| {
             uniform_list(
                 "files",
@@ -1252,7 +1267,8 @@ impl Render for DiffView {
                     .min_h_0()
                     .w_full()
                     .children(files)
-                    .child(diff),
+                    .child(diff)
+                    .children(conversation),
             )
             .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
             .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))

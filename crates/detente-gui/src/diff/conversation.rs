@@ -1,0 +1,253 @@
+//! A pull request's conversation beside its diff: checks, reviewers, labels, and the timeline
+//! of events, with a box for a top-level comment (REVIEW-2).
+
+use detente_core::github::{Event, PullRequest};
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::Textarea;
+use gpui::component::text::TextView;
+use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, App, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb};
+
+use super::{DiffView, GitHub};
+
+/// The color of check or review state `state`.
+fn state_color(state: &str, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match state {
+        "success" | "approved" => theme.success,
+        "failure" | "error" | "changes_requested" | "cancelled" | "timed_out" => theme.red,
+        "pending" | "expected" => theme.warning,
+        _ => theme.muted_foreground,
+    }
+}
+
+/// Label color `hex` (RGB, without `#`), or the muted color when it is not one.
+fn label_color(hex: &str, cx: &App) -> Hsla {
+    u32::from_str_radix(hex, 16)
+        .ok()
+        .filter(|_| hex.len() == 6)
+        .map_or(cx.theme().muted_foreground, |c| rgb(c).into())
+}
+
+impl DiffView {
+    /// Shows the conversation beside the diff, or hides it.
+    pub fn show_conversation(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.conversation = open;
+        if !open {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// The text written in the top-level comment box.
+    pub fn comment_text(&self, cx: &App) -> String {
+        self.comment.read(cx).value().to_string()
+    }
+
+    /// Sets the text of the top-level comment box.
+    pub fn set_comment_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment
+            .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+    }
+
+    /// Posts the comment box's text as a top-level comment. Once GitHub has it, it ends the
+    /// timeline and the box empties; when GitHub refuses, the box keeps the text and the error
+    /// is shown.
+    pub fn post_comment(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let body = self.comment_text(cx).trim().to_owned();
+        if body.is_empty() {
+            return Err("the comment is empty".into());
+        }
+        let (pull, _) = self.review_target()?;
+        self.sending = true;
+        self.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let sent = cx.background_spawn(async move { connect.0()?.add_comment(&pull, &body) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = sent.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.sending = false;
+                match result {
+                    Ok(item) => {
+                        if let Some(pull) = this.pull.as_mut() {
+                            pull.timeline.push(item);
+                        }
+                        this.comment
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.timeline_scroll.scroll_to_bottom();
+                    }
+                    Err(error) => this.sync_error = Some(format!("could not comment: {error}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// The header's Conversation button.
+    pub(super) fn conversation_button(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Button {
+        let open = self.conversation;
+        let label = if open {
+            "Hide conversation".to_owned()
+        } else {
+            format!("Conversation ({})", pull.timeline.len())
+        };
+        Button::new("conversation").ghost().label(label).on_click(
+            cx.listener(move |this, _, window, cx| this.show_conversation(!open, window, cx)),
+        )
+    }
+
+    /// The conversation panel, when it is open on a pull request.
+    pub(super) fn conversation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pull = self.pull.as_ref().filter(|_| self.conversation)?;
+        let theme = cx.theme();
+        let (muted, border, bg) = (theme.muted_foreground, theme.border, theme.background);
+        let heading = |text: &'static str| div().text_xs().text_color(muted).child(text);
+
+        let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
+            let state = pull.checks_state.clone().unwrap_or("none".into());
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex().gap_2().child(heading("Checks")).child(
+                        div()
+                            .text_xs()
+                            .text_color(state_color(&state, cx))
+                            .child(state.clone()),
+                    ),
+                )
+                .children(pull.checks.iter().map(|check| {
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_none()
+                                .text_color(state_color(&check.state, cx))
+                                .child(check.state.clone()),
+                        )
+                        .child(check.name.clone())
+                }))
+        });
+        let reviewers = (!pull.reviewers.is_empty()).then(|| {
+            v_flex()
+                .gap_1()
+                .child(heading("Reviewers"))
+                .children(pull.reviewers.iter().map(|reviewer| {
+                    let state = reviewer.state.clone().unwrap_or("requested".into());
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .child(reviewer.name.clone())
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(state_color(&state, cx))
+                                .child(state.replace('_', " ")),
+                        )
+                }))
+        });
+        let labels =
+            (!pull.labels.is_empty()).then(|| {
+                v_flex().gap_1().child(heading("Labels")).child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(pull.labels.iter().map(|label| {
+                            let color = label_color(&label.color, cx);
+                            div()
+                                .px_2()
+                                .rounded_md()
+                                .text_xs()
+                                .border_1()
+                                .border_color(color)
+                                .bg(color.opacity(0.2))
+                                .child(label.name.clone())
+                        })),
+                )
+            });
+        let items = pull.timeline.iter().enumerate().map(|(i, item)| {
+            let date: SharedString = item.at.get(..10).unwrap_or(&item.at).to_owned().into();
+            let color = match &item.event {
+                Event::Review { state, .. } => state_color(state, cx),
+                _ => theme.foreground,
+            };
+            let carded = item.body().is_some();
+            v_flex()
+                .gap_1()
+                .when(carded, |d| {
+                    d.p_2().border_1().rounded_md().border_color(border).bg(bg)
+                })
+                .child(
+                    h_flex()
+                        .items_start()
+                        .gap_2()
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex_none()
+                                .pt(px(2.))
+                                .text_xs()
+                                .text_color(muted)
+                                .child(date),
+                        )
+                        .child(div().min_w_0().text_color(color).child(item.summary())),
+                )
+                .children(
+                    item.body()
+                        .map(|body| TextView::markdown(("timeline", i), body.to_owned())),
+                )
+        });
+        let sending = self.sending;
+        let post = Button::new("post-comment")
+            .primary()
+            .small()
+            .label(if sending { "Sending..." } else { "Comment" })
+            .disabled(sending)
+            .on_click(cx.listener(|this, _, window, cx| {
+                let result = this.post_comment(window, cx);
+                this.report(result, cx);
+            }));
+        Some(
+            v_flex()
+                .w(px(400.))
+                .flex_none()
+                .h_full()
+                .border_l_1()
+                .border_color(border)
+                .child(
+                    v_flex()
+                        .id("timeline")
+                        .track_scroll(&self.timeline_scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p_2()
+                        .gap_3()
+                        .children(checks)
+                        .children(reviewers)
+                        .children(labels)
+                        .child(heading("Timeline"))
+                        .children(items),
+                )
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .p_2()
+                        .border_t_1()
+                        .border_color(border)
+                        .child(Textarea::new(&self.comment))
+                        .child(h_flex().child(post)),
+                )
+                .into_any_element(),
+        )
+    }
+}
