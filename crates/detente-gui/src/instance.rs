@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use detente_core::command::{Command, Outcome, Request, Step, Target};
+use detente_core::command::{Command, Outcome, Place, Request, Target};
 use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, Entity, Global};
 
@@ -150,7 +150,10 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let steps = steps
                 .into_iter()
                 .enumerate()
-                .map(|(i, step)| check_step(step).map_err(|e| format!("step {i}: {e}")))
+                .map(|(i, mut step)| {
+                    step.place = check_place(step.place).map_err(|e| format!("step {i}: {e}"))?;
+                    Ok::<_, String>(step)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
@@ -176,6 +179,52 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .workspace
                 .update(cx, |ws, cx| ws.cancel_tour(tour, cx))?;
             tour_outcome(&target, tour, cx)
+        }
+        Command::AddFindings { findings } => {
+            let findings = findings
+                .into_iter()
+                .enumerate()
+                .map(|(i, mut finding)| {
+                    finding.place =
+                        check_place(finding.place).map_err(|e| format!("finding {i}: {e}"))?;
+                    Ok::<_, String>(finding)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let findings = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.add_findings(findings, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Findings {
+                window: target.workspace.read(cx).id,
+                findings,
+            })
+        }
+        Command::UpdateFinding {
+            finding,
+            severity,
+            title,
+            body,
+        } => {
+            let target = window(request.target, false, cx)?;
+            let finding = target.workspace.update(cx, |ws, cx| {
+                ws.update_finding(finding, severity, title, body, cx)
+            })?;
+            Ok(Outcome::Findings {
+                window: target.workspace.read(cx).id,
+                findings: vec![finding],
+            })
+        }
+        Command::ListFindings => {
+            let target = window(request.target, false, cx)?;
+            let ws = target.workspace.read(cx);
+            Ok(Outcome::Findings {
+                window: ws.id,
+                findings: ws.finding_states(cx),
+            })
         }
         Command::GetAnswer { question } => {
             let target = window(request.target, false, cx)?;
@@ -229,26 +278,26 @@ fn diff_base(repo: &Repo, base: Option<String>, rev: Option<&str>) -> Result<Str
     Ok(base)
 }
 
-/// `step` with its repository's root, its path relative to it, and for a diff its base;
+/// `place` with its repository's root, its path relative to it, and for a diff its base;
 /// refused when the file is not there (or, for a diff, did not change).
-fn check_step(mut step: Step) -> Result<Step, String> {
-    let repo = Repo::discover(&step.repo).map_err(|e| e.to_string())?;
-    step.path = within(&repo, &step.path)?;
-    if step.diff {
-        let base = diff_base(&repo, step.base.take(), step.rev.as_deref())?;
+fn check_place(mut place: Place) -> Result<Place, String> {
+    let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
+    place.path = within(&repo, &place.path)?;
+    if place.diff {
+        let base = diff_base(&repo, place.base.take(), place.rev.as_deref())?;
         let changed = repo
-            .changed(&base, step.rev.as_deref(), Some(&step.path))
+            .changed(&base, place.rev.as_deref(), Some(&place.path))
             .map_err(|e| e.to_string())?;
         if changed.is_empty() {
-            return Err(format!("{} did not change", step.path.display()));
+            return Err(format!("{} did not change", place.path.display()));
         }
-        step.base = Some(base);
+        place.base = Some(base);
     } else {
-        repo.read(step.rev.as_deref(), &step.path)
-            .map_err(|e| format!("{}: {e}", step.path.display()))?;
+        repo.read(place.rev.as_deref(), &place.path)
+            .map_err(|e| format!("{}: {e}", place.path.display()))?;
     }
-    step.repo = repo.root().to_path_buf();
-    Ok(step)
+    place.repo = repo.root().to_path_buf();
+    Ok(place)
 }
 
 fn tour_outcome(target: &WorkspaceWindow, tour: u64, cx: &App) -> Result<Outcome, String> {

@@ -12,6 +12,7 @@ use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::code::CodeView;
 use crate::diff::DiffView;
+use crate::findings::Found;
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
@@ -114,6 +115,13 @@ pub struct Workspace {
     /// Tours given in the window (AGENT-5), oldest first, finished ones included.
     pub tours: Vec<Touring>,
     pub(crate) next_tour: u64,
+    /// Findings added to the window (AGENT-6), oldest first.
+    pub findings: Vec<Found>,
+    pub(crate) next_finding: u64,
+    /// The finding the user selected, whose detail the panel shows.
+    pub selected_finding: Option<u64>,
+    /// The comment box of the finding selected, made with the first findings.
+    pub finding_comment: Option<Entity<gpui::component::input::TextareaState>>,
 }
 
 impl Workspace {
@@ -135,6 +143,10 @@ impl Workspace {
             next_question: 1,
             tours: Vec::new(),
             next_tour: 1,
+            findings: Vec::new(),
+            next_finding: 1,
+            selected_finding: None,
+            finding_comment: None,
         }
     }
 
@@ -467,6 +479,29 @@ impl Workspace {
         };
         self.activate(pane, index, window, cx);
         Ok(id)
+    }
+
+    /// Shows `place` (a tour step's or a finding's): its file as for [`Self::open`], or for a
+    /// diff the changes from its base with the file selected at its first line.
+    pub fn show_place(
+        &mut self,
+        place: command::Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
+        if !place.diff {
+            return self
+                .open(repo, place.rev, place.path, place.lines, None, window, cx)
+                .map(drop);
+        }
+        let base = place.base.unwrap_or_else(|| "HEAD".into());
+        let view = self.open_diff(repo, None, base, place.rev, None, window, cx)?;
+        let line = place.lines.map(|l| l.start);
+        match self.diff(view).cloned() {
+            Some(diff) => diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx)),
+            None => Ok(()),
+        }
     }
 
     /// The first tab (in pane `pane`, else in any) whose view `matches`: its pane, index, id,
@@ -925,21 +960,29 @@ impl Render for Workspace {
             theme.border,
             theme.sidebar,
         );
-        let question = self.question_panel(cx);
-        let tour = self.tour_panel(cx);
-        let side = (question.is_some() || tour.is_some()).then(|| {
-            v_flex()
+        let panels: Vec<AnyElement> = [
+            self.question_panel(cx),
+            self.tour_panel(cx),
+            self.finding_panel(cx),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let side = (!panels.is_empty()).then(|| {
+            let mut column = v_flex()
                 .w(px(360.))
                 .h_full()
                 .flex_none()
                 .bg(sidebar)
                 .border_l_1()
-                .border_color(border)
-                .children(question)
-                .when(tour.is_some(), |d| {
-                    d.child(div().border_t_1().border_color(border))
-                })
-                .children(tour)
+                .border_color(border);
+            for (i, panel) in panels.into_iter().enumerate() {
+                if i > 0 {
+                    column = column.child(div().border_t_1().border_color(border));
+                }
+                column = column.child(panel);
+            }
+            column
         });
         h_flex()
             .key_context(WORKSPACE_CONTEXT)

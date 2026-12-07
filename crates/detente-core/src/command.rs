@@ -193,12 +193,11 @@ pub enum Answer {
     Cancelled,
 }
 
-/// A stop on a tour (AGENT-5): `path` of `repo` at `rev` (the work tree when `None`) scrolled
-/// to `lines`, or with `diff` the changes to it from `base` (defaulting as for `open_diff`)
-/// with `lines` in the new version, and a Markdown note.
+/// A place to show: `path` of `repo` at `rev` (the work tree when `None`) scrolled to `lines`,
+/// or with `diff` the changes to it from `base` (defaulting as for `open_diff`) with `lines` in
+/// the new version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Step {
-    pub note: String,
+pub struct Place {
     pub repo: PathBuf,
     pub path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,6 +208,70 @@ pub struct Step {
     pub diff: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+}
+
+impl Place {
+    /// `path:start-end`, with ` (changes)` for a diff.
+    pub fn describe(&self) -> String {
+        let lines = self
+            .lines
+            .map(|l| format!(":{}-{}", l.start, l.end))
+            .unwrap_or_default();
+        let diff = if self.diff { " (changes)" } else { "" };
+        format!("{}{lines}{diff}", self.path.display())
+    }
+}
+
+/// A stop on a tour (AGENT-5): a place and a Markdown note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub note: String,
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+/// How much a finding matters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    High,
+    #[default]
+    Medium,
+    Low,
+}
+
+/// An item of a review (AGENT-6): a title, a Markdown body, and the place it is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    #[serde(default)]
+    pub severity: Severity,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+/// The user's triage of a finding.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Triage {
+    #[default]
+    Open,
+    Accepted,
+    Dismissed,
+}
+
+/// A finding in a window and the user's triage of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingState {
+    /// Unique within the window.
+    pub id: u64,
+    #[serde(flatten)]
+    pub finding: Finding,
+    pub status: Triage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
 }
 
 /// The user's verdict on a tour step.
@@ -294,6 +357,20 @@ pub enum Command {
     GetTour { tour: u64 },
     /// Cancels tour `tour` unless the user finished it.
     CancelTour { tour: u64 },
+    /// Adds `findings` to the window's findings.
+    AddFindings { findings: Vec<Finding> },
+    /// Changes the given fields of finding `finding`.
+    UpdateFinding {
+        finding: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        severity: Option<Severity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+    },
+    /// Reads the window's findings and their triage.
+    ListFindings,
     /// Highlights `lines` of the file view `view` shows.
     Highlight {
         view: u64,
@@ -357,6 +434,11 @@ pub enum Outcome {
         status: TourStatus,
         step: usize,
         reactions: Vec<Reaction>,
+    },
+    /// Findings of a window, oldest first: those added, changed, or all of them.
+    Findings {
+        window: u64,
+        findings: Vec<FindingState>,
     },
     /// Where a question stands.
     Answer {
