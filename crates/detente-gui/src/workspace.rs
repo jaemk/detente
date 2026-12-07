@@ -9,7 +9,10 @@ use detente_core::github::PullRequest;
 use detente_core::navigate::Location;
 use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Entity, Focusable, MouseButton, NavigationDirection, Window, div,
+    prelude::*, px,
+};
 
 use crate::code::CodeView;
 use crate::diff::DiffView;
@@ -17,8 +20,9 @@ use crate::findings::Found;
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
-    CloseTab, MoveTabToNextPane, MoveTabToPreviousPane, NextActivity, NextPane, NextStep,
-    PreviousActivity, PreviousPane, PreviousStep, SplitDown, SplitRight, WORKSPACE_CONTEXT,
+    CloseTab, GoBack, GoForward, MoveTabToNextPane, MoveTabToPreviousPane, NextActivity, NextPane,
+    NextStep, PreviousActivity, PreviousPane, PreviousStep, SplitDown, SplitRight,
+    WORKSPACE_CONTEXT,
 };
 
 pub struct Tab {
@@ -131,6 +135,10 @@ pub struct Workspace {
     pub activity_at: Option<usize>,
     /// Whether the activity panel shows only its header.
     pub activity_collapsed: bool,
+    /// Views shown before, to go back to (NAVIGA-3), most recent last.
+    pub visited: Vec<u64>,
+    /// Views gone back from, to go forward to, most recent last.
+    pub revisit: Vec<u64>,
 }
 
 /// An agent session's hold on a window.
@@ -169,6 +177,8 @@ impl Workspace {
             activity: Vec::new(),
             activity_at: None,
             activity_collapsed: false,
+            visited: Vec::new(),
+            revisit: Vec::new(),
         }
     }
 
@@ -707,7 +717,8 @@ impl Workspace {
         Ok((pane, index, id))
     }
 
-    /// Shows tab `index` of pane `pane`, focuses the pane, and focuses its editor.
+    /// Shows tab `index` of pane `pane`, focuses the pane, and focuses its editor. The view
+    /// shown before is remembered to go back to.
     pub fn activate(
         &mut self,
         pane: u64,
@@ -715,6 +726,59 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.shown();
+        self.show_tab(pane, index, window, cx);
+        if let Some(before) = before
+            && self.shown() != Some(before)
+        {
+            self.visited.push(before);
+            self.revisit.clear();
+        }
+    }
+
+    /// The id of the view shown in the focused pane.
+    pub fn shown(&self) -> Option<u64> {
+        let pane = self.panes().into_iter().find(|p| p.id == self.focused)?;
+        pane.tabs.get(pane.active).map(|tab| tab.id)
+    }
+
+    /// Shows the view shown before (`back`) or the one gone back from, skipping closed ones.
+    /// Returns whether there was one.
+    pub fn go_view(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        loop {
+            let next = if back {
+                self.visited.pop()
+            } else {
+                self.revisit.pop()
+            };
+            let Some(id) = next else {
+                return false;
+            };
+            let Some((pane, index)) = self
+                .panes()
+                .into_iter()
+                .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == id)?)))
+            else {
+                continue;
+            };
+            let here = self.shown();
+            if here == Some(id) {
+                continue;
+            }
+            if let Some(here) = here {
+                if back {
+                    self.revisit.push(here);
+                } else {
+                    self.visited.push(here);
+                }
+            }
+            self.show_tab(pane, index, window, cx);
+            return true;
+        }
+    }
+
+    /// [`Self::activate`] without remembering the view shown before.
+    fn show_tab(&mut self, pane: u64, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.pane_mut(pane) else {
             return;
         };
@@ -919,7 +983,7 @@ impl Workspace {
             let root = std::mem::replace(&mut self.root, empty_pane(0));
             self.root = self.prune(root).unwrap_or_else(|| empty_pane(to));
         }
-        self.activate(to, at, window, cx);
+        self.show_tab(to, at, window, cx);
         Ok(())
     }
 
@@ -1295,6 +1359,21 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &MoveTabToPreviousPane, window, cx| {
                 this.move_tab_by(-1, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                this.go_view(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| {
+                this.go_view(false, window, cx);
+            }))
+            // Mouse buttons 4 and 5 go back and forward in the focused view first, as the keys do.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                |_, window, cx| window.dispatch_action(Box::new(GoBack), cx),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
+            )
             .on_action(cx.listener(|this, _: &NextStep, window, cx| this.step_tour(1, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),

@@ -28,10 +28,11 @@ each with its line. Grouping by file and a preview pane *(planned)*.
 
 ## NAVIGA-3 History
 
-Back and forward (secondary-[ and secondary-], or secondary-alt-left/right; mouse buttons 4/5
-*(planned)*) move through
-visited locations in the code view. Across views, including in and out of conflict and PR
-views *(planned)*.
+Back and forward (secondary-[ and secondary-], or secondary-alt-left/right; mouse buttons 4/5)
+move through visited locations in the code view, then across the views a workspace window
+showed: past the first location a code view visited, back shows the tab shown before it, in
+any pane, skipping closed ones (`crates/detente-gui/tests/workspace.rs`). Showing a tab drops
+the views gone back from. In and out of conflict views *(planned)*.
 
 ## NAVIGA-4 Peek *(planned)*
 
