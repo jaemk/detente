@@ -206,6 +206,24 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
         "before the first hunk is the previous file's last"
     );
 
+    // The filter narrows the list, and the keys step through what it lists.
+    let view1 = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let listed = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view1.read(cx).listed(cx));
+    vcx.update(|window, cx| view1.update(cx, |d, cx| d.set_filter(" .RS", window, cx)));
+    assert_eq!(listed(vcx), [0, 2], "by path, ignoring case");
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(view(vcx).1, 2, "bin.dat is skipped");
+    vcx.simulate_keystrokes("shift-f8");
+    assert_eq!(view(vcx).1, 0);
+    vcx.update(|window, cx| view1.update(cx, |d, cx| d.set_filter("src/", window, cx)));
+    assert_eq!(listed(vcx), [2]);
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(view(vcx).1, 2, "from a file left out, the next listed one");
+    vcx.simulate_keystrokes("alt-up alt-up");
+    assert_eq!(view(vcx).1, 2, "nothing listed before it");
+    vcx.update(|window, cx| view1.update(cx, |d, cx| d.set_filter("", window, cx)));
+    assert_eq!(listed(vcx), [0, 1, 2]);
+
     // A directory limits the diff; the layout names the file shown.
     assert_eq!(run(vcx, diff(d, "src", Some("HEAD~1"), None)), opened(2));
     let Ok(Outcome::Layout { views, .. }) = run(vcx, Command::GetLayout) else {

@@ -42,10 +42,12 @@ Progress (files and lines viewed) is shown.
 Built: the diff view's file list with each file's added and removed lines (`git diff --numstat`;
 an untracked file's lines) and a viewed checkbox, and files changed since they were viewed
 marked `changed`. Over the list of a pull request's files, the files viewed and their lines of
-all changed lines. Checking a file, or alt-v on the shown one, marks it viewed (or
+all changed lines. A box over the list filters it by path (a substring, ignoring case), and for
+a pull request Unviewed leaves out viewed files; F8 and shift-F8, and F7 and shift-F7 past a
+file's ends, step through the files listed (`crates/detente-gui/tests/diff.rs`). Checking a file, or alt-v on the shown one, marks it viewed (or
 unviewed) at once and then on GitHub in the background; when GitHub refuses, the file goes back
-and the header shows why (`crates/detente-gui/tests/pulls.rs`). Not yet: the tree, filters, and
-collapsing.
+and the header shows why (`crates/detente-gui/tests/pulls.rs`). Not yet: the tree, filtering by
+extension apart from the path, and collapsing generated files.
 
 ## REVIEW-4 Diff view
 
