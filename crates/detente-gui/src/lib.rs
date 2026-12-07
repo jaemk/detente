@@ -14,6 +14,7 @@
 pub mod code;
 pub mod conflicts;
 pub mod diff;
+pub mod findings;
 pub mod instance;
 pub mod questions;
 pub mod tours;

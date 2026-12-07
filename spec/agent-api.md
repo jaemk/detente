@@ -18,11 +18,12 @@ Setup for Claude Code: `claude mcp add detente -- detente mcp`.
 
 Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): the stdio server
 (`initialize`, `ping`, `tools/list`, `tools/call`), connecting on the first tool call and
-reconnecting when the connection drops; the session window, made by the first `open`, `open_diff`, `ask`, or `tour`
+reconnecting when the connection drops; the session window, made by the first `open`, `open_diff`, `ask`, `tour`, or `add_findings`
 and replaced when the user closed it; the tools `open`, `open_diff` (WORKSP-8),
 `highlight`, `clear`, `layout`, and `close` (AGENT-2), and `get_layout` and `get_selection` (AGENT-3; before the session has a window,
 `get_selection` reads the window the user focused last), and `ask`, `await_answer`, and
-`cancel_question` (AGENT-4), and `tour`, `await_tour`, and `cancel_tour` (AGENT-5). Tool
+`cancel_question` (AGENT-4), `tour`, `await_tour`, and `cancel_tour` (AGENT-5), and
+`add_findings`, `update_finding`, and `list_findings` (AGENT-6). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. Not yet: window labels, marking disconnected windows, and the other tools.
 
@@ -92,6 +93,14 @@ A findings view lists items with a severity, a location, a title, and a Markdown
 accepted, dismissed, and comments). A tour can step through the findings. For a pull request,
 accepted findings become comments in the pending GitHub review (REVIEW-6), which the user
 submits.
+
+Built: the commands `add_findings`, `update_finding`, and `list_findings`, and the MCP tools of
+the same names. A finding's place is as for a tour step (AGENT-5) and is checked when added;
+severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
+in the side column; selecting one shows its code and its body (Markdown), Accept and Dismiss
+toggles, and a comment box (`crates/detente-gui/tests/findings.rs`,
+`crates/detente-core/src/mcp.rs`). Not yet: tours of findings, key bindings in the list, and
+pending review comments.
 
 ## AGENT-7 Proposed patches
 

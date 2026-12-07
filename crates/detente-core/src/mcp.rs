@@ -103,6 +103,12 @@ impl<'a> Server<'a> {
             "tour" => self.tour(&args),
             "await_tour" => self.await_tour(&args),
             "cancel_tour" => self.cancel_tour(&args),
+            "add_findings" => self.add_findings(&args),
+            "update_finding" => self.update_finding(&args),
+            "list_findings" => self
+                .own_window()
+                .and_then(|t| self.send(t, Command::ListFindings))
+                .and_then(to_value),
             "close" => int(&args, "view")
                 .and_then(|view| view.ok_or_else(|| "close needs a view".to_string()))
                 .and_then(|view| {
@@ -193,7 +199,8 @@ impl<'a> Server<'a> {
         }?;
         if let Outcome::Opened { window, .. }
         | Outcome::Asked { window, .. }
-        | Outcome::TourStarted { window, .. } = outcome
+        | Outcome::TourStarted { window, .. }
+        | Outcome::Findings { window, .. } = outcome
         {
             self.window = Some(window);
         }
@@ -268,31 +275,8 @@ impl<'a> Server<'a> {
             .enumerate()
         {
             let note = string(step, "note")?.ok_or(format!("step {i} needs a note"))?;
-            let path = string(step, "path")?.ok_or(format!("step {i} needs a path"))?;
-            let dir = match string(step, "repo")? {
-                Some(repo) => self.dir.join(repo),
-                None => self.dir.clone(),
-            };
-            let rev = string(step, "rev")?;
-            let Command::Open {
-                repo,
-                path,
-                rev,
-                lines,
-                ..
-            } = command::open_command(&dir, &path, rev, lines(step)?)?
-            else {
-                return Err(format!("step {i}: not a location"));
-            };
-            steps.push(command::Step {
-                note,
-                repo,
-                path,
-                rev,
-                lines,
-                diff: flag(step, "diff")?,
-                base: string(step, "base")?,
-            });
+            let place = self.place(step).map_err(|e| format!("step {i}: {e}"))?;
+            steps.push(command::Step { note, place });
         }
         if steps.is_empty() {
             return Err("a tour needs steps".into());
@@ -303,6 +287,72 @@ impl<'a> Server<'a> {
             return Err("the app did not start the tour".into());
         };
         let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
+        to_value(outcome)
+    }
+
+    /// The place `args` names with `path`, `repo`, `rev`, lines, `diff`, and `base`.
+    fn place(&self, args: &Value) -> Result<command::Place, String> {
+        let path = string(args, "path")?.ok_or("needs a path")?;
+        let dir = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let rev = string(args, "rev")?;
+        let Command::Open {
+            repo,
+            path,
+            rev,
+            lines,
+            ..
+        } = command::open_command(&dir, &path, rev, lines(args)?)?
+        else {
+            return Err("not a location".into());
+        };
+        Ok(command::Place {
+            repo,
+            path,
+            rev,
+            lines,
+            diff: flag(args, "diff")?,
+            base: string(args, "base")?,
+        })
+    }
+
+    fn add_findings(&mut self, args: &Value) -> Result<Value, String> {
+        let mut findings = Vec::new();
+        for (i, item) in args
+            .get("findings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let title = string(item, "title")?.ok_or(format!("finding {i} needs a title"))?;
+            let place = self.place(item).map_err(|e| format!("finding {i}: {e}"))?;
+            findings.push(command::Finding {
+                severity: severity(item)?.unwrap_or_default(),
+                title,
+                body: string(item, "body")?.unwrap_or_default(),
+                place,
+            });
+        }
+        if findings.is_empty() {
+            return Err("add_findings needs findings".into());
+        }
+        let outcome = self.send_making_window(Command::AddFindings { findings })?;
+        to_value(outcome)
+    }
+
+    fn update_finding(&mut self, args: &Value) -> Result<Value, String> {
+        let finding = int(args, "finding")?.ok_or("update_finding needs a finding")?;
+        let update = Command::UpdateFinding {
+            finding,
+            severity: severity(args)?,
+            title: string(args, "title")?,
+            body: string(args, "body")?,
+        };
+        let target = self.own_window()?;
+        let outcome = self.send(target, update)?;
         to_value(outcome)
     }
 
@@ -426,7 +476,9 @@ fn initialize(params: &Value) -> Value {
             files side by side; get_selection reads what the user selected; ask puts a question \
             with options (each optionally pointing at code) in the window and waits for the \
             answer; tour walks the user through steps of code or diffs with notes and returns \
-            their reactions. Use them to point the user at the code you are discussing.",
+            their reactions; add_findings lists review findings for the user to accept or \
+            dismiss, and list_findings reads their triage. Use them to point the user at the \
+            code you are discussing.",
     })
 }
 
@@ -443,6 +495,15 @@ fn flag(args: &Value, key: &str) -> Result<bool, String> {
         None | Some(Value::Null) => Ok(false),
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => Err(format!("{key} must be a boolean")),
+    }
+}
+
+fn severity(args: &Value) -> Result<Option<command::Severity>, String> {
+    match args.get("severity") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|_| "severity must be high, medium, or low".into()),
     }
 }
 
@@ -719,6 +780,58 @@ fn tools() -> Value {
                 "required": ["tour"],
             },
         },
+        {
+            "name": "add_findings",
+            "title": "Add review findings",
+            "description": "Add findings (e.g. from a code review) to the findings list in this session's window. Each has a severity, a title, a Markdown body, and the code it is about: a file at lines, or with diff the file's changes at those lines. The user selects a finding to see its code, and accepts or dismisses it with an optional comment; read that with list_findings. Returns the findings added with their ids.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "findings": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "severity": { "type": "string", "enum": ["high", "medium", "low"], "description": "Default medium." },
+                                "title": { "type": "string", "description": "One line." },
+                                "body": { "type": "string", "description": "Details, in Markdown." },
+                                "path": { "type": "string", "description": "File, as for open (PATH:START-END works)." },
+                                "rev": { "type": "string", "description": "Revision; the work tree when omitted." },
+                                "repo": { "type": "string" },
+                                "start_line": { "type": "integer", "minimum": 1 },
+                                "end_line": { "type": "integer", "minimum": 1 },
+                                "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
+                                "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+                            },
+                            "required": ["title", "path"],
+                        },
+                    },
+                },
+                "required": ["findings"],
+            },
+        },
+        {
+            "name": "update_finding",
+            "title": "Change a finding",
+            "description": "Change a finding's severity, title, or body; the user's triage stays. Returns the finding.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "finding": { "type": "integer" },
+                    "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+                    "title": { "type": "string" },
+                    "body": { "type": "string" },
+                },
+                "required": ["finding"],
+            },
+        },
+        {
+            "name": "list_findings",
+            "title": "Read the findings",
+            "description": "Read this session's findings with the user's triage: status open, accepted, or dismissed, and any comment.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
     ])
 }
 
@@ -822,6 +935,27 @@ mod tests {
                     view: 4,
                     highlight: None,
                 }),
+                (target, Command::AddFindings { findings }) => Ok(Outcome::Findings {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                    findings: findings
+                        .into_iter()
+                        .zip(1..)
+                        .map(|(finding, id)| command::FindingState {
+                            id,
+                            finding,
+                            status: command::Triage::Open,
+                            comment: None,
+                        })
+                        .collect(),
+                }),
+                (Target::Window(window), Command::ListFindings) => Ok(Outcome::Findings {
+                    window,
+                    findings: Vec::new(),
+                }),
+                (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Clear { .. }) => Ok(Outcome::Cleared { count: 1 }),
                 (Target::Window(window), Command::SetLayout { layout }) => Ok(Outcome::Layout {
@@ -859,6 +993,7 @@ mod tests {
                     _,
                     Command::Ping
                     | Command::GetLayout
+                    | Command::ListFindings
                     | Command::SetLayout { .. }
                     | Command::Close { .. },
                 ) => Err("unexpected".into()),
@@ -920,7 +1055,10 @@ mod tests {
                 "cancel_question",
                 "tour",
                 "await_tour",
-                "cancel_tour"
+                "cancel_tour",
+                "add_findings",
+                "update_finding",
+                "list_findings"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -1163,12 +1301,14 @@ mod tests {
             .to_path_buf();
         let step = |note: &str, path: &str, lines, diff, base: Option<&str>| command::Step {
             note: note.into(),
-            repo: root.clone(),
-            path: dir.path().join(path),
-            rev: None,
-            lines,
-            diff,
-            base: base.map(Into::into),
+            place: command::Place {
+                repo: root.clone(),
+                path: dir.path().join(path),
+                rev: None,
+                lines,
+                diff,
+                base: base.map(Into::into),
+            },
         };
         assert_eq!(
             sent.borrow()[0],
@@ -1185,6 +1325,89 @@ mod tests {
                         ),
                         step("*changed*", "b.rs", None, true, Some("main")),
                     ]
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn findings_are_added_and_read() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let text = |result: Value| result["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(
+            text(call(&mut server, 1, "list_findings", json!({}))),
+            "nothing is open yet; call open first"
+        );
+        assert_eq!(
+            text(call(
+                &mut server,
+                2,
+                "add_findings",
+                json!({"findings": []})
+            )),
+            "add_findings needs findings"
+        );
+        assert_eq!(
+            text(call(
+                &mut server,
+                3,
+                "add_findings",
+                json!({"findings": [{"title": "t", "path": "a.rs", "severity": "huge"}]})
+            )),
+            "severity must be high, medium, or low"
+        );
+        assert_eq!(
+            text(call(
+                &mut server,
+                4,
+                "add_findings",
+                json!({"findings": [{"title": "t"}]})
+            )),
+            "finding 0: needs a path"
+        );
+
+        let added = call(
+            &mut server,
+            5,
+            "add_findings",
+            json!({"findings": [
+                {"title": "leak", "body": "*here*", "path": "a.rs:4", "severity": "high"},
+                {"title": "naming", "path": "b.rs", "diff": true},
+            ]}),
+        );
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        assert_eq!(
+            added["structuredContent"],
+            json!({"outcome": "findings", "window": 5, "findings": [
+                {"id": 1, "severity": "high", "title": "leak", "body": "*here*", "repo": root,
+                 "path": dir.path().join("a.rs"), "lines": {"start": 4, "end": 4}, "status": "open"},
+                {"id": 2, "severity": "medium", "title": "naming", "repo": root,
+                 "path": dir.path().join("b.rs"), "diff": true, "status": "open"},
+            ]})
+        );
+        assert_eq!(server.window, Some(5));
+        let listed = call(&mut server, 6, "list_findings", json!({}));
+        assert_eq!(listed["structuredContent"]["window"], 5);
+        call(
+            &mut server,
+            7,
+            "update_finding",
+            json!({"finding": 2, "severity": "low", "title": "names"}),
+        );
+        assert_eq!(
+            sent.borrow().last().unwrap(),
+            &(
+                Target::Window(5),
+                Command::UpdateFinding {
+                    finding: 2,
+                    severity: Some(command::Severity::Low),
+                    title: Some("names".into()),
+                    body: None,
                 }
             )
         );

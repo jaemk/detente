@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command as Std;
 
 use detente_core::command::{
-    Command, Lines, Outcome, Reaction, Request, Step, Target, TourStatus, Verdict,
+    Command, Lines, Outcome, Place, Reaction, Request, Step, Target, TourStatus, Verdict,
 };
 use detente_core::diff::Row;
 use detente_gui::instance::{Instance, WorkspaceWindow, execute};
@@ -50,12 +50,14 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
 fn step(repo: &Path, path: &str, lines: Option<Lines>, diff: bool) -> Step {
     Step {
         note: format!("about **{path}**"),
-        repo: repo.to_path_buf(),
-        path: path.into(),
-        rev: None,
-        lines,
-        diff,
-        base: None,
+        place: Place {
+            repo: repo.to_path_buf(),
+            path: path.into(),
+            rev: None,
+            lines,
+            diff,
+            base: None,
+        },
     }
 }
 

@@ -64,4 +64,4 @@ replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command ser
 unless another app already does, but still opens its own window. Not yet built: client
 identity, events, and commands beyond `ping`, `open`, `open_diff`, `highlight`, `clear`, `get_layout`,
 `set_layout`, `close`, `get_selection`, `ask`, `get_answer`, `cancel_question`, `tour`,
-`get_tour`, and `cancel_tour`.
+`get_tour`, `cancel_tour`, `add_findings`, `update_finding`, and `list_findings`.

@@ -3,7 +3,6 @@
 //! and buttons to move between steps. Each step shows its file or diff in the window.
 
 use detente_core::command::{Reaction, Step, TourStatus, Verdict};
-use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
@@ -184,25 +183,7 @@ impl Workspace {
         else {
             return;
         };
-        let shown = Repo::discover(&step.repo)
-            .map_err(|e| e.to_string())
-            .and_then(|repo| {
-                if !step.diff {
-                    return self
-                        .open(repo, step.rev, step.path, step.lines, None, window, cx)
-                        .map(drop);
-                }
-                let base = step.base.unwrap_or_else(|| "HEAD".into());
-                let view = self.open_diff(repo, None, base, step.rev, None, window, cx)?;
-                let line = step.lines.map(|l| l.start);
-                match self.diff(view).cloned() {
-                    Some(diff) => {
-                        diff.update(cx, |diff, cx| diff.show_file(&step.path, line, window, cx))
-                    }
-                    None => Ok(()),
-                }
-            });
-        if let Err(error) = shown {
+        if let Err(error) = self.show_place(step.place, window, cx) {
             log::warn!("could not show step: {error}");
         }
     }
@@ -216,15 +197,7 @@ impl Workspace {
         let at = tour.current;
         let count = tour.steps.len();
         let step = &tour.steps[at];
-        let lines = step
-            .lines
-            .map(|l| format!(":{}-{}", l.start, l.end))
-            .unwrap_or_default();
-        let place = format!(
-            "{}{lines}{}",
-            step.path.display(),
-            if step.diff { " (changes)" } else { "" }
-        );
+        let place = step.place.describe();
         let verdict = tour.reactions[at].verdict;
         let judge = |name: &'static str, label: &'static str, v: Verdict| {
             let button =
