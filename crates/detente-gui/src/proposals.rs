@@ -4,8 +4,9 @@
 use detente_core::command::{Outcome, ProposalStatus};
 use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, h_flex, v_flex};
-use gpui::{AnyElement, Context, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
 use crate::workspace::Workspace;
 
@@ -21,8 +22,12 @@ pub struct Proposing {
     /// How many files it changes.
     pub files: usize,
     pub status: ProposalStatus,
-    /// Why accepting it last failed.
+    /// Why accepting it last failed, or the last edit was refused.
     pub error: Option<String>,
+    /// Whether the user changed the patch.
+    pub edited: bool,
+    /// The box editing the patch, while it is open.
+    pub editor: Option<Entity<TextareaState>>,
 }
 
 impl Workspace {
@@ -65,6 +70,8 @@ impl Workspace {
             files,
             status: ProposalStatus::Pending,
             error: None,
+            edited: false,
+            editor: None,
         });
         cx.notify();
         Ok((id, view))
@@ -88,7 +95,84 @@ impl Workspace {
             proposal: id,
             status: p.status,
             error: p.error.clone(),
+            edited: p.edited.then(|| p.patch.clone()),
         })
+    }
+
+    /// Opens the box editing pending proposal `id`'s patch, or closes it unsaved when not `open`.
+    pub fn edit_proposal(
+        &mut self,
+        id: u64,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let p = self.proposing(id)?;
+        if p.status != ProposalStatus::Pending {
+            return Err(format!("proposal {id} is decided"));
+        }
+        p.editor = open.then(|| {
+            let patch = p.patch.clone();
+            let editor = cx.new(|cx| TextareaState::new(window, cx).rows(16));
+            editor.update(cx, |state, cx| {
+                state.set_value(patch, window, cx);
+                state.focus(window, cx);
+            });
+            editor
+        });
+        cx.notify();
+        Ok(())
+    }
+
+    /// Replaces pending proposal `id`'s patch with `patch`, checked as when proposed, and shows
+    /// it in the proposal's diff view; the box editing it closes.
+    pub fn save_proposal(
+        &mut self,
+        id: u64,
+        patch: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let p = self.proposing(id)?;
+        if p.status != ProposalStatus::Pending {
+            return Err(format!("proposal {id} is decided"));
+        }
+        let checked = (|| {
+            if patch.trim().is_empty() {
+                return Err("the patch is empty".to_string());
+            }
+            let (base, proposed) = p.repo.patch_trees(&patch).map_err(|e| e.to_string())?;
+            if base == proposed {
+                return Err("the patch changes nothing".into());
+            }
+            let files = p.repo.patch_paths(&patch).map_err(|e| e.to_string())?.len();
+            Ok((base, proposed, files))
+        })();
+        let (base, proposed, files) = match checked {
+            Ok(checked) => checked,
+            Err(error) => {
+                p.error = Some(error.clone());
+                cx.notify();
+                return Err(error);
+            }
+        };
+        if patch != p.patch {
+            p.patch = patch;
+            p.edited = true;
+        }
+        p.files = files;
+        p.error = None;
+        p.editor = None;
+        let view = p.view;
+        if let Some(diff) = self.diff(view) {
+            diff.update(cx, |diff, cx| {
+                diff.base = base;
+                diff.rev = Some(proposed);
+                diff.reload(window, cx)
+            })?;
+        }
+        cx.notify();
+        Ok(())
     }
 
     /// Decides pending proposal `id`: `Accepted` applies it to the work tree first, and stays
@@ -113,6 +197,7 @@ impl Workspace {
         }
         p.status = status;
         p.error = None;
+        p.editor = None;
         let view = p.view;
         if self.tabs().any(|t| t.id == view)
             && let Err(error) = self.close(view, window, cx)
@@ -152,6 +237,63 @@ impl Workspace {
             }
         });
         let view = p.view;
+        let edited = p.edited;
+        if let Some(editor) = p.editor.clone() {
+            let save = cx.listener(move |this, _, window, cx| {
+                let patch = this
+                    .proposals
+                    .iter()
+                    .find(|p| p.id == id)
+                    .and_then(|p| p.editor.as_ref())
+                    .map(|e| e.read(cx).value().to_string());
+                if let Some(patch) = patch
+                    && let Err(error) = this.save_proposal(id, patch, window, cx)
+                {
+                    log::info!("{error}");
+                }
+            });
+            let cancel = cx.listener(move |this, _, window, cx| {
+                if let Err(error) = this.edit_proposal(id, false, window, cx) {
+                    log::info!("{error}");
+                }
+            });
+            return Some(
+                v_flex()
+                    .id("proposal")
+                    .flex_none()
+                    .gap_2()
+                    .p_3()
+                    .child(div().text_sm().text_color(muted).child("Edit the patch"))
+                    .child(Textarea::new(&editor).font_family("monospace").text_xs())
+                    .children(
+                        p.error
+                            .clone()
+                            .map(|e| div().text_xs().text_color(danger).child(e)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("save-patch")
+                                    .primary()
+                                    .label("Save")
+                                    .on_click(save),
+                            )
+                            .child(
+                                Button::new("cancel-patch-edit")
+                                    .ghost()
+                                    .label("Cancel")
+                                    .on_click(cancel),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let edit = cx.listener(move |this, _, window, cx| {
+            if let Err(error) = this.edit_proposal(id, true, window, cx) {
+                log::info!("{error}");
+            }
+        });
         Some(
             v_flex()
                 .id("proposal")
@@ -167,7 +309,11 @@ impl Workspace {
                         .when(pending > 1, |d| d.child(format!("1 of {pending}"))),
                 )
                 .children(p.title.clone().map(|t| div().child(t)))
-                .child(div().text_xs().text_color(muted).child(files))
+                .child(div().text_xs().text_color(muted).child(if edited {
+                    format!("{files}, edited")
+                } else {
+                    files
+                }))
                 .children(
                     p.error
                         .clone()
@@ -187,6 +333,12 @@ impl Workspace {
                                 .ghost()
                                 .label("Reject")
                                 .on_click(reject),
+                        )
+                        .child(
+                            Button::new("edit-patch")
+                                .ghost()
+                                .label("Edit")
+                                .on_click(edit),
                         )
                         .child(Button::new("show-patch").ghost().label("Show").on_click(
                             cx.listener(move |this, _, window, cx| {

@@ -1224,7 +1224,7 @@ fn tools() -> Value {
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Waits for the decision up to timeout_seconds (default 50); if the user has not decided by then, returns status pending with the proposal id, and await_patch waits again. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again). Fails when the patch does not apply to the work tree.",
+            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Waits for the decision up to timeout_seconds (default 50); if the user has not decided by then, returns status pending with the proposal id, and await_patch waits again. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited). Fails when the patch does not apply to the work tree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1337,12 +1337,14 @@ mod tests {
                             _ => command::ProposalStatus::Accepted,
                         },
                         error: None,
+                        edited: None,
                     })
                 }
                 (_, Command::CancelProposal { proposal }) => Ok(Outcome::Proposal {
                     proposal,
                     status: command::ProposalStatus::Cancelled,
                     error: None,
+                    edited: None,
                 }),
                 (target, Command::Tour { .. }) => Ok(Outcome::TourStarted {
                     window: match target {

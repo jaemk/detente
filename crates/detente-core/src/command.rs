@@ -562,12 +562,15 @@ pub enum Outcome {
         proposal: u64,
         view: u64,
     },
-    /// Where a proposed patch stands; `error` says why accepting it last failed.
+    /// Where a proposed patch stands; `error` says why accepting it last failed, and `edited`
+    /// is the patch as the user edited it, when they did.
     Proposal {
         proposal: u64,
         status: ProposalStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edited: Option<String>,
     },
     /// The messages the user sent from a window, oldest first.
     Messages {
