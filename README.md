@@ -13,7 +13,9 @@ With Homebrew (macOS and Linux), from this repository as a tap:
 
 ```sh
 brew tap jaemk/detente https://github.com/jaemk/detente
-brew install jaemk/detente/detente
+brew trust jaemk/detente
+brew install detente          # the binary
+brew install --cask detente   # or, on macOS, Detente.app with `detente` on the PATH
 ```
 
 Or with cargo: `cargo install detente`.
@@ -45,11 +47,12 @@ real app on a virtual X display, drives it, and saves screenshots to `local/acce
 Merging a version bump to `main` is the release: set `version` in `Cargo.toml` (and the
 `detente-*` pins under `[workspace.dependencies]`) to a stable version and add its
 `## [X.Y.Z]` section to `CHANGELOG.md`. `.github/workflows/release.yml` then runs the checks,
-builds the binaries for macOS and Linux (arm64 and x86_64), creates the `vX.Y.Z` release with
-them, and waits for a required reviewer to approve the `release` environment (Review
-deployments on the run). The approved job publishes the crates through crates.io trusted
-publishing, writes `Formula/detente.rb` for the release's binaries, and moves `main` to the next
-`-dev` version.
+builds the binaries for macOS and Linux (arm64 and x86_64) and the universal `Detente.app`
+(`spec/macos-packaging.md`), creates the `vX.Y.Z` release with them, and waits for a required
+reviewer to approve the `release` environment (Review deployments on the run). The approved job
+publishes the crates through crates.io trusted publishing, writes `Formula/detente.rb` for the
+release's binaries and `Casks/detente.rb` for the app, and moves `main` to the next `-dev`
+version.
 
 ## License
 
