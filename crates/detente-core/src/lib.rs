@@ -15,6 +15,7 @@ pub mod command;
 pub mod conflict;
 pub mod diff;
 pub mod git;
+pub mod github;
 #[cfg(unix)]
 pub mod ipc;
 pub mod mcp;

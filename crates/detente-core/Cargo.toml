@@ -15,6 +15,8 @@ categories = ["development-tools"]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 similar = "2.7.0"
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6.0", default-features = false, features = ["gzip", "json", "rustls-no-provider", "rustls-webpki-roots"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
