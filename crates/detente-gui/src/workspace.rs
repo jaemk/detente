@@ -123,6 +123,17 @@ pub struct Workspace {
     pub selected_finding: Option<u64>,
     /// The comment box of the finding selected, made with the first findings.
     pub finding_comment: Option<Entity<gpui::component::input::TextareaState>>,
+    /// The agent session the window belongs to (AGENT-1), once one sent it a command.
+    pub session: Option<AgentSession>,
+}
+
+/// An agent session's hold on a window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSession {
+    /// Titles the window.
+    pub label: String,
+    /// The app connection the session sends on; `None` once it closed (disconnected).
+    pub connection: Option<u64>,
 }
 
 impl Workspace {
@@ -148,7 +159,76 @@ impl Workspace {
             next_finding: 1,
             selected_finding: None,
             finding_comment: None,
+            session: None,
         }
+    }
+
+    /// The window's title: its agent session's label, marked when the session disconnected.
+    pub fn title(&self) -> String {
+        match &self.session {
+            None => "detente".into(),
+            Some(AgentSession {
+                label,
+                connection: Some(_),
+            }) => format!("{label} - detente"),
+            Some(AgentSession {
+                label,
+                connection: None,
+            }) => format!("{label} (disconnected) - detente"),
+        }
+    }
+
+    /// Gives the window to agent session `label` sending on `connection`, titling it.
+    pub fn attach(
+        &mut self,
+        label: String,
+        connection: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = Some(AgentSession {
+            label,
+            connection: Some(connection),
+        });
+        if self.session != session {
+            self.session = session;
+            window.set_window_title(&self.title());
+            cx.notify();
+        }
+    }
+
+    /// Marks the window disconnected when its session sent on `connection`. Returns whether it
+    /// did.
+    pub fn detach(&mut self, connection: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match &mut self.session {
+            Some(session) if session.connection == Some(connection) => {
+                session.connection = None;
+                window.set_window_title(&self.title());
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The bar saying the window's agent session ended, when it did.
+    fn disconnected_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let session = self.session.as_ref().filter(|s| s.connection.is_none())?;
+        let theme = cx.theme();
+        Some(
+            div()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .bg(theme.warning.opacity(0.15))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(format!(
+                    "The agent session {} disconnected; its next command reconnects this window.",
+                    session.label
+                ))
+                .into_any_element(),
+        )
     }
 
     /// The panes, depth first.
@@ -1048,11 +1128,14 @@ impl Render for Workspace {
             }
             column
         });
-        h_flex()
+        let bar = self.disconnected_bar(cx);
+        let body = h_flex().flex_1().min_h_0().w_full();
+        v_flex()
             .key_context(WORKSPACE_CONTEXT)
             .size_full()
             .bg(bg)
             .text_color(fg)
+            .children(bar)
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let shown = this.panes().into_iter().find(|p| p.id == this.focused);
                 if let Some(view) = shown.and_then(|p| p.tabs.get(p.active)).map(|t| t.id)
@@ -1076,12 +1159,14 @@ impl Render for Workspace {
                 cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(self.render_node(&self.root, cx)),
+                body.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.render_node(&self.root, cx)),
+                )
+                .children(side),
             )
-            .children(side)
     }
 }

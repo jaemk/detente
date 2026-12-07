@@ -54,6 +54,7 @@ fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outc
     let request = Request {
         id: 1,
         target,
+        session: None,
         command,
     };
     let result = cx.update(|cx| instance::execute(request, cx));
@@ -747,4 +748,67 @@ fn the_highlights_panel_shows_each_highlight(cx: &mut TestAppContext) {
         "back returns to b.rs"
     );
     assert_eq!(show(cx, 99), Err("no highlight 99".into()));
+}
+
+#[gpui::test]
+fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let on = |cx: &mut TestAppContext, connection, session: Option<&str>, target, command| {
+        let request = Request {
+            id: 1,
+            target,
+            session: session.map(str::to_owned),
+            command,
+        };
+        let result = cx.update(|cx| instance::execute_on(connection, request, cx));
+        cx.run_until_parked();
+        result
+    };
+    let title = |cx: &mut TestAppContext, window: usize| {
+        let handle = cx.update(|cx| cx.global::<Instance>().windows[window].handle);
+        VisualTestContext::from_window(handle, cx).window_title()
+    };
+    let session = |cx: &mut TestAppContext, window: usize| {
+        cx.update(|cx| {
+            cx.global::<Instance>().windows[window]
+                .workspace
+                .read(cx)
+                .session
+                .clone()
+                .map(|s| (s.label, s.connection))
+        })
+    };
+
+    // A command without a session (`detente open`) leaves the window to nobody.
+    on(cx, 1, None, Target::New, open(d, "a.rs", None, None)).unwrap();
+    assert_eq!(session(cx, 0), None);
+    // An agent session takes the window it makes, and the one it targets.
+    on(
+        cx,
+        2,
+        Some("repo"),
+        Target::New,
+        open(d, "a.rs", None, None),
+    )
+    .unwrap();
+    assert_eq!(session(cx, 1), Some(("repo".into(), Some(2))));
+    assert_eq!(title(cx, 1).as_deref(), Some("repo - detente"));
+
+    // Another connection closing changes nothing; the session's own marks it.
+    cx.update(|cx| instance::connection_closed(1, cx));
+    assert_eq!(session(cx, 1), Some(("repo".into(), Some(2))));
+    cx.update(|cx| instance::connection_closed(2, cx));
+    assert_eq!(session(cx, 1), Some(("repo".into(), None)));
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("repo (disconnected) - detente")
+    );
+
+    // Its next command, on a new connection, takes the window back.
+    on(cx, 3, Some("repo"), Target::Window(2), Command::GetLayout).unwrap();
+    assert_eq!(session(cx, 1), Some(("repo".into(), Some(3))));
+    assert_eq!(title(cx, 1).as_deref(), Some("repo - detente"));
+    assert_eq!(session(cx, 0), None);
 }

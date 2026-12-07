@@ -40,6 +40,7 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
     let request = Request {
         id: 1,
         target: Target::Focused,
+        session: None,
         command,
     };
     let result = cx.update(|cx| execute(request, cx));

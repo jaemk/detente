@@ -116,14 +116,27 @@ impl Server {
     where
         F: Fn(Request) -> Result<Outcome, String> + Send + Sync + 'static,
     {
+        self.serve_connections(move |_, request| handler(request), |_| {})
+    }
+
+    /// Like [`Server::serve`], numbering connections from 1: `handler` gets the number of the
+    /// connection a request came on, and `closed` runs once with it when the connection ends.
+    pub fn serve_connections<F, C>(&self, handler: F, closed: C) -> io::Result<()>
+    where
+        F: Fn(u64, Request) -> Result<Outcome, String> + Send + Sync + 'static,
+        C: Fn(u64) + Send + Sync + 'static,
+    {
         let handler = Arc::new(handler);
-        for stream in self.listener.incoming() {
+        let closed = Arc::new(closed);
+        for (stream, number) in self.listener.incoming().zip(1..) {
             let stream = stream?;
             let handler = Arc::clone(&handler);
+            let closed = Arc::clone(&closed);
             thread::spawn(move || {
-                if let Err(err) = connection(stream, &*handler) {
+                if let Err(err) = connection(stream, &|request| handler(number, request)) {
                     log_error(&err);
                 }
+                closed(number);
             });
         }
         Ok(())
@@ -178,6 +191,7 @@ pub struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
+    session: Option<String>,
 }
 
 impl Client {
@@ -187,7 +201,14 @@ impl Client {
             reader: BufReader::new(writer.try_clone()?),
             writer,
             next_id: 1,
+            session: None,
         })
+    }
+
+    /// Sends each request as agent session `label`'s (AGENT-1).
+    pub fn with_session(mut self, label: impl Into<String>) -> Client {
+        self.session = Some(label.into());
+        self
     }
 
     /// Sends `command` for `target` and waits for its result. The outer error is the
@@ -204,6 +225,7 @@ impl Client {
             &Request {
                 id,
                 target,
+                session: self.session.clone(),
                 command,
             },
         )?;
@@ -284,6 +306,52 @@ mod tests {
 
         let mut other = Client::connect(&path).unwrap();
         assert!(other.call(Target::Focused, Command::Ping).unwrap().is_ok());
+    }
+
+    #[test]
+    fn connections_are_numbered_carry_their_session_and_report_closing() {
+        use std::sync::Mutex;
+        use std::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("detente.sock");
+        let Ok(Bound::Server(server)) = bind(&path) else {
+            panic!("expected to bind");
+        };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        let (closed, closes) = mpsc::channel();
+        let closed = Mutex::new(closed);
+        thread::spawn(move || {
+            server.serve_connections(
+                move |number, request| {
+                    record.lock().unwrap().push((number, request.session));
+                    Ok(Outcome::Pong {
+                        version: "test".into(),
+                    })
+                },
+                move |number| closed.lock().unwrap().send(number).unwrap(),
+            )
+        });
+
+        let mut agent = Client::connect(&path).unwrap().with_session("repo");
+        let mut cli = Client::connect(&path).unwrap();
+        agent.call(Target::Focused, Command::Ping).unwrap().unwrap();
+        cli.call(Target::Focused, Command::Ping).unwrap().unwrap();
+        agent.call(Target::Focused, Command::Ping).unwrap().unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (1, Some("repo".into())),
+                (2, None),
+                (1, Some("repo".into()))
+            ]
+        );
+        drop(agent);
+        let timeout = std::time::Duration::from_secs(5);
+        assert_eq!(closes.recv_timeout(timeout), Ok(1));
+        drop(cli);
+        assert_eq!(closes.recv_timeout(timeout), Ok(2));
     }
 
     #[test]

@@ -11,7 +11,8 @@ or the window menu. A window is not tied to a repository: each view carries its 
 
 Built: workspace windows (`detente_gui::workspace`) with an id unique within the app and a row
 of tabs of code views, each with an id unique within its window, from any repositories
-(`crates/detente-gui/tests/workspace.rs`). Not yet: session labels, the window menu.
+(`crates/detente-gui/tests/workspace.rs`), titled with their agent session's label (AGENT-1).
+Not yet: the window menu.
 
 ## WORKSP-2 Panes and tabs
 

@@ -5,7 +5,7 @@
 # only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
 #
 # Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
-# Scenarios: open diff pull question tour findings settings
+# Scenarios: open diff pull question tour findings settings session
 #
 # Writes local/acceptance/: report.md (each screenshot and what it should show), the
 # screenshots, and each scenario's app log. Exits 1 when a check fails.
@@ -275,7 +275,20 @@ scenario_settings() {
   settings_light
 }
 
-all=(open diff pull question tour findings settings)
+scenario_session() {
+  local r
+  # Each `send` is a connection of its own, so the window is the session's only while it runs.
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"src/lib.rs"}')" \
+    --session acceptance-repo)
+  check "the session's open opens a view" "$r" '.outcome == "opened"'
+  sleep 0.5
+  check "the window is titled with the session" \
+    "\"$(xdotool search --classname detente getwindowname | tail -1)\"" \
+    '. == "acceptance-repo (disconnected) - detente"'
+  shot disconnected "a bar above the panes: 'The agent session acceptance-repo disconnected; its next command reconnects this window.'"
+}
+
+all=(open diff pull question tour findings settings session)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 
