@@ -128,3 +128,56 @@ fn the_settings_file_is_read_again_when_it_changes(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| cx.global::<settings::AppSettings>().error.is_none()));
     assert_eq!(mode(cx), ThemeMode::Light);
 }
+
+#[gpui::test]
+fn colors_replace_the_theme_s_own(cx: &mut TestAppContext) {
+    use gpui::Hsla;
+    use gpui::component::theme::{Colorize, Theme};
+    cx.update(detente_gui::init);
+    let color = |hex: &str| Hsla::parse_hex(hex).unwrap();
+    let keyword = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            Theme::global(cx)
+                .highlight_theme
+                .style("keyword")
+                .and_then(|s| s.color)
+        })
+    };
+    cx.update(|cx| settings::set(Settings::parse("theme = \"light\"").unwrap(), cx));
+    let (background, primary, red) = cx.update(|cx| {
+        let theme = Theme::global(cx);
+        (theme.background, theme.primary, theme.red)
+    });
+    let default_keyword = keyword(cx);
+    let set = |cx: &mut TestAppContext, text: &str| {
+        let settings = Settings::parse(text).unwrap();
+        cx.update(|cx| settings::set(settings, cx));
+    };
+
+    set(
+        cx,
+        "theme = \"light\"\n[colors.light]\nbackground = \"#102030\"\nremoved = \"#ff0000\"\n\
+         [colors.light.syntax]\nkeyword = \"#00ff00\"\n[colors.dark]\nfocus = \"#0000ff\"\n",
+    );
+    let theme = cx.update(|cx| Theme::global(cx).clone());
+    assert_eq!(theme.background, color("#102030"));
+    assert_eq!(theme.red, color("#ff0000"));
+    assert_eq!(
+        theme.primary, primary,
+        "the dark theme's colors are its own"
+    );
+    assert_eq!(keyword(cx), Some(color("#00ff00")));
+
+    set(cx, "theme = \"dark\"\n[colors.dark]\nfocus = \"#0000ff\"\n");
+    let theme = cx.update(|cx| Theme::global(cx).clone());
+    assert_eq!(theme.primary, color("#0000ff"));
+
+    set(cx, "theme = \"light\"\n");
+    let theme = cx.update(|cx| Theme::global(cx).clone());
+    assert_eq!(
+        (theme.background, theme.primary, theme.red),
+        (background, primary, red),
+        "without overrides the theme is its own again"
+    );
+    assert_eq!(keyword(cx), default_keyword);
+}

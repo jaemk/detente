@@ -1,6 +1,7 @@
 //! The settings file (WORKSP-12): `$XDG_CONFIG_HOME/detente/config.toml`, or
 //! `~/.config/detente/config.toml` without it, or the file `DETENTE_CONFIG` names.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub struct Settings {
     /// Whether the agent may bring a window to the foreground (WORKSP-7). When not, the window
     /// asks for attention instead.
     pub raise: bool,
+    /// Colors in place of the light and dark themes' own (WORKSP-11).
+    pub colors: Colors,
 }
 
 impl Default for Settings {
@@ -34,14 +37,138 @@ impl Default for Settings {
         Settings {
             theme: ThemeChoice::System,
             raise: true,
+            colors: Colors::default(),
         }
     }
+}
+
+/// Color overrides for each theme.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Colors {
+    pub light: Palette,
+    pub dark: Palette,
+}
+
+/// Colors in place of a theme's, each `#rgb`, `#rrggbb`, or `#rrggbbaa`; a color not given is
+/// the theme's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Palette {
+    pub background: Option<String>,
+    pub foreground: Option<String>,
+    /// The highlight styles (WORKSP-4), which other parts of the window share: `focus` is the
+    /// theme's primary color, `error` its danger color, `added` its success color, and
+    /// `removed` its red.
+    pub focus: Option<String>,
+    pub info: Option<String>,
+    pub warning: Option<String>,
+    pub error: Option<String>,
+    pub added: Option<String>,
+    pub removed: Option<String>,
+    /// Syntax colors by token kind ([`SYNTAX_KINDS`]).
+    pub syntax: BTreeMap<String, String>,
+}
+
+impl Palette {
+    /// The theme colors given, by name.
+    pub fn theme_colors(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("background", &self.background),
+            ("foreground", &self.foreground),
+            ("focus", &self.focus),
+            ("info", &self.info),
+            ("warning", &self.warning),
+            ("error", &self.error),
+            ("added", &self.added),
+            ("removed", &self.removed),
+        ]
+        .into_iter()
+        .filter_map(|(name, color)| Some((name, color.as_deref()?)))
+    }
+
+    fn check(&self, theme: &str) -> Result<(), String> {
+        let syntax = self.syntax.iter().map(|(kind, color)| {
+            if SYNTAX_KINDS.contains(&kind.as_str()) {
+                Ok((kind.as_str(), color.as_str()))
+            } else {
+                Err(format!(
+                    "colors.{theme}.syntax: unknown token kind `{kind}`"
+                ))
+            }
+        });
+        let theme_colors = self.theme_colors().map(|(name, color)| Ok((name, color)));
+        for color in theme_colors.chain(syntax) {
+            let (name, color) = color?;
+            if !is_color(color) {
+                return Err(format!(
+                    "colors.{theme}: `{name}` is `{color}`, not a color like `#rrggbb`"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The token kinds syntax colors are given for.
+pub const SYNTAX_KINDS: &[&str] = &[
+    "attribute",
+    "boolean",
+    "comment",
+    "comment.doc",
+    "constant",
+    "constructor",
+    "embedded",
+    "emphasis",
+    "emphasis.strong",
+    "enum",
+    "function",
+    "hint",
+    "keyword",
+    "label",
+    "link_text",
+    "link_uri",
+    "number",
+    "operator",
+    "predictive",
+    "preproc",
+    "primary",
+    "property",
+    "punctuation",
+    "punctuation.bracket",
+    "punctuation.delimiter",
+    "punctuation.list_marker",
+    "punctuation.special",
+    "string",
+    "string.escape",
+    "string.regex",
+    "string.special",
+    "string.special.symbol",
+    "tag",
+    "tag.doctype",
+    "text.code.span",
+    "text.literal",
+    "title",
+    "type",
+    "variable",
+    "variable.special",
+    "variant",
+];
+
+/// Whether `text` is `#` and 3, 6, or 8 hex digits.
+fn is_color(text: &str) -> bool {
+    text.strip_prefix('#').is_some_and(|hex| {
+        matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit())
+    })
 }
 
 impl Settings {
     /// Reads settings from TOML `text`.
     pub fn parse(text: &str) -> Result<Settings, String> {
-        toml::from_str(text).map_err(|e| e.to_string())
+        let settings: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
+        settings.colors.light.check("light")?;
+        settings.colors.dark.check("dark")?;
+        Ok(settings)
     }
 
     /// Reads the settings file at `path`; the defaults when there is none.
@@ -83,6 +210,34 @@ mod tests {
         let error = Settings::parse("rasie = false").unwrap_err();
         assert!(error.contains("rasie"), "{error}");
         assert!(Settings::parse("theme = \"blue\"").is_err());
+    }
+
+    #[test]
+    fn colors_are_checked() {
+        let settings = Settings::parse(
+            "[colors.dark]\nbackground = \"#101010\"\nfocus = \"#abc\"\n\
+             [colors.dark.syntax]\nkeyword = \"#ff00ff80\"\n",
+        )
+        .unwrap();
+        let dark = &settings.colors.dark;
+        assert_eq!(
+            dark.theme_colors().collect::<Vec<_>>(),
+            [("background", "#101010"), ("focus", "#abc")]
+        );
+        assert_eq!(dark.syntax["keyword"], "#ff00ff80");
+        assert_eq!(settings.colors.light, Palette::default());
+
+        let error = |text| Settings::parse(text).unwrap_err();
+        assert_eq!(
+            error("[colors.light]\nadded = \"green\""),
+            "colors.light: `added` is `green`, not a color like `#rrggbb`"
+        );
+        assert_eq!(
+            error("[colors.dark.syntax]\nkeywrd = \"#fff\""),
+            "colors.dark.syntax: unknown token kind `keywrd`"
+        );
+        assert!(error("[colors.dark.syntax]\nstring = \"#ffff\"").contains("`string`"));
+        assert!(error("[colors.light]\nbackgruond = \"#fff\"").contains("backgruond"));
     }
 
     #[test]
