@@ -856,6 +856,106 @@ diff --git a/a.rs b/a.rs
 }
 
 #[gpui::test]
+fn proposed_patches_are_edited_before_they_are_accepted(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,4 +1,4 @@
+ one
+-two
++TWO
+ three
+ four
+";
+    run(
+        cx,
+        Target::Focused,
+        Command::ProposePatch {
+            repo: d.to_path_buf(),
+            patch: patch.into(),
+            title: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let get = |vcx: &mut VisualTestContext| match run(
+        vcx,
+        Target::Focused,
+        Command::GetProposal { proposal: 1 },
+    ) {
+        Ok(Outcome::Proposal {
+            status,
+            error,
+            edited,
+            ..
+        }) => (status, error, edited),
+        other => panic!("{other:?}"),
+    };
+    let save = |vcx: &mut VisualTestContext, patch: &str| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.save_proposal(1, patch.to_owned(), window, cx)
+            })
+        })
+    };
+    let editing = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            ws.read(cx).proposals[0]
+                .editor
+                .as_ref()
+                .map(|e| e.read(cx).value().to_string())
+        })
+    };
+
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_proposal(1, true, window, cx)))
+        .unwrap();
+    assert_eq!(
+        editing(vcx).as_deref(),
+        Some(patch),
+        "the box starts with it"
+    );
+    let stale = save(vcx, &patch.replace("-two", "-six"));
+    assert!(stale.unwrap_err().starts_with("git apply --check"));
+    assert!(editing(vcx).is_some(), "a refused edit stays open");
+    assert_eq!(get(vcx).2, None);
+
+    let quiet = patch.replace("+TWO", "+Two");
+    save(vcx, &quiet).unwrap();
+    assert_eq!(editing(vcx), None);
+    let text = vcx.update(|_, cx| ws.read(cx).diff(1).unwrap().read(cx).diff.text.clone());
+    assert_eq!(
+        text, "one\ntwo\nTwo\nthree\nfour",
+        "the diff shows the edit"
+    );
+    assert_eq!(
+        get(vcx),
+        (ProposalStatus::Pending, None, Some(quiet.clone()))
+    );
+
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.decide(1, ProposalStatus::Accepted, window, cx)
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(d.join("a.rs")).unwrap(),
+        "one\nTwo\nthree\nfour\n"
+    );
+    assert_eq!(get(vcx), (ProposalStatus::Accepted, None, Some(quiet)));
+    let late =
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_proposal(1, true, window, cx)));
+    assert_eq!(late, Err("proposal 1 is decided".into()));
+}
+
+#[gpui::test]
 fn unsaved_views_are_not_closed(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

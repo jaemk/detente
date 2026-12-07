@@ -135,8 +135,10 @@ The side panel shows the oldest pending patch: its title, how many files it chan
 Reject, and Show; Accept applies it, and if that fails it stays pending with the error. The
 result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
 view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
-`crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Not yet: editing a
-patch before accepting it, and patch anchors in questions.
+`crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the
+patch in a text box in the panel; Save checks it as when proposed (keeping the box open with the
+error when it fails), shows it in the diff view, and from then on the result carries it as
+`edited`, which Accept applies. Not yet: patch anchors in questions.
 
 ## AGENT-8 Repository and GitHub actions
 
