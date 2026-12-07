@@ -463,7 +463,29 @@ impl<'a> Server<'a> {
                 Some(_) => Some(self.place(option).map_err(|e| format!("option {i}: {e}"))?),
                 None => None,
             };
-            options.push(command::Choice { label, anchor });
+            let patch = match string(option, "patch")? {
+                Some(_) if anchor.is_some() => {
+                    return Err(format!("option {i} takes a path or a patch, not both"));
+                }
+                Some(patch) => {
+                    let dir = match string(option, "repo")? {
+                        Some(repo) => self.dir.join(repo),
+                        None => self.dir.clone(),
+                    };
+                    let repo =
+                        crate::git::Repo::discover(&dir).map_err(|e| format!("option {i}: {e}"))?;
+                    Some(command::PatchAnchor {
+                        repo: repo.root().to_path_buf(),
+                        patch,
+                    })
+                }
+                None => None,
+            };
+            options.push(command::Choice {
+                label,
+                anchor,
+                patch,
+            });
         }
         let question = command::Question {
             text,
@@ -903,6 +925,7 @@ fn tools() -> Value {
         "repo": { "type": "string" },
         "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
         "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+        "patch": { "type": "string", "description": "Instead of path: a unified diff against the work tree, as for propose_patch, shown as a diff when the user picks the option. It is not applied." },
     });
     for (key, value) in lines.as_object().into_iter().flatten() {
         choice[key] = value.clone();
@@ -1064,7 +1087,7 @@ fn tools() -> Value {
         {
             "name": "ask",
             "title": "Ask the user",
-            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about. Waits for the answer up to timeout_seconds (default 50); if the user has not answered by then, returns status pending with the question id, and await_answer waits again. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Waits for the answer up to timeout_seconds (default 50); if the user has not answered by then, returns status pending with the question id, and await_answer waits again. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2388,6 +2411,7 @@ mod tests {
                     {"label": "a", "path": "a.rs:2-3"},
                     {"label": "b"},
                     {"label": "c", "path": "a.rs", "diff": true, "base": "main"},
+                    {"label": "d", "patch": "--- a/a.rs\n"},
                 ],
             }),
         );
@@ -2418,20 +2442,31 @@ mod tests {
                                     diff: false,
                                     base: None,
                                 }),
+                                patch: None,
                             },
                             command::Choice {
                                 label: "b".into(),
                                 anchor: None,
+                                patch: None,
                             },
                             command::Choice {
                                 label: "c".into(),
                                 anchor: Some(command::Anchor {
-                                    repo: root,
+                                    repo: root.clone(),
                                     path: dir.path().join("a.rs"),
                                     rev: None,
                                     lines: None,
                                     diff: true,
                                     base: Some("main".into()),
+                                }),
+                                patch: None,
+                            },
+                            command::Choice {
+                                label: "d".into(),
+                                anchor: None,
+                                patch: Some(command::PatchAnchor {
+                                    repo: root,
+                                    patch: "--- a/a.rs\n".into(),
                                 }),
                             },
                         ],
@@ -2473,6 +2508,15 @@ mod tests {
                 json!({"question": "?", "options": [{}]})
             )),
             "option 0 needs a label"
+        );
+        assert_eq!(
+            text(call(
+                &mut server,
+                6,
+                "ask",
+                json!({"question": "?", "options": [{"label": "a", "path": "a.rs", "patch": "p"}]})
+            )),
+            "option 0 takes a path or a patch, not both"
         );
     }
 

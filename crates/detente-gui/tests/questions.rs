@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command as Std;
 
 use detente_core::command::{
-    Anchor, Answer, Choice, Command, Lines, Outcome, Request, Target, ViewInfo,
+    Anchor, Answer, Choice, Command, Lines, Outcome, PatchAnchor, Request, Target, ViewInfo,
 };
 use detente_gui::instance::{Instance, WorkspaceWindow, execute};
 use gpui::{TestAppContext, VisualTestContext};
@@ -46,6 +46,18 @@ fn choice(label: &str, anchor: Option<Anchor>) -> Choice {
     Choice {
         label: label.into(),
         anchor,
+        patch: None,
+    }
+}
+
+fn patch_choice(label: &str, repo: &Path, patch: &str) -> Choice {
+    Choice {
+        label: label.into(),
+        anchor: None,
+        patch: Some(PatchAnchor {
+            repo: repo.to_path_buf(),
+            patch: patch.into(),
+        }),
     }
 }
 
@@ -211,6 +223,74 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
             Some(detente_core::diff::Row::Added { new: 1 })
         ),
         "choosing it shows the file's changes at its line"
+    );
+}
+
+#[gpui::test]
+fn options_can_show_patches(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let first = "--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@\n-one\n+ONE\n two\n three\n";
+    let second = "--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@\n one\n two\n-three\n+THREE\n";
+    let stale = "--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,1 @@\n-nope\n+NOPE\n";
+    let refused = run(cx, ask(vec![patch_choice("x", d, stale)], false, false));
+    assert!(refused.unwrap_err().starts_with("option 0: "));
+    let both = Choice {
+        anchor: Some(Anchor {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            diff: false,
+            base: None,
+        }),
+        ..patch_choice("x", d, first)
+    };
+    assert_eq!(
+        run(cx, ask(vec![both], false, false)),
+        Err("an option takes a path or a patch, not both".into())
+    );
+
+    let options = vec![patch_choice("a", d, first), patch_choice("b", d, second)];
+    run(cx, ask(options, false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let choose = |vcx: &mut VisualTestContext, index: usize| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.choose(1, index, window, cx))
+                .unwrap();
+        });
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let active = ws.active_view().and_then(|v| v.diff().cloned()).unwrap();
+            let label = active.read(cx).label.clone();
+            (label, ws.tabs().count())
+        })
+    };
+    assert_eq!(choose(vcx, 0), (Some("option: a".into()), 1));
+    assert_eq!(choose(vcx, 1), (Some("option: b".into()), 2));
+    assert_eq!(
+        choose(vcx, 0),
+        (Some("option: a".into()), 2),
+        "an option's patch shows again in its view"
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.join("a.rs")).unwrap(),
+        "one\ntwo\nthree\n",
+        "nothing is applied"
+    );
+
+    run(vcx, Command::CancelQuestion { question: 1 }).unwrap();
+    assert_eq!(
+        vcx.update(|_, cx| ws.read(cx).tabs().count()),
+        0,
+        "the patches' views close with the question"
     );
 }
 

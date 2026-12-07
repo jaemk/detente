@@ -164,12 +164,22 @@ pub struct Selected {
 /// What an option of a question shows: a file at lines, or with `diff` its changes.
 pub type Anchor = Place;
 
-/// An option of a question; choosing it in the window shows its anchor.
+/// A patch an option of a question shows: a unified diff against `repo`'s work tree, shown as
+/// a diff without being applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchAnchor {
+    pub repo: PathBuf,
+    pub patch: String,
+}
+
+/// An option of a question; choosing it in the window shows its anchor, or its patch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<PatchAnchor>,
 }
 
 /// A question for the user (AGENT-4): options to choose one of (or several, with `multiple`),
@@ -192,6 +202,12 @@ impl Question {
             Some("a question needs text")
         } else if self.options.is_empty() && !self.free_text {
             Some("a question needs options or free_text")
+        } else if self
+            .options
+            .iter()
+            .any(|o| o.anchor.is_some() && o.patch.is_some())
+        {
+            Some("an option takes a path or a patch, not both")
         } else {
             None
         }

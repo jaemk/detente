@@ -288,6 +288,12 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     option.anchor =
                         Some(check_place(anchor).map_err(|e| format!("option {i}: {e}"))?);
                 }
+                if let Some(patch) = &mut option.patch {
+                    let repo = Repo::discover(&patch.repo)
+                        .and_then(|repo| repo.patch_trees(&patch.patch).map(|_| repo))
+                        .map_err(|e| format!("option {i}: {e}"))?;
+                    patch.repo = repo.root().to_path_buf();
+                }
             }
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
@@ -408,9 +414,17 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         }
         Command::CancelQuestion { question } => {
             let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
             let answer = target
-                .workspace
-                .update(cx, |ws, cx| ws.cancel_question(question, cx))?;
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| {
+                        let answer = ws.cancel_question(question, cx);
+                        ws.close_option_views(window, cx);
+                        answer
+                    })
+                })
+                .map_err(|e| e.to_string())??;
             Ok(Outcome::Answer { question, answer })
         }
         Command::GetSelection { view } => {
