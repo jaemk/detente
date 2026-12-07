@@ -114,6 +114,10 @@ scenario_open() {
   gui click 1300 164
   sleep 0.3
   shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines filled in the warning color, the cursor on line 77"
+  r=$(gui send '{"command":"annotate","view":1,"lines":{"start":78,"end":78},"note":"Returns the **sum** of `f19` and one"}')
+  check "annotate answers with its id" "$r" '.outcome == "highlighted" and .highlight == 3'
+  sleep 0.3
+  shot annotate "below the editor, a notes strip with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar; line 78 filled in the info color"
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
   check "a missing file is refused" "\"$r\"" 'test("missing.rs")'
 }

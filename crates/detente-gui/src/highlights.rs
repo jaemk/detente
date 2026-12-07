@@ -15,6 +15,7 @@ pub struct Listed {
     pub path: PathBuf,
     pub lines: Lines,
     pub style: Style,
+    pub note: Option<String>,
 }
 
 impl Workspace {
@@ -30,6 +31,7 @@ impl Workspace {
                     path: h.path.clone(),
                     lines: h.lines,
                     style: h.style,
+                    note: h.note.clone(),
                 })
             })
             .collect();

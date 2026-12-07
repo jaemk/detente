@@ -71,8 +71,12 @@ the file it was made on and is drawn while the view shows that file. `open` at l
 focus highlight, replacing the one the last `open` placed in that view. Each highlight is an
 entry of the activity panel (WORKSP-10); showing one goes to its view and first line (back
 returns to where the view was). Going to a line in a code view
-keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). Not yet: character ranges, annotations, owners,
-and listing.
+keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). The command
+`annotate` adds a highlight (`info` unless styled) with a Markdown note; the editor cannot draw
+blocks between lines, so the shown file's notes are listed by line in a strip below the editor,
+each with a bar in its style, and clicking one goes to its lines; `clear` removes them as
+highlights. Not yet: character ranges, owners, listing, and notes drawn inline below their
+line.
 
 ## WORKSP-5 Selection
 
@@ -117,11 +121,12 @@ mode, alt-`]` and alt-`[` otherwise; WORKSP-12) step through the entries in orde
 can walk through several highlights the agent made. Entries whose highlight was cleared stay,
 dimmed, until the panel is cleared.
 
-Built: the panel lists each `open`, `open_diff`, `open_pr`, and `highlight` with its file or scope,
-lines, a bar in the highlight's style, and its age; Previous, Next, and Clear buttons, alt-`]` and
+Built: the panel lists each `open`, `open_diff`, `open_pr`, `highlight`, and `annotate` (with
+the note's first line) with its file or scope, lines, a bar in the highlight's style, and its
+age; Previous, Next, and Clear buttons, alt-`]` and
 alt-`[`, and a collapsible header. Stepping skips entries whose view was closed or whose
 highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). Not
-yet: annotations, vim-mode keys, and entries for the user's own actions.
+yet: vim-mode keys, and entries for the user's own actions.
 
 ## WORKSP-8 Diff view
 

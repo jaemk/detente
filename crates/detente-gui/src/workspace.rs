@@ -362,6 +362,32 @@ impl Workspace {
         style: Style,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        self.mark(view, lines, style, None, cx)
+    }
+
+    /// Highlights `lines` of the file view `view` shows, with a Markdown note (WORKSP-4).
+    pub fn annotate(
+        &mut self,
+        view: u64,
+        lines: Lines,
+        note: String,
+        style: Style,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        if note.trim().is_empty() {
+            return Err("the note is empty".into());
+        }
+        self.mark(view, lines, style, Some(note), cx)
+    }
+
+    fn mark(
+        &mut self,
+        view: u64,
+        lines: Lines,
+        style: Style,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
         let entity = self.code_view(view)?;
         let text = entity.read(cx).editor.read(cx).value().to_string();
         if lines.byte_range(&text).is_none() {
@@ -372,7 +398,7 @@ impl Workspace {
         }
         let id = self.next_highlight;
         self.next_highlight += 1;
-        entity.update(cx, |code, cx| code.highlight(id, lines, style, cx));
+        entity.update(cx, |code, cx| code.highlight(id, lines, style, note, cx));
         Ok(id)
     }
 

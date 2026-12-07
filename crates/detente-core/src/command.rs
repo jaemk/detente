@@ -464,6 +464,15 @@ pub enum Command {
         #[serde(default)]
         style: Style,
     },
+    /// Highlights `lines` of the file view `view` shows with a Markdown note; `info` style
+    /// unless given. `clear` removes it as a highlight.
+    Annotate {
+        view: u64,
+        lines: Lines,
+        note: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<Style>,
+    },
     /// Removes highlight `highlight`, else every highlight of view `view`, else every highlight
     /// in the window.
     Clear {

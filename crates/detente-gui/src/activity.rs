@@ -22,11 +22,12 @@ pub enum Did {
     Diffed { base: String, rev: Option<String> },
     /// Opened pull request `number`.
     OpenedPull { number: u64, title: String },
-    /// Highlighted `lines`.
+    /// Highlighted `lines`, annotated with `note` when there is one.
     Highlighted {
         highlight: u64,
         lines: Lines,
         style: Style,
+        note: Option<String>,
     },
 }
 
@@ -60,9 +61,19 @@ impl Activity {
                 }
             }
             Did::OpenedPull { number, title } => format!("pull request #{number} {title}"),
-            Did::Highlighted { lines, .. } => {
-                format!("highlight {}{}", path.unwrap_or_default(), at(Some(*lines)))
-            }
+            Did::Highlighted {
+                lines, note: None, ..
+            } => format!("highlight {}{}", path.unwrap_or_default(), at(Some(*lines))),
+            Did::Highlighted {
+                lines,
+                note: Some(note),
+                ..
+            } => format!(
+                "annotate {}{} {}",
+                path.unwrap_or_default(),
+                at(Some(*lines)),
+                note.lines().next().unwrap_or_default()
+            ),
         }
     }
 }
@@ -352,9 +363,22 @@ mod tests {
                         highlight: 4,
                         lines: lines(3, 5),
                         style: Style::Warning,
+                        note: None,
                     },
                 ),
                 "highlight a.rs:3-5",
+            ),
+            (
+                entry(
+                    Some("a.rs"),
+                    Did::Highlighted {
+                        highlight: 5,
+                        lines: lines(7, 7),
+                        style: Style::Info,
+                        note: Some("Checks the cache\nthen the disk".into()),
+                    },
+                ),
+                "annotate a.rs:7 Checks the cache",
             ),
         ];
         for (entry, summary) in cases {
