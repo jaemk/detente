@@ -310,6 +310,9 @@ pub struct FindingState {
     pub status: Triage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// Whether it was added to a pull request's review as a comment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_review: bool,
 }
 
 /// The user's verdict on a tour step.

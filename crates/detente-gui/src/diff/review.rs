@@ -6,7 +6,7 @@ use detente_core::github::{Client, NewThread, ReviewEvent, Side};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Task, Window, div, prelude::*, px};
 
 use super::{DiffView, GitHub, Item};
 
@@ -241,6 +241,71 @@ impl DiffView {
         })
         .detach();
         Ok(())
+    }
+
+    /// Adds `new` to the pending review as threads, in order, starting a review when there is
+    /// none. Once GitHub has answered, the threads it took show and its first refusal is
+    /// reported. The task tells which of `new` were taken.
+    pub fn add_to_review(
+        &mut self,
+        new: Vec<NewThread>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Task<Vec<bool>>, String> {
+        let (pull, review) = self.review_target()?;
+        self.sending = true;
+        self.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let sent = cx.background_spawn(async move {
+            send_in_review(connect, &pull, review, |client, review| {
+                let results: Vec<_> = new.iter().map(|n| client.add_thread(review, n)).collect();
+                Ok(results)
+            })
+        });
+        Ok(cx.spawn_in(window, async move |this, cx| {
+            let (review, result) = sent.await;
+            this.update_in(cx, |this, _, cx| {
+                this.sending = false;
+                this.set_pending_review(review);
+                let results = match result {
+                    Ok(results) => results,
+                    Err(error) => {
+                        this.sync_error = Some(format!("could not add to the review: {error}"));
+                        cx.notify();
+                        return Vec::new();
+                    }
+                };
+                let taken: Vec<bool> = results.iter().map(Result::is_ok).collect();
+                let (added, refused) = (
+                    taken.iter().filter(|&&t| t).count(),
+                    taken.iter().filter(|&&t| !t).count(),
+                );
+                for result in results {
+                    match result {
+                        Ok(thread) => {
+                            if let Some(pull) = this.pull.as_mut() {
+                                pull.threads.push(thread);
+                            }
+                        }
+                        Err(error) if this.sync_error.is_none() => {
+                            this.sync_error = Some(format!(
+                                "could not add {refused} of the comments to the review: {error}"
+                            ));
+                        }
+                        Err(_) => {}
+                    }
+                }
+                if added > 0 {
+                    this.notice = Some(format!("added {added} to the review"));
+                    this.lay_out();
+                }
+                cx.notify();
+                taken
+            })
+            .unwrap_or_default()
+        }))
     }
 
     /// Opens the box submitting the review, or closes it.

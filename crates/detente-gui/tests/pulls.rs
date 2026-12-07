@@ -991,6 +991,169 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
 }
 
 #[gpui::test]
+fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppContext) {
+    use detente_core::command::{Finding, Lines, Place, Severity, Triage};
+    cx.update(detente_gui::init);
+    // GitHub starts review PRR_1 and takes comments, but none on line 9.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
+                Ok(if query.contains("addPullRequestReviewThread") && vars["line"] == 9 {
+                    json!({"errors": [{"message": "no"}]})
+                } else if query.contains("addPullRequestReviewThread") {
+                    json!({"data": {"addPullRequestReviewThread": {"thread": {
+                        "id": "T_added", "path": vars["path"], "diffSide": vars["side"],
+                        "line": vars["line"], "startLine": vars["startLine"],
+                        "originalLine": vars["line"], "isResolved": false, "isOutdated": false,
+                        "comments": {"nodes": [{"id": "C_p", "author": {"login": "me"},
+                            "body": vars["body"], "createdAt": "2026-12-06T00:00:00Z",
+                            "url": "u", "state": "PENDING"}]}}}}})
+                } else {
+                    json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull(&base_tip, &head, "Fix")),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let diff = vcx.update(|_, cx| ws.read(cx).diff(1).unwrap().clone());
+    let review = |vcx: &mut VisualTestContext| {
+        let sent = vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.review_findings(window, cx)));
+        vcx.run_until_parked();
+        sent
+    };
+    assert_eq!(
+        review(vcx),
+        Err("no accepted findings are on the pull request's files".into())
+    );
+
+    // c.rs is on main only: the pull request does not change it.
+    let finding = |path: &str, first: usize, last: usize| Finding {
+        severity: Severity::Medium,
+        title: format!("about {path}"),
+        body: "**why**".into(),
+        place: Place {
+            repo: d.to_path_buf(),
+            path: path.into(),
+            rev: None,
+            lines: Some(Lines {
+                start: first,
+                end: last,
+            }),
+            diff: false,
+            base: None,
+        },
+    };
+    let findings = vec![
+        finding("a.rs", 1, 1),
+        finding("b.rs", 1, 2),
+        finding("c.rs", 1, 1),
+        finding("b.rs", 1, 1),
+        finding("a.rs", 9, 9),
+    ];
+    run(vcx, Command::AddFindings { findings }).unwrap();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            for id in [1, 2, 3, 5] {
+                ws.triage(id, Triage::Accepted, cx).unwrap();
+            }
+            // Its comment is still in the comment box, and its file now shows.
+            ws.select_finding(1, window, cx).unwrap();
+        })
+    });
+    let comment = vcx.update(|_, cx| ws.read(cx).finding_comment.clone().unwrap());
+    vcx.update(|window, cx| comment.update(cx, |c, cx| c.set_value("agreed", window, cx)));
+
+    assert_eq!(review(vcx), Ok(3));
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let in_review: Vec<u64> = ws
+                .read(cx)
+                .finding_states(cx)
+                .iter()
+                .filter(|s| s.in_review)
+                .map(|s| s.id)
+                .collect();
+            let d = diff.read(cx);
+            let pull = d.pull.as_ref().unwrap();
+            (
+                in_review,
+                pull.pending_review.clone(),
+                d.pending_count(),
+                d.notice.clone(),
+                d.sync_error.clone(),
+            )
+        })
+    };
+    assert_eq!(
+        state(vcx),
+        (
+            vec![1, 2],
+            Some("PRR_1".into()),
+            2,
+            Some("added 2 to the review".into()),
+            Some("could not add 1 of the comments to the review: no".into())
+        )
+    );
+
+    // The one refused is sent again, in the same review; with none left there is nothing to add.
+    assert_eq!(review(vcx), Ok(1));
+    assert_eq!(state(vcx).0, [1, 2]);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(5, Triage::Dismissed, cx)))
+        .unwrap();
+    assert!(review(vcx).is_err());
+    let sent = sent.lock().unwrap();
+    let calls: Vec<Value> = sent
+        .iter()
+        .map(|body| {
+            let vars = &body["variables"];
+            json!([
+                vars["path"],
+                vars["startLine"],
+                vars["line"],
+                vars["side"],
+                vars["body"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            json!([null, null, null, null, null]),
+            json!([
+                "a.rs",
+                null,
+                1,
+                "RIGHT",
+                "**about a.rs**\n\n**why**\n\nagreed"
+            ]),
+            json!(["b.rs", 1, 2, "RIGHT", "**about b.rs**\n\n**why**"]),
+            json!(["a.rs", null, 9, "RIGHT", "**about a.rs**\n\n**why**"]),
+            json!(["a.rs", null, 9, "RIGHT", "**about a.rs**\n\n**why**"]),
+        ]
+    );
+    assert_eq!(sent[0]["variables"], json!({"pull": "PR_12"}));
+    assert_eq!(sent[4]["variables"]["review"], "PRR_1");
+}
+
+#[gpui::test]
 fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub answers comments with what was sent, and refuses "refuse".

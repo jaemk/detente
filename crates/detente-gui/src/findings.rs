@@ -2,13 +2,15 @@
 //! severity, where selecting one shows its code, its Markdown body, and the user's triage.
 
 use detente_core::command::{Finding, FindingState, Severity, Triage};
+use detente_core::github::{NewThread, Side};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
-use crate::workspace::Workspace;
+use crate::diff::DiffView;
+use crate::workspace::{View, Workspace};
 
 /// A finding in a window and the user's triage of it.
 pub struct Found {
@@ -18,9 +20,100 @@ pub struct Found {
     pub status: Triage,
     /// The comment, saved from the comment box when the user selects another finding.
     pub comment: Option<String>,
+    /// Whether it was added to a pull request's review as a comment.
+    pub in_review: bool,
+}
+
+/// The review comment an accepted finding becomes: its title, its body, and the user's comment
+/// on it.
+fn review_body(state: &FindingState) -> String {
+    let mut body = format!("**{}**", state.finding.title);
+    for part in [Some(&state.finding.body), state.comment.as_ref()] {
+        if let Some(part) = part.filter(|p| !p.is_empty()) {
+            body.push_str("\n\n");
+            body.push_str(part);
+        }
+    }
+    body
 }
 
 impl Workspace {
+    /// The pull request the window shows: the focused pane's when it shows one, else the first.
+    fn pull_view(&self, cx: &App) -> Option<Entity<DiffView>> {
+        let of_pull = |view: &View| {
+            view.diff()
+                .filter(|diff| diff.read(cx).pull.is_some())
+                .cloned()
+        };
+        self.active_view().and_then(of_pull).or_else(|| {
+            self.panes()
+                .into_iter()
+                .flat_map(|pane| &pane.tabs)
+                .find_map(|tab| of_pull(&tab.view))
+        })
+    }
+
+    /// The accepted findings not yet in a review that are on lines of files `diff`'s pull
+    /// request changes, with the review threads they become: on their lines in the new version.
+    fn reviewable(&self, diff: &Entity<DiffView>, cx: &App) -> Vec<(u64, NewThread)> {
+        let diff = diff.read(cx);
+        let Some(pull) = diff.pull.as_ref() else {
+            return Vec::new();
+        };
+        self.finding_states(cx)
+            .into_iter()
+            .filter(|s| s.status == Triage::Accepted && !s.in_review)
+            .filter_map(|state| {
+                let place = &state.finding.place;
+                let path = place.path.to_string_lossy();
+                let lines = place.lines?;
+                let changed = place.repo == diff.repo().root()
+                    && pull.files.iter().any(|file| file.path == path);
+                changed.then(|| {
+                    let new = NewThread {
+                        path: path.into_owned(),
+                        side: Side::Right,
+                        line: lines.end as u64,
+                        start_line: (lines.start < lines.end).then_some(lines.start as u64),
+                        body: review_body(&state),
+                    };
+                    (state.id, new)
+                })
+            })
+            .collect()
+    }
+
+    /// Adds the accepted findings on the shown pull request's files to its pending review as
+    /// comments (starting a review when there is none), for the user to submit (REVIEW-6).
+    /// Those GitHub takes are marked as in the review and are not added again. Returns how
+    /// many are being sent.
+    pub fn review_findings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let diff = self.pull_view(cx).ok_or("no pull request is shown")?;
+        let (ids, new): (Vec<u64>, Vec<NewThread>) = self.reviewable(&diff, cx).into_iter().unzip();
+        if new.is_empty() {
+            return Err("no accepted findings are on the pull request's files".into());
+        }
+        let count = new.len();
+        let sent = diff.update(cx, |diff, cx| diff.add_to_review(new, window, cx))?;
+        cx.spawn(async move |this, cx| {
+            let taken = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                for (id, taken) in ids.into_iter().zip(taken) {
+                    if taken && let Ok(found) = this.found(id) {
+                        found.in_review = true;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(count)
+    }
+
     /// Adds `findings` to the window. Their paths are relative to their repository, and diff
     /// findings' `base` is set. Returns them with their ids.
     pub fn add_findings(
@@ -50,6 +143,7 @@ impl Workspace {
                 finding,
                 status: Triage::Open,
                 comment: None,
+                in_review: false,
             });
             added.push(id);
         }
@@ -73,6 +167,7 @@ impl Workspace {
                     (Some(comment), true) => written(comment, cx),
                     _ => f.comment.clone(),
                 },
+                in_review: f.in_review,
             })
             .collect()
     }
@@ -219,6 +314,10 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, active) = (theme.muted_foreground, theme.list_active);
         let (danger, warning) = (theme.danger, theme.warning);
+        let touring = self.open_tour().is_some();
+        let reviewable = self
+            .pull_view(cx)
+            .map_or(0, |diff| self.reviewable(&diff, cx).len());
         let order = self.listed();
         let open = order.iter().filter(|f| f.status == Triage::Open).count();
         let rows = order.into_iter().map(|f| {
@@ -231,6 +330,7 @@ impl Workspace {
             };
             let status = match f.status {
                 Triage::Open => None,
+                Triage::Accepted if f.in_review => Some("in review"),
                 Triage::Accepted => Some("accepted"),
                 Triage::Dismissed => Some("dismissed"),
             };
@@ -273,7 +373,6 @@ impl Workspace {
             let detail = selected.then(|| self.finding_detail(f, cx));
             v_flex().gap_1().child(row).children(detail)
         });
-        let touring = self.open_tour().is_some();
         Some(
             v_flex()
                 .id("findings")
@@ -299,6 +398,20 @@ impl Workspace {
                                 .label("Tour the open findings")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Err(error) = this.tour_findings(window, cx) {
+                                        log::warn!("{error}");
+                                    }
+                                })),
+                        ),
+                    )
+                })
+                .when(reviewable > 0, |d| {
+                    d.child(
+                        h_flex().child(
+                            Button::new("review-findings")
+                                .ghost()
+                                .label(format!("Add {reviewable} accepted to the review"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Err(error) = this.review_findings(window, cx) {
                                         log::warn!("{error}");
                                     }
                                 })),
