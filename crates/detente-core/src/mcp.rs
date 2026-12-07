@@ -3,6 +3,7 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -31,6 +32,10 @@ pub struct Server<'a> {
     github: Box<dyn FnMut() -> Result<github::Client, String> + 'a>,
     /// Changes the label the session's requests carry, when the caller can.
     relabel: Option<Box<dyn FnMut(String) + 'a>>,
+    /// The selection last seen, while a client is subscribed to it (AGENT-9).
+    watched: Option<Value>,
+    /// How often `run` checks a watched selection for changes.
+    watch_every: Duration,
 }
 
 impl<'a> Server<'a> {
@@ -45,6 +50,8 @@ impl<'a> Server<'a> {
             poll: Duration::from_millis(200),
             github: Box::new(|| Ok(github::Client::new(github::http(github::token()?)))),
             relabel: None,
+            watched: None,
+            watch_every: Duration::from_millis(500),
         }
     }
 
@@ -63,20 +70,52 @@ impl<'a> Server<'a> {
         self
     }
 
-    /// Answers each request line of `input` on `output` until `input` ends.
-    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-        for line in input.lines() {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
+    /// Answers each request line of `input` on `output` until `input` ends, and between them,
+    /// while the selection is subscribed to, notifies its changes.
+    pub fn run(&mut self, input: impl BufRead + Send, mut output: impl Write) -> io::Result<()> {
+        let (lines, received) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                for line in input.lines() {
+                    if lines.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut checked = Instant::now();
+            loop {
+                let wait = self.watch_every.saturating_sub(checked.elapsed());
+                let message = match received.recv_timeout(wait) {
+                    Ok(line) => {
+                        let line = line?;
+                        if line.trim().is_empty() {
+                            None
+                        } else {
+                            self.handle(&line)
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                };
+                let changed = if checked.elapsed() >= self.watch_every {
+                    checked = Instant::now();
+                    self.changes()
+                } else {
+                    None
+                };
+                for message in message.into_iter().chain(changed) {
+                    output.write_all(message.to_string().as_bytes())?;
+                    output.write_all(b"\n")?;
+                    output.flush()?;
+                }
             }
-            if let Some(reply) = self.handle(&line) {
-                output.write_all(reply.to_string().as_bytes())?;
-                output.write_all(b"\n")?;
-                output.flush()?;
-            }
-        }
-        Ok(())
+        })
+    }
+
+    /// Checks a watched selection for changes every `every` in `run`.
+    pub fn with_watch_every(mut self, every: Duration) -> Self {
+        self.watch_every = every;
+        self
     }
 
     /// The reply to one JSON-RPC message; `None` for notifications.
@@ -101,6 +140,8 @@ impl<'a> Server<'a> {
                 "mimeType": "application/json",
             }] })),
             "resources/read" => self.read_resource(&params),
+            "resources/subscribe" => self.subscribe(&params, true),
+            "resources/unsubscribe" => self.subscribe(&params, false),
             _ => Err((-32601, format!("unknown method {method}"))),
         };
         Some(match result {
@@ -109,16 +150,52 @@ impl<'a> Server<'a> {
         })
     }
 
+    /// Subscribes to resource `params.uri`, or unsubscribes when not `on`. A subscription
+    /// starts from the selection as it is, so only later changes are notified.
+    fn subscribe(&mut self, params: &Value, on: bool) -> Result<Value, (i64, String)> {
+        let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+        if uri != SELECTION {
+            return Err((-32002, format!("no resource {uri}")));
+        }
+        self.watched = if on {
+            Some(self.selection().unwrap_or(Value::Null))
+        } else {
+            None
+        };
+        Ok(json!({}))
+    }
+
+    /// The `notifications/resources/updated` message when the selection changed since it was
+    /// last seen and a subscription watches it.
+    pub fn changes(&mut self) -> Option<Value> {
+        let seen = self.watched.as_ref()?.clone();
+        // An unreachable app or a refusal reads as no selection.
+        let now = self.selection().unwrap_or(Value::Null);
+        if now == seen {
+            return None;
+        }
+        self.watched = Some(now);
+        Some(json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/resources/updated",
+            "params": { "uri": SELECTION },
+        }))
+    }
+
+    /// `get_selection`'s outcome in the session's window, else the one the user focused last.
+    fn selection(&mut self) -> Result<Value, String> {
+        let target = self.window.map_or(Target::Focused, Target::Window);
+        let outcome = self.send(target, Command::GetSelection { view: None })?;
+        serde_json::to_value(&outcome).map_err(|e| e.to_string())
+    }
+
     /// The contents of resource `params.uri`; only `detente://selection` exists.
     fn read_resource(&mut self, params: &Value) -> Result<Value, (i64, String)> {
         let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
         if uri != SELECTION {
             return Err((-32002, format!("no resource {uri}")));
         }
-        let target = self.window.map_or(Target::Focused, Target::Window);
-        let outcome = self
-            .send(target, Command::GetSelection { view: None })
-            .map_err(|e| (-32603, e))?;
+        let outcome = self.selection().map_err(|e| (-32603, e))?;
         let text = serde_json::to_string(&outcome).map_err(|e| (-32603, e.to_string()))?;
         Ok(
             json!({ "contents": [{ "uri": SELECTION, "mimeType": "application/json", "text": text }] }),
@@ -656,7 +733,7 @@ fn initialize(params: &Value) -> Value {
         .unwrap_or(PROTOCOL_VERSION);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": {}, "resources": {} },
+        "capabilities": { "tools": {}, "resources": { "subscribe": true } },
         "serverInfo": { "name": "detente", "version": env!("CARGO_PKG_VERSION") },
         "instructions": "Shows code to the user in the detente window beside the terminal. \
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
@@ -1893,7 +1970,10 @@ mod tests {
             server.handle(&line.to_string()).unwrap()
         };
         let init = request(&mut server, 1, "initialize", json!({}));
-        assert_eq!(init["result"]["capabilities"]["resources"], json!({}));
+        assert_eq!(
+            init["result"]["capabilities"]["resources"],
+            json!({"subscribe": true})
+        );
         let listed = request(&mut server, 2, "resources/list", json!({}));
         assert_eq!(
             listed["result"]["resources"][0]["uri"],
@@ -1922,6 +2002,51 @@ mod tests {
             sent.borrow()[0],
             (Target::Focused, Command::GetSelection { view: None })
         );
+    }
+
+    #[test]
+    fn selection_changes_are_notified_to_subscribers() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut app = app(&sent);
+        // Nothing is selected until the second read.
+        let mut reads = 0;
+        let mut server = Server::new(dir.path().to_path_buf(), move |target, command| {
+            if command == (Command::GetSelection { view: None }) {
+                reads += 1;
+                if reads == 1 {
+                    return Ok(Err("nothing selected".into()));
+                }
+            }
+            app(target, command)
+        })
+        .with_watch_every(Duration::ZERO);
+        let lines = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "resources/subscribe", "params": {"uri": "detente://selection"}}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "resources/unsubscribe", "params": {"uri": "detente://selection"}}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "resources/subscribe", "params": {"uri": "detente://x"}}),
+        ];
+        let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let mut out = Vec::new();
+        server.run(input.as_bytes(), &mut out).unwrap();
+        let out: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            out[0]["result"]["capabilities"]["resources"],
+            json!({"subscribe": true})
+        );
+        assert_eq!(out[1], json!({"jsonrpc": "2.0", "id": 2, "result": {}}));
+        assert_eq!(
+            out[2],
+            json!({"jsonrpc": "2.0", "method": "notifications/resources/updated", "params": {"uri": "detente://selection"}})
+        );
+        assert_eq!(out[3], json!({"jsonrpc": "2.0", "id": 3, "result": {}}));
+        assert_eq!(out[4]["error"]["code"], -32002);
+        assert_eq!(out.len(), 5, "nothing is watched once unsubscribed");
     }
 
     #[test]

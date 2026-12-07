@@ -159,4 +159,7 @@ nothing is selected); Send queues it with the note, and the panel counts those w
 the agent reads them (`crates/detente-gui/tests/workspace.rs`,
 `crates/detente-core/src/mcp.rs`). The server lists the resource `detente://selection` and reads
 it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).
-Not yet: resource subscriptions and change notifications.
+`resources/subscribe` watches it: while subscribed, the server reads the selection every half
+second between requests and sends `notifications/resources/updated` when it differs from the
+last read (a refusal reads as no selection); `resources/unsubscribe` stops that
+(`crates/detente-core/src/mcp.rs`).
