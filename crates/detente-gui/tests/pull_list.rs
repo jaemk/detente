@@ -1,0 +1,228 @@
+//! The pull request list of a workspace window (REVIEW-1), in gpui's headless test platform.
+
+use std::path::Path;
+use std::process::Command as Std;
+use std::sync::{Arc, Mutex};
+
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::github::{Client, PullSummary};
+use detente_gui::diff::GitHub;
+use detente_gui::instance::{Instance, execute};
+use detente_gui::pulls::{Recent, row_label};
+use gpui::{TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Std::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        command,
+    };
+    let result = cx.update(|cx| execute(request, cx));
+    cx.run_until_parked();
+    result
+}
+
+#[test]
+fn rows_name_the_pull_request() {
+    let mut pull = PullSummary {
+        number: 12,
+        title: "Fix".into(),
+        author: Some("me".into()),
+        draft: true,
+        updated_at: String::new(),
+        url: "u".into(),
+    };
+    assert_eq!(row_label(&pull, true), "#12 Fix (me) draft (opening)");
+    pull.author = None;
+    pull.draft = false;
+    assert_eq!(row_label(&pull, false), "#12 Fix");
+}
+
+#[gpui::test]
+fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let base = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "-b", "fix"]);
+    std::fs::write(d.join("a.rs"), "two\n").unwrap();
+    git(d, &["commit", "-qam", "fix"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "main"]);
+
+    // GitHub lists #12 as asking for review, has no #13, and reads any other as #12's commits.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let (record, base_oid, head_oid) = (sent.clone(), base.clone(), head.clone());
+    let state = tempfile::tempdir().unwrap();
+    let recent = state.path().join("recent.json");
+    cx.update(|cx| {
+        cx.set_global(Recent(Some(recent.clone())));
+        cx.set_global(GitHub(Arc::new(move || {
+            let (record, base, head) = (record.clone(), base_oid.clone(), head_oid.clone());
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let listing = body["query"]
+                    .as_str()
+                    .is_some_and(|q| q.contains("search("));
+                let number = body["variables"]["number"].as_u64();
+                Ok(if listing {
+                    json!({"data": {
+                        "requested": {"nodes": [{}, {
+                            "number": 12, "title": "Fix", "url": "u", "isDraft": false,
+                            "updatedAt": "t", "author": {"login": "them"},
+                        }]},
+                        "mine": {"nodes": []},
+                    }})
+                } else if number == Some(13) {
+                    json!({"data": {"repository": {"pullRequest": null}}})
+                } else {
+                    json!({"data": {"repository": {"pullRequest": {
+                        "id": "PR", "number": number, "title": "Fix", "body": "", "url": "u",
+                        "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+                        "baseRefName": "main", "headRefName": "fix",
+                        "baseRefOid": base, "headRefOid": head,
+                        "additions": 1, "deletions": 1,
+                        "files": {"pageInfo": {"hasNextPage": false}, "nodes": [{
+                            "path": "a.rs", "additions": 1, "deletions": 1,
+                            "viewerViewedState": "UNVIEWED",
+                        }]},
+                    }}}})
+                })
+            })))
+        })))
+    });
+
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let numbers = |pulls: &[PullSummary]| pulls.iter().map(|p| p.number).collect();
+            let lists: [Vec<u64>; 3] = [
+                numbers(&list.lists.review_requested),
+                numbers(&list.lists.mine),
+                numbers(&list.lists.recent),
+            ];
+            (
+                list.repository.as_ref().map(|r| r.to_string()),
+                lists,
+                list.loading,
+                list.opening,
+                list.error.clone(),
+            )
+        })
+    };
+
+    assert_eq!(
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx))),
+        Err("no pull requests are listed".into())
+    );
+    assert_eq!(
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx))),
+        Ok(()),
+        "the list opens, and says why it is empty"
+    );
+    vcx.run_until_parked();
+    assert!(listed(vcx).4.unwrap().ends_with("has no github.com remote"));
+
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    vcx.dispatch_action(detente_gui::ListPulls);
+    assert!(
+        vcx.update(|_, cx| ws.read(cx).pull_list.is_none()),
+        "the key closes the list"
+    );
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    assert!(listed(vcx).2, "reading");
+    vcx.run_until_parked();
+    assert_eq!(
+        listed(vcx),
+        (
+            Some("o/n".into()),
+            [vec![12], vec![], vec![]],
+            false,
+            None,
+            None
+        )
+    );
+
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
+        .unwrap();
+    assert_eq!(listed(vcx).3, Some(12));
+    assert_eq!(
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx))),
+        Err("a pull request is being opened".into())
+    );
+    vcx.run_until_parked();
+    assert_eq!((listed(vcx).3, listed(vcx).4), (None, None));
+    let shown = vcx.update(|_, cx| {
+        let view = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
+        (
+            view.pull.as_ref().map(|p| p.number),
+            view.path().to_path_buf(),
+        )
+    });
+    assert_eq!(
+        shown,
+        (Some(12), "a.rs".into()),
+        "the pull request shows in the focused pane"
+    );
+
+    // The list is of the same repository from the pull request's view, and now has it as
+    // viewed lately.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(listed(vcx).1, [vec![12], vec![], vec![12]]);
+
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(
+        (listed(vcx).3, listed(vcx).4),
+        (None, Some("#13: no pull request o/n#13".into()))
+    );
+    let numbers: Vec<Value> = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|body| body["variables"]["number"].clone())
+        .filter(|n| !n.is_null())
+        .collect();
+    assert_eq!(numbers, [json!(12), json!(13)]);
+}
