@@ -192,6 +192,17 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     ]
 }
 
+/// `rev` for display: a full commit id (40 or 64 hex digits) shortened to 7, keeping any
+/// suffix (`^`, `~2`); any other revision as is.
+pub fn short_rev(rev: &str) -> String {
+    let hex = rev.bytes().take_while(u8::is_ascii_hexdigit).count();
+    if hex == 40 || hex == 64 {
+        format!("{}{}", &rev[..7], &rev[hex..])
+    } else {
+        rev.to_string()
+    }
+}
+
 /// The highlighting language for `path`, by extension, when one is known.
 pub fn language_for(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?;
@@ -351,6 +362,17 @@ pub fn run(dir: &Path) {
 mod tests {
     use super::*;
     use gpui::component::highlighter::LanguageRegistry;
+
+    #[test]
+    fn full_commit_ids_are_shortened() {
+        let oid = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(short_rev(oid), "0123456");
+        assert_eq!(short_rev(&format!("{oid}^")), "0123456^");
+        assert_eq!(short_rev(&"a".repeat(64)), "aaaaaaa");
+        assert_eq!(short_rev("main"), "main");
+        assert_eq!(short_rev("HEAD~2"), "HEAD~2");
+        assert_eq!(short_rev("abc1234"), "abc1234");
+    }
 
     #[test]
     fn every_file_type_has_a_grammar() {

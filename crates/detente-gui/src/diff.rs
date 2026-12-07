@@ -325,8 +325,10 @@ impl DiffView {
     pub fn revs(&self) -> String {
         format!(
             "{}..{}",
-            self.base,
-            self.rev.as_deref().unwrap_or("work tree")
+            crate::short_rev(&self.base),
+            self.rev
+                .as_deref()
+                .map_or("work tree".into(), crate::short_rev)
         )
     }
 
