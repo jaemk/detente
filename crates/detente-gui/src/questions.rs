@@ -206,7 +206,7 @@ impl Workspace {
                     let rev = a
                         .rev
                         .as_deref()
-                        .map(|r| format!(" @ {r}"))
+                        .map(|r| format!(" @ {}", crate::short_rev(r)))
                         .unwrap_or_default();
                     format!("{}{lines}{rev}", a.path.display())
                 });

@@ -993,7 +993,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
             let rev = view
                 .rev
                 .as_deref()
-                .map(|rev| format!(" @ {rev}"))
+                .map(|rev| format!(" @ {}", crate::short_rev(rev)))
                 .unwrap_or_default();
             let modified = if view.modified(cx) { " *" } else { "" };
             format!("{}{rev}{modified}", name(&view.location.path))

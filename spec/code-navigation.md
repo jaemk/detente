@@ -4,7 +4,8 @@ Reading and exploring code anywhere a file is shown: the conflict panes, PR diff
 plain file view. Uses the code intelligence of ARCH-4.
 
 The code view (`detente_gui::code::CodeView`, tests: `crates/detente-gui/tests/code.rs`) shows
-one file of a revision in an editor, titled with the path and revision.
+one file of a revision in an editor, titled with the path and revision. Full commit ids are shown as their first 7 digits
+throughout the app (titles, tab labels, diff headers).
 
 ## NAVIGA-1 Go to definition
 

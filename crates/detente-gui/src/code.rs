@@ -417,7 +417,10 @@ impl CodeView {
 
     /// The window title for the view.
     pub fn title(&self) -> String {
-        let rev = self.rev.as_deref().unwrap_or("work tree");
+        let rev = self
+            .rev
+            .as_deref()
+            .map_or("work tree".into(), crate::short_rev);
         format!("detente: {} @ {rev}", self.location.path.display())
     }
 
