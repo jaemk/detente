@@ -318,10 +318,27 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
         })
     };
 
+    let progress = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let p = diff.read(cx).progress().unwrap();
+            (p.viewed_files, p.files, p.viewed_lines, p.lines)
+        })
+    };
+    let counts = vcx.update(|_, cx| {
+        diff.read(cx)
+            .files
+            .iter()
+            .map(|f| (f.additions, f.deletions))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(counts, [(1, 1), (1, 1)]);
+    assert_eq!(progress(vcx), (1, 2, 2, 4));
+
     // a.rs is shown first and viewed: the key binding unmarks it.
     vcx.simulate_keystrokes("alt-v");
     vcx.run_until_parked();
     assert_eq!(state(vcx), ([Viewed::Unviewed, Viewed::Dismissed], None));
+    assert_eq!(progress(vcx), (0, 2, 0, 4));
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_viewed(Path::new("b.rs"), true, cx)))
         .unwrap();
     vcx.run_until_parked();

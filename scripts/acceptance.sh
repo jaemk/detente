@@ -178,7 +178,7 @@ scenario_pull() {
   r=$(gui send '{"command":"get_layout"}')
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
-  shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; src/lib.rs checked, src/new.rs unchecked and marked 'changed'; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; over the file list '1 of 2 files viewed, 4 of 7 lines'; src/lib.rs +2 -2 and checked, src/new.rs +3, unchecked and marked 'changed'; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 530 745
   sleep 0.5
   shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled, with Reply and Resolve buttons"
