@@ -15,7 +15,10 @@ author, branches, file and line counts, and its description as Markdown, which c
 Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). `detente review`
 without a pull request, and the MCP tool `list_pull_requests`, list the repository's open pull
 requests that ask for the viewer's review and the viewer's own, most recently updated first
-(`detente_core::github::list`). Not yet: recently viewed, and a list in the window.
+(`detente_core::github::list`), and then those of the repository opened lately with `detente
+review` or `open_pr`, open or not, latest first. The latest 50 are kept in
+`$XDG_STATE_HOME/detente/recent.json` (`~/.local/state` without it, or the file
+`DETENTE_RECENT` names) (`detente_core::recent`). Not yet: a list in the window.
 
 ## REVIEW-2 Overview
 

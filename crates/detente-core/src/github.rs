@@ -176,7 +176,8 @@ pub struct PullSummary {
     pub title: String,
     pub author: Option<String>,
     pub draft: bool,
-    /// When it last changed, as GitHub gives it (RFC 3339).
+    /// When it last changed, as GitHub gives it (RFC 3339); empty in the recently viewed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub updated_at: String,
     pub url: String,
 }
@@ -188,6 +189,9 @@ pub struct PullLists {
     pub review_requested: Vec<PullSummary>,
     /// The viewer's own.
     pub mine: Vec<PullSummary>,
+    /// Those opened here lately (`crate::recent`), open or not, latest first.
+    #[serde(default)]
+    pub recent: Vec<PullSummary>,
 }
 
 impl PullLists {
@@ -198,6 +202,7 @@ impl PullLists {
         for (heading, pulls) in [
             ("Review requested", &self.review_requested),
             ("Mine", &self.mine),
+            ("Recently viewed", &self.recent),
         ] {
             if !out.is_empty() {
                 out.push('\n');
@@ -709,6 +714,7 @@ impl Client {
         Ok(PullLists {
             review_requested: list("requested")?,
             mine: list("mine")?,
+            recent: Vec::new(),
         })
     }
 
@@ -1628,11 +1634,11 @@ mod tests {
         );
         assert_eq!(
             lists.text(),
-            "Review requested:\n  #3 T3 (a)\n\nMine:\n  #5 T5 (a) draft\n"
+            "Review requested:\n  #3 T3 (a)\n\nMine:\n  #5 T5 (a) draft\n\nRecently viewed:\n  none\n"
         );
         assert_eq!(
             PullLists::default().text(),
-            "Review requested:\n  none\n\nMine:\n  none\n"
+            "Review requested:\n  none\n\nMine:\n  none\n\nRecently viewed:\n  none\n"
         );
     }
 
