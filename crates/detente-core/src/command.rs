@@ -429,12 +429,15 @@ pub enum Outcome {
         count: usize,
     },
     /// A view's selection: the lines it spans (the cursor's line when nothing is selected) and
-    /// the selected text, empty when nothing is.
+    /// the selected text, empty when nothing is. In a diff view, `lines` are in `rev`, and
+    /// `base_lines` in `base`; a selection of removed lines only has `lines` in `base`.
     Selection {
         window: u64,
         #[serde(flatten)]
         view: ViewInfo,
         lines: Lines,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_lines: Option<Lines>,
         text: String,
     },
     /// The question asked, unique within its window.

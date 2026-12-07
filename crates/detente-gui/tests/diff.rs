@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command as Std;
 
 use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
-use detente_core::diff::{Row, Status};
+use detente_core::diff::{Change, Row, Status};
 use detente_gui::instance::{Instance, WorkspaceWindow, execute};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -215,6 +215,79 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // From "one two three" to "one TWO three four": rows one, -two, +TWO, three, +four.
+    assert_eq!(run(cx, diff(d, "a.rs", Some("HEAD~1"), None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let lines = |start, end| Lines { start, end };
+    let selection = |cx: &mut VisualTestContext| match run(cx, Command::GetSelection { view: None })
+    {
+        Ok(Outcome::Selection {
+            view,
+            lines,
+            base_lines,
+            text,
+            ..
+        }) => (view.base, lines, base_lines, text),
+        other => panic!("{other:?}"),
+    };
+
+    let marks = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().read(cx).marks());
+    assert_eq!(
+        marks,
+        [
+            (1..2, Change::Removed),
+            (2..3, Change::Added),
+            (4..5, Change::Added)
+        ],
+        "the scrollbar marks"
+    );
+    assert_eq!(
+        selection(vcx),
+        (
+            Some("HEAD~1".into()),
+            lines(2, 2),
+            Some(lines(2, 2)),
+            String::new()
+        ),
+        "the cursor's row, removed: its line in the base"
+    );
+    vcx.simulate_keystrokes("shift-down shift-down");
+    assert_eq!(
+        selection(vcx),
+        (
+            Some("HEAD~1".into()),
+            lines(2, 3),
+            Some(lines(2, 3)),
+            "two\nTWO\nthree\n".into()
+        )
+    );
+    vcx.simulate_keystrokes(&format!("{}-c", detente_gui::SECONDARY));
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("two\nTWO\nthree\n"));
+
+    vcx.simulate_keystrokes("escape down down");
+    let (_, at, base, _) = selection(vcx);
+    assert_eq!(
+        (at, base),
+        (lines(4, 4), None),
+        "an added row is in no base line"
+    );
+    vcx.simulate_keystrokes(&format!("{}-c", detente_gui::SECONDARY));
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("four\n"),
+        "without a selection, the cursor's row"
+    );
+}
+
+#[gpui::test]
 fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -241,10 +314,6 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
                 style: Style::Focus,
             }
         ),
-        Err("view 1 is a diff, not a file".into())
-    );
-    assert_eq!(
-        run(cx, Command::GetSelection { view: None }),
         Err("view 1 is a diff, not a file".into())
     );
     assert_eq!(

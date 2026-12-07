@@ -410,7 +410,7 @@ impl Workspace {
         &self,
         view: Option<u64>,
         cx: &gpui::App,
-    ) -> Result<(ViewInfo, Lines, String), String> {
+    ) -> Result<(ViewInfo, Lines, Option<Lines>, String), String> {
         let tab = match view {
             Some(id) => self
                 .tabs()
@@ -423,14 +423,23 @@ impl Workspace {
                 .and_then(|p| p.tabs.get(p.active))
                 .ok_or("nothing is open")?,
         };
-        let Some(code) = tab.view.code() else {
-            return Err(format!("view {} is a diff, not a file", tab.id));
+        let code = match &tab.view {
+            View::Code(code) => code,
+            View::Diff(diff) => {
+                let (new, old, text) = diff.read(cx).selection();
+                let (lines, base_lines) = match (new, old) {
+                    (Some(new), old) => (new, old),
+                    (None, Some(old)) => (old, Some(old)),
+                    (None, None) => return Err(format!("view {} shows no lines", tab.id)),
+                };
+                return Ok((info(tab, cx), lines, base_lines, text));
+            }
         };
         let editor = code.read(cx).editor.read(cx);
         let text = editor.text().to_string();
         let range = editor.selected_range();
         let selected = text.get(range.clone()).unwrap_or_default().to_owned();
-        Ok((info(tab, cx), Lines::spanning(&text, range), selected))
+        Ok((info(tab, cx), Lines::spanning(&text, range), None, selected))
     }
 
     /// Rearranges the views into `layout`. Each view must be placed exactly once, and each
