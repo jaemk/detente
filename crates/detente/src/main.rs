@@ -482,7 +482,8 @@ fn mcp() -> ExitCode {
         Ok(result)
     })
     .with_relabel(|new| *label.borrow_mut() = new);
-    match server.run(std::io::stdin().lock(), std::io::stdout().lock()) {
+    let input = std::io::BufReader::new(std::io::stdin());
+    match server.run(input, std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
