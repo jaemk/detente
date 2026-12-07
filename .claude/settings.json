@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash scripts/ci.sh)",
+      "Bash(bash scripts/gui.sh *)",
+      "Bash(bash scripts/acceptance.sh)",
+      "Bash(bash scripts/acceptance.sh *)"
+    ]
+  }
+}
