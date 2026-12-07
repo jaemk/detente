@@ -29,8 +29,9 @@ closing, reopening, merging, draft changes, renames, and dismissals) are read wi
 request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header's
 Conversation button shows them in a panel beside the diff, with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
-timeline once GitHub has it. Not yet: links to force-push range diffs, and quoting a comment in
-a reply.
+timeline once GitHub has it. Each comment or review card has Quote, which adds its lines
+after `> ` to the box; clicking a force-push limits the diff to the heads before and after it
+(REVIEW-7).
 
 ## REVIEW-3 Files
 
