@@ -132,6 +132,7 @@ impl<'a> Server<'a> {
             "open" => self.open(&args),
             "open_diff" => self.open_diff(&args),
             "open_pr" => self.open_pr(&args),
+            "list_pull_requests" => self.list_pull_requests(&args),
             "highlight" => self.highlight(&args),
             "annotate" => self.annotate(&args),
             "clear" => self.clear(&args),
@@ -314,6 +315,20 @@ impl<'a> Server<'a> {
         };
         let outcome = self.send_making_window(open)?;
         to_value(outcome)
+    }
+
+    fn list_pull_requests(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let mut client = (self.github)()?;
+        let (repository, lists) = github::list(&dir, &mut client)?;
+        Ok(json!({
+            "repository": repository.to_string(),
+            "review_requested": lists.review_requested,
+            "mine": lists.mine,
+        }))
     }
 
     /// Sends `command` to the session's window, making one when there is none or the user
@@ -797,6 +812,17 @@ fn tools() -> Value {
                     "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
                 },
                 "required": ["pull"],
+            },
+        },
+        {
+            "name": "list_pull_requests",
+            "title": "List pull requests",
+            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each). Opens nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+                },
             },
         },
         {
@@ -1452,6 +1478,7 @@ mod tests {
                 "open",
                 "open_diff",
                 "open_pr",
+                "list_pull_requests",
                 "highlight",
                 "clear",
                 "get_layout",
@@ -1592,6 +1619,38 @@ mod tests {
             (repo, pull.number, pull.title.as_str(), from, *pane),
             (&root, 2, "Fix", &base, Some(1))
         );
+    }
+
+    #[test]
+    fn pull_requests_are_listed_without_the_app() {
+        let dir = repo();
+        let d = dir.path();
+        let out = Std::new("git")
+            .args(["remote", "add", "origin", "https://github.com/o/n.git"])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let pull = json!({"number": 3, "title": "T", "url": "u", "isDraft": false,
+            "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"}});
+        let answer = json!({"data": {"requested": {"nodes": [pull]}, "mine": {"nodes": []}}});
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(d.to_path_buf(), app(&sent)).with_github(move || {
+            let answer = answer.clone();
+            Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
+        });
+        let listed = call(&mut server, 1, "list_pull_requests", json!({}));
+        assert_eq!(
+            listed["structuredContent"],
+            json!({
+                "repository": "o/n",
+                "review_requested": [{"number": 3, "title": "T", "author": "a", "draft": false,
+                    "updated_at": "2026-12-07T00:00:00Z", "url": "u"}],
+                "mine": [],
+            })
+        );
+        assert!(sent.borrow().is_empty(), "nothing is opened");
+        assert_eq!(server.window, None);
     }
 
     #[test]
