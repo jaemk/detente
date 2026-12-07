@@ -134,6 +134,18 @@ scenario_pull() {
     files: [
       {path: "src/lib.rs", additions: 2, deletions: 2, viewed: "viewed"},
       {path: "src/new.rs", additions: 3, deletions: 0, viewed: "dismissed"}
+    ],
+    threads: [
+      {id: "T1", path: "src/lib.rs", side: "right", line: 12, start_line: null, original_line: 12,
+       resolved: false, outdated: false, comments: [
+        {id: "C1", author: "reviewer", body: "Why **multiply** here?", created_at: "2026-12-01T00:00:00Z", url: "u"},
+        {id: "C2", author: "someone", body: "`f3` should scale.", created_at: "2026-12-02T00:00:00Z", url: "u"}]},
+      {id: "T2", path: "src/lib.rs", side: "left", line: 80, start_line: 79, original_line: 80,
+       resolved: true, outdated: false, comments: [
+        {id: "C3", author: "reviewer", body: "Overflows.", created_at: "2026-12-01T00:00:00Z", url: "u"}]},
+      {id: "T3", path: "src/lib.rs", side: "right", line: null, start_line: null, original_line: 5,
+       resolved: false, outdated: true, comments: [
+        {id: "C4", author: null, body: "Typo.", created_at: "2026-12-01T00:00:00Z", url: "u"}]}
     ]}')
   r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --argjson pull "$pull" \
     '{command:"open_pr", repo:$repo, pull:$pull, base:$base}')")
@@ -141,7 +153,10 @@ scenario_pull() {
   r=$(gui send '{"command":"get_layout"}')
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
-  shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; src/lib.rs checked, src/new.rs unchecked and marked 'changed'"
+  shot overview "header: 'open #7 Fix f3 and f20, add new', 'someone wants fix into main: 2 files, +5 -2', description with bold and a list; NOTES.md not listed; src/lib.rs checked, src/new.rs unchecked and marked 'changed'; a threads column on the right: 'line 12' (reviewer, then someone), 'old lines 79-80 resolved' dimmed, 'was line 5 outdated' (ghost) dimmed last; cyan marks on the scrollbar's right lane at both threads"
+  gui click 1320 370
+  sleep 0.5
+  shot thread "the cursor is on the added line 'x * 3' (status '12 added'), and the line 12 thread is outlined and filled"
   focus
   key alt+v
   sleep 1
