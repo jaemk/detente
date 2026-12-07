@@ -1460,6 +1460,7 @@ mod tests {
                             finding,
                             status: command::Triage::Open,
                             comment: None,
+                            in_review: false,
                         })
                         .collect(),
                 }),

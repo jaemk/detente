@@ -122,8 +122,13 @@ the list's order, and secondary-alt-a and secondary-alt-d accept and dismiss the
 (again, reopen it). `tour_findings` (the command and the MCP tool, and the panel's "Tour the
 open findings" button) starts a tour with a step per open finding, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
-on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). Not yet:
-pending review comments.
+on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). With a pull
+request shown (the focused pane's, else the first), the panel's "Add N accepted to the review"
+adds the accepted findings with lines in files it changes to its pending review, starting one
+when there is none: each a comment on those lines in the new version, of the title, the body,
+and the user's comment. Those GitHub takes are listed as `in_review` and are not added again;
+the rest stay accepted with the refusal shown (`crates/detente-gui/tests/pulls.rs`). Not yet: a
+command and MCP tool for it.
 
 ## AGENT-7 Proposed patches
 
