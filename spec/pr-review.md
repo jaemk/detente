@@ -125,3 +125,10 @@ request when missing, since a force-push drops them from the branch
 
 Diffs support NAVIGA-1 to NAVIGA-7 within the PR's head and base revisions (NAVIGA-8), without
 checking the branch out. A Checkout action checks out the PR branch (GITOPS-4) for running it.
+
+Built: secondary-clicking an identifier in a diff view's row (a pull request's or any other)
+searches for its definitions (NAVIGA-1) off the UI thread in the revision the row is from:
+`base` for a removed row, else the diff's `rev` (the work tree when `None`). They show in a code
+view tab of the focused pane, the shown file's first, with the picker when there are several,
+and the diff's status bar says what was found (`crates/detente-gui/tests/diff.rs`). Not yet:
+F12 and references from a diff, and Checkout.
