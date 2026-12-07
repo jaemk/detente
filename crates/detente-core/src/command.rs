@@ -471,6 +471,10 @@ pub enum Command {
     /// Walks the user through the window's open findings as a tour (AGENT-6); a step's verdict
     /// and comment are its finding's triage and comment.
     TourFindings,
+    /// Adds the accepted findings on the shown pull request's files to its pending review as
+    /// comments (AGENT-6). The outcome lists those being sent; `in_review` is set on each once
+    /// GitHub has it.
+    ReviewFindings,
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },
     /// Changes the given fields of finding `finding`.

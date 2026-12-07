@@ -347,6 +347,23 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 tour,
             })
         }
+        Command::ReviewFindings => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            let sending = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.review_findings(window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            let ws = target.workspace.read(cx);
+            let mut findings = ws.finding_states(cx);
+            findings.retain(|f| sending.contains(&f.id));
+            Ok(Outcome::Findings {
+                window: ws.id,
+                findings,
+            })
+        }
         Command::GetTour { tour } => {
             let target = window(request.target, false, cx)?;
             tour_outcome(&target, tour, cx)

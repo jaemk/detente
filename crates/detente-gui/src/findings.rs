@@ -85,19 +85,19 @@ impl Workspace {
 
     /// Adds the accepted findings on the shown pull request's files to its pending review as
     /// comments (starting a review when there is none), for the user to submit (REVIEW-6).
-    /// Those GitHub takes are marked as in the review and are not added again. Returns how
-    /// many are being sent.
+    /// Those GitHub takes are marked as in the review and are not added again. Returns the
+    /// ids of those being sent.
     pub fn review_findings(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<usize, String> {
+    ) -> Result<Vec<u64>, String> {
         let diff = self.pull_view(cx).ok_or("no pull request is shown")?;
         let (ids, new): (Vec<u64>, Vec<NewThread>) = self.reviewable(&diff, cx).into_iter().unzip();
         if new.is_empty() {
             return Err("no accepted findings are on the pull request's files".into());
         }
-        let count = new.len();
+        let sending = ids.clone();
         let sent = diff.update(cx, |diff, cx| diff.add_to_review(new, window, cx))?;
         cx.spawn(async move |this, cx| {
             let taken = sent.await;
@@ -111,7 +111,7 @@ impl Workspace {
             });
         })
         .detach();
-        Ok(count)
+        Ok(sending)
     }
 
     /// Adds `findings` to the window. Their paths are relative to their repository, and diff
