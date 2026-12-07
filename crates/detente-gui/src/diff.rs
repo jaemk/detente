@@ -509,6 +509,21 @@ impl DiffView {
         Ok(())
     }
 
+    /// Whether `lines` are all in the shown file's new version.
+    pub fn has_lines(&self, lines: Lines) -> bool {
+        let last = self
+            .diff
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Same { new, .. } | Row::Added { new } => Some(*new),
+                Row::Removed { .. } => None,
+            })
+            .max()
+            .unwrap_or(0);
+        1 <= lines.start && lines.start <= lines.end && lines.end <= last
+    }
+
     /// Moves the cursor to line `line` of the shown file's new version and scrolls to it.
     pub fn scroll_to_line(
         &mut self,

@@ -992,7 +992,7 @@ fn tools() -> Value {
         {
             "name": "highlight",
             "title": "Highlight lines",
-            "description": "Highlight lines of the file a view shows. Returns the highlight id.",
+            "description": "Highlight lines of the file a view shows; in a diff view, lines of the new version of the file it shows, colored at their line numbers. Returns the highlight id.",
             "inputSchema": { "type": "object", "properties": highlight, "required": ["view", "start_line"] },
         },
         {
@@ -1332,7 +1332,7 @@ fn tools() -> Value {
         {
             "name": "annotate",
             "title": "Annotate lines",
-            "description": "Highlight lines of the file a view shows with a Markdown note, listed below the editor while the view shows that file (clicking it goes to the lines). Returns the highlight id; clear removes it.",
+            "description": "Highlight lines of the file a view shows with a Markdown note, listed below the editor while the view shows that file (clicking it goes to the lines). In a diff view the lines are of the new version of the file it shows. Returns the highlight id; clear removes it.",
             "inputSchema": { "type": "object", "properties": annotate, "required": ["view", "start_line", "note"] },
         },
     ]);

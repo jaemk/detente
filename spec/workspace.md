@@ -163,7 +163,10 @@ Keys, in the `Diff` key context:
 | NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
 
 A tour step's highlights color the new line numbers of their lines (AGENT-5).
-Not yet: side-by-side, collapsed context, word-level changes, `highlight` and `annotate` on diffs, choosing the shown file by command, renames, and computing off the UI thread.
+`highlight` and `annotate` on a diff view mark lines of the new version of the file it shows,
+coloring their line numbers; they are refused for lines not in it, are listed with the window's
+highlights, and `clear` removes them (`crates/detente-gui/tests/diff.rs`).
+Not yet: notes of highlights listed in the diff view, side-by-side, collapsed context, word-level changes, choosing the shown file by command, renames, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 
