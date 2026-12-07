@@ -151,4 +151,6 @@ panel's Message the agent section (shown in a session's window, or while message
 secondary-alt-m, starts a message with the focused view's selection (the cursor's line when
 nothing is selected); Send queues it with the note, and the panel counts those waiting until
 the agent reads them (`crates/detente-gui/tests/workspace.rs`,
-`crates/detente-core/src/mcp.rs`). Not yet: the `detente://selection` resource.
+`crates/detente-core/src/mcp.rs`). The server lists the resource `detente://selection` and reads
+it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).
+Not yet: resource subscriptions and change notifications.

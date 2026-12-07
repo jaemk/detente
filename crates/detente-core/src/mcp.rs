@@ -12,6 +12,8 @@ use crate::github;
 
 /// The protocol version answered when the client asks for none.
 const PROTOCOL_VERSION: &str = "2025-06-18";
+/// The resource of the user's selection (AGENT-9).
+const SELECTION: &str = "detente://selection";
 
 /// Sends a command to the app: the outer error is the app being unreachable, the inner one the
 /// app refusing the command.
@@ -91,12 +93,36 @@ impl<'a> Server<'a> {
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
             "tools/call" => Ok(self.call_tool(&params)),
+            "resources/list" => Ok(json!({ "resources": [{
+                "uri": SELECTION,
+                "name": "selection",
+                "title": "The selection in detente",
+                "description": "What the user selected in this session's detente window (before the session opened one, the window the user focused last), as get_selection gives it: the view, file, lines, and text.",
+                "mimeType": "application/json",
+            }] })),
+            "resources/read" => self.read_resource(&params),
             _ => Err((-32601, format!("unknown method {method}"))),
         };
         Some(match result {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err((code, text)) => error(id, code, &text),
         })
+    }
+
+    /// The contents of resource `params.uri`; only `detente://selection` exists.
+    fn read_resource(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+        if uri != SELECTION {
+            return Err((-32002, format!("no resource {uri}")));
+        }
+        let target = self.window.map_or(Target::Focused, Target::Window);
+        let outcome = self
+            .send(target, Command::GetSelection { view: None })
+            .map_err(|e| (-32603, e))?;
+        let text = serde_json::to_string(&outcome).map_err(|e| (-32603, e.to_string()))?;
+        Ok(
+            json!({ "contents": [{ "uri": SELECTION, "mimeType": "application/json", "text": text }] }),
+        )
     }
 
     fn call_tool(&mut self, params: &Value) -> Value {
@@ -630,7 +656,7 @@ fn initialize(params: &Value) -> Value {
         .unwrap_or(PROTOCOL_VERSION);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": {} },
+        "capabilities": { "tools": {}, "resources": {} },
         "serverInfo": { "name": "detente", "version": env!("CARGO_PKG_VERSION") },
         "instructions": "Shows code to the user in the detente window beside the terminal. \
             open shows a file (optionally at a revision, scrolled to and highlighting lines) in \
@@ -1401,7 +1427,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-            json!({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "prompts/list"}),
         ]
         .map(|m| m.to_string())
         .join("\n");
@@ -1777,6 +1803,47 @@ mod tests {
         assert_eq!(
             targets[2],
             (Target::Window(5), Command::GetSelection { view: Some(4) })
+        );
+    }
+
+    #[test]
+    fn the_selection_is_a_resource() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let request = |server: &mut Server, id, method: &str, params: Value| {
+            let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            server.handle(&line.to_string()).unwrap()
+        };
+        let init = request(&mut server, 1, "initialize", json!({}));
+        assert_eq!(init["result"]["capabilities"]["resources"], json!({}));
+        let listed = request(&mut server, 2, "resources/list", json!({}));
+        assert_eq!(
+            listed["result"]["resources"][0]["uri"],
+            "detente://selection"
+        );
+        let read = request(
+            &mut server,
+            3,
+            "resources/read",
+            json!({"uri": "detente://selection"}),
+        );
+        let contents = &read["result"]["contents"][0];
+        assert_eq!(contents["uri"], "detente://selection");
+        assert_eq!(contents["mimeType"], "application/json");
+        let selection: Value = serde_json::from_str(contents["text"].as_str().unwrap()).unwrap();
+        assert_eq!(selection["path"], "a.rs");
+        assert_eq!(selection["text"], "two\nthree");
+        let missing = request(
+            &mut server,
+            4,
+            "resources/read",
+            json!({"uri": "detente://x"}),
+        );
+        assert_eq!(missing["error"]["code"], -32002);
+        assert_eq!(
+            sent.borrow()[0],
+            (Target::Focused, Command::GetSelection { view: None })
         );
     }
 
