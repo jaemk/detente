@@ -18,6 +18,7 @@ pub mod diff;
 pub mod findings;
 pub mod highlights;
 pub mod instance;
+pub mod messages;
 pub mod questions;
 pub mod settings;
 pub mod tours;
@@ -135,6 +136,8 @@ actions!(
         NextActivity,
         /// Go to the previous entry of the activity list.
         PreviousActivity,
+        /// Write a message to the agent with the selection (AGENT-9).
+        MessageAgent,
     ]
 );
 
@@ -233,6 +236,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f9", PreviousStep, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
+        KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, w),
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),

@@ -72,6 +72,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
         | Outcome::Visible { window, .. }
+        | Outcome::Messages { window, .. }
         | Outcome::Layout { window, .. } => Some(*window),
         Outcome::Pong { .. }
         | Outcome::Highlighted { .. }
@@ -403,6 +404,14 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 })
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
+        }
+        Command::GetMessages => {
+            let target = window(request.target, false, cx)?;
+            let messages = target.workspace.update(cx, |ws, cx| ws.take_messages(cx));
+            Ok(Outcome::Messages {
+                window: target.workspace.read(cx).id,
+                messages,
+            })
         }
         Command::GetVisible => {
             let target = window(request.target, false, cx)?;
