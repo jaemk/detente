@@ -79,8 +79,9 @@ window shows the oldest open question in a side panel: its text (Markdown), its 
 shows its anchor, a location as for `open`), a text box for a question with `free_text`, and
 Answer and Dismiss buttons. Answers are `answered` (option indexes and labels in option order,
 and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
-(`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). Not yet: diff and
-patch anchors, and key bindings in the panel.
+(`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). An option's anchor
+is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at
+its line. Not yet: patch anchors, and key bindings in the panel.
 
 ## AGENT-5 Tours
 

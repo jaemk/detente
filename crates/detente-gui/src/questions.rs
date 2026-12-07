@@ -2,7 +2,6 @@
 //! open question, its options, and a text box when it takes a text answer.
 
 use detente_core::command::{Answer, Question};
-use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
@@ -119,23 +118,10 @@ impl Workspace {
         } else {
             asked.chosen.push(index);
         }
-        if let Some(anchor) = anchor {
-            let shown = Repo::discover(&anchor.repo)
-                .map_err(|e| e.to_string())
-                .and_then(|repo| {
-                    self.open(
-                        repo,
-                        anchor.rev,
-                        anchor.path,
-                        anchor.lines,
-                        None,
-                        window,
-                        cx,
-                    )
-                });
-            if let Err(error) = shown {
-                log::warn!("could not show option {index}: {error}");
-            }
+        if let Some(anchor) = anchor
+            && let Err(error) = self.show_place(anchor, window, cx)
+        {
+            log::warn!("could not show option {index}: {error}");
         }
         cx.notify();
         Ok(())
@@ -208,7 +194,8 @@ impl Workspace {
                         .as_deref()
                         .map(|r| format!(" @ {}", crate::short_rev(r)))
                         .unwrap_or_default();
-                    format!("{}{lines}{rev}", a.path.display())
+                    let diff = if a.diff { " (changes)" } else { "" };
+                    format!("{}{lines}{rev}{diff}", a.path.display())
                 });
                 h_flex()
                     .id(("option", i))
