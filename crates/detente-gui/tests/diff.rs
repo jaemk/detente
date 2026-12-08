@@ -8,6 +8,7 @@ use std::process::Command as Std;
 
 use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
 use detente_core::diff::{Change, Row, Status};
+use detente_gui::diff::Item;
 use detente_gui::instance::{Instance, WorkspaceWindow, execute};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -87,7 +88,6 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
 
 #[gpui::test]
 fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
-    use detente_gui::diff::Item;
     cx.update(detente_gui::init);
     let dir = repo();
     let d = dir.path();
@@ -120,6 +120,31 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
     };
     // Rows 9-10 are line 10 and rows 16-17 line 16; three rows stay on each side, and the
     // two rows between the changes' context are too few to fold.
+    assert_eq!(folds(vcx), [0..6, 21..32]);
+
+    // A note keeps its row (line 28 is row 29) and the rows around it shown.
+    let annotate = Command::Annotate {
+        view: 1,
+        lines: Lines { start: 28, end: 28 },
+        note: "why".into(),
+        style: None,
+    };
+    assert_eq!(
+        run(vcx, annotate),
+        Ok(Outcome::Highlighted { highlight: 1 })
+    );
+    assert_eq!(folds(vcx), [0..6, 21..26]);
+    let noted = vcx.update(|_, cx| {
+        let items = &view.read(cx).items;
+        let at = items.iter().position(|i| *i == Item::Notes(vec![1]));
+        at.map(|at| items[at - 1].clone())
+    });
+    assert_eq!(noted, Some(Item::Row(29)));
+    let clear = Command::Clear {
+        view: None,
+        highlight: Some(1),
+    };
+    assert_eq!(run(vcx, clear), Ok(Outcome::Cleared { count: 1 }));
     assert_eq!(folds(vcx), [0..6, 21..32]);
 
     // Going to a folded line unfolds its rows; a click on a fold does too.
@@ -841,12 +866,21 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         [(2, 1, Some("why".into()))],
         "the shown file's annotations are listed in the view"
     );
+    let items = |cx: &mut TestAppContext| {
+        cx.update(|cx| ws.read(cx).diff(1).unwrap().read(cx).items.clone())
+    };
+    assert_eq!(
+        items(cx),
+        [Item::Row(0), Item::Notes(vec![2])],
+        "a note is drawn below the row of its last line"
+    );
     assert_eq!(
         run(cx, clear(None, None)),
         Ok(Outcome::Cleared { count: 1 }),
         "clearing the window clears diffs too"
     );
     assert_eq!(listed(cx), []);
+    assert_eq!(items(cx), [Item::Row(0)]);
     let scroll = |line| Command::Scroll {
         view: 1,
         lines: Some(Lines {

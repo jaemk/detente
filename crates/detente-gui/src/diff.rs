@@ -83,6 +83,8 @@ pub enum Item {
     Outdated(Vec<usize>),
     /// The box writing a new comment, after the rows it is on and their threads.
     Draft,
+    /// Annotations (ids of marks with a note) whose last line is the row before (WORKSP-4).
+    Notes(Vec<u64>),
 }
 
 /// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
@@ -428,7 +430,19 @@ impl DiffView {
         self.items.clear();
         self.item_of_row.clear();
         let draft_after = self.drafting.as_ref().map(|rows| rows.end - 1);
-        let folds = self.folds(after.keys().copied().chain(draft_after));
+        // Each note goes under the row of its last line, or the last row when it has none.
+        let mut noted: HashMap<usize, Vec<u64>> = HashMap::new();
+        for note in self.notes() {
+            let row = self.diff.rows.iter().position(|row| match row {
+                Row::Same { new, .. } | Row::Added { new } => *new == note.lines.end,
+                Row::Removed { .. } => false,
+            });
+            if let Some(row) = row.or(self.diff.rows.len().checked_sub(1)) {
+                noted.entry(row).or_default().push(note.id);
+            }
+        }
+        let shown = after.keys().chain(noted.keys()).copied().chain(draft_after);
+        let folds = self.folds(shown.collect::<Vec<_>>().into_iter());
         let mut folds = folds.into_iter().peekable();
         let mut row = 0;
         while row < self.diff.rows.len() {
@@ -443,6 +457,9 @@ impl DiffView {
             self.items.push(Item::Row(row));
             let next = row + 1;
             let row = std::mem::replace(&mut row, next);
+            if let Some(notes) = noted.remove(&row) {
+                self.items.push(Item::Notes(notes));
+            }
             if let Some(threads) = after.remove(&row) {
                 self.items.push(Item::Threads(threads));
             }
@@ -485,8 +502,44 @@ impl DiffView {
     /// Shows the folded rows `rows`.
     pub fn unfold(&mut self, rows: Range<usize>, cx: &mut Context<Self>) {
         self.unfolded.push(rows);
-        self.lay_out();
+        self.lay_out_in_place();
         cx.notify();
+    }
+
+    /// Adds highlight `mark`.
+    pub fn add_mark(&mut self, mark: Mark, cx: &mut Context<Self>) {
+        self.marks.push(mark);
+        self.lay_out_in_place();
+        cx.notify();
+    }
+
+    /// Removes the highlights `gone` matches, returning how many.
+    pub fn remove_marks(&mut self, gone: impl Fn(&Mark) -> bool, cx: &mut Context<Self>) -> usize {
+        let before = self.marks.len();
+        self.marks.retain(|m| !gone(m));
+        self.lay_out_in_place();
+        cx.notify();
+        before - self.marks.len()
+    }
+
+    /// Lays the list out again with the row at the top of the view kept there.
+    fn lay_out_in_place(&mut self) {
+        let top = self.lines.logical_scroll_top();
+        let row = self.items[..self.items.len().min(top.item_ix + 1)]
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                Item::Row(row) => Some(*row),
+                Item::Fold(rows) => Some(rows.start),
+                _ => None,
+            });
+        self.lay_out();
+        if let Some(&item) = row.and_then(|row| self.item_of_row.get(row)) {
+            self.lines.scroll_to(ListOffset {
+                item_ix: item,
+                offset_in_item: top.offset_in_item,
+            });
+        }
     }
 
     /// Scrolls to item `item` once the list has measured it, two frames on.
@@ -675,16 +728,14 @@ impl DiffView {
         notes
     }
 
-    /// The shown file's annotations below the rows, each going to its first line when clicked.
-    fn notes_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let notes = self.notes();
-        if notes.is_empty() {
-            return None;
-        }
+    /// The annotations `ids`, drawn below the row of their last line.
+    fn notes_card(&self, ids: &[u64], cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (border, muted) = (theme.border, theme.muted_foreground);
-        let rows: Vec<_> = notes
+        let muted = theme.muted_foreground;
+        let rows: Vec<_> = self
+            .notes()
             .into_iter()
+            .filter(|m| ids.contains(&m.id))
             .map(|m| {
                 let (id, lines) = (m.id as usize, m.lines);
                 let at = if lines.start == lines.end {
@@ -700,11 +751,7 @@ impl DiffView {
                     .py_1()
                     .border_l_2()
                     .border_color(crate::code::style_color(m.style, theme))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let result = this.scroll_to_line(lines.start, window, cx);
-                        this.report(result, cx);
-                    }))
+                    .bg(theme.muted.opacity(0.5))
                     .child(div().flex_none().text_sm().text_color(muted).child(at))
                     .child(div().flex_1().min_w_0().child(TextView::markdown(
                         ("note-text", id),
@@ -712,19 +759,16 @@ impl DiffView {
                     )))
             })
             .collect();
-        Some(
-            v_flex()
-                .id("notes")
-                .flex_none()
-                .max_h(px(160.))
-                .overflow_y_scroll()
-                .gap_1()
-                .py_1()
-                .border_t_1()
-                .border_color(border)
-                .children(rows)
-                .into_any_element(),
-        )
+        v_flex()
+            .w_full()
+            .gap_1()
+            .py_1()
+            .pl(px(96.))
+            .pr_4()
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size)
+            .children(rows)
+            .into_any_element()
     }
 
     /// Whether `lines` are all in the shown file's new version.
@@ -1315,7 +1359,7 @@ impl DiffView {
             Some(index) => {
                 let item = self.items.iter().position(|item| match item {
                     Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
-                    Item::Row(_) | Item::Fold(_) | Item::Draft => false,
+                    Item::Row(_) | Item::Fold(_) | Item::Draft | Item::Notes(_) => false,
                 });
                 if let Some(item) = item {
                     self.reveal_item_later(item, window);
@@ -1651,6 +1695,7 @@ impl DiffView {
                     .into_any_element()
             }
             Some(Item::Draft) => self.draft_card(cx),
+            Some(Item::Notes(ids)) => self.notes_card(&ids, cx),
             None => div().into_any_element(),
         }
     }
@@ -2234,7 +2279,6 @@ impl Render for DiffView {
             )
             .children(error)
             .child(body)
-            .children(self.notes_strip(cx))
             .child(
                 h_flex()
                     .justify_between()
