@@ -20,6 +20,9 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The ref holding the last review snapshot (WORKSP-9).
+pub const REVIEWED_REF: &str = "refs/detente/reviewed/last";
+
 /// A work tree.
 #[derive(Debug, Clone)]
 pub struct Repo {
@@ -100,6 +103,34 @@ impl Repo {
         })
     }
 
+    /// Records a review snapshot (WORKSP-9): a commit of the index and the tracked files of the
+    /// work tree made with `git stash create`, which changes neither (`HEAD` when they match
+    /// it), kept as [`REVIEWED_REF`] with a reflog of the earlier ones. Untracked files are
+    /// not in it. Returns the commit.
+    pub fn mark_reviewed(&self) -> Result<String, Error> {
+        let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_owned();
+        let mut commit = text(self.git(&["stash", "create", "detente: reviewed"])?);
+        if commit.is_empty() {
+            commit = text(self.git(&["rev-parse", "--verify", "HEAD^{commit}"])?);
+        }
+        self.git(&[
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "detente: reviewed",
+            REVIEWED_REF,
+            &commit,
+        ])?;
+        Ok(commit)
+    }
+
+    /// The last review snapshot's commit, when the work tree was marked reviewed.
+    pub fn last_reviewed(&self) -> Option<String> {
+        let spec = format!("{REVIEWED_REF}^{{commit}}");
+        let out = self.git(&["rev-parse", "--verify", "-q", &spec]).ok()?;
+        Some(String::from_utf8_lossy(&out).trim().to_owned())
+    }
+
     /// Marks `path` resolved by staging its work tree contents.
     pub fn add(&self, path: &Path) -> Result<(), Error> {
         self.git(&["add", "--", &path.to_string_lossy()]).map(drop)
@@ -164,5 +195,67 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
             command,
             message: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_snapshots_hold_the_work_tree_and_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.com"]);
+        std::fs::write(d.join("a.rs"), "one\n").unwrap();
+        git(&["add", "a.rs"]);
+        git(&["commit", "-q", "-m", "one"]);
+        let repo = Repo::discover(d).unwrap();
+        let text = |out: Vec<u8>| String::from_utf8(out).unwrap();
+        let head = text(repo.git(&["rev-parse", "HEAD"]).unwrap());
+        assert_eq!(repo.last_reviewed(), None);
+
+        // A clean work tree's snapshot is HEAD.
+        let clean = repo.mark_reviewed().unwrap();
+        assert_eq!(clean, head.trim());
+        assert_eq!(repo.last_reviewed(), Some(clean.clone()));
+
+        std::fs::write(d.join("a.rs"), "one\ntwo\n").unwrap();
+        let status = text(repo.git(&["status", "--porcelain"]).unwrap());
+        let changed = repo.mark_reviewed().unwrap();
+        assert_ne!(changed, clean);
+        assert_eq!(repo.last_reviewed(), Some(changed.clone()));
+        let spec = format!("{changed}:a.rs");
+        assert_eq!(text(repo.git(&["show", &spec]).unwrap()), "one\ntwo\n");
+        assert_eq!(
+            text(repo.git(&["status", "--porcelain"]).unwrap()),
+            status,
+            "the work tree and index are as they were"
+        );
+        assert_eq!(text(repo.git(&["stash", "list"]).unwrap()), "");
+        let log = text(repo.git(&["reflog", "show", REVIEWED_REF]).unwrap());
+        assert_eq!(
+            log.lines().count(),
+            2,
+            "earlier snapshots stay in the reflog"
+        );
+
+        // What changed since is the diff from the snapshot to the work tree.
+        std::fs::write(d.join("a.rs"), "one\ntwo\nthree\n").unwrap();
+        let since = text(repo.git(&["diff", "--numstat", &changed]).unwrap());
+        assert_eq!(since, "1\t0\ta.rs\n");
     }
 }

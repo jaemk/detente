@@ -470,6 +470,64 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["config", "user.name", "t"]);
+    git(d, &["config", "user.email", "t@example.com"]);
+    assert_eq!(
+        run(cx, diff(d, "a.rs", Some("reviewed"), None)),
+        Err("the work tree was not marked reviewed".into())
+    );
+    let mark = |cx: &mut TestAppContext| {
+        run(
+            cx,
+            Command::MarkReviewed {
+                repo: d.to_path_buf(),
+            },
+        )
+    };
+    let Ok(Outcome::Snapshot {
+        commit: first,
+        previous: None,
+    }) = mark(cx)
+    else {
+        panic!("no snapshot");
+    };
+
+    // Only what changed since shows: the line added before the snapshot is context.
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfour\nfive\n").unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", Some("reviewed"), None)), opened(1));
+    let (_, rows, _) = shown(cx, 1);
+    let changed: Vec<_> = rows
+        .iter()
+        .filter(|row| !matches!(row, Row::Same { .. }))
+        .collect();
+    assert_eq!(changed, [&Row::Added { new: 5 }]);
+    let base = cx.update(|cx| {
+        let ws = cx.global::<Instance>().windows[0].workspace.read(cx);
+        ws.diff(1).unwrap().read(cx).revs()
+    });
+    assert!(
+        base.contains(&first[..7]),
+        "the view names the snapshot's commit: {base}"
+    );
+
+    let Ok(Outcome::Snapshot { commit, previous }) = mark(cx) else {
+        panic!("no snapshot");
+    };
+    assert_ne!(commit, first);
+    assert_eq!(previous, Some(first));
+    assert_eq!(
+        run(cx, diff(d, "a.rs", Some("reviewed"), None)),
+        Err(format!(
+            "nothing changed from {commit} to the work tree in a.rs"
+        ))
+    );
+}
+
+#[gpui::test]
 fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

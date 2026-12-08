@@ -174,7 +174,9 @@ when the pull request is not shown, a path is not one of its files, or a body is
 `review_findings` (AGENT-6) add an entry to the activity list, `review #N: K comments`, which
 goes to the pull request's view. `get_review` (command and MCP tool) reads the pending review
 back: whether something is still being sent, its comments on lines of the new version, and the
-error when GitHub refused the last change. Not yet: the rest.
+error when GitHub refused the last change. `mark_reviewed` (command and MCP tool) records a
+review snapshot of a repository's work tree, and `open_diff` with base `reviewed` shows what
+changed since (WORKSP-9). Not yet: conflict resolution, operations, and submitting reviews.
 
 ## AGENT-9 User to agent
 

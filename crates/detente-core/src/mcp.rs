@@ -248,6 +248,15 @@ impl<'a> Server<'a> {
                 .own_window()
                 .and_then(|t| self.send(t, Command::ReviewFindings))
                 .and_then(to_value),
+            "mark_reviewed" => string(&args, "repo").and_then(|repo| {
+                let dir = match repo {
+                    Some(repo) => self.dir.join(repo),
+                    None => self.dir.clone(),
+                };
+                let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
+                let repo = repo.root().to_path_buf();
+                to_value(self.send(Target::Focused, Command::MarkReviewed { repo })?)
+            }),
             "add_review_comments" => self.add_review_comments(&args),
             "get_review" => int(&args, "pull").and_then(|pull| {
                 let target = self.own_window()?;
@@ -1001,7 +1010,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "File or directory to limit the diff to, absolute or relative to `repo` or the server's working directory; the whole repository when omitted." },
-                    "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted." },
+                    "base": { "type": "string", "description": "Revision to compare from; the parent of rev, or HEAD when rev is omitted. \"reviewed\" is the last review snapshot (mark_reviewed)." },
                     "rev": { "type": "string", "description": "Revision to compare to; the work tree when omitted." },
                     "repo": { "type": "string", "description": "Directory relative paths start from." },
                     "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
@@ -1410,6 +1419,17 @@ fn tools() -> Value {
         },
     }));
     all.push(json!({
+        "name": "mark_reviewed",
+        "title": "Mark the work tree reviewed",
+        "description": "Record a review snapshot of the repository's work tree: a commit of its index and tracked files (untracked files are not in it), kept under refs/detente/reviewed/. Nothing in the work tree or index changes. Afterwards open_diff with base \"reviewed\" shows what changed since. Call it when the user has looked at the changes so far. Returns the snapshot's commit and the previous one.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+            },
+        },
+    }));
+    all.push(json!({
         "name": "get_review",
         "title": "Read the pending review",
         "description": "Read the pending GitHub review of a pull request the window shows: whether a comment or review is still being sent, the review's comments on lines of the new version (path, lines, body), and the error when GitHub refused the last change. Call it after add_review_comments or review_findings, once sending is false, to see which comments GitHub took. An empty list with no error means there is no pending review, or the user submitted or discarded it.",
@@ -1591,6 +1611,10 @@ mod tests {
                         pending: 0,
                     })
                 }
+                (_, Command::MarkReviewed { .. }) => Ok(Outcome::Snapshot {
+                    commit: "abc".into(),
+                    previous: None,
+                }),
                 (Target::Window(window), Command::GetReview { pull }) => Ok(Outcome::Review {
                     window,
                     pull: pull.unwrap_or(12),
@@ -1772,6 +1796,7 @@ mod tests {
                 "list_findings",
                 "review_findings",
                 "add_review_comments",
+                "mark_reviewed",
                 "get_review",
                 "focus",
                 "scroll",
@@ -2349,6 +2374,26 @@ mod tests {
         assert_eq!(
             sent.borrow()[1],
             (Target::Window(5), Command::ReviewFindings)
+        );
+    }
+
+    #[test]
+    fn mark_reviewed_names_the_repository() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let done = call(&mut server, 1, "mark_reviewed", json!({}));
+        assert_eq!(
+            done["structuredContent"],
+            json!({"outcome": "snapshot", "commit": "abc"})
+        );
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        assert_eq!(
+            sent.borrow()[0],
+            (Target::Focused, Command::MarkReviewed { repo: root })
         );
     }
 

@@ -178,6 +178,13 @@ Marking the work tree reviewed records a snapshot: a commit of the work tree and
 last snapshot to the work tree shows what changed since the user last looked, so review of an
 agent's work is incremental.
 
+Built: `Repo::mark_reviewed` and `Repo::last_reviewed` (`crates/detente-core/src/git.rs`). The
+snapshot is `HEAD` when the work tree matches it, holds tracked files only, and is kept as
+`refs/detente/reviewed/last` with a reflog of the earlier ones. The command `mark_reviewed`
+(and the MCP tool, AGENT-8) records one, and a diff with base `reviewed` (unless a revision has
+that name) is from the last snapshot (`crates/detente-gui/tests/diff.rs`). Not yet: marking
+from the window, and untracked files.
+
 ## WORKSP-11 Appearance
 
 - Syntax highlighting by file type (tree-sitter grammars, by extension: `language_for` in
