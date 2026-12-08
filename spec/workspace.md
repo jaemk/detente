@@ -162,6 +162,7 @@ Keys, in the `Diff` key context:
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
 | OpenInCode (the cursor's line in a code view, REVIEW-8) | f12 |
+| ToggleSplit (a diff side by side or unified, WORKSP-8) | alt-s |
 | ExtendDown / ExtendUp (select rows; shift-click too) | shift-down / shift-up |
 | ClearSelection | escape |
 | CopyRows | secondary-c |
@@ -182,7 +183,13 @@ of its lines (by key or command), unfolds them until another file is shown.
 A file chosen in the window (a click in the list, NextFile, PreviousFile, or a change key past
 the file's ends) is diffed off the UI thread: the shown file stays until it is ready, the file
 being loaded is marked in the list, and a later choice replaces it. A file chosen by a command
-is diffed before the command answers. Not yet: side-by-side.
+is diffed before the command answers.
+
+ToggleSplit, or the Side by side checkbox in the diff's heading, shows the old version beside
+the new: each run of removed rows beside the run of added rows after it, row for row, with the
+shorter side blank; unchanged rows show on both sides. The cursor, selection, folds, notes, and
+threads work by row as in the unified diff (`crates/detente-gui/tests/diff.rs`). The choice is
+the view's, and is not kept between views.
 
 ## WORKSP-9 Review snapshots
 

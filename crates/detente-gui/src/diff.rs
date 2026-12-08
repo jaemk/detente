@@ -85,6 +85,8 @@ pub enum Item {
     Draft,
     /// Annotations (ids of marks with a note) whose last line is the row before (WORKSP-4).
     Notes(Vec<u64>),
+    /// Side by side, a removed row beside the added row across from it; either can be absent.
+    Pair(Option<usize>, Option<usize>),
 }
 
 /// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
@@ -201,6 +203,8 @@ pub struct DiffView {
     pub range_start: Option<String>,
     /// Whether the file list is a tree of directories.
     pub tree: bool,
+    /// Whether the old and new versions are shown side by side.
+    pub split: bool,
     /// The tree's directories whose files are hidden.
     pub collapsed_dirs: HashSet<PathBuf>,
 }
@@ -342,6 +346,7 @@ impl DiffView {
             full_range: None,
             range_start: None,
             tree: false,
+            split: false,
             collapsed_dirs: HashSet::new(),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
@@ -453,18 +458,52 @@ impl DiffView {
                 self.items.push(Item::Fold(fold));
                 continue;
             }
-            self.item_of_row.push(self.items.len());
-            self.items.push(Item::Row(row));
-            let next = row + 1;
-            let row = std::mem::replace(&mut row, next);
-            if let Some(notes) = noted.remove(&row) {
-                self.items.push(Item::Notes(notes));
-            }
-            if let Some(threads) = after.remove(&row) {
-                self.items.push(Item::Threads(threads));
-            }
-            if draft_after == Some(row) {
-                self.items.push(Item::Draft);
+            // The rows of the next item or, side by side, of the next items: a run of removed
+            // rows beside the run of added rows after it.
+            let is = |row: usize, removed: bool| match self.diff.rows.get(row) {
+                Some(Row::Removed { .. }) => removed,
+                Some(Row::Added { .. }) => !removed,
+                _ => false,
+            };
+            let changed = is(row, true) || is(row, false);
+            let pairs: Vec<(Option<usize>, Option<usize>)> = if self.split && changed {
+                let added = (row..).find(|&r| !is(r, true)).unwrap_or(row);
+                let end = (added..).find(|&r| !is(r, false)).unwrap_or(added);
+                let count = (added - row).max(end - added);
+                let first = row;
+                row = end;
+                let pairs = (0..count).map(|i| {
+                    let (left, right) = (first + i, added + i);
+                    (
+                        (left < added).then_some(left),
+                        (right < end).then_some(right),
+                    )
+                });
+                pairs.collect()
+            } else {
+                row += 1;
+                vec![(Some(row - 1), None)]
+            };
+            self.item_of_row.resize(row, 0);
+            for (left, right) in pairs {
+                for row in [left, right].into_iter().flatten() {
+                    self.item_of_row[row] = self.items.len();
+                }
+                self.items.push(match (left, right, self.split && changed) {
+                    (Some(row), None, false) => Item::Row(row),
+                    _ => Item::Pair(left, right),
+                });
+                for row in [left, right].into_iter().flatten() {
+                    if let Some(notes) = noted.remove(&row) {
+                        self.items.push(Item::Notes(notes));
+                    }
+                    if let Some(threads) = after.remove(&row) {
+                        self.items.push(Item::Threads(threads));
+                    }
+                    if draft_after == Some(row) {
+                        self.items.push(Item::Draft);
+                    }
+                }
             }
         }
         if !outdated.is_empty() {
@@ -531,6 +570,7 @@ impl DiffView {
             .find_map(|item| match item {
                 Item::Row(row) => Some(*row),
                 Item::Fold(rows) => Some(rows.start),
+                Item::Pair(left, right) => left.or(*right),
                 _ => None,
             });
         self.lay_out();
@@ -879,8 +919,10 @@ impl DiffView {
             if self.lines.item_is_below_viewport(ix) != Some(false) {
                 break;
             }
-            if let Item::Row(row) = item {
-                rows.push(*row);
+            match item {
+                Item::Row(row) => rows.push(*row),
+                Item::Pair(left, right) => rows.extend(left.iter().chain(right)),
+                _ => {}
             }
         }
         match self.row_lines(rows.into_iter()) {
@@ -1359,7 +1401,11 @@ impl DiffView {
             Some(index) => {
                 let item = self.items.iter().position(|item| match item {
                     Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
-                    Item::Row(_) | Item::Fold(_) | Item::Draft | Item::Notes(_) => false,
+                    Item::Row(_)
+                    | Item::Fold(_)
+                    | Item::Draft
+                    | Item::Notes(_)
+                    | Item::Pair(..) => false,
                 });
                 if let Some(item) = item {
                     self.reveal_item_later(item, window);
@@ -1658,7 +1704,9 @@ impl DiffView {
     /// Item `i` of the diff's list.
     fn item(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.items.get(i).cloned() {
+            Some(Item::Row(row)) if self.split => self.pair(Some(row), Some(row), cx),
             Some(Item::Row(row)) => self.row(row, cx),
+            Some(Item::Pair(left, right)) => self.pair(left, right, cx),
             Some(Item::Fold(rows)) => {
                 let theme = cx.theme();
                 let label = match rows.len() {
@@ -1704,15 +1752,170 @@ impl DiffView {
     /// or added.
     fn row(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (old, new, change) = match self.diff.rows[row] {
-            Row::Same { old, new } => (Some(old), Some(new), None),
-            Row::Removed { old } => (Some(old), None, Some(Change::Removed)),
-            Row::Added { new } => (None, Some(new), Some(Change::Added)),
+        let (old, new) = match self.diff.rows[row] {
+            Row::Same { old, new } => (Some(old), Some(new)),
+            Row::Removed { old } => (Some(old), None),
+            Row::Added { new } => (None, Some(new)),
         };
-        let color = change.map(|c| match c {
-            Change::Removed => theme.red,
-            Change::Added => theme.success,
-        });
+        let color = self.row_color(row, cx);
+        let here = row == self.cursor;
+        let marked = self.marked(row, cx);
+        let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
+        let selection = theme.selection;
+        let text = self.row_text(row, "row-text", cx);
+        h_flex()
+            .id(("row", row))
+            .w_full()
+            .items_start()
+            .border_1()
+            .border_color(if here {
+                theme.info
+            } else {
+                gpui::transparent_black()
+            })
+            .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+            .when(selected, |d| d.bg(selection.opacity(0.5)))
+            .child(self.number(old, cx))
+            .child(
+                self.number(new, cx)
+                    .when_some(marked, |d, c| d.bg(c.opacity(0.35))),
+            )
+            .child(
+                div()
+                    .w(px(3.))
+                    .flex_none()
+                    .self_stretch()
+                    .when_some(color, |d, c| d.bg(c)),
+            )
+            .child(div().flex_1().min_w_0().pl_2().child(text))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.click_row(row, event, window, cx)
+            }))
+            .into_any_element()
+    }
+
+    /// Side by side: row `left` of the old version beside row `right` of the new one, each
+    /// with its line number; an absent side is blank.
+    fn pair(
+        &self,
+        left: Option<usize>,
+        right: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let (selection, info, blank) = (theme.selection, theme.info, theme.muted.opacity(0.3));
+        let half = |row: Option<usize>, old: bool| {
+            let side = div().w_1_2().min_w_0().border_1();
+            let Some(row) = row else {
+                return side
+                    .self_stretch()
+                    .border_color(gpui::transparent_black())
+                    .bg(blank)
+                    .into_any_element();
+            };
+            let line = match self.diff.rows[row] {
+                Row::Same { old: line, .. } | Row::Removed { old: line } if old => line,
+                Row::Same { new, .. } | Row::Added { new } => new,
+                Row::Removed { old } => old,
+            };
+            let color = self.row_color(row, cx);
+            let marked = self.marked(row, cx).filter(|_| !old);
+            let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
+            let id = if old { "left-text" } else { "right-text" };
+            let text = self.row_text(row, id, cx);
+            let here = row == self.cursor;
+            side.id((if old { "left" } else { "right" }, row))
+                .flex()
+                .items_start()
+                .border_color(if here {
+                    info
+                } else {
+                    gpui::transparent_black()
+                })
+                .when_some(color, |d, c| d.bg(c.opacity(0.15)))
+                .when(selected, |d| d.bg(selection.opacity(0.5)))
+                .child(
+                    self.number(Some(line), cx)
+                        .when_some(marked, |d, c| d.bg(c.opacity(0.35))),
+                )
+                .child(
+                    div()
+                        .w(px(3.))
+                        .flex_none()
+                        .self_stretch()
+                        .when_some(color, |d, c| d.bg(c)),
+                )
+                .child(div().flex_1().min_w_0().pl_2().child(text))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.click_row(row, event, window, cx)
+                }))
+                .into_any_element()
+        };
+        let (left, right) = (half(left, true), half(right, false));
+        // Without an alignment the halves stretch to the taller one's height.
+        div()
+            .flex()
+            .w_full()
+            .child(left)
+            .child(right)
+            .into_any_element()
+    }
+
+    /// Moves the cursor to `row`, or with shift extends the selection to it.
+    fn click_row(
+        &mut self,
+        row: usize,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        if event.modifiers().shift {
+            self.extend_to(row, window, cx)
+        } else {
+            self.move_to(row, window, cx)
+        }
+    }
+
+    /// The color of a removed or an added row.
+    fn row_color(&self, row: usize, cx: &gpui::App) -> Option<gpui::Hsla> {
+        let theme = cx.theme();
+        match self.diff.rows[row] {
+            Row::Same { .. } => None,
+            Row::Removed { .. } => Some(theme.red),
+            Row::Added { .. } => Some(theme.success),
+        }
+    }
+
+    /// The color of the last highlight on the row's line of the new version.
+    fn marked(&self, row: usize, cx: &gpui::App) -> Option<gpui::Hsla> {
+        let (Row::Same { new: line, .. } | Row::Added { new: line }) = self.diff.rows[row] else {
+            return None;
+        };
+        let path = self.path();
+        self.marks
+            .iter()
+            .rev()
+            .find(|m| m.path == path && (m.lines.start..=m.lines.end).contains(&line))
+            .map(|m| crate::code::style_color(m.style, cx.theme()))
+    }
+
+    /// A line number's cell.
+    fn number(&self, line: Option<usize>, cx: &gpui::App) -> gpui::Div {
+        div()
+            .w(px(44.))
+            .flex_none()
+            .pr_2()
+            .text_right()
+            .text_color(cx.theme().muted_foreground)
+            .child(line.map(|n| n.to_string()).unwrap_or_default())
+    }
+
+    /// The text of row `row`, with its syntax and the words that differ filled; a
+    /// secondary-click on an identifier asks for its definitions.
+    fn row_text(&self, row: usize, id: &'static str, cx: &Context<Self>) -> InteractiveText {
+        let theme = cx.theme();
+        let color = self.row_color(row, cx);
         let span = self.diff.spans[row].clone();
         let mut text = self.diff.text[span.clone()].replace('\t', "    ");
         if text.is_empty() {
@@ -1737,73 +1940,27 @@ impl DiffView {
         } else {
             Vec::new()
         };
-        let number = |n: Option<usize>| {
-            div()
-                .w(px(44.))
-                .flex_none()
-                .pr_2()
-                .text_right()
-                .text_color(theme.muted_foreground)
-                .child(n.map(|n| n.to_string()).unwrap_or_default())
-        };
-        let here = row == self.cursor;
-        // The last mark on the line colors its number.
-        let marked = new.and_then(|line| {
-            let path = self.path();
-            self.marks
-                .iter()
-                .rev()
-                .find(|m| m.path == path && (m.lines.start..=m.lines.end).contains(&line))
-                .map(|m| crate::code::style_color(m.style, theme))
-        });
-        let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
-        let selection = theme.selection;
         let ranges = crate::conflicts::identifiers(&text);
         let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
         let view = cx.entity().downgrade();
-        let text = InteractiveText::new(
-            ("row-text", row),
-            StyledText::new(text).with_highlights(styles),
-        )
-        .on_click(ranges, move |ix, window, cx| {
-            if !window.modifiers().secondary(cx) {
-                return;
-            }
-            if let Some(name) = names.get(ix).cloned() {
-                let _ = view.update(cx, |view, cx| view.open_definition(row, name, cx));
-            }
-        });
-        h_flex()
-            .id(("row", row))
-            .w_full()
-            .items_start()
-            .border_1()
-            .border_color(if here {
-                theme.info
-            } else {
-                gpui::transparent_black()
-            })
-            .when_some(color, |d, c| d.bg(c.opacity(0.15)))
-            .when(selected, |d| d.bg(selection.opacity(0.5)))
-            .child(number(old))
-            .child(number(new).when_some(marked, |d, c| d.bg(c.opacity(0.35))))
-            .child(
-                div()
-                    .w(px(3.))
-                    .flex_none()
-                    .self_stretch()
-                    .when_some(color, |d, c| d.bg(c)),
-            )
-            .child(div().flex_1().min_w_0().pl_2().child(text))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                window.focus(&this.focus, cx);
-                if event.modifiers().shift {
-                    this.extend_to(row, window, cx)
-                } else {
-                    this.move_to(row, window, cx)
+        InteractiveText::new((id, row), StyledText::new(text).with_highlights(styles)).on_click(
+            ranges,
+            move |ix, window, cx| {
+                if !window.modifiers().secondary(cx) {
+                    return;
                 }
-            }))
-            .into_any_element()
+                if let Some(name) = names.get(ix).cloned() {
+                    let _ = view.update(cx, |view, cx| view.open_definition(row, name, cx));
+                }
+            },
+        )
+    }
+
+    /// Shows the diff side by side, or unified again.
+    pub fn toggle_split(&mut self, cx: &mut Context<Self>) {
+        self.split = !self.split;
+        self.lay_out_in_place();
+        cx.notify();
     }
 
     /// A directory of the file list's tree, which collapses or expands it when clicked.
@@ -2275,7 +2432,15 @@ impl Render for DiffView {
                     .text_color(muted)
                     .child(format!("{} {}", self.heading(), self.revs()))
                     .child(div().text_color(red).child(format!("-{removed}")))
-                    .child(div().text_color(green).child(format!("+{added}"))),
+                    .child(div().text_color(green).child(format!("+{added}")))
+                    .child(div().flex_1())
+                    .child(
+                        Checkbox::new("split")
+                            .label("Side by side")
+                            .xsmall()
+                            .checked(self.split)
+                            .on_click(cx.listener(|this, _: &bool, _, cx| this.toggle_split(cx))),
+                    ),
             )
             .children(error)
             .child(body)
@@ -2419,6 +2584,7 @@ impl Render for DiffView {
             )
             .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
             .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.open_in_code(cx)))
+            .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
             .on_action(
                 cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
             )
