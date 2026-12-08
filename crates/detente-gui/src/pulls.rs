@@ -43,7 +43,7 @@ pub struct PullList {
 
 impl Workspace {
     /// The work tree of the focused pane's view, else of the first view.
-    fn shown_repo(&self, cx: &gpui::App) -> Option<Repo> {
+    pub(crate) fn shown_repo(&self, cx: &gpui::App) -> Option<Repo> {
         let repo = |view: &crate::workspace::View| match (view.code(), view.diff()) {
             (Some(code), _) => Some(code.read(cx).repo().clone()),
             (_, Some(diff)) => Some(diff.read(cx).repo().clone()),

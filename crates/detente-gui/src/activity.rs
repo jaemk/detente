@@ -24,6 +24,8 @@ pub enum Did {
     OpenedPull { number: u64, title: String },
     /// Added `comments` comments to the pending review of pull request `number` (AGENT-8).
     Reviewed { number: u64, comments: usize },
+    /// Recorded the work tree as reviewed, as `commit` (WORKSP-9).
+    Marked { commit: String },
     /// Highlighted `lines`, annotated with `note` when there is one.
     Highlighted {
         highlight: u64,
@@ -68,6 +70,7 @@ impl Activity {
                 comments: 1,
             } => format!("review #{number}: 1 comment"),
             Did::Reviewed { number, comments } => format!("review #{number}: {comments} comments"),
+            Did::Marked { commit } => format!("mark reviewed {}", crate::short_rev(commit)),
             Did::Highlighted {
                 lines, note: None, ..
             } => format!("highlight {}{}", path.unwrap_or_default(), at(Some(*lines))),
@@ -107,6 +110,25 @@ impl Workspace {
             at: Instant::now(),
         });
         cx.notify();
+    }
+
+    /// Records the work tree of the shown view's repository as reviewed (WORKSP-9) and lists
+    /// that in the activity list. Returns the snapshot's commit.
+    pub fn mark_reviewed(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+        let repo = self.shown_repo(cx).ok_or("no repository is shown")?;
+        let commit = repo.mark_reviewed().map_err(|e| e.to_string())?;
+        let shown = self
+            .panes()
+            .into_iter()
+            .find(|pane| pane.id == self.focused)
+            .and_then(|pane| pane.tabs.get(pane.active))
+            .map(|tab| tab.id);
+        let view = shown.or(self.tabs().next().map(|tab| tab.id)).unwrap_or(0);
+        let did = Did::Marked {
+            commit: commit.clone(),
+        };
+        self.record(view, None, did, cx);
+        Ok(commit)
     }
 
     /// Whether entry `entry` can still be shown: its view is open and, for a highlight, the
@@ -382,6 +404,10 @@ mod tests {
                     },
                 ),
                 "review #12: 3 comments",
+            ),
+            (
+                entry(None, Did::Marked { commit: oid.into() }),
+                "mark reviewed 0123456",
             ),
             (
                 entry(
