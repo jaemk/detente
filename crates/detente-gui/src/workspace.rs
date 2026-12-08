@@ -614,11 +614,13 @@ impl Workspace {
         Ok(())
     }
 
-    /// Scrolls view `view` to `lines` (in a diff, of the shown file's new version).
+    /// Scrolls view `view` to `lines`: in a diff, of the new version of the shown file, which
+    /// becomes `path` (one of its changed files) when given.
     pub fn scroll(
         &mut self,
         view: u64,
-        lines: Lines,
+        lines: Option<Lines>,
+        path: Option<std::path::PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -626,11 +628,22 @@ impl Workspace {
             .tabs()
             .find(|t| t.id == view)
             .ok_or(format!("no view {view}"))?;
-        match tab.view.clone() {
-            View::Code(code) => code.update(cx, |code, cx| code.scroll_to(lines, window, cx)),
-            View::Diff(diff) => {
-                diff.update(cx, |diff, cx| diff.scroll_to_line(lines.start, window, cx))
+        match (tab.view.clone(), lines, path) {
+            (_, None, None) => Err("scroll takes lines or a path".into()),
+            (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
+            (View::Code(code), Some(lines), None) => {
+                code.update(cx, |code, cx| code.scroll_to(lines, window, cx))
             }
+            (View::Diff(diff), lines, path) => diff.update(cx, |diff, cx| {
+                if let Some(path) = path {
+                    let path = crate::instance::within(diff.repo(), &path)?;
+                    diff.show_file(&path, None, window, cx)?;
+                }
+                match lines {
+                    Some(lines) => diff.scroll_to_line(lines.start, window, cx),
+                    None => Ok(()),
+                }
+            }),
         }
     }
 

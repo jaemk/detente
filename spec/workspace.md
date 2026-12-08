@@ -169,7 +169,8 @@ A tour step's highlights color the new line numbers of their lines (AGENT-5).
 coloring their line numbers; they are refused for lines not in it, are listed with the window's
 highlights, and `clear` removes them (`crates/detente-gui/tests/diff.rs`).
 The shown file's annotations are listed below the rows; clicking one goes to its first line.
-Not yet: side-by-side, collapsed context, word-level changes, choosing the shown file by command, renames, and computing off the UI thread.
+`scroll` with a `path` shows that changed file, at `lines` when given.
+Not yet: side-by-side, collapsed context, word-level changes, renames, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 
