@@ -117,6 +117,8 @@ pub struct DiffView {
     pub selected: usize,
     /// The shown file's diff; empty when it could not be read.
     pub diff: Diff,
+    /// The words that differ in each row of `diff`, as byte ranges within its line.
+    pub words: Vec<Vec<Range<usize>>>,
     /// Why the shown file's diff could not be read.
     pub error: Option<String>,
     /// The row of the diff the cursor is on.
@@ -251,6 +253,7 @@ impl DiffView {
             files,
             selected: 0,
             diff: Diff::default(),
+            words: Vec::new(),
             error: None,
             cursor: 0,
             items: Vec::new(),
@@ -472,6 +475,7 @@ impl DiffView {
         self.highlighter = SyntaxHighlighter::new(language);
         self.highlighter
             .update(None, &ropey::Rope::from_str(&diff.text), None);
+        self.words = diff.words();
         self.diff = diff;
         self.error = error;
         self.drafting = None;
@@ -1472,13 +1476,20 @@ impl DiffView {
             text.push(' ');
         }
         // Highlights are of the text as it is; drop them on lines with tabs.
-        let styles = if text.len() == span.len() && !span.is_empty() {
-            self.highlighter
+        let styles: Vec<_> = if text.len() == span.len() && !span.is_empty() {
+            let syntax = self
+                .highlighter
                 .styles(&span, &*theme.highlight_theme)
                 .into_iter()
                 .map(|(r, style)| (r.start - span.start..r.end - span.start, style))
-                .filter(|(r, _)| !r.is_empty())
-                .collect()
+                .filter(|(r, _)| !r.is_empty());
+            // The words that differ from the line's other version are filled more.
+            let fill = gpui::HighlightStyle {
+                background_color: color.map(|c| c.opacity(0.35)),
+                ..Default::default()
+            };
+            let words = self.words.get(row).into_iter().flatten();
+            gpui::combine_highlights(syntax, words.map(|r| (r.clone(), fill))).collect()
         } else {
             Vec::new()
         };

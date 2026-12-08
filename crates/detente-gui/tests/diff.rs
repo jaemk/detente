@@ -86,6 +86,26 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
 }
 
 #[gpui::test]
+fn replaced_lines_mark_the_words_that_differ(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "one\nlet two = 2;\nthree\n").unwrap();
+    git(d, &["commit", "-qam", "three"]);
+    std::fs::write(d.join("a.rs"), "one\nlet two = 22;\nthree\n").unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    let w = window(cx);
+    let words = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().read(cx).words.clone());
+    assert_eq!(
+        words,
+        [vec![], vec![10..11], vec![10..12], vec![]],
+        "the number, in the removed and the added line"
+    );
+    // The rows draw with the words filled.
+    VisualTestContext::from_window(w.handle, cx).run_until_parked();
+}
+
+#[gpui::test]
 fn diffs_show_changes_against_the_work_tree_and_revisions(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
