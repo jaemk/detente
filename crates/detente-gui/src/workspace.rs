@@ -152,6 +152,12 @@ pub struct Workspace {
     /// The window's own focus, so its key bindings work when no view or box has the focus;
     /// made on the first render.
     pub(crate) focus: Option<gpui::FocusHandle>,
+    /// When the user last pressed a key or button in the window.
+    pub(crate) last_input: Option<std::time::Instant>,
+    /// Whether an agent's command is running with its moves held (WORKSP-7).
+    pub(crate) holding: bool,
+    /// Where the agent moved while its moves were held, until the user goes there.
+    pub pending: Option<crate::follow::Pending>,
 }
 
 /// An agent session's hold on a window.
@@ -198,6 +204,9 @@ impl Workspace {
             proposals: Vec::new(),
             next_proposal: 1,
             focus: None,
+            last_input: None,
+            holding: false,
+            pending: None,
         }
     }
 
@@ -663,6 +672,19 @@ impl Workspace {
         match (tab.view.clone(), lines, path) {
             (_, None, None) => Err("scroll takes lines or a path".into()),
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
+            (shown, lines, path) if self.holding => {
+                if let (View::Code(code), Some(lines)) = (&shown, lines) {
+                    let text = code.read(cx).editor.read(cx).value().to_string();
+                    if lines.byte_range(&text).is_none() {
+                        return Err(format!(
+                            "lines {}-{} are not in the file",
+                            lines.start, lines.end
+                        ));
+                    }
+                }
+                self.pending = Some(crate::follow::Pending { view, lines, path });
+                Ok(())
+            }
             (View::Code(code), Some(lines), None) => {
                 code.update(cx, |code, cx| code.scroll_to(lines, window, cx))
             }
@@ -871,7 +893,17 @@ impl Workspace {
         });
         let (pane, index, id) = match existing {
             Some((pane, index, id, view)) => {
-                if let Some(view) = view.code() {
+                if self.holding {
+                    let line = location.line + 1;
+                    self.pending = Some(crate::follow::Pending {
+                        view: id,
+                        lines: Some(Lines {
+                            start: line,
+                            end: line,
+                        }),
+                        path: None,
+                    });
+                } else if let Some(view) = view.code() {
                     view.update(cx, |view, cx| view.navigate(location, window, cx));
                 }
                 (pane, index, id)
@@ -1113,6 +1145,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.holding {
+            let tab = self
+                .panes()
+                .into_iter()
+                .find(|p| p.id == pane)
+                .and_then(|p| p.tabs.get(index))
+                .map(|tab| tab.id);
+            if let Some(tab) = tab.filter(|tab| Some(*tab) != self.shown()) {
+                self.pend(tab);
+            }
+            return;
+        }
         let before = self.shown();
         self.show_tab(pane, index, window, cx);
         if let Some(before) = before
@@ -1718,6 +1762,7 @@ impl Render for Workspace {
             column
         });
         let bar = self.disconnected_bar(cx);
+        let pending = self.pending_bar(cx);
         let body = h_flex().flex_1().min_h_0().w_full();
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         v_flex()
@@ -1727,6 +1772,13 @@ impl Render for Workspace {
             .bg(bg)
             .text_color(fg)
             .children(bar)
+            .children(pending)
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touched()))
+            .on_action(cx.listener(|this, _: &crate::GoToAgent, window, cx| {
+                if let Err(error) = this.go_to_pending(window, cx) {
+                    log::info!("{error}");
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let shown = this.panes().into_iter().find(|p| p.id == this.focused);
                 if let Some(view) = shown.and_then(|p| p.tabs.get(p.active)).map(|t| t.id)

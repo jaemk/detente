@@ -16,6 +16,7 @@ pub mod code;
 pub mod conflicts;
 pub mod diff;
 pub mod findings;
+pub mod follow;
 pub mod highlights;
 pub mod instance;
 pub mod messages;
@@ -164,6 +165,8 @@ actions!(
         ListPulls,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
         MarkReviewed,
+        /// Go where the agent moved while its moves were held (WORKSP-7).
+        GoToAgent,
         /// Highlight the selected lines as the user's, or remove that highlight (WORKSP-4).
         ToggleHighlight,
         /// Choose the open question's first option (AGENT-4).
@@ -298,6 +301,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new("alt-h", ToggleHighlight, w),
+        KeyBinding::new("alt-g", GoToAgent, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, w),
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),
@@ -427,6 +431,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Mark Reviewed", MarkReviewed),
+                MenuItem::action("Go to the Agent's Move", GoToAgent),
                 MenuItem::action("Next Tour Step", NextStep),
                 MenuItem::action("Previous Tour Step", PreviousStep),
                 MenuItem::action("Next Finding", NextFinding),
@@ -448,6 +453,18 @@ pub fn init(cx: &mut App) {
             log::error!("{error}");
         }
     });
+    // A key press in a workspace window is the user using it (WORKSP-7).
+    cx.observe_keystrokes(|_, window, cx| {
+        let handle = window.window_handle();
+        let workspace = cx.try_global::<instance::Instance>().and_then(|instance| {
+            let window = instance.windows.iter().find(|w| w.handle == handle)?;
+            Some(window.workspace.clone())
+        });
+        if let Some(workspace) = workspace {
+            workspace.update(cx, |ws, _| ws.touched());
+        }
+    })
+    .detach();
 }
 
 /// Opens a window titled `title` with the view `build` makes.

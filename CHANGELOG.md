@@ -15,6 +15,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `list_highlights`: an agent reads the highlights and annotations in its window.
 - alt-h highlights the selected lines as the user's; highlights have an `owner`, and `clear` takes one.
 - `highlight` takes `start_column` and `end_column` to mark a range of characters in a code view.
+- `follow_agent = false`: while the window is in use, the agent's opens, focus changes, and scrolls wait behind a bar (alt-g goes there).
 - F12 in a diff shows the cursor's line in a code view at the row's revision.
 - Diffs show side by side with alt-s or the Side by side checkbox.
 - Dragging over a diff's text selects text within lines.

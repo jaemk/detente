@@ -1597,3 +1597,113 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     cx.update(|cx| workspace.update(cx, |ws, cx| ws.clear_activity(cx)));
     assert_eq!(entries(cx), (Vec::new(), None));
 }
+
+#[gpui::test]
+fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppContext) {
+    use detente_core::settings::Settings;
+    use detente_gui::follow::Pending;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let state = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let ws = workspace.read(cx);
+            let line = |view| ws.view(view).unwrap().read(cx).location.line;
+            (ws.shown(), line(1), ws.pending.clone())
+        })
+    };
+    let pending = |view, lines, path: Option<&str>| {
+        Some(Pending {
+            view,
+            lines,
+            path: path.map(Into::into),
+        })
+    };
+    let scroll = |view, lines| Command::Scroll {
+        view,
+        lines: Some(lines),
+        path: None,
+    };
+    let focus = |view| Command::Focus {
+        view: Some(view),
+        pane: None,
+    };
+
+    // A key press makes the user busy; while following, the agent's moves still happen.
+    vcx.simulate_keystrokes("alt-[");
+    assert!(vcx.update(|_, cx| workspace.read(cx).busy()));
+    run(
+        vcx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(2, 2))),
+    )
+    .unwrap();
+    assert_eq!(state(vcx), (Some(1), 1, None));
+    run(vcx, Target::Focused, focus(2)).unwrap();
+
+    // Not following: views open and update, but nothing the user sees moves.
+    let held = Settings::parse("follow_agent = false").unwrap();
+    vcx.update(|_, cx| detente_gui::settings::set(held, cx));
+    let moved = run(
+        vcx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(3, 3))),
+    );
+    assert_eq!(
+        moved,
+        Ok(Outcome::Opened {
+            window: 1,
+            view: 1,
+            highlight: Some(2)
+        })
+    );
+    assert_eq!(
+        state(vcx),
+        (Some(2), 1, pending(1, Some(lines(3, 3)), None))
+    );
+    run(vcx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    assert_eq!(
+        state(vcx),
+        (Some(2), 1, pending(3, None, None)),
+        "a new tab"
+    );
+    assert_eq!(layout(vcx).0, pane(Some(1), &[1, 2, 3], Some(2)));
+    // Scrolling the view the user is in waits too.
+    assert_eq!(
+        run(vcx, Target::Focused, scroll(2, lines(4, 4))),
+        Err("lines 4-4 are not in the file".into())
+    );
+    run(vcx, Target::Focused, scroll(1, lines(4, 4))).unwrap();
+    assert_eq!(
+        state(vcx),
+        (Some(2), 1, pending(1, Some(lines(4, 4)), None))
+    );
+    run(vcx, Target::Focused, focus(1)).unwrap();
+    assert_eq!(
+        state(vcx),
+        (Some(2), 1, pending(1, Some(lines(4, 4)), None)),
+        "focusing the pending view keeps its lines"
+    );
+
+    // The key goes there.
+    vcx.simulate_keystrokes("alt-g");
+    assert_eq!(state(vcx), (Some(1), 3, None));
+    vcx.simulate_keystrokes("alt-g");
+    assert_eq!(state(vcx), (Some(1), 3, None), "nothing pending");
+
+    // A move the window follows drops a pending one.
+    run(vcx, Target::Focused, focus(2)).unwrap();
+    assert_eq!(state(vcx).2, pending(2, None, None));
+    let following = Settings::default();
+    vcx.update(|_, cx| detente_gui::settings::set(following, cx));
+    run(vcx, Target::Focused, focus(3)).unwrap();
+    assert_eq!(state(vcx), (Some(3), 3, None));
+}

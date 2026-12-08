@@ -122,8 +122,15 @@ attention (the platform's urgency hint or dock bounce) without taking focus, and
 result.
 
 Built: the `raise` command (`raised: false` when the setting is off), and the same choice for
-the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, `tour`). Not
-yet: badges and "follow agent".
+the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, `tour`).
+
+The `follow_agent` setting (on by default; WORKSP-12). With it off, and a key or button pressed
+in the window within the last 5 seconds, the moves of `open`, `open_diff`, `open_pr`, `focus`,
+and `scroll` are held: views open, reload, and get their highlights, but the focus, each pane's
+shown tab, and where views are stay. A bar at the top says where the agent moved (the last such
+move), with Go there (`GoToAgent`, alt-g, and in the Go menu) and Dismiss; the agent's next move
+that is not held drops it (`crates/detente-gui/tests/workspace.rs`). Not yet: badges, holding the
+moves of tours and questions, and telling the agent its move was held.
 
 On GNOME, a Wayland window that asks to come forward only gets marked as wanting attention
 unless a key or button was just pressed in the app, so the agent cannot raise one. An X11 window
@@ -244,7 +251,8 @@ color, `added` the success color, and `removed` the red.
 
 Settings live in `$XDG_CONFIG_HOME/detente/config.toml` (`~/.config/detente/config.toml`
 without it) and apply when the file changes, without a restart. They hold the theme and color
-overrides (WORKSP-11), whether the agent may raise windows (WORKSP-7), and key bindings.
+overrides (WORKSP-11), whether the agent may raise windows and move them while they are in use
+(WORKSP-7), and key bindings.
 
 Key bindings map keystrokes, including multi-key sequences (`g g`, `] a`), to actions, per
 context (code view, conflicts, picker). The defaults are the bindings of CONFLI-4 and NAVIGA-*;
@@ -268,6 +276,7 @@ does not parse, or has a key it does not know, is logged and keeps the settings 
 ```toml
 theme = "system"  # or "light", "dark"
 raise = true      # false: the agent's windows ask for attention instead of coming forward
+follow_agent = true  # false: the agent's moves wait while you are using the window
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 
 [colors.dark]     # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa

@@ -128,9 +128,12 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        let opened = ws.open(repo, rev, path.clone(), lines, pane, window, cx)?;
-                        ws.record(opened.0, Some(path), Did::Opened { lines }, cx);
-                        Ok::<_, String>(opened)
+                        ws.moving(window, cx, |ws, window, cx| {
+                            let opened =
+                                ws.open(repo, rev, path.clone(), lines, pane, window, cx)?;
+                            ws.record(opened.0, Some(path), Did::Opened { lines }, cx);
+                            Ok::<_, String>(opened)
+                        })
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -162,13 +165,16 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        let did = Did::Diffed {
-                            base: base.clone(),
-                            rev: rev.clone(),
-                        };
-                        let view = ws.open_diff(repo, path.clone(), base, rev, pane, window, cx)?;
-                        ws.record(view, path, did, cx);
-                        Ok::<_, String>(view)
+                        ws.moving(window, cx, |ws, window, cx| {
+                            let did = Did::Diffed {
+                                base: base.clone(),
+                                rev: rev.clone(),
+                            };
+                            let view =
+                                ws.open_diff(repo, path.clone(), base, rev, pane, window, cx)?;
+                            ws.record(view, path, did, cx);
+                            Ok::<_, String>(view)
+                        })
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -197,13 +203,15 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
-                        let did = Did::OpenedPull {
-                            number: pull.number,
-                            title: pull.title.clone(),
-                        };
-                        let view = ws.open_pull(repo, *pull, base, pane, window, cx)?;
-                        ws.record(view, None, did, cx);
-                        Ok::<_, String>(view)
+                        ws.moving(window, cx, |ws, window, cx| {
+                            let did = Did::OpenedPull {
+                                number: pull.number,
+                                title: pull.title.clone(),
+                            };
+                            let view = ws.open_pull(repo, *pull, base, pane, window, cx)?;
+                            ws.record(view, None, did, cx);
+                            Ok::<_, String>(view)
+                        })
                     })
                 })
                 .map_err(|e| e.to_string())??;
@@ -525,7 +533,11 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             target
                 .handle
                 .update(cx, |_, window, cx| {
-                    workspace.update(cx, |ws, cx| ws.focus_view(view, pane, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| {
+                            ws.focus_view(view, pane, window, cx)
+                        })
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
@@ -536,7 +548,11 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             target
                 .handle
                 .update(cx, |_, window, cx| {
-                    workspace.update(cx, |ws, cx| ws.scroll(view, lines, path, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| {
+                            ws.scroll(view, lines, path, window, cx)
+                        })
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
