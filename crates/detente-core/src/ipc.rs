@@ -223,6 +223,13 @@ impl Client {
         target: Target,
         command: Command,
     ) -> io::Result<Result<Outcome, String>> {
+        let id = self.request(target, command)?;
+        self.response(id)
+    }
+
+    /// Sends `command` for `target`, giving the id its response carries. An error means the
+    /// app never got the request: a line is written whole or the write fails.
+    fn request(&mut self, target: Target, command: Command) -> io::Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
         send(
@@ -234,6 +241,11 @@ impl Client {
                 command,
             },
         )?;
+        Ok(id)
+    }
+
+    /// Waits for the response to request `id`.
+    fn response(&mut self, id: u64) -> io::Result<Result<Outcome, String>> {
         let mut line = String::new();
         if self.reader.read_line(&mut line)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
@@ -246,6 +258,47 @@ impl Client {
             )));
         }
         Ok(response.result)
+    }
+}
+
+/// A [`Client`] kept between calls and replaced when its connection fails, e.g. because the
+/// app exited and another was started since.
+pub struct Reconnecting<F> {
+    connect: F,
+    client: Option<Client>,
+}
+
+impl<F: FnMut() -> io::Result<Client>> Reconnecting<F> {
+    /// Connects with `connect` on the first call and after a connection fails.
+    pub fn new(connect: F) -> Reconnecting<F> {
+        Reconnecting {
+            connect,
+            client: None,
+        }
+    }
+
+    /// Like [`Client::call`], as agent session `session`. A request the kept connection could
+    /// not send is sent once more on a new one. A connection that fails after the request was
+    /// sent is an error, since the app may have run the command; the next call reconnects.
+    pub fn call(
+        &mut self,
+        session: &str,
+        target: Target,
+        command: Command,
+    ) -> io::Result<Result<Outcome, String>> {
+        if let Some(mut client) = self.client.take() {
+            client.set_session(session);
+            if let Ok(id) = client.request(target, command.clone()) {
+                let result = client.response(id)?;
+                self.client = Some(client);
+                return Ok(result);
+            }
+        }
+        let mut client = (self.connect)()?;
+        client.set_session(session);
+        let result = client.call(target, command)?;
+        self.client = Some(client);
+        Ok(result)
     }
 }
 
@@ -359,6 +412,98 @@ mod tests {
         assert_eq!(closes.recv_timeout(timeout), Ok(2));
     }
 
+    /// A stand-in app that takes one request per connection, answers it when `answer`, and
+    /// closes. `closed` gets a message after each connection ends.
+    fn one_request_app(path: &Path, answer: bool) -> std::sync::mpsc::Receiver<()> {
+        let listener = UnixListener::bind(path).unwrap();
+        let (closed, closes) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let request: Request = serde_json::from_str(&line).unwrap();
+                if answer {
+                    let result = Ok(Outcome::Pong {
+                        version: request.session.unwrap_or_default(),
+                    });
+                    let response = Response {
+                        id: request.id,
+                        result,
+                    };
+                    send(&mut stream, &response).unwrap();
+                }
+                // Dropping alone leaves the connection open while a child another test forked
+                // still holds a copy of it.
+                stream.shutdown(std::net::Shutdown::Both).unwrap();
+                drop(stream);
+                if closed.send(()).is_err() {
+                    break;
+                }
+            }
+        });
+        closes
+    }
+
+    #[test]
+    fn an_unsent_request_is_sent_again_on_a_new_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("detente.sock");
+        let closes = one_request_app(&path, true);
+        let mut connects = 0;
+        let mut client = Reconnecting::new(|| {
+            connects += 1;
+            Client::connect(&path)
+        });
+        let pong = |label: &str| {
+            Ok(Ok(Outcome::Pong {
+                version: label.into(),
+            }))
+        };
+
+        let first = client.call("one", Target::Focused, Command::Ping);
+        assert_eq!(first.map_err(|e| e.kind()), pong("one"));
+        // The app closed the connection, as an app that exited does.
+        closes
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let second = client.call("two", Target::Focused, Command::Ping);
+        assert_eq!(second.map_err(|e| e.kind()), pong("two"));
+        drop(client);
+        assert_eq!(connects, 2);
+    }
+
+    #[test]
+    fn a_request_the_app_got_is_not_sent_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("detente.sock");
+        let closes = one_request_app(&path, false);
+        let mut connects = 0;
+        let mut client = Reconnecting::new(|| {
+            connects += 1;
+            Client::connect(&path)
+        });
+
+        let lost = client.call("one", Target::Focused, Command::Ping);
+        assert_eq!(
+            lost.map_err(|e| e.kind()),
+            Err(io::ErrorKind::UnexpectedEof)
+        );
+        closes
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        // The failed connection was dropped, so this call starts on a new one.
+        let again = client.call("one", Target::Focused, Command::Ping);
+        assert_eq!(
+            again.map_err(|e| e.kind()),
+            Err(io::ErrorKind::UnexpectedEof)
+        );
+        drop(client);
+        assert_eq!(connects, 2);
+    }
+
     #[test]
     fn bad_lines_get_an_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -388,7 +533,16 @@ mod tests {
         let path = dir.path().join("detente.sock");
         drop(UnixListener::bind(&path).unwrap());
         assert!(path.exists(), "an exited app leaves its socket file");
-        assert!(matches!(bind(&path).unwrap(), Bound::Server(_)));
+        // A child another test forked can hold a copy of the listener until it execs, and the
+        // socket answers until then.
+        let replaced = (0..200).any(|_| {
+            let bound = matches!(bind(&path).unwrap(), Bound::Server(_));
+            if !bound {
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
+            bound
+        });
+        assert!(replaced);
     }
 
     #[test]
