@@ -36,6 +36,7 @@ impl Workspace {
     /// Runs an agent's command that moves the focus or a view. With the `follow_agent`
     /// setting off and the user busy, the move is held: views open and update, but the focus,
     /// the shown tabs, and where views are stay, and [`Self::pending`] says where it went.
+    /// [`Self::held`] says whether it was.
     pub fn moving<T>(
         &mut self,
         window: &mut Window,
@@ -43,6 +44,7 @@ impl Workspace {
         run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> T,
     ) -> T {
         self.holding = !crate::settings::settings(cx).follow_agent && self.busy();
+        self.held = self.holding;
         if !self.holding {
             self.pending = None;
             return run(self, window, cx);

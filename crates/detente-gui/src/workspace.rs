@@ -156,6 +156,8 @@ pub struct Workspace {
     pub(crate) last_input: Option<std::time::Instant>,
     /// Whether an agent's command is running with its moves held (WORKSP-7).
     pub(crate) holding: bool,
+    /// Whether the agent's last move was held.
+    pub held: bool,
     /// Where the agent moved while its moves were held, until the user goes there.
     pub pending: Option<crate::follow::Pending>,
 }
@@ -206,6 +208,7 @@ impl Workspace {
             focus: None,
             last_input: None,
             holding: false,
+            held: false,
             pending: None,
         }
     }

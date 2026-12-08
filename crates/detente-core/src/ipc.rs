@@ -320,6 +320,7 @@ mod tests {
                         window,
                         view: 1,
                         highlight: None,
+                        held: false,
                     }),
                     _ => Err(format!("no window for {}", path.display())),
                 },
@@ -355,6 +356,7 @@ mod tests {
                 window: 4,
                 view: 1,
                 highlight: None,
+                held: false,
             })
         );
         assert_eq!(

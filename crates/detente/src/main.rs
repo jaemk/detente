@@ -405,6 +405,7 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
                 window,
                 view,
                 highlight,
+                ..
             })) => {
                 match highlight {
                     Some(id) => println!("{arg}: window {window}, view {view}, highlight {id}"),

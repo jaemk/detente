@@ -68,6 +68,7 @@ fn opened(window: u64, view: u64) -> Result<Outcome, String> {
         window,
         view,
         highlight: None,
+        held: false,
     })
 }
 
@@ -76,6 +77,7 @@ fn highlighted(window: u64, view: u64, highlight: u64) -> Result<Outcome, String
         window,
         view,
         highlight: Some(highlight),
+        held: false,
     })
 }
 
@@ -1662,13 +1664,21 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
         Ok(Outcome::Opened {
             window: 1,
             view: 1,
-            highlight: Some(2)
-        })
+            highlight: Some(2),
+            held: true,
+        }),
+        "the agent is told its move was held"
     );
     assert_eq!(
         state(vcx),
         (Some(2), 1, pending(1, Some(lines(3, 3)), None))
     );
+    let held_layout = |outcome| match outcome {
+        Ok(Outcome::Layout { held, .. }) => held,
+        other => panic!("{other:?}"),
+    };
+    assert!(held_layout(run(vcx, Target::Focused, focus(1))));
+    assert!(!held_layout(run(vcx, Target::Focused, Command::GetLayout)));
     run(vcx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
     assert_eq!(
         state(vcx),
