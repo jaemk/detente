@@ -15,6 +15,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `list_highlights`: an agent reads the highlights and annotations in its window.
 - F12 in a diff shows the cursor's line in a code view at the row's revision.
 - Diffs show side by side with alt-s or the Side by side checkbox.
+- Dragging over a diff's text selects text within lines.
 - Diffs fold unchanged lines away from changes.
 - Choosing a file in a diff computes its diff off the UI thread.
 - Diffs show a renamed file as one entry against its old path.

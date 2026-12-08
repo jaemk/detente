@@ -65,6 +65,7 @@ bash scripts/gui.sh cli open src/lib.rs:40-52   # any `detente` command, against
 bash scripts/gui.sh cli review 34               # a real pull request (uses your gh token)
 bash scripts/gui.sh send '{"command":"get_layout"}'
 bash scripts/gui.sh click 900 600               # screen coordinates; gives keyboard focus
+bash scripts/gui.sh drag 133 248 180 317        # press at one position, release at another
 bash scripts/gui.sh key F8 alt+v                # X keysym names, modifiers joined with +
 bash scripts/gui.sh shot NAME                   # -> local/gui/NAME.png; then Read it
 bash scripts/gui.sh windows                     # id, position, size, title

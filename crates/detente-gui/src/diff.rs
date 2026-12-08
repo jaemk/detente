@@ -20,7 +20,8 @@ use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
-    InteractiveText, ListAlignment, ListOffset, ListState, ScrollHandle, SharedString, StyledText,
+    InteractiveText, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, ScrollHandle, SharedString, StyledText, TextLayout,
     UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
@@ -174,6 +175,13 @@ pub struct DiffView {
     reply: Entity<TextareaState>,
     /// Where a selection of rows started; the rows from it to the cursor are selected.
     anchor: Option<usize>,
+    /// When text within lines is selected rather than whole rows: the byte of the anchor
+    /// row's line it starts at, and the byte of the cursor row's line it ends at.
+    columns: Option<(usize, usize)>,
+    /// The row and byte of its line the mouse button went down on, while it is down.
+    press: Option<(usize, usize)>,
+    /// Whether the mouse moved to other text since its button went down.
+    dragged: bool,
     /// Lines highlighted while a tour step shows them (AGENT-5).
     pub marks: Vec<Mark>,
     /// The rows the new comment box is on.
@@ -207,6 +215,25 @@ pub struct DiffView {
     pub split: bool,
     /// The tree's directories whose files are hidden.
     pub collapsed_dirs: HashSet<PathBuf>,
+}
+
+/// Where byte `at` of `line` is in the line as shown, with each tab as 4 spaces.
+fn shown_offset(line: &str, at: usize) -> usize {
+    let before = line.get(..at).unwrap_or(line);
+    before.len() + 3 * before.matches('\t').count()
+}
+
+/// The byte of `line` shown at byte `shown` of the line with each tab as 4 spaces: the start of
+/// the character there, or the line's end when past it.
+fn source_offset(line: &str, shown: usize) -> usize {
+    let mut seen = 0;
+    for (at, c) in line.char_indices() {
+        seen += if c == '\t' { 4 } else { c.len_utf8() };
+        if seen > shown {
+            return at;
+        }
+    }
+    line.len()
 }
 
 /// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
@@ -317,6 +344,9 @@ impl DiffView {
                     .placeholder("Reply to this thread")
             }),
             anchor: None,
+            columns: None,
+            press: None,
+            dragged: false,
             marks: Vec::new(),
             drafting: None,
             draft: cx.new(|cx| {
@@ -852,6 +882,7 @@ impl DiffView {
     /// selection.
     fn move_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.anchor = None;
+        self.columns = None;
         self.place_cursor(row, window, cx);
     }
 
@@ -882,7 +913,60 @@ impl DiffView {
     /// Moves the cursor to row `row`, selecting the rows from where it was.
     pub fn extend_to(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.anchor = Some(self.anchor.unwrap_or(self.cursor));
+        self.columns = None;
         self.place_cursor(row, window, cx);
+    }
+
+    /// Selects the text from byte `from.1` of row `from.0`'s line to byte `to.1` of row
+    /// `to.0`'s, leaving the cursor on the latter row.
+    pub fn select_text(
+        &mut self,
+        from: (usize, usize),
+        to: (usize, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.anchor = Some(from.0);
+        self.columns = Some((from.1, to.1));
+        self.place_cursor(to.0, window, cx);
+    }
+
+    /// The ends of the selected text in order, each a row and a byte of its line. `None` when
+    /// whole rows are selected, or nothing is.
+    fn text_ends(&self) -> Option<((usize, usize), (usize, usize))> {
+        let (from, to) = self.columns?;
+        let (anchor, cursor) = ((self.anchor?, from), (self.cursor, to));
+        Some((anchor.min(cursor), anchor.max(cursor)))
+    }
+
+    /// The bytes of row `row`'s line that are in the selected text.
+    fn selected_columns(&self, row: usize) -> Option<Range<usize>> {
+        let (start, end) = self.text_ends()?;
+        if !(start.0..=end.0).contains(&row) {
+            return None;
+        }
+        let len = self.diff.spans.get(row)?.len();
+        let from = if row == start.0 { start.1.min(len) } else { 0 };
+        let to = if row == end.0 { end.1.min(len) } else { len };
+        Some(from..to.max(from))
+    }
+
+    /// The selected text: the text within lines when that is selected, or the selected rows
+    /// (the cursor's when none are), a line each.
+    pub fn selected_text(&self) -> String {
+        let Some((start, end)) = self.text_ends() else {
+            return self.rows_text(self.selected_rows());
+        };
+        let lines: Vec<&str> = (start.0..=end.0)
+            .filter_map(|row| {
+                let span = self.diff.spans.get(row)?;
+                let columns = self.selected_columns(row)?;
+                self.diff
+                    .text
+                    .get(span.start + columns.start..span.start + columns.end)
+            })
+            .collect();
+        lines.join("\n")
     }
 
     /// The selected rows: from the selection's start to the cursor, or the cursor's row.
@@ -904,7 +988,7 @@ impl DiffView {
         let rows = self.selected_rows();
         let (new, old) = self.row_lines(rows.clone());
         let text = match self.anchor {
-            Some(_) => self.rows_text(rows),
+            Some(_) => self.selected_text(),
             None => String::new(),
         };
         (new, old, text)
@@ -958,13 +1042,14 @@ impl DiffView {
 
     /// Copies the selected rows' text (the cursor's row when none are) to the clipboard.
     pub fn copy(&self, cx: &mut App) {
-        let text = self.rows_text(self.selected_rows());
+        let text = self.selected_text();
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
     /// Clears the selection.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.anchor = None;
+        self.columns = None;
         cx.notify();
     }
 
@@ -1760,9 +1845,10 @@ impl DiffView {
         let color = self.row_color(row, cx);
         let here = row == self.cursor;
         let marked = self.marked(row, cx);
-        let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
+        let selected = self.rows_selected() && self.selected_rows().contains(&row);
         let selection = theme.selection;
-        let text = self.row_text(row, "row-text", cx);
+        let (text, layout) = self.row_text(row, "row-text", cx);
+        let moved = layout.clone();
         h_flex()
             .id(("row", row))
             .w_full()
@@ -1788,6 +1874,17 @@ impl DiffView {
                     .when_some(color, |d, c| d.bg(c)),
             )
             .child(div().flex_1().min_w_0().pl_2().child(text))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    this.press(row, &layout, event)
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    this.drag(row, &moved, event, window, cx)
+                }),
+            )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.click_row(row, event, window, cx)
             }))
@@ -1820,9 +1917,10 @@ impl DiffView {
             };
             let color = self.row_color(row, cx);
             let marked = self.marked(row, cx).filter(|_| !old);
-            let selected = self.anchor.is_some() && self.selected_rows().contains(&row);
+            let selected = self.rows_selected() && self.selected_rows().contains(&row);
             let id = if old { "left-text" } else { "right-text" };
-            let text = self.row_text(row, id, cx);
+            let (text, layout) = self.row_text(row, id, cx);
+            let moved = layout.clone();
             let here = row == self.cursor;
             side.id((if old { "left" } else { "right" }, row))
                 .flex()
@@ -1846,6 +1944,17 @@ impl DiffView {
                         .when_some(color, |d, c| d.bg(c)),
                 )
                 .child(div().flex_1().min_w_0().pl_2().child(text))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                        this.press(row, &layout, event)
+                    }),
+                )
+                .on_mouse_move(
+                    cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                        this.drag(row, &moved, event, window, cx)
+                    }),
+                )
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     this.click_row(row, event, window, cx)
                 }))
@@ -1870,11 +1979,65 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        self.press = None;
+        if std::mem::take(&mut self.dragged) {
+            // The click ends a drag that selected text.
+            return;
+        }
         if event.modifiers().shift {
             self.extend_to(row, window, cx)
         } else {
             self.move_to(row, window, cx)
         }
+    }
+
+    /// Whether whole rows are selected, rather than text within lines or nothing.
+    fn rows_selected(&self) -> bool {
+        self.anchor.is_some() && self.columns.is_none()
+    }
+
+    /// The byte of row `row`'s line drawn at `position`, given its text's layout: the line's
+    /// end when past it.
+    fn column_at(&self, row: usize, layout: &TextLayout, position: Point<Pixels>) -> usize {
+        let (Ok(shown) | Err(shown)) = layout.index_for_position(position);
+        let line = self
+            .diff
+            .spans
+            .get(row)
+            .map(|span| &self.diff.text[span.clone()]);
+        source_offset(line.unwrap_or_default(), shown)
+    }
+
+    /// Notes where the mouse button went down, for a drag from there to select text.
+    fn press(&mut self, row: usize, layout: &TextLayout, event: &MouseDownEvent) {
+        self.dragged = false;
+        self.press =
+            (!event.modifiers.shift).then(|| (row, self.column_at(row, layout, event.position)));
+    }
+
+    /// Selects the text from where the mouse button went down to where the mouse is.
+    fn drag(
+        &mut self,
+        row: usize,
+        layout: &TextLayout,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.press = None;
+            return;
+        }
+        let Some(from) = self.press else {
+            return;
+        };
+        let to = (row, self.column_at(row, layout, event.position));
+        let selected = (self.anchor, self.cursor, self.columns);
+        if (to == from && !self.dragged) || selected == (Some(from.0), to.0, Some((from.1, to.1))) {
+            return;
+        }
+        self.dragged = true;
+        self.select_text(from, to, window, cx);
     }
 
     /// The color of a removed or an added row.
@@ -1913,11 +2076,17 @@ impl DiffView {
 
     /// The text of row `row`, with its syntax and the words that differ filled; a
     /// secondary-click on an identifier asks for its definitions.
-    fn row_text(&self, row: usize, id: &'static str, cx: &Context<Self>) -> InteractiveText {
+    fn row_text(
+        &self,
+        row: usize,
+        id: &'static str,
+        cx: &Context<Self>,
+    ) -> (InteractiveText, TextLayout) {
         let theme = cx.theme();
         let color = self.row_color(row, cx);
         let span = self.diff.spans[row].clone();
-        let mut text = self.diff.text[span.clone()].replace('\t', "    ");
+        let line = &self.diff.text[span.clone()];
+        let mut text = line.replace('\t', "    ");
         if text.is_empty() {
             // An empty line still takes a line's height.
             text.push(' ');
@@ -1940,20 +2109,37 @@ impl DiffView {
         } else {
             Vec::new()
         };
+        // Selected text is filled, as it is shown: an empty line the selection goes past as
+        // its one space.
+        let chosen = self.selected_columns(row).map(|columns| {
+            let past = self.text_ends().is_some_and(|(_, end)| row < end.0);
+            let end = shown_offset(line, columns.end);
+            shown_offset(line, columns.start)..end.max(usize::from(line.is_empty() && past))
+        });
+        let styles: Vec<_> = match chosen.filter(|chosen| !chosen.is_empty()) {
+            Some(chosen) => {
+                let fill = gpui::HighlightStyle {
+                    background_color: Some(theme.selection),
+                    ..Default::default()
+                };
+                gpui::combine_highlights(styles, [(chosen, fill)]).collect()
+            }
+            None => styles,
+        };
         let ranges = crate::conflicts::identifiers(&text);
         let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
         let view = cx.entity().downgrade();
-        InteractiveText::new((id, row), StyledText::new(text).with_highlights(styles)).on_click(
-            ranges,
-            move |ix, window, cx| {
-                if !window.modifiers().secondary(cx) {
-                    return;
-                }
-                if let Some(name) = names.get(ix).cloned() {
-                    let _ = view.update(cx, |view, cx| view.open_definition(row, name, cx));
-                }
-            },
-        )
+        let text = StyledText::new(text).with_highlights(styles);
+        let layout = text.layout().clone();
+        let text = InteractiveText::new((id, row), text).on_click(ranges, move |ix, window, cx| {
+            if !window.modifiers().secondary(cx) {
+                return;
+            }
+            if let Some(name) = names.get(ix).cloned() {
+                let _ = view.update(cx, |view, cx| view.open_definition(row, name, cx));
+            }
+        });
+        (text, layout)
     }
 
     /// Shows the diff side by side, or unified again.
