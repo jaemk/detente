@@ -536,6 +536,19 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         Ok(Outcome::Cleared { count: 1 })
     );
     assert_eq!(listed(cx).len(), 1);
+    let notes = cx.update(|cx| {
+        let diff = ws.read(cx).diff(1).unwrap().read(cx);
+        let notes = diff.notes();
+        notes
+            .iter()
+            .map(|m| (m.id, m.lines.start, m.note.clone()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        notes,
+        [(2, 1, Some("why".into()))],
+        "the shown file's annotations are listed in the view"
+    );
     assert_eq!(
         run(cx, clear(None, None)),
         Ok(Outcome::Cleared { count: 1 }),

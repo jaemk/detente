@@ -509,6 +509,70 @@ impl DiffView {
         Ok(())
     }
 
+    /// The annotations of the shown file (highlights with a note), by line.
+    pub fn notes(&self) -> Vec<&Mark> {
+        let shown = self.path();
+        let mut notes: Vec<&Mark> = self
+            .marks
+            .iter()
+            .filter(|m| m.note.is_some() && m.path == shown)
+            .collect();
+        notes.sort_by_key(|m| (m.lines.start, m.id));
+        notes
+    }
+
+    /// The shown file's annotations below the rows, each going to its first line when clicked.
+    fn notes_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notes = self.notes();
+        if notes.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        let rows: Vec<_> = notes
+            .into_iter()
+            .map(|m| {
+                let (id, lines) = (m.id as usize, m.lines);
+                let at = if lines.start == lines.end {
+                    format!("{}", lines.start)
+                } else {
+                    format!("{}-{}", lines.start, lines.end)
+                };
+                h_flex()
+                    .id(("note", id))
+                    .items_start()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_l_2()
+                    .border_color(crate::code::style_color(m.style, theme))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let result = this.scroll_to_line(lines.start, window, cx);
+                        this.report(result, cx);
+                    }))
+                    .child(div().flex_none().text_sm().text_color(muted).child(at))
+                    .child(div().flex_1().min_w_0().child(TextView::markdown(
+                        ("note-text", id),
+                        m.note.clone().unwrap_or_default(),
+                    )))
+            })
+            .collect();
+        Some(
+            v_flex()
+                .id("notes")
+                .flex_none()
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .gap_1()
+                .py_1()
+                .border_t_1()
+                .border_color(border)
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     /// Whether `lines` are all in the shown file's new version.
     pub fn has_lines(&self, lines: Lines) -> bool {
         let last = self
@@ -1956,6 +2020,7 @@ impl Render for DiffView {
             )
             .children(error)
             .child(body)
+            .children(self.notes_strip(cx))
             .child(
                 h_flex()
                     .justify_between()
