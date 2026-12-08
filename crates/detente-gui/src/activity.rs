@@ -22,6 +22,8 @@ pub enum Did {
     Diffed { base: String, rev: Option<String> },
     /// Opened pull request `number`.
     OpenedPull { number: u64, title: String },
+    /// Added `comments` comments to the pending review of pull request `number` (AGENT-8).
+    Reviewed { number: u64, comments: usize },
     /// Highlighted `lines`, annotated with `note` when there is one.
     Highlighted {
         highlight: u64,
@@ -61,6 +63,11 @@ impl Activity {
                 }
             }
             Did::OpenedPull { number, title } => format!("pull request #{number} {title}"),
+            Did::Reviewed {
+                number,
+                comments: 1,
+            } => format!("review #{number}: 1 comment"),
+            Did::Reviewed { number, comments } => format!("review #{number}: {comments} comments"),
             Did::Highlighted {
                 lines, note: None, ..
             } => format!("highlight {}{}", path.unwrap_or_default(), at(Some(*lines))),
@@ -355,6 +362,26 @@ mod tests {
                     },
                 ),
                 "pull request #12 Fix",
+            ),
+            (
+                entry(
+                    None,
+                    Did::Reviewed {
+                        number: 12,
+                        comments: 1,
+                    },
+                ),
+                "review #12: 1 comment",
+            ),
+            (
+                entry(
+                    None,
+                    Did::Reviewed {
+                        number: 12,
+                        comments: 3,
+                    },
+                ),
+                "review #12: 3 comments",
             ),
             (
                 entry(

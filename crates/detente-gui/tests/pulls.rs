@@ -1625,6 +1625,20 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
         })
     ));
     vcx.run_until_parked();
+    let activity: Vec<_> = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        ws.activity.iter().map(|a| (a.view, a.summary())).collect()
+    });
+    assert_eq!(
+        activity,
+        [
+            (1, "open c.rs".into()),
+            (2, "pull request #12 Fix".into()),
+            (2, "review #12: 2 comments".into()),
+            (2, "review #12: 1 comment".into()),
+        ],
+        "each command that added comments is in the activity list"
+    );
     let sent = sent.lock().unwrap();
     let calls: Vec<Value> = sent
         .iter()

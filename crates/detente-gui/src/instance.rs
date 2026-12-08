@@ -357,6 +357,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     workspace.update(cx, |ws, cx| ws.review_findings(window, cx))
                 })
                 .map_err(|e| e.to_string())??;
+            target
+                .workspace
+                .update(cx, |ws, cx| ws.record_review(None, sending.len(), cx));
             let ws = target.workspace.read(cx);
             let mut findings = ws.finding_states(cx);
             findings.retain(|f| sending.contains(&f.id));
@@ -376,6 +379,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     })
                 })
                 .map_err(|e| e.to_string())??;
+            target
+                .workspace
+                .update(cx, |ws, cx| ws.record_review(Some(pull), sending, cx));
             Ok(Outcome::Reviewing {
                 window: target.workspace.read(cx).id,
                 pull,
