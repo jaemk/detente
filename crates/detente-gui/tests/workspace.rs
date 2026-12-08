@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 
 use detente_core::command::{
-    Command, Direction, Layout, Lines, Outcome, Pane, Request, Split, Style, Target, ViewInfo,
+    Command, Direction, Highlighted, Layout, Lines, Outcome, Pane, Request, Split, Style, Target,
+    ViewInfo,
 };
 use detente_gui::instance::{self, Instance};
 use gpui::{TestAppContext, VisualTestContext};
@@ -388,6 +389,33 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
         Ok(Outcome::Cleared { count: 1 })
     );
     assert_eq!(notes(cx), vec![(lines(3, 3), Style::Info, "Third".into())]);
+
+    // `list_highlights` reads them, by view then id.
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let highlight = Command::Highlight {
+        view: 2,
+        lines: lines(1, 1),
+        style: Style::Error,
+    };
+    assert_eq!(run(cx, Target::Focused, highlight), added(3));
+    let listed = |highlight, view, path: &str, at, style, note: Option<&str>| Highlighted {
+        highlight,
+        view,
+        path: path.into(),
+        lines: at,
+        style,
+        note: note.map(Into::into),
+    };
+    assert_eq!(
+        run(cx, Target::Focused, Command::ListHighlights),
+        Ok(Outcome::Highlights {
+            window: 1,
+            highlights: vec![
+                listed(1, 1, "a.rs", lines(3, 3), Style::Info, Some("Third")),
+                listed(3, 2, "b.rs", lines(1, 1), Style::Error, None),
+            ],
+        })
+    );
 }
 
 fn pane(id: Option<u64>, views: &[u64], active: Option<u64>) -> Layout {

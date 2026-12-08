@@ -270,6 +270,10 @@ impl<'a> Server<'a> {
                 .own_window()
                 .and_then(|t| self.send(t, Command::ListFindings))
                 .and_then(to_value),
+            "list_highlights" => self
+                .own_window()
+                .and_then(|t| self.send(t, Command::ListHighlights))
+                .and_then(to_value),
             "close" => int(&args, "view")
                 .and_then(|view| view.ok_or_else(|| "close needs a view".to_string()))
                 .and_then(|view| {
@@ -1395,6 +1399,12 @@ fn tools() -> Value {
             "description": "Highlight lines of the file a view shows with a Markdown note, listed below the editor while the view shows that file (clicking it goes to the lines). In a diff view the lines are of the new version of the file it shows. Returns the highlight id; clear removes it.",
             "inputSchema": { "type": "object", "properties": annotate, "required": ["view", "start_line", "note"] },
         },
+        {
+            "name": "list_highlights",
+            "title": "Read the highlights",
+            "description": "Read the highlights and annotations in this session's window, by view then id: each with its id, view, file, lines, style, and note. Those a tour or the lines of an open placed are listed too; clear removes one by its id.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
     ]);
     let mut all = tools.as_array().cloned().unwrap_or_default();
     all.push(review_findings);
@@ -1631,6 +1641,17 @@ mod tests {
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Clear { .. }) => Ok(Outcome::Cleared { count: 1 }),
+                (Target::Window(window), Command::ListHighlights) => Ok(Outcome::Highlights {
+                    window,
+                    highlights: vec![command::Highlighted {
+                        highlight: 3,
+                        view: 1,
+                        path: "a.rs".into(),
+                        lines: Lines { start: 2, end: 3 },
+                        style: Style::Info,
+                        note: Some("why".into()),
+                    }],
+                }),
                 (Target::Window(window), Command::SetLayout { layout }) => Ok(Outcome::Layout {
                     window,
                     layout,
@@ -1722,6 +1743,7 @@ mod tests {
                     Command::Ping
                     | Command::GetLayout
                     | Command::ListFindings
+                    | Command::ListHighlights
                     | Command::ReviewFindings
                     | Command::AddReviewComments { .. }
                     | Command::GetReview { .. }
@@ -1810,7 +1832,8 @@ mod tests {
                 "propose_patch",
                 "await_patch",
                 "cancel_patch",
-                "annotate"
+                "annotate",
+                "list_highlights"
             ]
         );
         assert_eq!(replies[2]["error"]["code"], -32601);
@@ -2127,6 +2150,14 @@ mod tests {
             json!({"view": 1, "start_line": 3}),
         );
         assert_eq!(unnoted["content"][0]["text"], "annotate needs a note");
+        let listed = call(&mut server, 7, "list_highlights", json!({}));
+        assert_eq!(
+            listed["structuredContent"]["highlights"],
+            json!([{
+                "highlight": 3, "view": 1, "path": "a.rs",
+                "lines": {"start": 2, "end": 3}, "style": "info", "note": "why",
+            }])
+        );
 
         let sent = sent.borrow();
         assert_eq!(

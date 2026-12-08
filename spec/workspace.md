@@ -77,8 +77,9 @@ keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). The 
 `annotate` adds a highlight (`info` unless styled) with a Markdown note; the editor cannot draw
 blocks between lines, so the shown file's notes are listed by line in a strip below the editor,
 each with a bar in its style, and clicking one goes to its lines; `clear` removes them as
-highlights. Not yet: character ranges, owners, listing, and notes drawn inline below their
-line.
+highlights. The command `list_highlights` reads the window's highlights, by view then id: each
+with its id, view, file, lines, style, and note. Not yet: character ranges, owners, and notes
+drawn inline below their line.
 
 ## WORKSP-5 Selection
 
