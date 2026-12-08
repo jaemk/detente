@@ -14,6 +14,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `highlight`, `annotate`, and `clear` on diff views, with the annotations listed below the diff.
 - F12 in a diff shows the cursor's line in a code view at the row's revision.
 - Diffs fold unchanged lines away from changes.
+- Choosing a file in a diff computes its diff off the UI thread.
 - Diffs show a renamed file as one entry against its old path.
 - Diffs mark the words that differ in replaced lines.
 - `scroll` takes a `path` to choose the shown file of a diff.
