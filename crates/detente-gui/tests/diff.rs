@@ -487,28 +487,61 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
         Err("nothing changed from HEAD to the work tree in gone.rs".into())
     );
 
+    // Highlights are on lines of the new version of the shown file.
+    let highlight = |start, end| Command::Highlight {
+        view: 1,
+        lines: Lines { start, end },
+        style: Style::Focus,
+    };
+    assert_eq!(
+        run(cx, highlight(1, 2)),
+        Err("lines 1-2 are not in the new version of new.rs".into())
+    );
+    assert_eq!(
+        run(cx, highlight(1, 1)),
+        Ok(Outcome::Highlighted { highlight: 1 })
+    );
     assert_eq!(
         run(
             cx,
-            Command::Highlight {
+            Command::Annotate {
                 view: 1,
                 lines: Lines { start: 1, end: 1 },
-                style: Style::Focus,
+                note: "why".into(),
+                style: None,
             }
         ),
-        Err("view 1 is a diff, not a file".into())
+        Ok(Outcome::Highlighted { highlight: 2 })
     );
+    let ws = window(cx).workspace;
+    let listed = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            ws.read(cx)
+                .listed_highlights(cx)
+                .into_iter()
+                .map(|h| (h.view, h.id, h.path, h.style, h.note))
+                .collect::<Vec<_>>()
+        })
+    };
     assert_eq!(
-        run(
-            cx,
-            Command::Clear {
-                view: None,
-                highlight: None
-            }
-        ),
-        Ok(Outcome::Cleared { count: 0 }),
-        "clearing the window skips diffs"
+        listed(cx),
+        [
+            (1, 1, "new.rs".into(), Style::Focus, None),
+            (1, 2, "new.rs".into(), Style::Info, Some("why".into())),
+        ]
     );
+    let clear = |view, highlight| Command::Clear { view, highlight };
+    assert_eq!(
+        run(cx, clear(Some(1), Some(1))),
+        Ok(Outcome::Cleared { count: 1 })
+    );
+    assert_eq!(listed(cx).len(), 1);
+    assert_eq!(
+        run(cx, clear(None, None)),
+        Ok(Outcome::Cleared { count: 1 }),
+        "clearing the window clears diffs too"
+    );
+    assert_eq!(listed(cx), []);
     let scroll = |line| Command::Scroll {
         view: 1,
         lines: Lines {

@@ -362,7 +362,8 @@ impl Workspace {
             .ok_or(format!("view {id} is a diff, not a file"))
     }
 
-    /// Highlights `lines` of the file view `view` shows.
+    /// Highlights `lines` of the file view `view` shows; for a diff view, of the new version of
+    /// the file it shows.
     pub fn highlight(
         &mut self,
         view: u64,
@@ -396,6 +397,19 @@ impl Workspace {
         note: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        if let Some(diff) = self.diff(view) {
+            let diff = diff.read(cx);
+            let path = diff.path().to_path_buf();
+            if !diff.has_lines(lines) {
+                return Err(format!(
+                    "lines {}-{} are not in the new version of {}",
+                    lines.start,
+                    lines.end,
+                    path.display()
+                ));
+            }
+            return self.mark_diff(view, path, lines, style, note, cx);
+        }
         let entity = self.code_view(view)?;
         let text = entity.read(cx).editor.read(cx).value().to_string();
         if lines.byte_range(&text).is_none() {
@@ -460,11 +474,26 @@ impl Workspace {
         highlight: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
+        let diffs: Vec<Entity<DiffView>> = self
+            .tabs()
+            .filter(|t| view.is_none_or(|id| t.id == id))
+            .filter_map(|t| t.view.diff().cloned())
+            .collect();
         let views: Vec<Entity<CodeView>> = match view {
+            Some(_) if !diffs.is_empty() => Vec::new(),
             Some(id) => vec![self.code_view(id)?],
             None => self.tabs().filter_map(|t| t.view.code().cloned()).collect(),
         };
         let mut count = 0;
+        for diff in diffs {
+            count += diff.update(cx, |diff, cx| {
+                let before = diff.marks.len();
+                diff.marks
+                    .retain(|m| highlight.is_some_and(|id| m.id != id));
+                cx.notify();
+                before - diff.marks.len()
+            });
+        }
         for view in views {
             count += view.update(cx, |code, cx| {
                 code.clear_highlights(|h| highlight.is_none_or(|id| h.id == id), cx)

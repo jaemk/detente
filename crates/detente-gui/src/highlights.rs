@@ -19,7 +19,7 @@ pub struct Listed {
 }
 
 impl Workspace {
-    /// The highlights in the window's code views, by view then id.
+    /// The highlights in the window's code and diff views, by view then id.
     pub fn listed_highlights(&self, cx: &App) -> Vec<Listed> {
         let mut listed: Vec<Listed> = self
             .tabs()
@@ -35,6 +35,19 @@ impl Workspace {
                 })
             })
             .collect();
+        for tab in self.tabs() {
+            let Some(diff) = tab.view.diff() else {
+                continue;
+            };
+            listed.extend(diff.read(cx).marks.iter().map(|m| Listed {
+                view: tab.id,
+                id: m.id,
+                path: m.path.clone(),
+                lines: m.lines,
+                style: m.style,
+                note: m.note.clone(),
+            }));
+        }
         listed.sort_by_key(|h| (h.view, h.id));
         listed
     }
@@ -57,6 +70,13 @@ impl Workspace {
             .into_iter()
             .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == found.view)?)))
             .ok_or(format!("no view {}", found.view))?;
+        if let Some(diff) = self.diff(found.view).cloned() {
+            self.activate(pane, index, window, cx);
+            let line = Some(found.lines.start);
+            diff.update(cx, |diff, cx| diff.show_file(&found.path, line, window, cx))?;
+            cx.notify();
+            return Ok(());
+        }
         let code = self
             .view(found.view)
             .cloned()

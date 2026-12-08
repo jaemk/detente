@@ -502,7 +502,8 @@ pub enum Command {
     },
     /// Reads the window's findings and their triage.
     ListFindings,
-    /// Highlights `lines` of the file view `view` shows.
+    /// Highlights `lines` of the file view `view` shows; in a diff view, of the new version of
+    /// the file it shows.
     Highlight {
         view: u64,
         lines: Lines,
