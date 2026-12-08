@@ -143,5 +143,8 @@ Built: secondary-clicking an identifier in a diff view's row (a pull request's o
 searches for its definitions (NAVIGA-1) off the UI thread in the revision the row is from:
 `base` for a removed row, else the diff's `rev` (the work tree when `None`). They show in a code
 view tab of the focused pane, the shown file's first, with the picker when there are several,
-and the diff's status bar says what was found (`crates/detente-gui/tests/diff.rs`). Not yet:
-F12 and references from a diff, and Checkout.
+and the diff's status bar says what was found (`crates/detente-gui/tests/diff.rs`). F12
+(`OpenInCode`) shows the cursor's line in a code view at the row's revision (the old path of a
+renamed file for a removed row), where definitions and references are a key away. Not yet:
+definitions and references by key without leaving the diff (its cursor has no column), and
+Checkout.

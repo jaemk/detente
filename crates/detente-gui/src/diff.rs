@@ -108,6 +108,17 @@ pub struct OpenDefinition {
 
 impl gpui::EventEmitter<OpenDefinition> for DiffView {}
 
+/// Asks the window to show line `line` of `path` in revision `rev` (the work tree when `None`)
+/// in a code view, emitted by `OpenInCode` on the cursor's row (REVIEW-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFile {
+    pub rev: Option<String>,
+    pub path: PathBuf,
+    pub line: usize,
+}
+
+impl gpui::EventEmitter<OpenFile> for DiffView {}
+
 pub struct DiffView {
     repo: Repo,
     /// The file or directory the diff is limited to; the whole repository when `None`.
@@ -927,6 +938,25 @@ impl DiffView {
             _ => self.rev.clone(),
         };
         cx.emit(OpenDefinition { rev, name });
+    }
+
+    /// Asks the window to show the cursor's line in a code view: of the old version, at the
+    /// path it had there, for a removed row, else of the new one.
+    pub fn open_in_code(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.files.get(self.selected) else {
+            return;
+        };
+        let (rev, path, line) = match self.diff.rows.get(self.cursor) {
+            Some(Row::Removed { old }) => {
+                let path = file.from.as_ref().unwrap_or(&file.path);
+                (Some(self.base.clone()), path.clone(), *old)
+            }
+            Some(Row::Same { new, .. } | Row::Added { new }) => {
+                (self.rev.clone(), file.path.clone(), *new)
+            }
+            None => return,
+        };
+        cx.emit(OpenFile { rev, path, line });
     }
 
     /// `base..rev`, with the work tree named.
@@ -2280,6 +2310,7 @@ impl Render for DiffView {
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
+            .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.open_in_code(cx)))
             .on_action(
                 cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
             )
