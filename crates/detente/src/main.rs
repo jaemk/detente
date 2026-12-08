@@ -469,24 +469,16 @@ fn review(_arg: &str, _target: Target) -> ExitCode {
 
 #[cfg(unix)]
 fn mcp() -> ExitCode {
-    use detente_core::ipc::Client;
+    use detente_core::ipc::Reconnecting;
     use detente_core::mcp::Server;
 
     let cwd = std::env::current_dir().unwrap_or_default();
     // The label `set_label` changes, which the next request carries.
     let label = std::cell::RefCell::new(session_label(&cwd));
-    let mut client: Option<Client> = None;
+    // Reconnecting restarts the app if it exited.
+    let mut client = Reconnecting::new(connect);
     let mut server = Server::new(cwd, |target, command| {
-        // A connection that fails is dropped, and the next call reconnects (and restarts the
-        // app if it exited).
-        let mut connected = match client.take() {
-            Some(client) => client,
-            None => connect()?,
-        };
-        connected.set_session(label.borrow().clone());
-        let result = connected.call(target, command)?;
-        client = Some(connected);
-        Ok(result)
+        client.call(&label.borrow(), target, command)
     })
     .with_recent(detente_core::recent::path())
     .with_relabel(|new| *label.borrow_mut() = new);

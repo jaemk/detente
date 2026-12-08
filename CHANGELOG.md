@@ -16,6 +16,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scroll` takes a `path` to choose the shown file of a diff.
 - App menus and a new window action (secondary-shift-n).
 
+### Fixed
+
+- `detente mcp`: the first tool call after the app restarts no longer fails with "could not reach the detente app: Broken pipe"; a request the old connection could not send is sent on a new one.
 ## [0.2.0] - 2026-12-07
 
 ### Added
