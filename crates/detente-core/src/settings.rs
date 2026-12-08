@@ -20,6 +20,18 @@ pub enum ThemeChoice {
     Dark,
 }
 
+/// Which display server the app connects to on Linux (WORKSP-7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayChoice {
+    /// Wayland when there is one, except X11 where only X11 lets a window come forward (see
+    /// [`Settings::uses_x11`]).
+    #[default]
+    Auto,
+    Wayland,
+    X11,
+}
+
 /// The settings. A key missing from the file has its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -28,6 +40,8 @@ pub struct Settings {
     /// Whether the agent may bring a window to the foreground (WORKSP-7). When not, the window
     /// asks for attention instead.
     pub raise: bool,
+    /// The display server to connect to on Linux, read when the app starts.
+    pub display: DisplayChoice,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
     pub colors: Colors,
     /// Key bindings added to or removed from the defaults: by key context (`global` for
@@ -41,6 +55,7 @@ impl Default for Settings {
         Settings {
             theme: ThemeChoice::System,
             raise: true,
+            display: DisplayChoice::Auto,
             colors: Colors::default(),
             keys: BTreeMap::new(),
         }
@@ -168,6 +183,27 @@ fn is_color(text: &str) -> bool {
 }
 
 impl Settings {
+    /// Whether the app connects to the X server (through Xwayland) in a session that has a
+    /// Wayland compositor (`wayland`) and an X server (`x11`), on the desktop `desktop`
+    /// (`XDG_CURRENT_DESKTOP`).
+    ///
+    /// GNOME's compositor gives a Wayland window that asks to come forward no focus unless a
+    /// key or button was just pressed in the app, so an agent cannot raise one. It does honor
+    /// the request from an X11 window. So with `display = "auto"`, X11 is used on GNOME while
+    /// `raise` is on.
+    pub fn uses_x11(&self, wayland: bool, x11: bool, desktop: &str) -> bool {
+        match self.display {
+            DisplayChoice::X11 => x11,
+            DisplayChoice::Wayland => !wayland && x11,
+            DisplayChoice::Auto => {
+                let gnome = desktop
+                    .split(':')
+                    .any(|name| name.eq_ignore_ascii_case("gnome"));
+                x11 && (!wayland || (self.raise && gnome))
+            }
+        }
+    }
+
     /// Reads settings from TOML `text`.
     pub fn parse(text: &str) -> Result<Settings, String> {
         let settings: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -215,6 +251,28 @@ mod tests {
         let error = Settings::parse("rasie = false").unwrap_err();
         assert!(error.contains("rasie"), "{error}");
         assert!(Settings::parse("theme = \"blue\"").is_err());
+    }
+
+    #[test]
+    fn x11_is_used_on_gnome_while_raising_is_on() {
+        let settings = |text| Settings::parse(text).unwrap();
+        let auto = settings("");
+        assert!(auto.uses_x11(true, true, "ubuntu:GNOME"));
+        assert!(auto.uses_x11(true, true, "GNOME"));
+        assert!(!auto.uses_x11(true, true, "KDE"));
+        assert!(!auto.uses_x11(true, true, ""));
+        assert!(!auto.uses_x11(true, false, "GNOME"));
+        assert!(auto.uses_x11(false, true, "KDE"));
+        assert!(!auto.uses_x11(false, false, "GNOME"));
+        assert!(!settings("raise = false").uses_x11(true, true, "GNOME"));
+
+        let wayland = settings("display = \"wayland\"");
+        assert!(!wayland.uses_x11(true, true, "GNOME"));
+        assert!(wayland.uses_x11(false, true, "GNOME"));
+        let x11 = settings("display = \"x11\"");
+        assert!(x11.uses_x11(true, true, "KDE"));
+        assert!(!x11.uses_x11(true, false, "KDE"));
+        assert!(Settings::parse("display = \"mir\"").is_err());
     }
 
     #[test]

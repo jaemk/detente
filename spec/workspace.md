@@ -116,6 +116,12 @@ Built: the `raise` command (`raised: false` when the setting is off), and the sa
 the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, `tour`). Not
 yet: badges and "follow agent".
 
+On GNOME, a Wayland window that asks to come forward only gets marked as wanting attention
+unless a key or button was just pressed in the app, so the agent cannot raise one. An X11 window
+can. So while `raise` is on, the app connects to the X server (Xwayland) on GNOME instead of the
+Wayland compositor (`Settings::uses_x11`); the `display` setting (`auto`, `wayland`, `x11`;
+WORKSP-12) overrides this, and is read when the app starts.
+
 ## WORKSP-10 Activity
 
 A collapsible side panel lists what the agent did in the window, newest last: each open,
@@ -251,6 +257,7 @@ does not parse, or has a key it does not know, is logged and keeps the settings 
 ```toml
 theme = "system"  # or "light", "dark"
 raise = true      # false: the agent's windows ask for attention instead of coming forward
+display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 
 [colors.dark]     # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa
 background = "#1e1e2e"
