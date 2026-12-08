@@ -170,7 +170,9 @@ coloring their line numbers; they are refused for lines not in it, are listed wi
 highlights, and `clear` removes them (`crates/detente-gui/tests/diff.rs`).
 The shown file's annotations are listed below the rows; clicking one goes to its first line.
 `scroll` with a `path` shows that changed file, at `lines` when given.
-Not yet: side-by-side, collapsed context, word-level changes, renames, and computing off the UI thread.
+Where a run of removed lines is followed by as many added lines, the words that differ between
+each pair are filled more (`Diff::words`); pairs with no word in common are not.
+Not yet: side-by-side, collapsed context, renames, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 

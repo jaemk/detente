@@ -304,6 +304,54 @@ impl Diff {
         out
     }
 
+    /// The words that differ between each removed line and the added line that replaced it,
+    /// as byte ranges within the row's line, by row. Lines are paired in order where a run of
+    /// removed rows is followed by as many added rows. Other rows have none, and so do pairs
+    /// with no word in common.
+    pub fn words(&self) -> Vec<Vec<Range<usize>>> {
+        let mut out = vec![Vec::new(); self.rows.len()];
+        let changes = self.changes();
+        for pair in changes.windows(2) {
+            let [(Change::Removed, removed, _), (Change::Added, added, _)] = pair else {
+                continue;
+            };
+            if removed.end != added.start || removed.len() != added.len() {
+                continue;
+            }
+            for (old, new) in removed.clone().zip(added.clone()) {
+                let a = tokens(&self.text[self.spans[old].clone()]);
+                let b = tokens(&self.text[self.spans[new].clone()]);
+                let (was, now): (Vec<&str>, Vec<&str>) = (
+                    a.iter().map(|t| t.1).collect(),
+                    b.iter().map(|t| t.1).collect(),
+                );
+                let ops = capture_diff_slices(Algorithm::Myers, &was, &now);
+                let common = ops.iter().any(|op| match op {
+                    DiffOp::Equal { old_index, len, .. } => was[*old_index..old_index + len]
+                        .iter()
+                        .any(|word| !word.trim().is_empty()),
+                    _ => false,
+                });
+                if !common {
+                    continue;
+                }
+                for op in ops {
+                    if matches!(op, DiffOp::Equal { .. }) {
+                        continue;
+                    }
+                    let (was, now) = (op.old_range(), op.new_range());
+                    if !was.is_empty() {
+                        out[old].push(a[was.start].0.start..a[was.end - 1].0.end);
+                    }
+                    if !now.is_empty() {
+                        out[new].push(b[now.start].0.start..b[now.end - 1].0.end);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The first row of each hunk: a run of removed and added rows between unchanged ones.
     pub fn hunks(&self) -> Vec<usize> {
         let changed = |row: &Row| !matches!(row, Row::Same { .. });
@@ -322,9 +370,56 @@ impl Diff {
     }
 }
 
+/// The words of `line` with their byte ranges: runs of letters, digits and `_`, runs of
+/// white space, and each other character alone.
+fn tokens(line: &str) -> Vec<(Range<usize>, &str)> {
+    let class = |c: char| match c {
+        c if c.is_alphanumeric() || c == '_' => 0,
+        c if c.is_whitespace() => 1,
+        _ => 2,
+    };
+    let mut out: Vec<(Range<usize>, &str)> = Vec::new();
+    let mut last = None;
+    for (at, c) in line.char_indices() {
+        let end = at + c.len_utf8();
+        let kind = class(c);
+        match out.last_mut() {
+            Some((range, word)) if kind != 2 && last == Some(kind) => {
+                range.end = end;
+                *word = &line[range.clone()];
+            }
+            _ => out.push((at..end, &line[at..end])),
+        }
+        last = Some(kind);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_that_differ_are_found_in_replaced_lines() {
+        let diff = Diff::lines(
+            "let a = one(x);\nkeep\nfoo\nlast\n",
+            "let a = two(x, y);\nkeep\n+++\nlast\nmore\n",
+        );
+        let at = |row: usize| -> Vec<&str> {
+            let line = &diff.text[diff.spans[row].clone()];
+            diff.words()[row].iter().map(|r| &line[r.clone()]).collect()
+        };
+        assert_eq!(at(0), ["one"]);
+        assert_eq!(at(1), ["two", ", y"]);
+        assert_eq!(at(2), Vec::<&str>::new(), "unchanged");
+        assert_eq!(at(3), Vec::<&str>::new(), "nothing in common");
+        assert_eq!(at(4), Vec::<&str>::new());
+        assert_eq!(at(6), Vec::<&str>::new(), "added without a removed line");
+
+        // Runs of different lengths are not paired.
+        let diff = Diff::lines("a b\n", "a c\na d\n");
+        assert!(diff.words().iter().all(Vec::is_empty));
+    }
 
     #[test]
     fn replaced_lines_come_before_their_replacements() {
