@@ -527,7 +527,9 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     );
 
     // The window's action records a snapshot of the shown view's repository and lists it.
+    // An untracked file is in it, so only its later changes show.
     std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfour\nfive\nsix\n").unwrap();
+    std::fs::write(d.join("new.rs"), "fn new() {}\n").unwrap();
     let w = window(cx);
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
@@ -539,6 +541,21 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     assert_ne!(marked, commit);
     let listed = vcx.update(|_, cx| w.workspace.read(cx).activity.last().unwrap().summary());
     assert_eq!(listed, format!("mark reviewed {}", &marked[..7]));
+    assert_eq!(
+        run(cx, diff(d, "new.rs", Some("reviewed"), None)),
+        Err(format!(
+            "nothing changed from {marked} to the work tree in new.rs"
+        ))
+    );
+    std::fs::write(d.join("new.rs"), "fn new() {}\nfn more() {}\n").unwrap();
+    let Ok(Outcome::Opened { view, .. }) = run(cx, diff(d, "new.rs", Some("reviewed"), None))
+    else {
+        panic!("no diff");
+    };
+    assert_eq!(
+        shown(cx, view).1,
+        [Row::Same { old: 1, new: 1 }, Row::Added { new: 2 }]
+    );
 }
 
 #[gpui::test]

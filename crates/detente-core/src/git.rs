@@ -103,16 +103,28 @@ impl Repo {
         })
     }
 
-    /// Records a review snapshot (WORKSP-9): a commit of the index and the tracked files of the
-    /// work tree made with `git stash create`, which changes neither (`HEAD` when they match
-    /// it), kept as [`REVIEWED_REF`] with a reflog of the earlier ones. Untracked files are
-    /// not in it. Returns the commit.
+    /// Records a review snapshot (WORKSP-9): a commit of the work tree, untracked files that
+    /// are not ignored included, built in a copy of the index so that neither the index nor
+    /// the work tree changes (`HEAD` when the work tree matches it), kept as [`REVIEWED_REF`]
+    /// with a reflog of the earlier ones. Returns the commit.
     pub fn mark_reviewed(&self) -> Result<String, Error> {
         let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_owned();
-        let mut commit = text(self.git(&["stash", "create", "detente: reviewed"])?);
-        if commit.is_empty() {
-            commit = text(self.git(&["rev-parse", "--verify", "HEAD^{commit}"])?);
-        }
+        let tree = self.with_index_copy(|env| {
+            self.git_with(&["add", "-A"], env, b"")?;
+            Ok(text(self.git_with(&["write-tree"], env, b"")?))
+        })?;
+        let rev = |spec: &str| self.git(&["rev-parse", "--verify", "-q", spec]).map(text);
+        let head = rev("HEAD^{commit}").ok();
+        let commit = match &head {
+            Some(head) if rev("HEAD^{tree}").ok().as_ref() == Some(&tree) => head.clone(),
+            _ => {
+                let mut args = vec!["commit-tree", tree.as_str(), "-m", "detente: reviewed"];
+                if let Some(head) = &head {
+                    args.extend(["-p", head.as_str()]);
+                }
+                text(self.git(&args)?)
+            }
+        };
         self.git(&[
             "update-ref",
             "--create-reflog",
@@ -138,6 +150,33 @@ impl Repo {
 }
 
 impl Repo {
+    /// Runs `run` with the environment that makes git use a copy of the index, removed after,
+    /// so that what `run` stages leaves the index as it was.
+    pub(crate) fn with_index_copy<T>(
+        &self,
+        run: impl FnOnce(&[(&str, &Path)]) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_owned();
+        let path = |args: &[&str]| Ok::<_, Error>(PathBuf::from(text(self.git(args)?)));
+        let index = path(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+        static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("detente-{}-{copy}.index", std::process::id());
+        let scratch = path(&["rev-parse", "--absolute-git-dir"])?.join(name);
+        let copied = match index.exists() {
+            true => std::fs::copy(&index, &scratch)
+                .map(drop)
+                .map_err(|e| Error {
+                    command: "copy the index".into(),
+                    message: e.to_string(),
+                }),
+            false => Ok(()),
+        };
+        let out = copied.and_then(|()| run(&[("GIT_INDEX_FILE", scratch.as_path())]));
+        let _ = std::fs::remove_file(&scratch);
+        out
+    }
+
     /// Runs `git args` with `env` set and `input` on its standard input.
     pub(crate) fn git_with(
         &self,
@@ -257,5 +296,25 @@ mod tests {
         std::fs::write(d.join("a.rs"), "one\ntwo\nthree\n").unwrap();
         let since = text(repo.git(&["diff", "--numstat", &changed]).unwrap());
         assert_eq!(since, "1\t0\ta.rs\n");
+
+        // Untracked files are in it unless ignored, and stay untracked.
+        std::fs::write(d.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(d.join("new.rs"), "new\n").unwrap();
+        std::fs::write(d.join("out.log"), "noise\n").unwrap();
+        let status = text(repo.git(&["status", "--porcelain"]).unwrap());
+        let with_new = repo.mark_reviewed().unwrap();
+        let files = text(
+            repo.git(&["ls-tree", "-r", "--name-only", &with_new])
+                .unwrap(),
+        );
+        assert_eq!(files, ".gitignore\na.rs\nnew.rs\n");
+        assert_eq!(text(repo.git(&["status", "--porcelain"]).unwrap()), status);
+        assert!(status.contains("?? new.rs"), "{status}");
+        let scratch: Vec<_> = std::fs::read_dir(d.join(".git"))
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter(|name| name.starts_with("detente-"))
+            .collect();
+        assert_eq!(scratch, Vec::<String>::new(), "the index copy is removed");
     }
 }

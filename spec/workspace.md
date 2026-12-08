@@ -173,18 +173,19 @@ Not yet: side-by-side, collapsed context, word-level changes, choosing the shown
 
 ## WORKSP-9 Review snapshots
 
-Marking the work tree reviewed records a snapshot: a commit of the work tree and index made with
-`git stash create` (which changes nothing), kept under `refs/detente/reviewed/`. A diff from the
+Marking the work tree reviewed records a snapshot: a commit of the work tree, built in a copy of
+the index (which changes nothing), kept under `refs/detente/reviewed/`. A diff from the
 last snapshot to the work tree shows what changed since the user last looked, so review of an
 agent's work is incremental.
 
 Built: `Repo::mark_reviewed` and `Repo::last_reviewed` (`crates/detente-core/src/git.rs`). The
-snapshot is `HEAD` when the work tree matches it, holds tracked files only, and is kept as
+snapshot is `HEAD` when the work tree matches it, holds untracked files that are not ignored,
+and is kept as
 `refs/detente/reviewed/last` with a reflog of the earlier ones. The command `mark_reviewed`
 (and the MCP tool, AGENT-8) records one, and a diff with base `reviewed` (unless a revision has
 that name) is from the last snapshot (`crates/detente-gui/tests/diff.rs`). The window's
 `MarkReviewed` action (secondary-alt-r, and Mark Reviewed in the Go menu) records one for the
-shown view's repository and lists it in the activity list. Not yet: untracked files.
+shown view's repository and lists it in the activity list.
 
 ## WORKSP-11 Appearance
 

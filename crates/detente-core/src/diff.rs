@@ -49,9 +49,46 @@ impl Repo {
         numstat.extend(rev);
         numstat.push("--");
         numstat.extend(scope.as_deref());
+        // Untracked files are diffed as files meant to be added, in a copy of the index, so
+        // that one `base` holds (a review snapshot, WORKSP-9) shows its changes since.
+        let untracked = match rev {
+            None => {
+                let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
+                args.extend(scope.as_deref());
+                self.git(&args)?
+            }
+            Some(_) => Vec::new(),
+        };
+        let mut changed = if untracked.is_empty() {
+            self.diffed(&numstat, &args, &[])?
+        } else {
+            let add = [
+                "--literal-pathspecs",
+                "add",
+                "-N",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ];
+            self.with_index_copy(|env| {
+                self.git_with(&add, env, &untracked)?;
+                self.diffed(&numstat, &args, env)
+            })?
+        };
+        changed.sort_by(|a, b| a.path.cmp(&b.path));
+        self.mark_generated(&mut changed)?;
+        Ok(changed)
+    }
+
+    /// The files `git names` lists with the line counts of `git numstat`, run with `env`.
+    fn diffed(
+        &self,
+        numstat: &[&str],
+        names: &[&str],
+        env: &[(&str, &Path)],
+    ) -> Result<Vec<Changed>, Error> {
         // `added<TAB>deleted<TAB>path`, with `-` for both counts of a binary file.
         let mut counts: HashMap<PathBuf, (usize, usize)> = HashMap::new();
-        for record in self.git(&numstat)?.split(|b| *b == 0) {
+        for record in self.git_with(numstat, env, b"")?.split(|b| *b == 0) {
             let text = String::from_utf8_lossy(record);
             let mut parts = text.splitn(3, '\t');
             if let (Some(added), Some(deleted), Some(path)) =
@@ -61,7 +98,7 @@ impl Repo {
                 counts.insert(PathBuf::from(path), count);
             }
         }
-        let out = self.git(&args)?;
+        let out = self.git_with(names, env, b"")?;
         let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
         let mut changed = Vec::new();
         while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
@@ -80,23 +117,6 @@ impl Repo {
                 generated: false,
             });
         }
-        if rev.is_none() {
-            let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
-            args.extend(scope.as_deref());
-            let out = self.git(&args)?;
-            changed.extend(out.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| {
-                let path = PathBuf::from(String::from_utf8_lossy(p).into_owned());
-                Changed {
-                    additions: std::fs::read(self.root().join(&path)).map_or(0, |b| lines_in(&b)),
-                    path,
-                    status: Status::Added,
-                    deletions: 0,
-                    generated: false,
-                }
-            }));
-        }
-        changed.sort_by(|a, b| a.path.cmp(&b.path));
-        self.mark_generated(&mut changed)?;
         Ok(changed)
     }
 
@@ -173,15 +193,6 @@ fn generated_by_name(path: &Path) -> bool {
         || path
             .parent()
             .is_some_and(|p| p.iter().any(|c| DIRS.iter().any(|d| c == *d)))
-}
-
-/// The lines of a file's contents, as git counts them: 0 for a binary file (one with a NUL).
-fn lines_in(bytes: &[u8]) -> usize {
-    if bytes.contains(&0) {
-        return 0;
-    }
-    let breaks = bytes.iter().filter(|b| **b == b'\n').count();
-    breaks + usize::from(bytes.last().is_some_and(|b| *b != b'\n'))
 }
 
 /// A line of a unified diff, with its 1-based line numbers in the old and new versions.
@@ -384,6 +395,7 @@ mod tests {
                 .collect()
         };
         let m = |p: &str, s| (p.to_string(), s);
+        let m3 = |p: &str, s, added: usize| (p.to_string(), s, added);
         assert_eq!(
             list("HEAD", None, None),
             [
@@ -428,6 +440,32 @@ mod tests {
                 ("src/new.rs".to_string(), 1, 0),
             ]
         );
+
+        // An untracked file the base holds shows what changed in it since, and the index is
+        // as it was.
+        git(d, &["config", "user.name", "t"]);
+        git(d, &["config", "user.email", "t@example.com"]);
+        let status = repo.git(&["status", "--porcelain"]).unwrap();
+        let snapshot = repo.mark_reviewed().unwrap();
+        assert!(list(&snapshot, None, None).is_empty());
+        std::fs::write(d.join("src/new.rs"), "n\nmore\n").unwrap();
+        std::fs::remove_file(d.join("bin")).unwrap();
+        let since: Vec<_> = repo
+            .changed(&snapshot, None, None)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.path.display().to_string(), c.status, c.additions))
+            .collect();
+        assert_eq!(
+            since,
+            [
+                m3("bin", Status::Deleted, 0),
+                m3("src/new.rs", Status::Modified, 1)
+            ]
+        );
+        std::fs::write(d.join("bin"), b"\0\x01").unwrap();
+        std::fs::write(d.join("src/new.rs"), "n\n").unwrap();
+        assert_eq!(repo.git(&["status", "--porcelain"]).unwrap(), status);
     }
 
     #[test]

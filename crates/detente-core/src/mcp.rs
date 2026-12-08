@@ -1421,7 +1421,7 @@ fn tools() -> Value {
     all.push(json!({
         "name": "mark_reviewed",
         "title": "Mark the work tree reviewed",
-        "description": "Record a review snapshot of the repository's work tree: a commit of its index and tracked files (untracked files are not in it), kept under refs/detente/reviewed/. Nothing in the work tree or index changes. Afterwards open_diff with base \"reviewed\" shows what changed since. Call it when the user has looked at the changes so far. Returns the snapshot's commit and the previous one.",
+        "description": "Record a review snapshot of the repository's work tree: a commit of its files (untracked ones included, ignored ones not), kept under refs/detente/reviewed/. Nothing in the work tree or index changes. Afterwards open_diff with base \"reviewed\" shows what changed since. Call it when the user has looked at the changes so far. Returns the snapshot's commit and the previous one.",
         "inputSchema": {
             "type": "object",
             "properties": {
