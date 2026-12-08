@@ -31,6 +31,18 @@ impl Global for Instance {}
 pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Outcome, String> {
     let session = request.session.clone();
     let target = request.target;
+    // The views each window has before, to tell which ones the session opens.
+    let before: Vec<(u64, u64)> = match (&session, cx.try_global::<Instance>()) {
+        (Some(_), Some(instance)) => instance
+            .windows
+            .iter()
+            .map(|w| {
+                let ws = w.workspace.read(cx);
+                (ws.id, ws.next_view())
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let result = execute(request, cx);
     if let (Some(label), Ok(outcome)) = (session, &result) {
         let id = outcome_window(outcome).or(match target {
@@ -40,7 +52,14 @@ pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Out
         if let Some(window) = id.and_then(|id| find_window(id, cx)) {
             let workspace = window.workspace.clone();
             let _ = window.handle.update(cx, |_, window, cx| {
-                workspace.update(cx, |ws, cx| ws.attach(label, connection, window, cx))
+                workspace.update(cx, |ws, cx| {
+                    let from = before
+                        .iter()
+                        .find(|(id, _)| *id == ws.id)
+                        .map_or(0, |b| b.1);
+                    ws.mark_agent_views(from, cx);
+                    ws.attach(label, connection, window, cx)
+                })
             });
         }
     }

@@ -138,6 +138,9 @@ pub struct ViewInfo {
     /// For a diff view, the revision `rev` is compared with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Whether an agent session opened it (WORKSP-7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent: bool,
 }
 
 /// What a pane shows: its shown view and the lines in view, of its file, or in a diff, of the
