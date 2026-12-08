@@ -15,6 +15,7 @@
 #   key KEYS...        send keystrokes (X keysym names: alt+v F8 ctrl+backslash Return)
 #   type TEXT          type text into the focused window
 #   click X Y          click at screen coordinates
+#   drag X1 Y1 X2 Y2   press the left button at one screen position and release it at another
 #   windows            list the app's windows: id, geometry, title
 #   log                print the app's log
 #
@@ -123,6 +124,12 @@ case "$cmd" in
   key) python3 "$root/scripts/xkey.py" "$@" ;;
   type) xdotool type --delay 20 -- "$*" ;;
   click) xdotool mousemove "${1:?X}" "${2:?Y}" click 1 ;;
+  drag)
+    xdotool mousemove "${1:?X1}" "${2:?Y1}" mousedown 1
+    # In two steps: a drag is noticed once the mouse moves with the button down.
+    xdotool mousemove "$((($1 + ${3:?X2}) / 2))" "$((($2 + ${4:?Y2}) / 2))" sleep 0.1
+    xdotool mousemove "$3" "$4" sleep 0.1 mouseup 1
+    ;;
   windows)
     for id in $(xdotool search --classname detente 2>/dev/null || true); do
       geometry=$(xdotool getwindowgeometry "$id" | tr '\n' ' ')

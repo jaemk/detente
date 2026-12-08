@@ -662,6 +662,60 @@ fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_within_diff_lines_is_selected_and_copied(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // Rows: one, -two, +TWO, three, +four.
+    assert_eq!(run(cx, diff(d, "a.rs", Some("HEAD~1"), None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let mut select = |from, to| {
+        vcx.update(|window, cx| {
+            w.workspace
+                .update(cx, |ws, cx| ws.focus_view(Some(1), None, window, cx))
+                .unwrap();
+            view.update(cx, |view, cx| view.select_text(from, to, window, cx));
+        });
+        vcx.simulate_keystrokes(&format!("{}-c", detente_gui::SECONDARY));
+        let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        let selection = match run(vcx, Command::GetSelection { view: None }) {
+            Ok(Outcome::Selection { lines, text, .. }) => (lines, text),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(copied.as_deref(), Some(selection.1.as_str()));
+        selection
+    };
+    let lines = |start, end| Lines { start, end };
+
+    assert_eq!(select((3, 1), (3, 4)), (lines(3, 3), "hre".into()));
+    assert_eq!(select((1, 1), (3, 2)), (lines(2, 3), "wo\nTWO\nth".into()));
+    assert_eq!(
+        select((3, 2), (1, 1)),
+        (lines(2, 3), "wo\nTWO\nth".into()),
+        "from its end to its start"
+    );
+    assert_eq!(
+        select((2, 1), (2, 99)),
+        (lines(2, 2), "WO".into()),
+        "past a line's end is its end"
+    );
+
+    // Selecting rows, or moving, ends the text selection.
+    vcx.simulate_keystrokes("shift-down");
+    let text = vcx.update(|_, cx| view.read(cx).selected_text());
+    assert_eq!(text, "TWO\nthree\n");
+    vcx.update(|window, cx| {
+        view.update(cx, |view, cx| view.select_text((0, 0), (0, 2), window, cx))
+    });
+    vcx.simulate_keystrokes("escape");
+    let text = vcx.update(|_, cx| view.read(cx).selected_text());
+    assert_eq!(text, "one\n", "the cursor's row");
+}
+
+#[gpui::test]
 fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

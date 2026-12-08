@@ -154,7 +154,7 @@ in the old and new version, removed lines filled red and added lines green with 
 edge, syntax highlighting, the counts of removed and added lines, and the cursor's row outlined
 (moved by keys or a click) with its line numbers in each version below. Selected rows (the cursor's when none are) copy to the clipboard as text. A strip beside
 the rows marks each run of removed or added rows and the cursor, in proportion to the file;
-clicking a mark goes to its rows. Not yet: selecting text within lines. A file missing on one side diffs as
+clicking a mark goes to its rows. Dragging over rows' text selects the text from where the button went down to the mouse, within a line or across rows, filled in the selection color; it copies, and reads in `get_selection`, in place of the rows, and moving the cursor or selecting rows ends it. A file missing on one side diffs as
 empty there; one that is not text shows why. Opening the same diff again reloads its tab, and
 `get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
 Keys, in the `Diff` key context:
