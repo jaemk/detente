@@ -40,6 +40,9 @@ pub struct Settings {
     /// Whether the agent may bring a window to the foreground (WORKSP-7). When not, the window
     /// asks for attention instead.
     pub raise: bool,
+    /// Whether an agent's moves take effect while the user is using the window (WORKSP-7).
+    /// When not, they wait for the user to go to them.
+    pub follow_agent: bool,
     /// The display server to connect to on Linux, read when the app starts.
     pub display: DisplayChoice,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -55,6 +58,7 @@ impl Default for Settings {
         Settings {
             theme: ThemeChoice::System,
             raise: true,
+            follow_agent: true,
             display: DisplayChoice::Auto,
             colors: Colors::default(),
             keys: BTreeMap::new(),
@@ -244,6 +248,12 @@ mod tests {
         let settings = Settings::parse("theme = \"dark\"\nraise = false\n").unwrap();
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert!(!settings.raise);
+        assert!(settings.follow_agent);
+        assert!(
+            !Settings::parse("follow_agent = false")
+                .unwrap()
+                .follow_agent
+        );
         assert_eq!(
             Settings::parse("raise = true").unwrap().theme,
             ThemeChoice::System
