@@ -249,6 +249,10 @@ impl<'a> Server<'a> {
                 .and_then(|t| self.send(t, Command::ReviewFindings))
                 .and_then(to_value),
             "add_review_comments" => self.add_review_comments(&args),
+            "get_review" => int(&args, "pull").and_then(|pull| {
+                let target = self.own_window()?;
+                to_value(self.send(target, Command::GetReview { pull })?)
+            }),
             "await_tour" => self.await_tour(&args),
             "cancel_tour" => self.cancel_tour(&args),
             "add_findings" => self.add_findings(&args),
@@ -1405,6 +1409,17 @@ fn tools() -> Value {
             "required": ["comments"],
         },
     }));
+    all.push(json!({
+        "name": "get_review",
+        "title": "Read the pending review",
+        "description": "Read the pending GitHub review of a pull request the window shows: whether a comment or review is still being sent, the review's comments on lines of the new version (path, lines, body), and the error when GitHub refused the last change. Call it after add_review_comments or review_findings, once sending is false, to see which comments GitHub took. An empty list with no error means there is no pending review, or the user submitted or discarded it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+            },
+        },
+    }));
     all.extend(views.as_array().cloned().unwrap_or_default());
     Value::Array(all)
 }
@@ -1576,6 +1591,13 @@ mod tests {
                         pending: 0,
                     })
                 }
+                (Target::Window(window), Command::GetReview { pull }) => Ok(Outcome::Review {
+                    window,
+                    pull: pull.unwrap_or(12),
+                    sending: false,
+                    comments: Vec::new(),
+                    error: Some("no".into()),
+                }),
                 (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
@@ -1673,6 +1695,7 @@ mod tests {
                     | Command::ListFindings
                     | Command::ReviewFindings
                     | Command::AddReviewComments { .. }
+                    | Command::GetReview { .. }
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -1749,6 +1772,7 @@ mod tests {
                 "list_findings",
                 "review_findings",
                 "add_review_comments",
+                "get_review",
                 "focus",
                 "scroll",
                 "get_visible",
@@ -2368,6 +2392,16 @@ mod tests {
         assert_eq!(
             done["structuredContent"],
             json!({"outcome": "reviewing", "window": 5, "pull": 7, "sending": 1, "pending": 0})
+        );
+        let review = call(&mut server, 5, "get_review", json!({}));
+        assert_eq!(
+            review["structuredContent"],
+            json!({"outcome": "review", "window": 5, "pull": 12, "sending": false,
+                "comments": [], "error": "no"})
+        );
+        assert_eq!(
+            sent.borrow()[2],
+            (Target::Window(5), Command::GetReview { pull: None })
         );
         assert_eq!(
             sent.borrow()[1],

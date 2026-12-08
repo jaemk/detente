@@ -172,7 +172,9 @@ sent and those the review already had; the view reports those GitHub refuses. It
 when the pull request is not shown, a path is not one of its files, or a body is empty
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). It and
 `review_findings` (AGENT-6) add an entry to the activity list, `review #N: K comments`, which
-goes to the pull request's view. Not yet: the rest.
+goes to the pull request's view. `get_review` (command and MCP tool) reads the pending review
+back: whether something is still being sent, its comments on lines of the new version, and the
+error when GitHub refused the last change. Not yet: the rest.
 
 ## AGENT-9 User to agent
 
