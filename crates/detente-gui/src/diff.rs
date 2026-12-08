@@ -212,10 +212,19 @@ pub fn filter_matches(filter: &str, path: &Path) -> bool {
     })
 }
 
-/// The diff of `path` from `base` to `rev` (the work tree when `None`). A file missing on one
-/// side diffs as empty there.
-pub fn compute(repo: &Repo, path: &Path, base: &str, rev: Option<&str>) -> Result<Diff, String> {
-    match (repo.read(Some(base), path), repo.read(rev, path)) {
+/// The diff of `path` from `base`, where it was at `from` when renamed, to `rev` (the work tree
+/// when `None`). A file missing on one side diffs as empty there.
+pub fn compute(
+    repo: &Repo,
+    path: &Path,
+    from: Option<&Path>,
+    base: &str,
+    rev: Option<&str>,
+) -> Result<Diff, String> {
+    match (
+        repo.read(Some(base), from.unwrap_or(path)),
+        repo.read(rev, path),
+    ) {
         (Err(_), Err(error)) => Err(format!("{}: {error}", path.display())),
         (old, new) => Ok(Diff::lines(
             &old.unwrap_or_default(),
@@ -494,6 +503,15 @@ impl DiffView {
         }
     }
 
+    /// The shown file's path, after the path it was renamed from when it was: `old -> new`.
+    pub fn heading(&self) -> String {
+        let path = self.path().display();
+        match self.files.get(self.selected).and_then(|f| f.from.as_ref()) {
+            Some(from) => format!("{} -> {path}", from.display()),
+            None => path.to_string(),
+        }
+    }
+
     /// The path of the file shown.
     pub fn path(&self) -> &Path {
         self.files
@@ -523,7 +541,14 @@ impl DiffView {
         };
         self.selected = index;
         let path = file.path.clone();
-        let (diff, error) = match compute(&self.repo, &path, &self.base, self.rev.as_deref()) {
+        let computed = compute(
+            &self.repo,
+            &path,
+            file.from.as_deref(),
+            &self.base,
+            self.rev.as_deref(),
+        );
+        let (diff, error) = match computed {
             Ok(diff) => (diff, None),
             Err(error) => (Diff::default(), Some(error)),
         };
@@ -1698,6 +1723,7 @@ impl DiffView {
             Status::Added => ("A", theme.success),
             Status::Modified => ("M", theme.muted_foreground),
             Status::Deleted => ("D", theme.red),
+            Status::Renamed => ("R", theme.info),
         };
         let state = self.viewed(&file.path);
         let changed = (state == Some(Viewed::Dismissed)).then_some("changed");
@@ -2108,7 +2134,7 @@ impl Render for DiffView {
                     .border_b_1()
                     .border_color(border)
                     .text_color(muted)
-                    .child(format!("{} {}", self.path().display(), self.revs()))
+                    .child(format!("{} {}", self.heading(), self.revs()))
                     .child(div().text_color(red).child(format!("-{removed}")))
                     .child(div().text_color(green).child(format!("+{added}"))),
             )

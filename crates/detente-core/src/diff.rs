@@ -15,12 +15,16 @@ pub enum Status {
     Added,
     Modified,
     Deleted,
+    /// Moved from another path, with or without changes.
+    Renamed,
 }
 
 /// A file that changed between two revisions, relative to the repository root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changed {
     pub path: PathBuf,
+    /// The path a renamed file had in the old revision.
+    pub from: Option<PathBuf>,
     pub status: Status,
     /// Lines added and removed; 0 for a binary file.
     pub additions: usize,
@@ -32,8 +36,8 @@ pub struct Changed {
 
 impl Repo {
     /// The files that differ from `base` to `rev` (the work tree, untracked files included,
-    /// when `None`), within `scope` (a file or directory) when given, by path. Renames are a
-    /// deletion and an addition.
+    /// when `None`), within `scope` (a file or directory) when given, by path. A file git
+    /// finds renamed is one entry at its new path, with the old one in `from`.
     pub fn changed(
         &self,
         base: &str,
@@ -41,11 +45,11 @@ impl Repo {
         scope: Option<&Path>,
     ) -> Result<Vec<Changed>, Error> {
         let scope = scope.map(|s| s.to_string_lossy().into_owned());
-        let mut args = vec!["diff", "--name-status", "-z", "--no-renames", base];
+        let mut args = vec!["diff", "--name-status", "-z", "-M", base];
         args.extend(rev);
         args.push("--");
         args.extend(scope.as_deref());
-        let mut numstat = vec!["diff", "--numstat", "-z", "--no-renames", base];
+        let mut numstat = vec!["diff", "--numstat", "-z", "-M", base];
         numstat.extend(rev);
         numstat.push("--");
         numstat.extend(scope.as_deref());
@@ -86,31 +90,51 @@ impl Repo {
         names: &[&str],
         env: &[(&str, &Path)],
     ) -> Result<Vec<Changed>, Error> {
-        // `added<TAB>deleted<TAB>path`, with `-` for both counts of a binary file.
+        // `added<TAB>deleted<TAB>path`, with `-` for both counts of a binary file. A renamed
+        // file's path is empty, and its old and new paths are the next two records.
         let mut counts: HashMap<PathBuf, (usize, usize)> = HashMap::new();
-        for record in self.git_with(numstat, env, b"")?.split(|b| *b == 0) {
+        let out = self.git_with(numstat, env, b"")?;
+        let mut records = out.split(|b| *b == 0);
+        while let Some(record) = records.next() {
             let text = String::from_utf8_lossy(record);
             let mut parts = text.splitn(3, '\t');
             if let (Some(added), Some(deleted), Some(path)) =
                 (parts.next(), parts.next(), parts.next())
             {
                 let count = (added.parse().unwrap_or(0), deleted.parse().unwrap_or(0));
-                counts.insert(PathBuf::from(path), count);
+                let path = match path.is_empty() {
+                    true => records.nth(1).map(String::from_utf8_lossy),
+                    false => Some(path.into()),
+                };
+                if let Some(path) = path {
+                    counts.insert(PathBuf::from(path.as_ref()), count);
+                }
             }
         }
         let out = self.git_with(names, env, b"")?;
         let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
         let mut changed = Vec::new();
-        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        let path = |bytes: &[u8]| PathBuf::from(String::from_utf8_lossy(bytes).into_owned());
+        while let (Some(status), Some(first)) = (fields.next(), fields.next()) {
             let status = match status.first() {
                 Some(b'A') => Status::Added,
                 Some(b'D') => Status::Deleted,
+                Some(b'R') => Status::Renamed,
                 _ => Status::Modified,
             };
-            let path = PathBuf::from(String::from_utf8_lossy(path).into_owned());
+            // A rename is `R<score>`, the old path, and the new one.
+            let new = match status {
+                Status::Renamed => fields.next(),
+                _ => None,
+            };
+            let (from, path) = match new {
+                Some(new) => (Some(path(first)), path(new)),
+                None => (None, path(first)),
+            };
             let (additions, deletions) = counts.get(&path).copied().unwrap_or_default();
             changed.push(Changed {
                 path,
+                from,
                 status,
                 additions,
                 deletions,
@@ -561,6 +585,49 @@ mod tests {
         std::fs::write(d.join("bin"), b"\0\x01").unwrap();
         std::fs::write(d.join("src/new.rs"), "n\n").unwrap();
         assert_eq!(repo.git(&["status", "--porcelain"]).unwrap(), status);
+    }
+
+    #[test]
+    fn renamed_files_are_one_entry_with_the_old_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        let body = "one\ntwo\nthree\nfour\nfive\nsix\n";
+        std::fs::write(d.join("old.rs"), body).unwrap();
+        std::fs::write(d.join("stays.rs"), "x\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        git(d, &["mv", "old.rs", "new.rs"]);
+        std::fs::write(d.join("new.rs"), format!("{body}seven\n")).unwrap();
+        git(d, &["commit", "-qam", "two"]);
+
+        let repo = Repo::discover(d).unwrap();
+        let list = |rev: Option<&str>| -> Vec<(String, Option<String>, Status, usize, usize)> {
+            repo.changed("HEAD^", rev, None)
+                .unwrap()
+                .into_iter()
+                .map(|c| {
+                    let from = c.from.map(|p| p.display().to_string());
+                    let path = c.path.display().to_string();
+                    (path, from, c.status, c.additions, c.deletions)
+                })
+                .collect()
+        };
+        let renamed = (
+            "new.rs".to_string(),
+            Some("old.rs".to_string()),
+            Status::Renamed,
+            1,
+            0,
+        );
+        assert_eq!(list(Some("HEAD")), std::slice::from_ref(&renamed));
+
+        // In the work tree too, beside an untracked file.
+        std::fs::write(d.join("other.rs"), "y\n").unwrap();
+        assert_eq!(
+            list(None),
+            [renamed, ("other.rs".to_string(), None, Status::Added, 1, 0)]
+        );
     }
 
     #[test]
