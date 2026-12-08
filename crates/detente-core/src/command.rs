@@ -561,11 +561,32 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         highlight: Option<u64>,
     },
+    /// Reads the highlights and annotations in the window's views.
+    ListHighlights,
+}
+
+/// A highlight in a view of a window, as `list_highlights` reads it (WORKSP-4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Highlighted {
+    pub highlight: u64,
+    pub view: u64,
+    /// The file it is on, within the view's repository.
+    pub path: PathBuf,
+    pub lines: Lines,
+    pub style: Style,
+    /// The Markdown note of an annotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
+    /// The highlights in a window's views, by view then id.
+    Highlights {
+        window: u64,
+        highlights: Vec<Highlighted>,
+    },
     Pong {
         version: String,
     },

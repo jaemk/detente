@@ -71,6 +71,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Asked { window, .. }
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
+        | Outcome::Highlights { window, .. }
         | Outcome::Reviewing { window, .. }
         | Outcome::Review { window, .. }
         | Outcome::Visible { window, .. }
@@ -264,6 +265,26 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .workspace
                 .update(cx, |ws, cx| ws.clear(view, highlight, cx))?;
             Ok(Outcome::Cleared { count })
+        }
+        Command::ListHighlights => {
+            let target = window(request.target, false, cx)?;
+            let ws = target.workspace.read(cx);
+            let highlights = ws
+                .listed_highlights(cx)
+                .into_iter()
+                .map(|h| detente_core::command::Highlighted {
+                    highlight: h.id,
+                    view: h.view,
+                    path: h.path,
+                    lines: h.lines,
+                    style: h.style,
+                    note: h.note,
+                })
+                .collect();
+            Ok(Outcome::Highlights {
+                window: ws.id,
+                highlights,
+            })
         }
         Command::Raise => {
             let target = window(request.target, false, cx)?;

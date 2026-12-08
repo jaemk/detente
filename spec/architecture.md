@@ -53,7 +53,8 @@ data is paged and cached per pull request.
 The conflict view's rows are a gpui `list`: only rows within the viewport plus 400px each side
 are built and measured, and moving to an off-screen conflict scrolls by row (test:
 `large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). The rest
-*(planned)*: the file lists, the PR diff views, background diffs, and GitHub paging.
+A file chosen in a diff view's window is diffed off the UI thread (WORKSP-8). The rest
+*(planned)*: the file lists, the PR diff views, and GitHub paging.
 
 ## ARCH-6 Commands and the app instance *(planned)*
 

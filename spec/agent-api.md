@@ -21,7 +21,7 @@ Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): t
 reconnecting when the connection drops (a request the dropped connection could not send is
 sent again on the new one; one it sent is an error, since the app may have run it); the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
-the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1), `highlight`, `annotate`, `clear`, `layout`,
+the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
 `get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and
@@ -42,7 +42,7 @@ with a bar saying so, until the session's next command
 - `open_diff`: files between two revisions, or a revision and the work tree.
 - `open_pr`: a pull request by number or URL, on its overview, a file, or a thread (REVIEW-*).
 - `layout`: the whole split tree and which views each pane holds (WORKSP-2).
-- `highlight`, `annotate`, `clear` (WORKSP-4).
+- `highlight`, `annotate`, `clear`, `list_highlights` (WORKSP-4).
 - `focus`, `scroll`, `close`: a view, pane, or range.
 - `raise`: bring the session's window to the foreground, unless the user turned that off
   (WORKSP-7).
