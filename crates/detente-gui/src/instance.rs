@@ -259,11 +259,15 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             })?;
             Ok(Outcome::Highlighted { highlight })
         }
-        Command::Clear { view, highlight } => {
+        Command::Clear {
+            view,
+            highlight,
+            owner,
+        } => {
             let target = window(request.target, false, cx)?;
             let count = target
                 .workspace
-                .update(cx, |ws, cx| ws.clear(view, highlight, cx))?;
+                .update(cx, |ws, cx| ws.clear(view, highlight, owner, cx))?;
             Ok(Outcome::Cleared { count })
         }
         Command::ListHighlights => {
@@ -278,6 +282,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     path: h.path,
                     lines: h.lines,
                     style: h.style,
+                    owner: h.owner,
                     note: h.note,
                 })
                 .collect();

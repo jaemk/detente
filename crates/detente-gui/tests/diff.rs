@@ -143,6 +143,7 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
     let clear = Command::Clear {
         view: None,
         highlight: Some(1),
+        owner: None,
     };
     assert_eq!(run(vcx, clear), Ok(Outcome::Cleared { count: 1 }));
     assert_eq!(folds(vcx), [0..6, 21..32]);
@@ -1024,7 +1025,11 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
             (1, 2, "new.rs".into(), Style::Info, Some("why".into())),
         ]
     );
-    let clear = |view, highlight| Command::Clear { view, highlight };
+    let clear = |view, highlight| Command::Clear {
+        view,
+        highlight,
+        owner: None,
+    };
     assert_eq!(
         run(cx, clear(Some(1), Some(1))),
         Ok(Outcome::Cleared { count: 1 })

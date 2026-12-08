@@ -164,6 +164,8 @@ actions!(
         ListPulls,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
         MarkReviewed,
+        /// Highlight the selected lines as the user's, or remove that highlight (WORKSP-4).
+        ToggleHighlight,
         /// Choose the open question's first option (AGENT-4).
         ChooseOption1,
         /// Choose the open question's second option.
@@ -295,6 +297,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
+        KeyBinding::new("alt-h", ToggleHighlight, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, w),
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),

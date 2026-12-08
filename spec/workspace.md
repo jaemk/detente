@@ -78,9 +78,13 @@ keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). The 
 blocks between lines, so the shown file's notes are listed by line in a strip below the editor,
 each with a bar in its style, and clicking one goes to its lines; `clear` removes them as
 highlights. The command `list_highlights` reads the window's highlights, by view then id: each
-with its id, view, file, lines, style, and note. In a diff view a note is drawn inline, below
-the row of its last line (WORKSP-8). Not yet: character ranges, owners, and notes drawn inline
-in code views.
+with its id, view, file, lines, style, owner, and note. In a diff view a note is drawn inline, below
+the row of its last line (WORKSP-8). A highlight's owner is `agent`, or `user` for one the user
+made: `ToggleHighlight` (alt-h, in the `Workspace` context) highlights the selected lines of the
+focused pane's shown view (WORKSP-5; in a diff, lines of the new version) in the `info` style,
+or removes the user's highlight of just those lines. `clear` with an `owner` removes only that
+owner's (`crates/detente-gui/tests/workspace.rs`). Not yet: character ranges, and notes drawn
+inline in code views.
 
 ## WORKSP-5 Selection
 

@@ -1,6 +1,6 @@
 //! The highlights in a workspace window's code views (WORKSP-4), and showing one's lines.
 
-use detente_core::command::{Lines, Style};
+use detente_core::command::{Lines, Owner, Style};
 use detente_core::navigate::Location;
 use gpui::{App, Context, Window};
 use std::path::PathBuf;
@@ -15,6 +15,7 @@ pub struct Listed {
     pub path: PathBuf,
     pub lines: Lines,
     pub style: Style,
+    pub owner: Owner,
     pub note: Option<String>,
 }
 
@@ -31,6 +32,7 @@ impl Workspace {
                     path: h.path.clone(),
                     lines: h.lines,
                     style: h.style,
+                    owner: h.owner,
                     note: h.note.clone(),
                 })
             })
@@ -45,6 +47,7 @@ impl Workspace {
                 path: m.path.clone(),
                 lines: m.lines,
                 style: m.style,
+                owner: m.owner,
                 note: m.note.clone(),
             }));
         }
@@ -90,5 +93,34 @@ impl Workspace {
         code.update(cx, |code, cx| code.navigate(to, window, cx));
         cx.notify();
         Ok(())
+    }
+
+    /// Highlights the selected lines of the focused pane's shown view as the user's (WORKSP-4),
+    /// in the `info` style, or removes the user's highlight of just those lines. In a diff,
+    /// lines of the new version only. Returns the highlight made.
+    pub fn toggle_highlight(&mut self, cx: &mut Context<Self>) -> Result<Option<u64>, String> {
+        let selected = self.selection(None, cx)?;
+        if selected.base_lines == Some(selected.lines) {
+            return Err("the selected lines are not in the new version".into());
+        }
+        let (view, lines) = (selected.view.view, selected.lines);
+        let mine = self.listed_highlights(cx).into_iter().find(|h| {
+            h.owner == Owner::User
+                && h.view == view
+                && h.lines == lines
+                && h.path == selected.view.path
+        });
+        match mine {
+            Some(mine) => {
+                self.clear(Some(view), Some(mine.id), None, cx)?;
+                cx.notify();
+                Ok(None)
+            }
+            None => {
+                let id = self.mark(view, lines, Style::Info, Owner::User, None, cx)?;
+                cx.notify();
+                Ok(Some(id))
+            }
+        }
     }
 }

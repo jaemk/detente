@@ -811,8 +811,21 @@ impl<'a> Server<'a> {
     fn clear(&mut self, args: &Value) -> Result<Value, String> {
         let view = int(args, "view")?;
         let highlight = int(args, "highlight")?;
+        let owner = match string(args, "owner")?.as_deref() {
+            None => None,
+            Some("agent") => Some(command::Owner::Agent),
+            Some("user") => Some(command::Owner::User),
+            Some(other) => return Err(format!("owner must be agent or user, not {other}")),
+        };
         let target = self.own_window()?;
-        let outcome = self.send(target, Command::Clear { view, highlight })?;
+        let outcome = self.send(
+            target,
+            Command::Clear {
+                view,
+                highlight,
+                owner,
+            },
+        )?;
         to_value(outcome)
     }
 
@@ -1059,12 +1072,13 @@ fn tools() -> Value {
         {
             "name": "clear",
             "title": "Clear highlights",
-            "description": "Remove one highlight, every highlight of a view, or (with neither) every highlight in this session's window. Returns how many were removed.",
+            "description": "Remove one highlight, every highlight of a view, or (with neither) every highlight in this session's window. With `owner`, only those the agent made (`agent`) or the user made in the window (`user`); pass `agent` to leave the user's marks alone. Returns how many were removed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "view": { "type": "integer" },
                     "highlight": { "type": "integer" },
+                    "owner": { "type": "string", "enum": ["agent", "user"] },
                 },
             },
         },
@@ -1402,7 +1416,7 @@ fn tools() -> Value {
         {
             "name": "list_highlights",
             "title": "Read the highlights",
-            "description": "Read the highlights and annotations in this session's window, by view then id: each with its id, view, file, lines, style, and note. Those a tour or the lines of an open placed are listed too; clear removes one by its id.",
+            "description": "Read the highlights and annotations in this session's window, by view then id: each with its id, view, file, lines, style, owner, and note. Those with owner `user` are lines the user marked in the window (alt-h) to point at them; the rest are `agent`. Those a tour or the lines of an open placed are listed too; clear removes one by its id.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);
@@ -1649,6 +1663,7 @@ mod tests {
                         path: "a.rs".into(),
                         lines: Lines { start: 2, end: 3 },
                         style: Style::Info,
+                        owner: command::Owner::User,
                         note: Some("why".into()),
                     }],
                 }),
@@ -2137,7 +2152,12 @@ mod tests {
             added["structuredContent"],
             json!({"outcome": "highlighted", "highlight": 3})
         );
-        let cleared = call(&mut server, 4, "clear", json!({"view": 1}));
+        let cleared = call(
+            &mut server,
+            4,
+            "clear",
+            json!({"view": 1, "owner": "agent"}),
+        );
         assert_eq!(cleared["structuredContent"]["count"], 1);
         let annotated = call(
             &mut server,
@@ -2158,7 +2178,8 @@ mod tests {
             listed["structuredContent"]["highlights"],
             json!([{
                 "highlight": 3, "view": 1, "path": "a.rs",
-                "lines": {"start": 2, "end": 3}, "style": "info", "note": "why",
+                "lines": {"start": 2, "end": 3}, "style": "info", "owner": "user",
+                "note": "why",
             }])
         );
 
@@ -2193,6 +2214,7 @@ mod tests {
                 Command::Clear {
                     view: Some(1),
                     highlight: None,
+                    owner: Some(command::Owner::Agent),
                 }
             )
         );
