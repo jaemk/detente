@@ -182,8 +182,9 @@ Built: `Repo::mark_reviewed` and `Repo::last_reviewed` (`crates/detente-core/src
 snapshot is `HEAD` when the work tree matches it, holds tracked files only, and is kept as
 `refs/detente/reviewed/last` with a reflog of the earlier ones. The command `mark_reviewed`
 (and the MCP tool, AGENT-8) records one, and a diff with base `reviewed` (unless a revision has
-that name) is from the last snapshot (`crates/detente-gui/tests/diff.rs`). Not yet: marking
-from the window, and untracked files.
+that name) is from the last snapshot (`crates/detente-gui/tests/diff.rs`). The window's
+`MarkReviewed` action (secondary-alt-r, and Mark Reviewed in the Go menu) records one for the
+shown view's repository and lists it in the activity list. Not yet: untracked files.
 
 ## WORKSP-11 Appearance
 

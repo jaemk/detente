@@ -153,6 +153,8 @@ actions!(
         MessageAgent,
         /// List the shown repository's pull requests, or close the list (REVIEW-1).
         ListPulls,
+        /// Record the shown repository's work tree as reviewed (WORKSP-9).
+        MarkReviewed,
         /// Choose the open question's first option (AGENT-4).
         ChooseOption1,
         /// Choose the open question's second option.
@@ -278,6 +280,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
+        KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, w),
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),
@@ -406,6 +409,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Forward", GoForward),
                 MenuItem::separator(),
                 MenuItem::action("Pull Requests", ListPulls),
+                MenuItem::action("Mark Reviewed", MarkReviewed),
                 MenuItem::action("Next Tour Step", NextStep),
                 MenuItem::action("Previous Tour Step", PreviousStep),
                 MenuItem::action("Next Finding", NextFinding),

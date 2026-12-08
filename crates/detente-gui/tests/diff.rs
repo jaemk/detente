@@ -525,6 +525,20 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
             "nothing changed from {commit} to the work tree in a.rs"
         ))
     );
+
+    // The window's action records a snapshot of the shown view's repository and lists it.
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfour\nfive\nsix\n").unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::MarkReviewed);
+    let marked = detente_core::git::Repo::discover(d)
+        .unwrap()
+        .last_reviewed()
+        .unwrap();
+    assert_ne!(marked, commit);
+    let listed = vcx.update(|_, cx| w.workspace.read(cx).activity.last().unwrap().summary());
+    assert_eq!(listed, format!("mark reviewed {}", &marked[..7]));
 }
 
 #[gpui::test]

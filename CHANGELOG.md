@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Review snapshots: `mark_reviewed` (and Mark Reviewed in the window, secondary-alt-r) records the work tree as reviewed, and `open_diff` with base `reviewed` shows what changed since.
+- `add_review_comments` and `get_review`: an agent adds comments to the pending review of a pull request and reads it back.
+- Tour steps, question anchors, and findings can name files of a pull request.
+- `highlight`, `annotate`, and `clear` on diff views, with the annotations listed below the diff.
+- App menus and a new window action (secondary-shift-n).
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

@@ -1703,6 +1703,11 @@ impl Render for Workspace {
                     log::info!("{error}");
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::MarkReviewed, _, cx| {
+                if let Err(error) = this.mark_reviewed(cx) {
+                    log::info!("{error}");
+                }
+            }))
             .map(|root| self.question_keys(root, cx))
             .on_action(cx.listener(|this, _: &NextActivity, window, cx| {
                 if let Err(error) = this.step_activity(true, window, cx) {
