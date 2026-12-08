@@ -319,6 +319,15 @@ pub struct Finding {
     pub place: Place,
 }
 
+/// A comment for a pull request's pending review (AGENT-8): Markdown `body` on `lines` of the
+/// new version of `path`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub path: PathBuf,
+    pub lines: Lines,
+    pub body: String,
+}
+
 /// The user's triage of a finding.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -488,6 +497,14 @@ pub enum Command {
     /// comments (AGENT-6). The outcome lists those being sent; `in_review` is set on each once
     /// GitHub has it.
     ReviewFindings,
+    /// Adds `comments` to the pending review of pull request `pull`, which the window shows
+    /// (the one in front when `None`), starting a review when there is none; the user submits
+    /// it (AGENT-8). The outcome counts those being sent; the view reports what GitHub refuses.
+    AddReviewComments {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
+        comments: Vec<ReviewComment>,
+    },
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },
     /// Changes the given fields of finding `finding`.
@@ -584,6 +601,14 @@ pub enum Outcome {
         status: TourStatus,
         step: usize,
         reactions: Vec<Reaction>,
+    },
+    /// Comments being added to the pending review of pull request `pull`, and those already
+    /// in it.
+    Reviewing {
+        window: u64,
+        pull: u64,
+        sending: usize,
+        pending: usize,
     },
     /// Findings of a window, oldest first: those added, changed, or all of them.
     Findings {

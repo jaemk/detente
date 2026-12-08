@@ -39,7 +39,7 @@ fn review_body(state: &FindingState) -> String {
 
 impl Workspace {
     /// The pull request the window shows: the focused pane's when it shows one, else the first.
-    fn pull_view(&self, cx: &App) -> Option<Entity<DiffView>> {
+    pub(crate) fn pull_view(&self, cx: &App) -> Option<Entity<DiffView>> {
         let of_pull = |view: &View| {
             view.diff()
                 .filter(|diff| diff.read(cx).pull.is_some())
@@ -112,6 +112,73 @@ impl Workspace {
         })
         .detach();
         Ok(sending)
+    }
+
+    /// Adds `comments` to the pending review of pull request `pull`, which the window shows
+    /// (the one [`Self::pull_view`] picks when `None`), each on its lines in the new version of
+    /// a file the pull request changes, starting a review when there is none; the user submits
+    /// it (AGENT-8). Returns the pull request's number, how many are being sent, and how many
+    /// comments the review already had. The view reports those GitHub refuses.
+    pub fn add_review_comments(
+        &mut self,
+        pull: Option<u64>,
+        comments: Vec<detente_core::command::ReviewComment>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(u64, usize, usize), String> {
+        if comments.is_empty() {
+            return Err("no comments to add".into());
+        }
+        let number_of = |diff: &Entity<DiffView>| diff.read(cx).pull.as_ref().map(|p| p.number);
+        let diff = match pull {
+            None => self.pull_view(cx).ok_or("no pull request is shown")?,
+            Some(number) => self
+                .tabs()
+                .filter_map(|tab| tab.view.diff())
+                .find(|diff| number_of(diff) == Some(number))
+                .cloned()
+                .ok_or(format!(
+                    "pull request #{number} is not shown in the window; open it with open_pr"
+                ))?,
+        };
+        let (number, new) = {
+            let view = diff.read(cx);
+            let shown = view.pull.as_ref().ok_or("no pull request is shown")?;
+            let mut new = Vec::new();
+            for (i, comment) in comments.into_iter().enumerate() {
+                let problem = |e: String| format!("comment {i}: {e}");
+                let path = crate::instance::within(view.repo(), &comment.path).map_err(problem)?;
+                let path = path.to_string_lossy().into_owned();
+                if !shown.files.iter().any(|file| file.path == path) {
+                    return Err(problem(format!(
+                        "{path} is not a file of pull request #{}",
+                        shown.number
+                    )));
+                }
+                let lines = comment.lines;
+                if lines.start == 0 || lines.end < lines.start {
+                    return Err(problem(format!(
+                        "lines {}-{} are not a range of 1-based lines",
+                        lines.start, lines.end
+                    )));
+                }
+                if comment.body.trim().is_empty() {
+                    return Err(problem("the body is empty".into()));
+                }
+                new.push(NewThread {
+                    path,
+                    side: Side::Right,
+                    line: lines.end as u64,
+                    start_line: (lines.start < lines.end).then_some(lines.start as u64),
+                    body: comment.body,
+                });
+            }
+            (shown.number, new)
+        };
+        let (sending, pending) = (new.len(), diff.read(cx).pending_count());
+        diff.update(cx, |diff, cx| diff.add_to_review(new, window, cx))?
+            .detach();
+        Ok((number, sending, pending))
     }
 
     /// Adds `findings` to the window. Their paths are relative to their repository, and diff

@@ -71,6 +71,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Asked { window, .. }
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
+        | Outcome::Reviewing { window, .. }
         | Outcome::Visible { window, .. }
         | Outcome::Messages { window, .. }
         | Outcome::Proposed { window, .. }
@@ -364,6 +365,24 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 findings,
             })
         }
+        Command::AddReviewComments { pull, comments } => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            let (pull, sending, pending) = target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| {
+                        ws.add_review_comments(pull, comments, window, cx)
+                    })
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Reviewing {
+                window: target.workspace.read(cx).id,
+                pull,
+                sending,
+                pending,
+            })
+        }
         Command::GetTour { tour } => {
             let target = window(request.target, false, cx)?;
             tour_outcome(&target, tour, cx)
@@ -618,7 +637,7 @@ fn visible(target: &WorkspaceWindow, cx: &App) -> Outcome {
 }
 
 /// `path` relative to the root of `repo`: as given when relative, else with the root removed.
-fn within(repo: &Repo, path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn within(repo: &Repo, path: &Path) -> Result<PathBuf, String> {
     if path.is_relative() {
         return Ok(path.to_path_buf());
     }
