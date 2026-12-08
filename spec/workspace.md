@@ -172,7 +172,10 @@ The shown file's annotations are listed below the rows; clicking one goes to its
 `scroll` with a `path` shows that changed file, at `lines` when given.
 Where a run of removed lines is followed by as many added lines, the words that differ between
 each pair are filled more (`Diff::words`); pairs with no word in common are not.
-Not yet: side-by-side, collapsed context, renames, and computing off the UI thread.
+Unchanged rows more than 3 rows from a change, a review thread, or the comment box are folded
+into one row (`Item::Fold`, runs of 4 or more) that says how many; clicking it, or going to one
+of its lines (by key or command), unfolds them until another file is shown.
+Not yet: side-by-side, renames, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 

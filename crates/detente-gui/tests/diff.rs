@@ -86,6 +86,56 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
 }
 
 #[gpui::test]
+fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
+    use detente_gui::diff::Item;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let lines = |changed: &[usize]| -> String {
+        (1..=30)
+            .map(|n| match changed.contains(&n) {
+                true => format!("line {n} changed\n"),
+                false => format!("line {n}\n"),
+            })
+            .collect()
+    };
+    std::fs::write(d.join("a.rs"), lines(&[])).unwrap();
+    git(d, &["commit", "-qam", "three"]);
+    std::fs::write(d.join("a.rs"), lines(&[10, 16])).unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let folds = |vcx: &mut VisualTestContext| -> Vec<std::ops::Range<usize>> {
+        vcx.update(|_, cx| {
+            let items = view.read(cx).items.iter();
+            items
+                .filter_map(|item| match item {
+                    Item::Fold(rows) => Some(rows.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    // Rows 9-10 are line 10 and rows 16-17 line 16; three rows stay on each side, and the
+    // two rows between the changes' context are too few to fold.
+    assert_eq!(folds(vcx), [0..6, 21..32]);
+
+    // Going to a folded line unfolds its rows; a click on a fold does too.
+    let scroll = Command::Scroll {
+        view: 1,
+        lines: Some(Lines { start: 2, end: 2 }),
+        path: None,
+    };
+    assert!(run(vcx, scroll).is_ok());
+    assert_eq!(folds(vcx), [21..32]);
+    vcx.update(|_, cx| view.update(cx, |view, cx| view.unfold(21..32, cx)));
+    assert!(folds(vcx).is_empty());
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
 fn replaced_lines_mark_the_words_that_differ(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
