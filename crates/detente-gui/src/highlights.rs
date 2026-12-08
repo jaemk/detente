@@ -1,6 +1,6 @@
 //! The highlights in a workspace window's code views (WORKSP-4), and showing one's lines.
 
-use detente_core::command::{Lines, Owner, Style};
+use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::navigate::Location;
 use gpui::{App, Context, Window};
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ pub struct Listed {
     pub id: u64,
     pub path: PathBuf,
     pub lines: Lines,
+    pub columns: Option<Columns>,
     pub style: Style,
     pub owner: Owner,
     pub note: Option<String>,
@@ -31,6 +32,7 @@ impl Workspace {
                     id: h.id,
                     path: h.path.clone(),
                     lines: h.lines,
+                    columns: h.columns,
                     style: h.style,
                     owner: h.owner,
                     note: h.note.clone(),
@@ -46,6 +48,7 @@ impl Workspace {
                 id: m.id,
                 path: m.path.clone(),
                 lines: m.lines,
+                columns: None,
                 style: m.style,
                 owner: m.owner,
                 note: m.note.clone(),

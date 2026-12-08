@@ -213,10 +213,15 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 highlight: None,
             })
         }
-        Command::Highlight { view, lines, style } => {
+        Command::Highlight {
+            view,
+            lines,
+            columns,
+            style,
+        } => {
             let target = window(request.target, false, cx)?;
             let highlight = target.workspace.update(cx, |ws, cx| {
-                let highlight = ws.highlight(view, lines, style, cx)?;
+                let highlight = ws.highlight(view, lines, columns, style, cx)?;
                 let path = ws
                     .listed_highlights(cx)
                     .into_iter()
@@ -281,6 +286,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     view: h.view,
                     path: h.path,
                     lines: h.lines,
+                    columns: h.columns,
                     style: h.style,
                     owner: h.owner,
                     note: h.note,

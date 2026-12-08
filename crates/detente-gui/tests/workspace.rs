@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 
 use detente_core::command::{
-    Command, Direction, Highlighted, Layout, Lines, Outcome, Owner, Pane, Request, Split, Style,
-    Target, ViewInfo,
+    Columns, Command, Direction, Highlighted, Layout, Lines, Outcome, Owner, Pane, Request, Split,
+    Style, Target, ViewInfo,
 };
 use detente_gui::instance::{self, Instance};
 use gpui::{TestAppContext, VisualTestContext};
@@ -275,6 +275,7 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     let highlight = |view, start, end, style| Command::Highlight {
         view,
         lines: lines(start, end),
+        columns: None,
         style,
     };
     let clear = |view, highlight| Command::Clear {
@@ -311,6 +312,36 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
         Err("no view 9".into())
     );
     assert_eq!(highlights(cx, 1).1, vec![0..3, 8..13]);
+
+    // With columns, only those characters of the lines.
+    let columns = |start, end| Command::Highlight {
+        view: 1,
+        lines: lines(3, 3),
+        columns: Some(Columns { start, end }),
+        style: Style::Info,
+    };
+    assert_eq!(run(cx, Target::Focused, columns(2, 4)), added(4));
+    assert_eq!(highlights(cx, 1).1, vec![0..3, 8..13, 9..11]);
+    assert_eq!(
+        run(cx, Target::Focused, columns(4, 4)),
+        Err("columns 4-4 are not a range of characters in lines 3-3".into())
+    );
+    match run(cx, Target::Focused, Command::ListHighlights) {
+        Ok(Outcome::Highlights { highlights, .. }) => {
+            let listed: Vec<_> = highlights
+                .iter()
+                .map(|h| (h.highlight, h.columns))
+                .collect();
+            let narrowed = Some(Columns { start: 2, end: 4 });
+            assert_eq!(listed, vec![(1, None), (2, None), (4, narrowed), (3, None)]);
+        }
+        other => panic!("{other:?}"),
+    }
+    let clear_one = clear(None, Some(4));
+    assert_eq!(
+        run(cx, Target::Focused, clear_one),
+        Ok(Outcome::Cleared { count: 1 })
+    );
 
     let cleared = |count| Ok(Outcome::Cleared { count });
     assert_eq!(run(cx, Target::Focused, clear(None, Some(2))), cleared(1));
@@ -400,6 +431,7 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
     let highlight = Command::Highlight {
         view: 2,
         lines: lines(1, 1),
+        columns: None,
         style: Style::Error,
     };
     assert_eq!(run(cx, Target::Focused, highlight), added(3));
@@ -408,6 +440,7 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
         view,
         path: path.into(),
         lines: at,
+        columns: None,
         style,
         owner: Owner::Agent,
         note: note.map(Into::into),
@@ -1089,6 +1122,7 @@ fn highlights_follow_their_file(cx: &mut TestAppContext) {
         Command::Highlight {
             view: 1,
             lines: lines(1, 1),
+            columns: None,
             style: Style::Focus,
         },
     )
@@ -1140,7 +1174,12 @@ fn the_highlights_panel_shows_each_highlight(cx: &mut TestAppContext) {
         match run(
             cx,
             Target::Focused,
-            Command::Highlight { view, lines, style },
+            Command::Highlight {
+                view,
+                lines,
+                columns: None,
+                style,
+            },
         ) {
             Ok(Outcome::Highlighted { highlight }) => highlight,
             other => panic!("{other:?}"),
@@ -1473,6 +1512,7 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     let highlight = Command::Highlight {
         view: 1,
         lines: lines(1, 1),
+        columns: None,
         style: Style::Warning,
     };
     let Ok(Outcome::Highlighted { highlight }) = run(cx, Target::Focused, highlight) else {

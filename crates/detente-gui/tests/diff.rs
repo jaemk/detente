@@ -986,6 +986,7 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     let highlight = |start, end| Command::Highlight {
         view: 1,
         lines: Lines { start, end },
+        columns: None,
         style: Style::Focus,
     };
     assert_eq!(
