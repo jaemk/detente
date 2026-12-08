@@ -170,8 +170,9 @@ lines of the new version of a file it changes, starting a review when there is n
 published until the user submits the review (REVIEW-6). The result counts the comments being
 sent and those the review already had; the view reports those GitHub refuses. It is refused
 when the pull request is not shown, a path is not one of its files, or a body is empty
-(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). Not yet: the rest, and
-the activity list entries.
+(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). It and
+`review_findings` (AGENT-6) add an entry to the activity list, `review #N: K comments`, which
+goes to the pull request's view. Not yet: the rest.
 
 ## AGENT-9 User to agent
 

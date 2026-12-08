@@ -114,6 +114,25 @@ impl Workspace {
         Ok(sending)
     }
 
+    /// Adds an activity entry (WORKSP-10) for `comments` comments added to the pending review
+    /// of pull request `pull` (the one [`Self::pull_view`] picks when `None`), in its view.
+    pub fn record_review(&mut self, pull: Option<u64>, comments: usize, cx: &mut Context<Self>) {
+        let shown = self.pull_view(cx);
+        let found = self.tabs().find_map(|tab| {
+            let diff = tab.view.diff()?;
+            let number = diff.read(cx).pull.as_ref()?.number;
+            let wanted = match pull {
+                Some(pull) => pull == number,
+                None => shown.as_ref() == Some(diff),
+            };
+            wanted.then_some((tab.id, number))
+        });
+        if let Some((view, number)) = found {
+            let did = crate::activity::Did::Reviewed { number, comments };
+            self.record(view, None, did, cx);
+        }
+    }
+
     /// Adds `comments` to the pending review of pull request `pull`, which the window shows
     /// (the one [`Self::pull_view`] picks when `None`), each on its lines in the new version of
     /// a file the pull request changes, starting a review when there is none; the user submits
