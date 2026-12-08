@@ -139,8 +139,8 @@ the UI thread (ARCH-5). A diff can also show a proposed patch that is not applie
 Built: the command `open_diff`: the files changed from `base` to `rev`, or to the work tree
 (untracked files included, ignored ones not), within a file or directory or the whole
 repository; `base` defaults to the parent of `rev`, or `HEAD`, and nothing changed is refused.
-The tab lists the changed files (added, modified, deleted; a rename is a deletion and an
-addition) in a virtualized list beside the selected file's diff, with every line of both
+The tab lists the changed files (added, modified, deleted, renamed; a file git finds
+renamed is one entry diffed against its old path, headed `old -> new`) in a virtualized list beside the selected file's diff, with every line of both
 versions (`detente_core::diff`, patience line diff) as virtualized rows: each row's line numbers
 in the old and new version, removed lines filled red and added lines green with a bar at their
 edge, syntax highlighting, the counts of removed and added lines, and the cursor's row outlined
@@ -175,7 +175,7 @@ each pair are filled more (`Diff::words`); pairs with no word in common are not.
 Unchanged rows more than 3 rows from a change, a review thread, or the comment box are folded
 into one row (`Item::Fold`, runs of 4 or more) that says how many; clicking it, or going to one
 of its lines (by key or command), unfolds them until another file is shown.
-Not yet: side-by-side, renames, and computing off the UI thread.
+Not yet: side-by-side, and computing off the UI thread.
 
 ## WORKSP-9 Review snapshots
 

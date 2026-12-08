@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tour steps, question anchors, and findings can name files of a pull request.
 - `highlight`, `annotate`, and `clear` on diff views, with the annotations listed below the diff.
 - Diffs fold unchanged lines away from changes.
+- Diffs show a renamed file as one entry against its old path.
 - Diffs mark the words that differ in replaced lines.
 - `scroll` takes a `path` to choose the shown file of a diff.
 - App menus and a new window action (secondary-shift-n).

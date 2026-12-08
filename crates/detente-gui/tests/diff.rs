@@ -136,6 +136,46 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn renamed_files_diff_against_their_old_path(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["checkout", "-q", "a.rs"]);
+    git(d, &["mv", "a.rs", "b.rs"]);
+    std::fs::write(d.join("b.rs"), "one\nTWO\nthree\nfour\n").unwrap();
+    git(d, &["commit", "-qam", "three"]);
+    assert_eq!(
+        run(cx, diff(d, "", Some("HEAD~1"), Some("HEAD"))),
+        opened(1)
+    );
+    assert_eq!(
+        shown(cx, 1).1,
+        [
+            Row::Same { old: 1, new: 1 },
+            Row::Same { old: 2, new: 2 },
+            Row::Same { old: 3, new: 3 },
+            Row::Added { new: 4 },
+        ]
+    );
+    let w = window(cx);
+    let (files, heading) = cx.update(|cx| {
+        let diff = w.workspace.read(cx).diff(1).unwrap().read(cx);
+        let files: Vec<_> = diff
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.from.clone(), f.status))
+            .collect();
+        (files, diff.heading())
+    });
+    assert_eq!(
+        files,
+        [("b.rs".into(), Some("a.rs".into()), Status::Renamed)]
+    );
+    assert_eq!(heading, "a.rs -> b.rs");
+    VisualTestContext::from_window(w.handle, cx).run_until_parked();
+}
+
+#[gpui::test]
 fn replaced_lines_mark_the_words_that_differ(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
