@@ -457,9 +457,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },
-    /// Scrolls view `view` to `lines`: of its file, or in a diff, of the shown file's new
-    /// version. Nothing is highlighted.
-    Scroll { view: u64, lines: Lines },
+    /// Scrolls view `view` to `lines`: of its file, or in a diff, of the new version of the
+    /// shown file, which becomes `path` when given. Nothing is highlighted. One of `lines` and
+    /// `path` is needed, and `path` only names a file of a diff.
+    Scroll {
+        view: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<Lines>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
+    },
     /// Reads the lines each pane shows.
     GetVisible,
     /// Reads the messages the user sent from the window since the last read, and clears them.

@@ -681,7 +681,23 @@ fn views_are_focused_and_scrolled_and_what_is_in_view_read(cx: &mut TestAppConte
         Err("no pane 9".into())
     );
 
-    let scroll = |view, lines| Command::Scroll { view, lines };
+    let scroll = |view, lines| Command::Scroll {
+        view,
+        lines: Some(lines),
+        path: None,
+    };
+    assert_eq!(
+        run(
+            cx,
+            Target::Focused,
+            Command::Scroll {
+                view: 2,
+                lines: None,
+                path: Some("a.rs".into()),
+            }
+        ),
+        Err("view 2 is not a diff".into())
+    );
     run(cx, Target::Focused, scroll(2, lines(3, 4))).unwrap();
     assert_eq!(tabs(cx)[0].0[1].3, 2, "the cursor is on the first line");
     assert_eq!(tabs(cx)[0].1, 0, "the shown view stays");

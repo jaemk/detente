@@ -57,7 +57,8 @@ suffix. Tools return the ids of the views and marks they made.
 - `get_visible`: each pane's visible line range.
 
 Built: `focus` shows a view in its pane (or a pane's shown view) and focuses it; `scroll` moves
-a view's cursor to a line without a highlight, in a diff of the shown file's new version;
+a view's cursor to a line without a highlight, in a diff of the shown file's new version, and
+with a `path` shows that changed file of a diff;
 `get_visible` gives each pane's shown view and the lines in view, in a diff of the shown file's
 new version (its old version when only removed lines are)
 (`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/diff.rs`).

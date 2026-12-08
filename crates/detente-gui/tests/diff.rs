@@ -226,6 +226,36 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     vcx.update(|window, cx| view1.update(cx, |d, cx| d.set_filter("", window, cx)));
     assert_eq!(listed(vcx), [0, 1, 2]);
 
+    // `scroll` chooses the shown file by its path, absolute or in the repository.
+    let scroll = |path: &Path, line: Option<usize>| Command::Scroll {
+        view: 1,
+        lines: line.map(|line| Lines {
+            start: line,
+            end: line,
+        }),
+        path: Some(path.to_path_buf()),
+    };
+    assert!(run(vcx, scroll(Path::new("src/new.rs"), None)).is_ok());
+    assert_eq!(view(vcx).1, 2);
+    assert!(run(vcx, scroll(&d.join("a.rs"), Some(3))).is_ok());
+    let (_, selected, row, _) = view(vcx);
+    assert_eq!((selected, row), (0, Some(Row::Same { old: 3, new: 3 })));
+    assert_eq!(
+        run(vcx, scroll(Path::new("b.rs"), None)),
+        Err("b.rs did not change".into())
+    );
+    assert_eq!(
+        run(
+            vcx,
+            Command::Scroll {
+                view: 1,
+                lines: None,
+                path: None
+            }
+        ),
+        Err("scroll takes lines or a path".into())
+    );
+
     // A directory limits the diff; the layout names the file shown.
     assert_eq!(run(vcx, diff(d, "src", Some("HEAD~1"), None)), opened(2));
     let Ok(Outcome::Layout { views, .. }) = run(vcx, Command::GetLayout) else {
@@ -646,10 +676,11 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     assert_eq!(listed(cx), []);
     let scroll = |line| Command::Scroll {
         view: 1,
-        lines: Lines {
+        lines: Some(Lines {
             start: line,
             end: line,
-        },
+        }),
+        path: None,
     };
     assert!(run(cx, scroll(1)).is_ok());
     assert_eq!(

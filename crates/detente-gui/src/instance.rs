@@ -501,13 +501,13 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
-        Command::Scroll { view, lines } => {
+        Command::Scroll { view, lines, path } => {
             let target = window(request.target, false, cx)?;
             let workspace = target.workspace.clone();
             target
                 .handle
                 .update(cx, |_, window, cx| {
-                    workspace.update(cx, |ws, cx| ws.scroll(view, lines, window, cx))
+                    workspace.update(cx, |ws, cx| ws.scroll(view, lines, path, window, cx))
                 })
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))

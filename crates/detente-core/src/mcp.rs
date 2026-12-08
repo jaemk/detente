@@ -289,10 +289,14 @@ impl<'a> Server<'a> {
                 .and_then(to_value),
             "scroll" => int(&args, "view")
                 .and_then(|view| view.ok_or_else(|| "scroll needs a view".to_string()))
-                .and_then(|view| Ok((view, lines(&args)?.ok_or("scroll needs start_line")?)))
-                .and_then(|(view, lines)| {
+                .and_then(|view| {
+                    let lines = lines(&args)?;
+                    let path = string(&args, "path")?.map(|path| self.dir.join(path));
+                    if lines.is_none() && path.is_none() {
+                        return Err("scroll needs start_line or a path".to_string());
+                    }
                     let target = self.own_window()?;
-                    self.send(target, Command::Scroll { view, lines })
+                    self.send(target, Command::Scroll { view, lines, path })
                 })
                 .and_then(to_value),
             "propose_patch" => self.propose_patch(&args),
@@ -1323,15 +1327,16 @@ fn tools() -> Value {
         {
             "name": "scroll",
             "title": "Scroll a view",
-            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. Use open to also highlight them. Returns the layout as get_layout does.",
+            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. In a diff or pull request view, path chooses the shown file among the changed ones, with or without lines. Use open to also highlight them. Needs start_line or path. Returns the layout as get_layout does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "view": { "type": "integer" },
                     "start_line": { "type": "integer", "minimum": 1 },
                     "end_line": { "type": "integer", "minimum": 1 },
+                    "path": { "type": "string", "description": "A changed file of a diff view to show, absolute or relative to the server's directory." },
                 },
-                "required": ["view", "start_line"],
+                "required": ["view"],
             },
         },
         {
@@ -2824,11 +2829,29 @@ mod tests {
             sent.borrow().last().unwrap().1,
             Command::Scroll {
                 view: 2,
-                lines: Lines { start: 10, end: 20 }
+                lines: Some(Lines { start: 10, end: 20 }),
+                path: None,
             }
         );
         let lineless = call(&mut server, 10, "scroll", json!({"view": 2}));
-        assert_eq!(lineless["content"][0]["text"], "scroll needs start_line");
+        assert_eq!(
+            lineless["content"][0]["text"],
+            "scroll needs start_line or a path"
+        );
+        call(
+            &mut server,
+            10,
+            "scroll",
+            json!({"view": 2, "path": "b.rs"}),
+        );
+        assert_eq!(
+            sent.borrow().last().unwrap().1,
+            Command::Scroll {
+                view: 2,
+                lines: None,
+                path: Some(dir.path().join("b.rs")),
+            }
+        );
 
         let visible = call(&mut server, 11, "get_visible", json!({}));
         assert_eq!(
