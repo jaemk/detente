@@ -528,7 +528,7 @@ impl Workspace {
         &self,
         view: Option<u64>,
         cx: &gpui::App,
-    ) -> Result<(ViewInfo, Lines, Option<Lines>, String), String> {
+    ) -> Result<command::Selected, String> {
         let tab = match view {
             Some(id) => self
                 .tabs()
@@ -544,20 +544,33 @@ impl Workspace {
         let code = match &tab.view {
             View::Code(code) => code,
             View::Diff(diff) => {
-                let (new, old, text) = diff.read(cx).selection();
+                let diff = diff.read(cx);
+                let (new, old, text) = diff.selection();
                 let (lines, base_lines) = match (new, old) {
                     (Some(new), old) => (new, old),
                     (None, Some(old)) => (old, Some(old)),
                     (None, None) => return Err(format!("view {} shows no lines", tab.id)),
                 };
-                return Ok((info(tab, cx), lines, base_lines, text));
+                return Ok(command::Selected {
+                    view: info(tab, cx),
+                    lines,
+                    base_lines,
+                    columns: diff.columns(),
+                    text,
+                });
             }
         };
         let editor = code.read(cx).editor.read(cx);
         let text = editor.text().to_string();
         let range = editor.selected_range();
         let selected = text.get(range.clone()).unwrap_or_default().to_owned();
-        Ok((info(tab, cx), Lines::spanning(&text, range), None, selected))
+        Ok(command::Selected {
+            view: info(tab, cx),
+            lines: Lines::spanning(&text, range.clone()),
+            base_lines: None,
+            columns: Some(command::Columns::spanning(&text, range)),
+            text: selected,
+        })
     }
 
     /// What each pane shows: its shown view and the lines in view.

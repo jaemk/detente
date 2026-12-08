@@ -158,7 +158,36 @@ pub struct Selected {
     pub lines: Lines,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_lines: Option<Lines>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Columns>,
     pub text: String,
+}
+
+/// The characters a selection starts and ends at, counted from 1: `start` in its first line,
+/// and `end`, the column after its last character, in its last line. Equal on one line when
+/// nothing is selected: the cursor's column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Columns {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Columns {
+    /// The columns of byte range `range` of `text`, whose lines are [`Lines::spanning`]'s.
+    pub fn spanning(text: &str, range: Range<usize>) -> Columns {
+        let (from, to) = (range.start.min(text.len()), range.end.min(text.len()));
+        let column_at = |offset: usize| {
+            let before = text.get(..offset).unwrap_or(text);
+            let line = before.rfind('\n').map_or(0, |newline| newline + 1);
+            before[line..].chars().count() + 1
+        };
+        // A selection ending after a line break ends on the line before, past its end.
+        let ends_line = to > from && text.as_bytes()[to - 1] == b'\n';
+        Columns {
+            start: column_at(from),
+            end: column_at(if ends_line { to - 1 } else { to }),
+        }
+    }
 }
 
 /// What an option of a question shows: a file at lines, or with `diff` its changes.
@@ -620,14 +649,13 @@ pub enum Outcome {
     /// A view's selection: the lines it spans (the cursor's line when nothing is selected) and
     /// the selected text, empty when nothing is. In a diff view, `lines` are in `rev`, and
     /// `base_lines` in `base`; a selection of removed lines only has `lines` in `base`.
+    /// `columns` are where it starts and ends within its first and last line: in a code view
+    /// always (the cursor's column when nothing is selected), in a diff view when text within
+    /// lines is selected rather than rows.
     Selection {
         window: u64,
         #[serde(flatten)]
-        view: ViewInfo,
-        lines: Lines,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        base_lines: Option<Lines>,
-        text: String,
+        selection: Selected,
     },
     /// The question asked, unique within its window.
     Asked {

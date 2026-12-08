@@ -649,13 +649,17 @@ fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
     )
     .unwrap();
     let selection = |cx: &mut TestAppContext, view| match run(cx, Target::Focused, get(view)) {
-        Ok(Outcome::Selection {
+        Ok(Outcome::Selection { window, selection }) => (
             window,
-            view,
-            lines,
-            text,
-            ..
-        }) => (window, view.view, view.path, lines, text),
+            selection.view.view,
+            selection.view.path,
+            selection.lines,
+            selection.text,
+        ),
+        other => panic!("{other:?}"),
+    };
+    let columns = |cx: &mut TestAppContext| match run(cx, Target::Focused, get(None)) {
+        Ok(Outcome::Selection { selection, .. }) => selection.columns.map(|c| (c.start, c.end)),
         other => panic!("{other:?}"),
     };
     assert_eq!(
@@ -663,6 +667,7 @@ fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
         (1, 2, "a.rs".into(), lines(3, 3), String::new()),
         "the cursor's line in the focused view"
     );
+    assert_eq!(columns(cx), Some((1, 1)), "the cursor's column");
 
     // a.rs is "one\ntwo\nthree\nfour\n".
     let editor = cx.update(|cx| {
@@ -675,6 +680,11 @@ fn selections_are_read_with_their_text(cx: &mut TestAppContext) {
         selection(cx, None),
         (1, 2, "a.rs".into(), lines(2, 3), "two\nthree".into())
     );
+    assert_eq!(columns(cx), Some((1, 6)), "to after the last character");
+    cx.update(|cx| editor.update(cx, |e, cx| e.set_selected_range(5..8, cx)));
+    assert_eq!(columns(cx), Some((2, 4)), "to the line's end");
+    assert_eq!(selection(cx, None).4, "wo\n");
+    assert_eq!(selection(cx, None).3, lines(2, 2));
     assert_eq!(selection(cx, Some(1)).1, 1, "another view by id");
     assert_eq!(
         run(cx, Target::Focused, get(Some(9))),

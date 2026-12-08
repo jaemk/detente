@@ -951,6 +951,20 @@ impl DiffView {
         Some(from..to.max(from))
     }
 
+    /// The columns the selected text starts and ends at, in the lines of its first and last
+    /// rows. `None` when whole rows are selected, or nothing is.
+    pub fn columns(&self) -> Option<detente_core::command::Columns> {
+        let (start, end) = self.text_ends()?;
+        let column = |(row, at): (usize, usize)| {
+            let line = &self.diff.text[self.diff.spans.get(row)?.clone()];
+            Some(line.get(..at).unwrap_or(line).chars().count() + 1)
+        };
+        Some(detente_core::command::Columns {
+            start: column(start)?,
+            end: column(end)?,
+        })
+    }
+
     /// The selected text: the text within lines when that is selected, or the selected rows
     /// (the cursor's when none are), a line each.
     pub fn selected_text(&self) -> String {

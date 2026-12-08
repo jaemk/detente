@@ -502,13 +502,10 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         Command::GetSelection { view } => {
             let target = window(request.target, false, cx)?;
             let ws = target.workspace.read(cx);
-            let (view, lines, base_lines, text) = ws.selection(view, cx)?;
+            let selection = ws.selection(view, cx)?;
             Ok(Outcome::Selection {
                 window: ws.id,
-                view,
-                lines,
-                base_lines,
-                text,
+                selection,
             })
         }
         Command::Focus { view, pane } => {
