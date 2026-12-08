@@ -333,7 +333,8 @@ impl Workspace {
         if let Some(old) = self.opened_at.remove(&view) {
             let _ = self.clear(Some(view), Some(old), None, cx);
         }
-        let highlight = lines.and_then(|lines| self.highlight(view, lines, Style::Focus, cx).ok());
+        let highlight =
+            lines.and_then(|lines| self.highlight(view, lines, None, Style::Focus, cx).ok());
         if let Some(id) = highlight {
             self.opened_at.insert(view, id);
         }
@@ -363,15 +364,32 @@ impl Workspace {
     }
 
     /// Highlights `lines` of the file view `view` shows; for a diff view, of the new version of
-    /// the file it shows.
+    /// the file it shows. With `columns`, only those characters of the lines, in a code view.
     pub fn highlight(
         &mut self,
         view: u64,
         lines: Lines,
+        columns: Option<command::Columns>,
         style: Style,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        self.mark(view, lines, style, Owner::Agent, None, cx)
+        let Some(columns) = columns else {
+            return self.mark(view, lines, style, Owner::Agent, None, cx);
+        };
+        if self.diff(view).is_some() {
+            return Err("a diff view highlights whole lines, not columns".into());
+        }
+        let code = self.code_view(view)?;
+        let text = code.read(cx).editor.read(cx).value().to_string();
+        if lines.byte_range(&text).is_some() && columns.byte_range(lines, &text).is_none() {
+            return Err(format!(
+                "columns {}-{} are not a range of characters in lines {}-{}",
+                columns.start, columns.end, lines.start, lines.end
+            ));
+        }
+        let id = self.mark(view, lines, style, Owner::Agent, None, cx)?;
+        code.update(cx, |code, cx| code.narrow(id, columns, cx));
+        Ok(id)
     }
 
     /// Highlights `lines` of the file view `view` shows, with a Markdown note (WORKSP-4).

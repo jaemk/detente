@@ -779,8 +779,25 @@ impl<'a> Server<'a> {
             }
             None => Style::default(),
         };
+        let columns = match (int(args, "start_column")?, int(args, "end_column")?) {
+            (None, None) => None,
+            (Some(start), Some(end)) if start > 0 && end > 0 => Some(command::Columns {
+                start: start as usize,
+                end: end as usize,
+            }),
+            (Some(_), Some(_)) => return Err("columns are counted from 1".into()),
+            _ => return Err("start_column and end_column go together".into()),
+        };
         let target = self.own_window()?;
-        let outcome = self.send(target, Command::Highlight { view, lines, style })?;
+        let outcome = self.send(
+            target,
+            Command::Highlight {
+                view,
+                lines,
+                columns,
+                style,
+            },
+        )?;
         to_value(outcome)
     }
 
@@ -984,6 +1001,8 @@ fn tools() -> Value {
         highlight[key] = value.clone();
     }
     let mut annotate = highlight.clone();
+    highlight["start_column"] = json!({ "type": "integer", "minimum": 1, "description": "With end_column, highlights only characters of the lines, in a code view: the first character, 1-based, in start_line. get_selection's `columns` are these." });
+    highlight["end_column"] = json!({ "type": "integer", "minimum": 1, "description": "The column after the last character, in end_line." });
     annotate["note"] = json!({ "type": "string", "description": "Markdown." });
     annotate["style"]["description"] = json!("Defaults to info.");
     let mut mark = annotate.clone();
@@ -1066,7 +1085,7 @@ fn tools() -> Value {
         {
             "name": "highlight",
             "title": "Highlight lines",
-            "description": "Highlight lines of the file a view shows; in a diff view, lines of the new version of the file it shows, colored at their line numbers. Returns the highlight id.",
+            "description": "Highlight lines, or with columns a range of characters, of the file a view shows; in a diff view, lines of the new version of the file it shows, colored at their line numbers. Returns the highlight id.",
             "inputSchema": { "type": "object", "properties": highlight, "required": ["view", "start_line"] },
         },
         {
@@ -1416,7 +1435,7 @@ fn tools() -> Value {
         {
             "name": "list_highlights",
             "title": "Read the highlights",
-            "description": "Read the highlights and annotations in this session's window, by view then id: each with its id, view, file, lines, style, owner, and note. Those with owner `user` are lines the user marked in the window (alt-h) to point at them; the rest are `agent`. Those a tour or the lines of an open placed are listed too; clear removes one by its id.",
+            "description": "Read the highlights and annotations in this session's window, by view then id: each with its id, view, file, lines, columns (when not whole lines), style, owner, and note. Those with owner `user` are lines the user marked in the window (alt-h) to point at them; the rest are `agent`. Those a tour or the lines of an open placed are listed too; clear removes one by its id.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);
@@ -1662,6 +1681,7 @@ mod tests {
                         view: 1,
                         path: "a.rs".into(),
                         lines: Lines { start: 2, end: 3 },
+                        columns: None,
                         style: Style::Info,
                         owner: command::Owner::User,
                         note: Some("why".into()),
@@ -2146,7 +2166,10 @@ mod tests {
             &mut server,
             3,
             "highlight",
-            json!({"view": 1, "start_line": 2, "end_line": 4, "style": "warning"}),
+            json!({
+                "view": 1, "start_line": 2, "end_line": 4, "style": "warning",
+                "start_column": 5, "end_column": 9,
+            }),
         );
         assert_eq!(
             added["structuredContent"],
@@ -2203,6 +2226,7 @@ mod tests {
                 Command::Highlight {
                     view: 1,
                     lines: Lines { start: 2, end: 4 },
+                    columns: Some(command::Columns { start: 5, end: 9 }),
                     style: Style::Warning,
                 }
             )
@@ -2948,6 +2972,15 @@ mod tests {
                 json!({"view": 1, "start_line": 1, "style": "loud"})
             ))
             .starts_with("style: ")
+        );
+        assert_eq!(
+            text(call(
+                &mut server,
+                40,
+                "highlight",
+                json!({"view": 1, "start_line": 1, "start_column": 2})
+            )),
+            "start_column and end_column go together"
         );
         assert_eq!(
             text(call(&mut server, 5, "nope", json!({}))),

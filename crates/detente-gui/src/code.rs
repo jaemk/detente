@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
 
-use detente_core::command::{Lines, Owner, Style};
+use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
 use gpui::component::input::{
@@ -101,6 +101,8 @@ pub struct Highlight {
     pub id: u64,
     pub path: PathBuf,
     pub lines: Lines,
+    /// The characters marked, when not whole lines.
+    pub columns: Option<Columns>,
     pub style: Style,
     pub owner: Owner,
     /// A Markdown note shown with the lines, making the highlight an annotation.
@@ -369,10 +371,19 @@ impl CodeView {
             id,
             path: self.location.path.clone(),
             lines,
+            columns: None,
             style,
             owner,
             note,
         });
+        self.decorate(cx);
+    }
+
+    /// Narrows highlight `id` to `columns` of its lines.
+    pub fn narrow(&mut self, id: u64, columns: Columns, cx: &mut Context<Self>) {
+        if let Some(highlight) = self.highlights.iter_mut().find(|h| h.id == id) {
+            highlight.columns = Some(columns);
+        }
         self.decorate(cx);
     }
 
@@ -504,7 +515,13 @@ impl CodeView {
             .highlights
             .iter()
             .filter(|h| h.path == shown)
-            .filter_map(|h| Some((h.lines.byte_range(&text)?, color(h.style))))
+            .filter_map(|h| {
+                let range = match h.columns {
+                    Some(columns) => columns.byte_range(h.lines, &text),
+                    None => h.lines.byte_range(&text),
+                };
+                Some((range?, color(h.style)))
+            })
             .collect();
         let fills = drawn
             .iter()

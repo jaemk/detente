@@ -184,6 +184,30 @@ pub struct Columns {
 }
 
 impl Columns {
+    /// The byte range of these columns of `lines` of `text`: from `start` in the first line to
+    /// before `end` in the last, each clamped to its line's end. `None` when the lines are not
+    /// in `text`, a column is 0, or nothing is between them.
+    pub fn byte_range(&self, lines: Lines, text: &str) -> Option<Range<usize>> {
+        let within = lines.byte_range(text)?;
+        if self.start == 0 || self.end == 0 {
+            return None;
+        }
+        let span = &text[within.clone()];
+        let first = span.split('\n').next().unwrap_or(span);
+        let last_at = span.rfind('\n').map_or(0, |newline| newline + 1);
+        let last = &span[last_at..];
+        // The byte a 1-based column of `line` is at, or the line's end past it.
+        let at = |line: &str, column: usize| {
+            let line = line.trim_end_matches('\r');
+            line.char_indices()
+                .nth(column - 1)
+                .map_or(line.len(), |(byte, _)| byte)
+        };
+        let start = within.start + at(first, self.start);
+        let end = within.start + last_at + at(last, self.end);
+        (start < end).then_some(start..end)
+    }
+
     /// The columns of byte range `range` of `text`, whose lines are [`Lines::spanning`]'s.
     pub fn spanning(text: &str, range: Range<usize>) -> Columns {
         let (from, to) = (range.start.min(text.len()), range.end.min(text.len()));
@@ -581,6 +605,9 @@ pub enum Command {
     Highlight {
         view: u64,
         lines: Lines,
+        /// Only these characters of the lines, in a code view.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        columns: Option<Columns>,
         #[serde(default)]
         style: Style,
     },
@@ -615,6 +642,9 @@ pub struct Highlighted {
     /// The file it is on, within the view's repository.
     pub path: PathBuf,
     pub lines: Lines,
+    /// The characters highlighted, when not whole lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Columns>,
     pub style: Style,
     /// Who made it: an agent's command, or the user in the window.
     #[serde(default)]
@@ -861,6 +891,30 @@ mod tests {
         assert_eq!(lines(3, 2), None);
         assert_eq!(Lines { start: 2, end: 2 }.byte_range("a\nb"), Some(2..3));
         assert_eq!(Lines { start: 1, end: 1 }.byte_range(""), Some(0..0));
+    }
+
+    #[test]
+    fn columns_cover_their_bytes() {
+        let text = "one\ntw\u{e9}o\r\nthree\n";
+        let columns = |lines: (usize, usize), start, end| {
+            let lines = Lines {
+                start: lines.0,
+                end: lines.1,
+            };
+            Columns { start, end }.byte_range(lines, text)
+        };
+        assert_eq!(columns((1, 1), 2, 3), Some(1..2));
+        assert_eq!(columns((2, 2), 3, 5), Some(6..9), "characters, not bytes");
+        assert_eq!(
+            columns((2, 2), 2, 99),
+            Some(5..9),
+            "clamped, without the CRLF"
+        );
+        assert_eq!(columns((1, 3), 3, 2), Some(2..12), "across lines");
+        assert_eq!(columns((1, 1), 2, 2), None, "nothing between them");
+        assert_eq!(columns((1, 1), 9, 12), None, "past the line");
+        assert_eq!(columns((1, 1), 0, 2), None);
+        assert_eq!(columns((4, 4), 1, 2), None, "lines not in the text");
     }
 
     #[test]
