@@ -12,6 +12,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `add_review_comments` and `get_review`: an agent adds comments to the pending review of a pull request and reads it back.
 - Tour steps, question anchors, and findings can name files of a pull request.
 - `highlight`, `annotate`, and `clear` on diff views, with the annotations listed below the diff.
+- Diffs fold unchanged lines away from changes.
 - Diffs mark the words that differ in replaced lines.
 - `scroll` takes a `path` to choose the shown file of a diff.
 - App menus and a new window action (secondary-shift-n).
@@ -19,6 +20,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `detente mcp`: the first tool call after the app restarts no longer fails with "could not reach the detente app: Broken pipe"; a request the old connection could not send is sent on a new one.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

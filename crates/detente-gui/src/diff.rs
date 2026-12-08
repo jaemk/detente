@@ -64,10 +64,19 @@ pub struct Progress {
     pub lines: usize,
 }
 
+/// Unchanged rows shown on each side of a change; the rest are folded.
+const CONTEXT: usize = 3;
+
+/// The fewest rows worth folding.
+const FOLD: usize = 4;
+
 /// An item of the diff's list: a row, or the review threads under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Row(usize),
+    /// Unchanged rows away from any change, shown as one line until it is clicked or the
+    /// cursor goes to one of them.
+    Fold(Range<usize>),
     /// Threads (indexes into the pull request's) whose last line is the row before.
     Threads(Vec<usize>),
     /// Outdated threads, after the last row.
@@ -125,8 +134,10 @@ pub struct DiffView {
     cursor: usize,
     /// The list's items: every row, with threads after the rows they end on.
     pub items: Vec<Item>,
-    /// The index in `items` of each row.
+    /// The index in `items` of each row, or of the fold it is in.
     item_of_row: Vec<usize>,
+    /// Rows of the shown diff that are not folded though away from any change.
+    unfolded: Vec<Range<usize>>,
     lines: ListState,
     highlighter: SyntaxHighlighter,
     focus: FocusHandle,
@@ -254,6 +265,7 @@ impl DiffView {
             selected: 0,
             diff: Diff::default(),
             words: Vec::new(),
+            unfolded: Vec::new(),
             error: None,
             cursor: 0,
             items: Vec::new(),
@@ -393,9 +405,21 @@ impl DiffView {
         self.items.clear();
         self.item_of_row.clear();
         let draft_after = self.drafting.as_ref().map(|rows| rows.end - 1);
-        for row in 0..self.diff.rows.len() {
+        let folds = self.folds(after.keys().copied().chain(draft_after));
+        let mut folds = folds.into_iter().peekable();
+        let mut row = 0;
+        while row < self.diff.rows.len() {
+            if let Some(fold) = folds.next_if(|fold| fold.start == row) {
+                self.item_of_row
+                    .extend(std::iter::repeat_n(self.items.len(), fold.len()));
+                row = fold.end;
+                self.items.push(Item::Fold(fold));
+                continue;
+            }
             self.item_of_row.push(self.items.len());
             self.items.push(Item::Row(row));
+            let next = row + 1;
+            let row = std::mem::replace(&mut row, next);
             if let Some(threads) = after.remove(&row) {
                 self.items.push(Item::Threads(threads));
             }
@@ -407,6 +431,39 @@ impl DiffView {
             self.items.push(Item::Outdated(outdated));
         }
         self.lines.reset(self.items.len());
+    }
+
+    /// The runs of rows to fold: unchanged rows more than [`CONTEXT`] rows from a change and
+    /// from each of `shown` (rows with something under them), not unfolded, in runs of at
+    /// least [`FOLD`].
+    fn folds(&self, shown: impl Iterator<Item = usize>) -> Vec<Range<usize>> {
+        let count = self.diff.rows.len();
+        let mut keep = vec![false; count];
+        let changed = (0..count).filter(|&row| !matches!(self.diff.rows[row], Row::Same { .. }));
+        for row in changed.chain(shown) {
+            let near = row.saturating_sub(CONTEXT)..(row + CONTEXT + 1).min(count);
+            keep[near].fill(true);
+        }
+        for rows in &self.unfolded {
+            keep[rows.start.min(count)..rows.end.min(count)].fill(true);
+        }
+        let mut folds = Vec::new();
+        let mut row = 0;
+        while row < count {
+            let end = (row..count).find(|&r| keep[r]).unwrap_or(count);
+            if end - row >= FOLD {
+                folds.push(row..end);
+            }
+            row = end + 1;
+        }
+        folds
+    }
+
+    /// Shows the folded rows `rows`.
+    pub fn unfold(&mut self, rows: Range<usize>, cx: &mut Context<Self>) {
+        self.unfolded.push(rows);
+        self.lay_out();
+        cx.notify();
     }
 
     /// Scrolls to item `item` once the list has measured it, two frames on.
@@ -477,6 +534,7 @@ impl DiffView {
             .update(None, &ropey::Rope::from_str(&diff.text), None);
         self.words = diff.words();
         self.diff = diff;
+        self.unfolded.clear();
         self.error = error;
         self.drafting = None;
         self.lay_out();
@@ -623,6 +681,12 @@ impl DiffView {
 
     fn place_cursor(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = row.min(self.diff.rows.len().saturating_sub(1));
+        // The cursor's row is shown: going to a folded row unfolds its rows.
+        let item = self.item_of_row.get(self.cursor);
+        if let Some(Item::Fold(rows)) = item.and_then(|&item| self.items.get(item)).cloned() {
+            self.unfolded.push(rows);
+            self.lay_out();
+        }
         self.reveal(self.cursor);
         cx.notify();
     }
@@ -1135,7 +1199,7 @@ impl DiffView {
             Some(index) => {
                 let item = self.items.iter().position(|item| match item {
                     Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
-                    Item::Row(_) | Item::Draft => false,
+                    Item::Row(_) | Item::Fold(_) | Item::Draft => false,
                 });
                 if let Some(item) = item {
                     self.reveal_item_later(item, window);
@@ -1435,6 +1499,25 @@ impl DiffView {
     fn item(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.items.get(i).cloned() {
             Some(Item::Row(row)) => self.row(row, cx),
+            Some(Item::Fold(rows)) => {
+                let theme = cx.theme();
+                let label = match rows.len() {
+                    1 => "1 unchanged line".to_string(),
+                    count => format!("{count} unchanged lines"),
+                };
+                h_flex()
+                    .id(("fold", rows.start))
+                    .w_full()
+                    .pl(px(99.))
+                    .py_0p5()
+                    .cursor_pointer()
+                    .bg(theme.muted.opacity(0.5))
+                    .text_color(theme.muted_foreground)
+                    .hover(|d| d.bg(theme.list_active))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.unfold(rows.clone(), cx)))
+                    .into_any_element()
+            }
             Some(Item::Threads(threads) | Item::Outdated(threads)) => {
                 let cards: Vec<AnyElement> = threads
                     .into_iter()
