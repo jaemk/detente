@@ -811,6 +811,51 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
         })
     };
     assert_eq!(code(vcx), (None, "b.rs".into(), 2));
+
+    // With the caret on an identifier, F12 finds its definitions and shift-F12 its references,
+    // in the row's revision. The added row is "fn fresh() {}".
+    let at_caret = |vcx: &mut VisualTestContext, row, at, keys: &str| {
+        vcx.update(|window, cx| {
+            w.workspace.update(cx, |ws, cx| {
+                ws.focus_view(Some(1), None, window, cx).unwrap();
+            });
+            view.update(cx, |v, cx| v.set_caret(row, at, window, cx));
+        });
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).status.clone().unwrap_or_default())
+    };
+    assert_eq!(
+        at_caret(vcx, added, 4, "f12"),
+        "fresh: 2 definitions in the work tree"
+    );
+    assert_eq!(
+        at_caret(vcx, added, 0, "right right right f12"),
+        "fresh: 2 definitions in the work tree",
+        "the caret moved by keys"
+    );
+    assert_eq!(
+        at_caret(vcx, added, 9, "right right left shift-f12"),
+        "no identifier at the caret"
+    );
+    assert_eq!(
+        at_caret(vcx, added, 5, "shift-f12"),
+        "fresh: 3 references in the work tree"
+    );
+    let (choices, status) = vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        let code = ws.active_view().unwrap().code().unwrap().read(cx);
+        (code.choices.len(), code.status.clone())
+    });
+    assert_eq!((choices, status.as_str()), (3, "3 references to fresh"));
+    // Escape removes the caret, and F12 shows the line again.
+    assert_eq!(
+        at_caret(vcx, added, 4, "escape f12"),
+        "fresh: 3 references in the work tree",
+        "no search ran"
+    );
+    assert_eq!(code(vcx), (None, "b.rs".into(), 0));
+
     vcx.update(|window, cx| {
         w.workspace.update(cx, |ws, cx| {
             ws.focus_view(Some(1), None, window, cx).unwrap();

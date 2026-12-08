@@ -169,10 +169,12 @@ Keys, in the `Diff` key context:
 | PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
-| OpenInCode (the cursor's line in a code view, REVIEW-8) | f12 |
+| OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |
+| FindReferences (the references to the caret's identifier) | shift-f12 |
+| CaretLeft / CaretRight | left / right |
 | ToggleSplit (a diff side by side or unified, WORKSP-8) | alt-s |
 | ExtendDown / ExtendUp (select rows; shift-click too) | shift-down / shift-up |
-| ClearSelection | escape |
+| ClearSelection (and the caret) | escape |
 | CopyRows | secondary-c |
 | NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
 

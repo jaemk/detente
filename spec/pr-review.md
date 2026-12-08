@@ -145,6 +145,8 @@ searches for its definitions (NAVIGA-1) off the UI thread in the revision the ro
 view tab of the focused pane, the shown file's first, with the picker when there are several,
 and the diff's status bar says what was found (`crates/detente-gui/tests/diff.rs`). F12
 (`OpenInCode`) shows the cursor's line in a code view at the row's revision (the old path of a
-renamed file for a removed row), where definitions and references are a key away. Not yet:
-definitions and references by key without leaving the diff (its cursor has no column), and
-Checkout.
+renamed file for a removed row), where definitions and references are a key away. A click on
+a row's text places a caret there, drawn under its character, and left and right move it in the
+cursor's line; escape removes it. With the caret on an identifier, F12 searches for its
+definitions instead, and shift-F12 (`FindReferences`) for its references (NAVIGA-2), in the
+row's revision, listed in a code view's picker. Not yet: Checkout.
