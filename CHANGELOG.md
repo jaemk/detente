@@ -14,7 +14,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `highlight`, `annotate`, and `clear` on diff views, with each annotation drawn below its lines.
 - `list_highlights`: an agent reads the highlights and annotations in its window.
 - alt-h highlights the selected lines as the user's; highlights have an `owner`, and `clear` takes one.
-- `highlight` takes `start_column` and `end_column` to mark a range of characters in a code view.
+- `highlight` takes `start_column` and `end_column` to mark a range of characters in a code or diff view.
 - `follow_agent = false`: while the window is in use, the agent's opens, focus changes, and scrolls wait behind a bar (alt-g goes there).
 - Tabs the agent opened have a dot before their label, and `agent: true` in `get_layout`.
 - With `follow_agent` off, `ask`, `tour`, `tour_findings`, and `propose_patch` do not move the window while the user is using it.

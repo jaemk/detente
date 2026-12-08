@@ -48,7 +48,7 @@ impl Workspace {
                 id: m.id,
                 path: m.path.clone(),
                 lines: m.lines,
-                columns: None,
+                columns: m.columns,
                 style: m.style,
                 owner: m.owner,
                 note: m.note.clone(),
