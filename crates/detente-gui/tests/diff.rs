@@ -308,6 +308,25 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     assert_eq!(view(vcx).1, 2);
     vcx.simulate_keystrokes("f8");
     assert_eq!(view(vcx).1, 2, "the last file stays");
+
+    // A file's diff is computed off the UI thread: the shown file stays until it is ready,
+    // and a second step counts from the file being loaded.
+    let stepping = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| (stepping.read(cx).selected, stepping.read(cx).loading))
+    };
+    vcx.update(|window, cx| {
+        stepping.update(cx, |d, cx| {
+            d.step_file(-1, window, cx);
+            d.step_file(-1, window, cx);
+        })
+    });
+    assert_eq!(state(vcx), (2, Some(0)));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx), (0, None));
+    vcx.simulate_keystrokes("f8 f8");
+    assert_eq!(state(vcx), (2, None));
+
     vcx.simulate_keystrokes("shift-f8 alt-up");
     let (_, selected, row, _) = view(vcx);
     assert_eq!(

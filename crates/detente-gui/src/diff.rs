@@ -135,6 +135,8 @@ pub struct DiffView {
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
     pub selected: usize,
+    /// The index in `files` of the file whose diff is being computed to show next.
+    pub loading: Option<usize>,
     /// The shown file's diff; empty when it could not be read.
     pub diff: Diff,
     /// The words that differ in each row of `diff`, as byte ranges within its line.
@@ -283,6 +285,7 @@ impl DiffView {
             rev,
             files,
             selected: 0,
+            loading: None,
             diff: Diff::default(),
             words: Vec::new(),
             unfolded: Vec::new(),
@@ -550,15 +553,68 @@ impl DiffView {
         let Some(file) = self.files.get(index) else {
             return;
         };
-        self.selected = index;
-        let path = file.path.clone();
         let computed = compute(
             &self.repo,
-            &path,
+            &file.path,
             file.from.as_deref(),
             &self.base,
             self.rev.as_deref(),
         );
+        self.show(index, computed, window, cx);
+    }
+
+    /// Shows file `index` once its diff is computed, off the UI thread, at its first change or
+    /// its last (`at_last`). The shown file stays until then; a later choice replaces this one.
+    pub fn select_later(
+        &mut self,
+        index: usize,
+        at_last: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = self.files.get(index) else {
+            return;
+        };
+        self.loading = Some(index);
+        let (repo, path, from) = (self.repo.clone(), file.path.clone(), file.from.clone());
+        let (base, rev) = (self.base.clone(), self.rev.clone());
+        let wanted = path.clone();
+        let computed = cx.background_spawn(async move {
+            compute(&repo, &path, from.as_deref(), &base, rev.as_deref())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let computed = computed.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Not when another file was chosen since, or the list changed under this one.
+                let still = this.loading == Some(index)
+                    && this.files.get(index).is_some_and(|f| f.path == wanted);
+                if !still {
+                    return;
+                }
+                this.show(index, computed, window, cx);
+                if at_last && let Some(last) = this.diff.hunks().last().copied() {
+                    this.move_to(last, window, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Shows `computed`, the diff of file `index`, at its first change.
+    fn show(
+        &mut self,
+        index: usize,
+        computed: Result<Diff, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = self.files.get(index) else {
+            return;
+        };
+        self.selected = index;
+        self.loading = None;
+        let path = file.path.clone();
         let (diff, error) = match computed {
             Ok(diff) => (diff, None),
             Err(error) => (Diff::default(), Some(error)),
@@ -850,31 +906,36 @@ impl DiffView {
         };
         match hunks.into_iter().rfind(|&h| h < at) {
             Some(row) => self.move_to(row, window, cx),
-            None => {
-                let before = self.selected;
-                self.step_file(-1, window, cx);
-                if self.selected != before
-                    && let Some(last) = self.diff.hunks().last().copied()
-                {
-                    self.move_to(last, window, cx);
-                }
-            }
+            None => self.step_file_to(-1, true, window, cx),
         }
     }
 
     /// Shows the listed file `by` files after the shown one (before it when negative), if
     /// there is one. From a file the filters leave out, the next listed one after it is one on.
     pub fn step_file(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_file_to(by, false, window, cx);
+    }
+
+    /// [`Self::step_file`], counting from the file being loaded when there is one, to the
+    /// file's last change when `at_last`.
+    fn step_file_to(
+        &mut self,
+        by: isize,
+        at_last: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let listed = self.listed(cx);
-        let to = match listed.iter().position(|i| *i == self.selected) {
+        let from = self.loading.unwrap_or(self.selected);
+        let to = match listed.iter().position(|i| *i == from) {
             Some(at) => at as isize + by,
             None => {
-                let after = listed.iter().filter(|i| **i < self.selected).count() as isize;
+                let after = listed.iter().filter(|i| **i < from).count() as isize;
                 if by > 0 { after + by - 1 } else { after + by }
             }
         };
         if let Some(&index) = usize::try_from(to).ok().and_then(|to| listed.get(to)) {
-            self.select(index, window, cx);
+            self.select_later(index, at_last, window, cx);
         }
     }
 
@@ -1795,6 +1856,7 @@ impl DiffView {
             .px_2()
             .pl(px(8. + 12. * depth as f32))
             .when(i == self.selected, |d| d.bg(theme.list_active))
+            .when(self.loading == Some(i), |d| d.bg(theme.list_hover))
             .child(div().flex_none().text_color(color).child(mark))
             .child(
                 div()
@@ -1811,7 +1873,9 @@ impl DiffView {
                 d.child(div().flex_none().text_xs().text_color(muted).child("gen"))
             })
             .children(check.map(|c| div().flex_none().child(c)))
-            .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.select_later(i, false, window, cx)),
+            )
             .into_any_element()
     }
 
