@@ -248,6 +248,7 @@ impl<'a> Server<'a> {
                 .own_window()
                 .and_then(|t| self.send(t, Command::ReviewFindings))
                 .and_then(to_value),
+            "add_review_comments" => self.add_review_comments(&args),
             "await_tour" => self.await_tour(&args),
             "cancel_tour" => self.cancel_tour(&args),
             "add_findings" => self.add_findings(&args),
@@ -603,6 +604,39 @@ impl<'a> Server<'a> {
             return Err("add_findings needs findings".into());
         }
         let outcome = self.send_making_window(Command::AddFindings { findings })?;
+        to_value(outcome)
+    }
+
+    fn add_review_comments(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let mut comments = Vec::new();
+        for (i, item) in args
+            .get("comments")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let path = string(item, "path")?.ok_or(format!("comment {i} needs a path"))?;
+            let lines = lines(item)?.ok_or(format!("comment {i} needs start_line"))?;
+            let body = string(item, "body")?
+                .filter(|body| !body.trim().is_empty())
+                .ok_or(format!("comment {i} needs a body"))?;
+            comments.push(command::ReviewComment {
+                path: dir.join(path),
+                lines,
+                body,
+            });
+        }
+        if comments.is_empty() {
+            return Err("add_review_comments needs comments".into());
+        }
+        let pull = int(args, "pull")?;
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::AddReviewComments { pull, comments })?;
         to_value(outcome)
     }
 
@@ -1346,6 +1380,31 @@ fn tools() -> Value {
     ]);
     let mut all = tools.as_array().cloned().unwrap_or_default();
     all.push(review_findings);
+    let mut comment = json!({
+        "path": { "type": "string", "description": "A file the pull request changes, absolute or relative to `repo` or the server's working directory." },
+        "body": { "type": "string", "description": "The comment, in Markdown; a ```suggestion block proposes replacing the lines." },
+    });
+    for (key, value) in lines.as_object().into_iter().flatten() {
+        comment[key] = value.clone();
+    }
+    all.push(json!({
+        "name": "add_review_comments",
+        "title": "Add comments to the review",
+        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of the new version of a file the pull request changes. Nothing is published until the user submits the review in the window. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "comments": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "object", "properties": comment, "required": ["path", "start_line", "body"] },
+                },
+                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+                "repo": { "type": "string", "description": "Directory relative paths start from." },
+            },
+            "required": ["comments"],
+        },
+    }));
     all.extend(views.as_array().cloned().unwrap_or_default());
     Value::Array(all)
 }
@@ -1509,6 +1568,14 @@ mod tests {
                         findings: Vec::new(),
                     })
                 }
+                (Target::Window(window), Command::AddReviewComments { pull, comments }) => {
+                    Ok(Outcome::Reviewing {
+                        window,
+                        pull: pull.unwrap_or(12),
+                        sending: comments.len(),
+                        pending: 0,
+                    })
+                }
                 (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
@@ -1605,6 +1672,7 @@ mod tests {
                     | Command::GetLayout
                     | Command::ListFindings
                     | Command::ReviewFindings
+                    | Command::AddReviewComments { .. }
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -1680,6 +1748,7 @@ mod tests {
                 "update_finding",
                 "list_findings",
                 "review_findings",
+                "add_review_comments",
                 "focus",
                 "scroll",
                 "get_visible",
@@ -2256,6 +2325,63 @@ mod tests {
         assert_eq!(
             sent.borrow()[1],
             (Target::Window(5), Command::ReviewFindings)
+        );
+    }
+
+    #[test]
+    fn add_review_comments_runs_in_the_session_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let comment = json!({"path": "a.rs", "start_line": 2, "end_line": 3, "body": "why"});
+        let early = call(
+            &mut server,
+            1,
+            "add_review_comments",
+            json!({"comments": [comment]}),
+        );
+        assert_eq!(
+            early["content"][0]["text"],
+            "nothing is open yet; call open first"
+        );
+        call(&mut server, 2, "open", json!({"path": "a.rs"}));
+        for (args, refusal) in [
+            (json!({}), "add_review_comments needs comments"),
+            (
+                json!({"comments": [{"path": "a.rs", "body": "b"}]}),
+                "comment 0 needs start_line",
+            ),
+            (
+                json!({"comments": [{"path": "a.rs", "start_line": 1, "body": " "}]}),
+                "comment 0 needs a body",
+            ),
+        ] {
+            let refused = call(&mut server, 3, "add_review_comments", args);
+            assert_eq!(refused["content"][0]["text"], refusal);
+        }
+        let done = call(
+            &mut server,
+            4,
+            "add_review_comments",
+            json!({"comments": [comment], "pull": 7}),
+        );
+        assert_eq!(
+            done["structuredContent"],
+            json!({"outcome": "reviewing", "window": 5, "pull": 7, "sending": 1, "pending": 0})
+        );
+        assert_eq!(
+            sent.borrow()[1],
+            (
+                Target::Window(5),
+                Command::AddReviewComments {
+                    pull: Some(7),
+                    comments: vec![command::ReviewComment {
+                        path: dir.path().join("a.rs"),
+                        lines: Lines { start: 2, end: 3 },
+                        body: "why".into(),
+                    }],
+                }
+            )
         );
     }
 

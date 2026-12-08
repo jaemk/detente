@@ -164,6 +164,15 @@ The agent can also run the window's other commands: review snapshots (WORKSP-9),
 resolution (CONFLI-*), continuing or aborting operations (GITOPS-6), and pull request comments
 and reviews (REVIEW-*). Each appears in the activity list (WORKSP-10).
 
+Built: the command `add_review_comments` and the MCP tool of the same name add comments to the
+pending review of a pull request the window shows (by number, else the one in front), each on
+lines of the new version of a file it changes, starting a review when there is none. Nothing is
+published until the user submits the review (REVIEW-6). The result counts the comments being
+sent and those the review already had; the view reports those GitHub refuses. It is refused
+when the pull request is not shown, a path is not one of its files, or a body is empty
+(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). Not yet: the rest, and
+the activity list entries.
+
 ## AGENT-9 User to agent
 
 The user can send the selection with a note to the agent's queue from the window;

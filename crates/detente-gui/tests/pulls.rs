@@ -1488,3 +1488,165 @@ fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
         "no other diff view is opened"
     );
 }
+
+#[gpui::test]
+fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
+    use detente_core::command::{Lines, ReviewComment};
+
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
+                Ok(if query.contains("addPullRequestReviewThread") {
+                    json!({"data": {"addPullRequestReviewThread": {"thread": {
+                        "id": "T_added", "path": vars["path"], "diffSide": vars["side"],
+                        "line": vars["line"], "startLine": vars["startLine"],
+                        "originalLine": vars["line"], "isResolved": false, "isOutdated": false,
+                        "comments": {"nodes": [{"id": "C_p", "author": {"login": "me"},
+                            "body": vars["body"], "createdAt": "2026-12-06T00:00:00Z",
+                            "url": "u", "state": "PENDING"}]}}}}})
+                } else {
+                    json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let comment = |path: &Path, start, end, body: &str| ReviewComment {
+        path: path.to_path_buf(),
+        lines: Lines { start, end },
+        body: body.into(),
+    };
+    let add = |pull, comments| Command::AddReviewComments { pull, comments };
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "c.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run(cx, add(None, vec![comment(Path::new("a.rs"), 1, 1, "x")])),
+        Err("no pull request is shown".into())
+    );
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull(&base_tip, &head, "Fix")),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    for (pull, comments, refusal) in [
+        (None, vec![], "no comments to add"),
+        (
+            Some(13),
+            vec![comment(Path::new("a.rs"), 1, 1, "x")],
+            "pull request #13 is not shown in the window; open it with open_pr",
+        ),
+        (
+            None,
+            vec![
+                comment(Path::new("a.rs"), 1, 1, "x"),
+                comment(Path::new("c.rs"), 1, 1, "x"),
+            ],
+            "comment 1: c.rs is not a file of pull request #12",
+        ),
+        (
+            None,
+            vec![comment(Path::new("a.rs"), 2, 1, "x")],
+            "comment 0: lines 2-1 are not a range of 1-based lines",
+        ),
+        (
+            None,
+            vec![comment(Path::new("a.rs"), 1, 1, " ")],
+            "comment 0: the body is empty",
+        ),
+    ] {
+        assert_eq!(run(vcx, add(pull, comments)), Err(refusal.into()));
+    }
+    assert!(sent.lock().unwrap().is_empty(), "nothing was sent");
+
+    // Paths are in the repository, absolute or not.
+    let comments = vec![
+        comment(&d.join("a.rs"), 1, 1, "first"),
+        comment(Path::new("b.rs"), 1, 2, "second"),
+    ];
+    assert_eq!(
+        run(vcx, add(Some(12), comments)),
+        Ok(Outcome::Reviewing {
+            window: 1,
+            pull: 12,
+            sending: 2,
+            pending: 0
+        })
+    );
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let state = vcx.update(|_, cx| {
+        let view = ws.read(cx).diff(2).unwrap().read(cx);
+        (
+            view.pull.as_ref().unwrap().pending_review.clone(),
+            view.pending_count(),
+            view.notice.clone(),
+        )
+    });
+    assert_eq!(
+        state,
+        (
+            Some("PRR_1".into()),
+            2,
+            Some("added 2 to the review".into())
+        )
+    );
+    let again = run(vcx, add(None, vec![comment(Path::new("a.rs"), 1, 1, "x")]));
+    assert!(matches!(
+        again,
+        Ok(Outcome::Reviewing {
+            sending: 1,
+            pending: 2,
+            ..
+        })
+    ));
+    vcx.run_until_parked();
+    let sent = sent.lock().unwrap();
+    let calls: Vec<Value> = sent
+        .iter()
+        .map(|body| {
+            let vars = &body["variables"];
+            json!([
+                vars["review"],
+                vars["path"],
+                vars["startLine"],
+                vars["line"],
+                vars["side"],
+                vars["body"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            json!([null, null, null, null, null, null]),
+            json!(["PRR_1", "a.rs", null, 1, "RIGHT", "first"]),
+            json!(["PRR_1", "b.rs", 1, 2, "RIGHT", "second"]),
+            json!(["PRR_1", "a.rs", null, 1, "RIGHT", "x"]),
+        ]
+    );
+}
