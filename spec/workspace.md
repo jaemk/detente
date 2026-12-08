@@ -132,7 +132,12 @@ move), with Go there (`GoToAgent`, alt-g, and in the Go menu) and Dismiss; the a
 that is not held drops it. The outcome of a held command has `held: true`
 (`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the
 question's text box does not take the focus, and the tour's first step waits behind the bar
-(`crates/detente-gui/tests/tours.rs`). Not yet: badges.
+(`crates/detente-gui/tests/tours.rs`).
+
+A view opened by a command of an agent session (AGENT-1) has a dot before its tab's label, and
+`agent: true` in `get_layout`'s views; one opened by `detente open` or in the window does not
+(`crates/detente-gui/tests/workspace.rs`). Highlights have an owner (WORKSP-4). Not yet: a badge
+on the agent's highlights.
 
 On GNOME, a Wayland window that asks to come forward only gets marked as wanting attention
 unless a key or button was just pressed in the app, so the agent cannot raise one. An X11 window

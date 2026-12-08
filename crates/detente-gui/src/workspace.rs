@@ -112,6 +112,8 @@ pub struct Workspace {
     next_pane: u64,
     next_split: u64,
     next_view: u64,
+    /// The views an agent session opened.
+    agent_views: std::collections::HashSet<u64>,
     next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
     opened_at: HashMap<u64, u64>,
@@ -184,6 +186,7 @@ impl Workspace {
             next_pane: 2,
             next_split: 1,
             next_view: 1,
+            agent_views: Default::default(),
             next_highlight: 1,
             opened_at: HashMap::new(),
             questions: Vec::new(),
@@ -557,7 +560,7 @@ impl Workspace {
 
     /// What each view shows, by view id.
     pub fn views(&self, cx: &gpui::App) -> Vec<ViewInfo> {
-        let mut views: Vec<ViewInfo> = self.tabs().map(|tab| info(tab, cx)).collect();
+        let mut views: Vec<ViewInfo> = self.tabs().map(|tab| self.info(tab, cx)).collect();
         views.sort_by_key(|v| v.view);
         views
     }
@@ -592,7 +595,7 @@ impl Workspace {
                     (None, None) => return Err(format!("view {} shows no lines", tab.id)),
                 };
                 return Ok(command::Selected {
-                    view: info(tab, cx),
+                    view: self.info(tab, cx),
                     lines,
                     base_lines,
                     columns: diff.columns(),
@@ -605,7 +608,7 @@ impl Workspace {
         let range = editor.selected_range();
         let selected = text.get(range.clone()).unwrap_or_default().to_owned();
         Ok(command::Selected {
-            view: info(tab, cx),
+            view: self.info(tab, cx),
             lines: Lines::spanning(&text, range.clone()),
             base_lines: None,
             columns: Some(command::Columns::spanning(&text, range)),
@@ -625,7 +628,7 @@ impl Workspace {
                 };
                 Some(command::Visible {
                     pane: pane.id,
-                    view: info(tab, cx),
+                    view: self.info(tab, cx),
                     lines,
                 })
             })
@@ -1485,12 +1488,13 @@ impl Workspace {
 
     fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (border, muted, active, primary, fg) = (
+        let (border, muted, active, primary, fg, info) = (
             theme.border,
             theme.muted_foreground,
             theme.list_active,
             theme.primary,
             theme.foreground,
+            theme.info,
         );
         let marked = pane.id == self.focused && matches!(self.root, Node::Split { .. });
         let id = pane.id;
@@ -1507,6 +1511,20 @@ impl Workspace {
                 .border_color(border)
                 .when(shown, |d| d.bg(active))
                 .when(!shown, |d| d.text_color(muted))
+                .when(self.by_agent(view), |d| {
+                    d.child(
+                        div()
+                            .id(("agent", view))
+                            .size_2()
+                            .flex_none()
+                            .rounded_full()
+                            .bg(info)
+                            .tooltip(|window, cx| {
+                                gpui::component::tooltip::Tooltip::new("Opened by the agent")
+                                    .build(window, cx)
+                            }),
+                    )
+                })
                 .child(label(&tab.view, cx))
                 .on_drag(
                     DraggedTab {
@@ -1654,26 +1672,50 @@ fn check(
     }
 }
 
-fn info(tab: &Tab, cx: &gpui::App) -> ViewInfo {
-    match &tab.view {
-        View::Code(view) => {
-            let view = view.read(cx);
-            ViewInfo {
-                view: tab.id,
-                repo: view.repo().root().to_path_buf(),
-                path: view.location.path.clone(),
-                rev: view.rev.clone(),
-                base: None,
-            }
+impl Workspace {
+    /// The id the next view opened gets.
+    pub fn next_view(&self) -> u64 {
+        self.next_view
+    }
+
+    /// Marks the open views with id `from` or later as opened by an agent (WORKSP-7).
+    pub fn mark_agent_views(&mut self, from: u64, cx: &mut Context<Self>) {
+        let made: Vec<u64> = self.tabs().map(|t| t.id).filter(|id| *id >= from).collect();
+        if !made.is_empty() {
+            self.agent_views.extend(made);
+            cx.notify();
         }
-        View::Diff(view) => {
-            let view = view.read(cx);
-            ViewInfo {
-                view: tab.id,
-                repo: view.repo().root().to_path_buf(),
-                path: view.path().to_path_buf(),
-                rev: view.rev.clone(),
-                base: Some(view.base.clone()),
+    }
+
+    /// Whether an agent opened view `view`.
+    pub fn by_agent(&self, view: u64) -> bool {
+        self.agent_views.contains(&view)
+    }
+
+    fn info(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
+        let agent = self.agent_views.contains(&tab.id);
+        match &tab.view {
+            View::Code(view) => {
+                let view = view.read(cx);
+                ViewInfo {
+                    view: tab.id,
+                    repo: view.repo().root().to_path_buf(),
+                    path: view.location.path.clone(),
+                    rev: view.rev.clone(),
+                    base: None,
+                    agent,
+                }
+            }
+            View::Diff(view) => {
+                let view = view.read(cx);
+                ViewInfo {
+                    view: tab.id,
+                    repo: view.repo().root().to_path_buf(),
+                    path: view.path().to_path_buf(),
+                    rev: view.rev.clone(),
+                    base: Some(view.base.clone()),
+                    agent,
+                }
             }
         }
     }

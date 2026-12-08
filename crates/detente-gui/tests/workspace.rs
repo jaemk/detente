@@ -554,6 +554,7 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
             path: "a.rs".into(),
             rev: Some("HEAD".into()),
             base: None,
+            agent: false,
         }
     );
 
@@ -1347,6 +1348,29 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
         title(cx, 1).as_deref(),
         Some("fix - detente: b.rs @ work tree")
     );
+
+    // The views the session opened are marked as the agent's; one opened without a session
+    // (`detente open`) in the same window is not, nor is the first window's.
+    on(
+        cx,
+        4,
+        None,
+        Target::Window(2),
+        open(d, "a.rs", Some("HEAD"), None),
+    )
+    .unwrap();
+    let agents = |cx: &mut TestAppContext, window| match on(
+        cx,
+        4,
+        None,
+        Target::Window(window),
+        Command::GetLayout,
+    ) {
+        Ok(Outcome::Layout { views, .. }) => views.iter().map(|v| v.agent).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(agents(cx, 2), [true, true, false]);
+    assert_eq!(agents(cx, 1), [false]);
 }
 
 #[gpui::test]
