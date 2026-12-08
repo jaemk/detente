@@ -159,6 +159,7 @@ Keys, in the `Diff` key context:
 | PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
+| OpenInCode (the cursor's line in a code view, REVIEW-8) | f12 |
 | ExtendDown / ExtendUp (select rows; shift-click too) | shift-down / shift-up |
 | ClearSelection | escape |
 | CopyRows | secondary-c |

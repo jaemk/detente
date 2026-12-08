@@ -724,6 +724,29 @@ impl Workspace {
     /// Searches for the definitions a diff view asks for off the UI thread, then shows them in
     /// a code view tab of the focused pane, with the picker when there are several; the diff's
     /// status bar says what was found (REVIEW-8).
+    /// Shows the file and line a diff view asked for in a code view of the focused pane, where
+    /// definitions and references are a key away (REVIEW-8).
+    fn open_file_of_diff(
+        &mut self,
+        diff: &Entity<DiffView>,
+        event: &crate::diff::OpenFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let repo = diff.read(cx).repo().clone();
+        let lines = Lines {
+            start: event.line,
+            end: event.line,
+        };
+        let (rev, path) = (event.rev.clone(), event.path.clone());
+        if let Err(error) = self.open(repo, rev, path, Some(lines), None, window, cx) {
+            diff.update(cx, |diff, cx| {
+                diff.status = Some(error);
+                cx.notify();
+            });
+        }
+    }
+
     fn open_definition(
         &mut self,
         diff: &Entity<DiffView>,
@@ -852,6 +875,8 @@ impl Workspace {
                 let files = crate::diff::changed(&repo, &base, rev.as_deref(), scope.as_deref())?;
                 let view = cx.new(|cx| DiffView::new(repo, scope, base, rev, files, window, cx));
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&view, window, Self::open_file_of_diff)
+                    .detach();
                 cx.subscribe_in(&view, window, Self::open_definition)
                     .detach();
                 self.add_tab(target, View::Diff(view))?
@@ -904,6 +929,8 @@ impl Workspace {
                     view
                 });
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&view, window, Self::open_file_of_diff)
+                    .detach();
                 cx.subscribe_in(&view, window, Self::open_definition)
                     .detach();
                 self.add_tab(target, View::Diff(view))?

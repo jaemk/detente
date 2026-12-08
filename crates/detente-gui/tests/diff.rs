@@ -607,6 +607,50 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
 
     let (_, status) = definition(cx, added, "nowhere");
     assert_eq!(status, "no definition of nowhere in the work tree");
+
+    // F12 shows the cursor's line in a code view at the row's revision.
+    let scroll = Command::Scroll {
+        view: 1,
+        lines: Some(Lines { start: 3, end: 3 }),
+        path: None,
+    };
+    assert!(run(cx, scroll).is_ok());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.focus_view(Some(1), None, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("f12");
+    let code = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = w.workspace.read(cx);
+            let code = ws.active_view().unwrap().code().unwrap().read(cx);
+            (
+                code.rev.clone(),
+                code.location.path.clone(),
+                code.location.line,
+            )
+        })
+    };
+    assert_eq!(code(vcx), (None, "b.rs".into(), 2));
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.focus_view(Some(1), None, window, cx).unwrap();
+        });
+        view.update(cx, |v, cx| {
+            v.show_file(Path::new("b.rs"), None, window, cx).unwrap();
+            v.move_by(
+                removed as isize - v.selected_rows().start as isize,
+                window,
+                cx,
+            );
+            v.open_in_code(cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(code(vcx), (Some(base), "b.rs".into(), 1));
 }
 
 #[gpui::test]

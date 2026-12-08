@@ -12,6 +12,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `add_review_comments` and `get_review`: an agent adds comments to the pending review of a pull request and reads it back.
 - Tour steps, question anchors, and findings can name files of a pull request.
 - `highlight`, `annotate`, and `clear` on diff views, with the annotations listed below the diff.
+- F12 in a diff shows the cursor's line in a code view at the row's revision.
 - Diffs fold unchanged lines away from changes.
 - Diffs show a renamed file as one entry against its old path.
 - Diffs mark the words that differ in replaced lines.
