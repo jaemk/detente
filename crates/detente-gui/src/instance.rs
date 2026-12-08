@@ -72,6 +72,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
         | Outcome::Reviewing { window, .. }
+        | Outcome::Review { window, .. }
         | Outcome::Visible { window, .. }
         | Outcome::Messages { window, .. }
         | Outcome::Proposed { window, .. }
@@ -388,6 +389,10 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 sending,
                 pending,
             })
+        }
+        Command::GetReview { pull } => {
+            let target = window(request.target, false, cx)?;
+            target.workspace.read(cx).review_state(pull, cx)
         }
         Command::GetTour { tour } => {
             let target = window(request.target, false, cx)?;

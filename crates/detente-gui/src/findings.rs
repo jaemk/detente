@@ -133,6 +133,61 @@ impl Workspace {
         }
     }
 
+    /// The view of pull request `pull`, which the window shows (the one [`Self::pull_view`]
+    /// picks when `None`).
+    fn review_view(&self, pull: Option<u64>, cx: &App) -> Result<Entity<DiffView>, String> {
+        let number_of = |diff: &Entity<DiffView>| diff.read(cx).pull.as_ref().map(|p| p.number);
+        match pull {
+            None => self.pull_view(cx).ok_or("no pull request is shown".into()),
+            Some(number) => self
+                .tabs()
+                .filter_map(|tab| tab.view.diff())
+                .find(|diff| number_of(diff) == Some(number))
+                .cloned()
+                .ok_or(format!(
+                    "pull request #{number} is not shown in the window; open it with open_pr"
+                )),
+        }
+    }
+
+    /// Where the pending review of pull request `pull` stands (as for
+    /// [`Self::add_review_comments`]), as an [`Outcome::Review`]: whether something is being
+    /// sent, the review's comments on lines of the new version, and why the last change sent
+    /// failed.
+    ///
+    /// [`Outcome::Review`]: detente_core::command::Outcome::Review
+    pub fn review_state(
+        &self,
+        pull: Option<u64>,
+        cx: &App,
+    ) -> Result<detente_core::command::Outcome, String> {
+        let diff = self.review_view(pull, cx)?;
+        let view = diff.read(cx);
+        let shown = view.pull.as_ref().ok_or("no pull request is shown")?;
+        let comments = shown
+            .threads
+            .iter()
+            .filter(|thread| thread.side == Side::Right)
+            .filter_map(|thread| {
+                let comment = thread.comments.iter().find(|c| c.pending)?;
+                let end = thread.line.or(thread.original_line)? as usize;
+                let start = thread.start_line.map_or(end, |line| line as usize);
+                Some(detente_core::command::ReviewComment {
+                    path: thread.path.clone().into(),
+                    lines: detente_core::command::Lines { start, end },
+                    body: comment.body.clone(),
+                })
+            })
+            .collect();
+        Ok(detente_core::command::Outcome::Review {
+            window: self.id,
+            pull: shown.number,
+            sending: view.sending,
+            comments,
+            error: view.sync_error.clone(),
+        })
+    }
+
     /// Adds `comments` to the pending review of pull request `pull`, which the window shows
     /// (the one [`Self::pull_view`] picks when `None`), each on its lines in the new version of
     /// a file the pull request changes, starting a review when there is none; the user submits
@@ -148,18 +203,7 @@ impl Workspace {
         if comments.is_empty() {
             return Err("no comments to add".into());
         }
-        let number_of = |diff: &Entity<DiffView>| diff.read(cx).pull.as_ref().map(|p| p.number);
-        let diff = match pull {
-            None => self.pull_view(cx).ok_or("no pull request is shown")?,
-            Some(number) => self
-                .tabs()
-                .filter_map(|tab| tab.view.diff())
-                .find(|diff| number_of(diff) == Some(number))
-                .cloned()
-                .ok_or(format!(
-                    "pull request #{number} is not shown in the window; open it with open_pr"
-                ))?,
-        };
+        let diff = self.review_view(pull, cx)?;
         let (number, new) = {
             let view = diff.read(cx);
             let shown = view.pull.as_ref().ok_or("no pull request is shown")?;

@@ -1615,6 +1615,24 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
             Some("added 2 to the review".into())
         )
     );
+    assert_eq!(
+        run(vcx, Command::GetReview { pull: Some(13) }),
+        Err("pull request #13 is not shown in the window; open it with open_pr".into())
+    );
+    assert_eq!(
+        run(vcx, Command::GetReview { pull: None }),
+        Ok(Outcome::Review {
+            window: 1,
+            pull: 12,
+            sending: false,
+            comments: vec![
+                comment(Path::new("a.rs"), 1, 1, "first"),
+                comment(Path::new("b.rs"), 1, 2, "second"),
+            ],
+            error: None,
+        }),
+        "the review lists what GitHub took"
+    );
     let again = run(vcx, add(None, vec![comment(Path::new("a.rs"), 1, 1, "x")]));
     assert!(matches!(
         again,

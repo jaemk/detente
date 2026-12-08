@@ -505,6 +505,12 @@ pub enum Command {
         pull: Option<u64>,
         comments: Vec<ReviewComment>,
     },
+    /// Reads where the pending review of pull request `pull` stands, as for
+    /// [`Command::AddReviewComments`].
+    GetReview {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
+    },
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },
     /// Changes the given fields of finding `finding`.
@@ -609,6 +615,17 @@ pub enum Outcome {
         pull: u64,
         sending: usize,
         pending: usize,
+    },
+    /// The pending review of pull request `pull`: whether a comment or review is being sent,
+    /// the review's comments on lines of the new version, and why the last change sent to
+    /// GitHub failed.
+    Review {
+        window: u64,
+        pull: u64,
+        sending: bool,
+        comments: Vec<ReviewComment>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// Findings of a window, oldest first: those added, changed, or all of them.
     Findings {
