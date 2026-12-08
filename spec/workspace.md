@@ -85,9 +85,9 @@ focused pane's shown view (WORKSP-5; in a diff, lines of the new version) in the
 or removes the user's highlight of just those lines. `clear` with an `owner` removes only that
 owner's (`crates/detente-gui/tests/workspace.rs`). `highlight` with `columns` (as WORKSP-5's:
 characters counted from 1, `start` in the first line and `end`, the column after the last, in
-the last line, each clamped to its line's end) fills only those characters in a code view, and
-`list_highlights` reports them; a diff view refuses columns. Not yet: character ranges in diff
-views, and notes drawn inline in code views.
+the last line, each clamped to its line's end) fills only those characters, in a code view or
+of the new version's lines in a diff view, and `list_highlights` reports them
+(`crates/detente-gui/tests/diff.rs`). Not yet: notes drawn inline in code views.
 
 ## WORKSP-5 Selection
 

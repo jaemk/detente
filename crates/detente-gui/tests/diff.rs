@@ -1065,6 +1065,42 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     );
     assert_eq!(listed(cx), []);
     assert_eq!(items(cx), [Item::Row(0)]);
+
+    // With columns, a highlight marks characters of the line rather than the line.
+    let columns = |start, end| Command::Highlight {
+        view: 1,
+        lines: Lines { start: 1, end: 1 },
+        columns: Some(detente_core::command::Columns { start, end }),
+        style: Style::Warning,
+    };
+    assert_eq!(
+        run(cx, columns(4, 4)),
+        Err("columns 4-4 are not a range of characters in lines 1-1".into())
+    );
+    assert_eq!(
+        run(cx, columns(4, 7)),
+        Ok(Outcome::Highlighted { highlight: 3 })
+    );
+    assert_eq!(
+        run(cx, columns(10, 99)),
+        Ok(Outcome::Highlighted { highlight: 4 }),
+        "columns past the line's end stop there"
+    );
+    let marked = cx.update(|cx| {
+        let ws = ws.read(cx);
+        let columns: Vec<_> = ws.listed_highlights(cx).iter().map(|h| h.columns).collect();
+        (ws.diff(1).unwrap().read(cx).marked_columns(0), columns)
+    });
+    let at = |start, end| Some(detente_core::command::Columns { start, end });
+    assert_eq!(
+        marked,
+        (
+            vec![(3..6, Style::Warning), (9..11, Style::Warning)],
+            vec![at(4, 7), at(10, 99)]
+        ),
+        "the function's name and its braces"
+    );
+    run(cx, clear(None, None)).unwrap();
     let scroll = |line| Command::Scroll {
         view: 1,
         lines: Some(Lines {

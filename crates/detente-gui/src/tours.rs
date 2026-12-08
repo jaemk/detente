@@ -286,6 +286,7 @@ impl Workspace {
                         id: 0,
                         path,
                         lines: mark.lines,
+                        columns: None,
                         style,
                         owner: Owner::Agent,
                         note,

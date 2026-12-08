@@ -1018,7 +1018,7 @@ fn tools() -> Value {
         highlight[key] = value.clone();
     }
     let mut annotate = highlight.clone();
-    highlight["start_column"] = json!({ "type": "integer", "minimum": 1, "description": "With end_column, highlights only characters of the lines, in a code view: the first character, 1-based, in start_line. get_selection's `columns` are these." });
+    highlight["start_column"] = json!({ "type": "integer", "minimum": 1, "description": "With end_column, highlights only characters of the lines: the first character, 1-based, in start_line. get_selection's `columns` are these." });
     highlight["end_column"] = json!({ "type": "integer", "minimum": 1, "description": "The column after the last character, in end_line." });
     annotate["note"] = json!({ "type": "string", "description": "Markdown." });
     annotate["style"]["description"] = json!("Defaults to info.");

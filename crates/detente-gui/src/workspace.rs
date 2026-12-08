@@ -391,16 +391,33 @@ impl Workspace {
         let Some(columns) = columns else {
             return self.mark(view, lines, style, Owner::Agent, None, cx);
         };
-        if self.diff(view).is_some() {
-            return Err("a diff view highlights whole lines, not columns".into());
+        let not_a_range = format!(
+            "columns {}-{} are not a range of characters in lines {}-{}",
+            columns.start, columns.end, lines.start, lines.end
+        );
+        if let Some(diff) = self.diff(view) {
+            let diff = diff.read(cx);
+            if !diff.has_lines(lines) {
+                return self.mark(view, lines, style, Owner::Agent, None, cx);
+            }
+            if !diff.has_columns(lines, columns) {
+                return Err(not_a_range);
+            }
+            let mark = crate::diff::Mark {
+                id: 0,
+                path: diff.path().to_path_buf(),
+                lines,
+                columns: Some(columns),
+                style,
+                owner: Owner::Agent,
+                note: None,
+            };
+            return self.mark_diff(view, mark, cx);
         }
         let code = self.code_view(view)?;
         let text = code.read(cx).editor.read(cx).value().to_string();
         if lines.byte_range(&text).is_some() && columns.byte_range(lines, &text).is_none() {
-            return Err(format!(
-                "columns {}-{} are not a range of characters in lines {}-{}",
-                columns.start, columns.end, lines.start, lines.end
-            ));
+            return Err(not_a_range);
         }
         let id = self.mark(view, lines, style, Owner::Agent, None, cx)?;
         code.update(cx, |code, cx| code.narrow(id, columns, cx));
@@ -446,6 +463,7 @@ impl Workspace {
                 id: 0,
                 path,
                 lines,
+                columns: None,
                 style,
                 owner,
                 note,

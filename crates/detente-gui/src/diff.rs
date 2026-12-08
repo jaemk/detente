@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use detente_core::command::{Lines, Owner, Style};
+use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::Repo;
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
@@ -51,6 +51,8 @@ pub struct Mark {
     pub id: u64,
     pub path: PathBuf,
     pub lines: Lines,
+    /// The characters marked, when not whole lines (WORKSP-4).
+    pub columns: Option<Columns>,
     pub style: Style,
     pub owner: Owner,
     /// A Markdown note on the lines, listed with the tour step.
@@ -861,6 +863,64 @@ impl DiffView {
             .max()
             .unwrap_or(0);
         1 <= lines.start && lines.start <= lines.end && lines.end <= last
+    }
+
+    /// The text of line `line` of the shown file's new version, when the diff shows it.
+    fn new_line(&self, line: usize) -> Option<&str> {
+        let row = self.diff.rows.iter().position(|row| match row {
+            Row::Same { new, .. } | Row::Added { new } => *new == line,
+            Row::Removed { .. } => false,
+        })?;
+        Some(&self.diff.text[self.diff.spans[row].clone()])
+    }
+
+    /// Whether `columns` of `lines` of the shown file's new version are a range of characters.
+    pub fn has_columns(&self, lines: Lines, columns: Columns) -> bool {
+        let text: Option<Vec<&str>> = (lines.start..=lines.end)
+            .map(|line| self.new_line(line))
+            .collect();
+        text.is_some_and(|text| {
+            let within = Lines {
+                start: 1,
+                end: text.len(),
+            };
+            columns.byte_range(within, &text.join("\n")).is_some()
+        })
+    }
+
+    /// The characters of row `row` that highlights with columns mark: byte ranges of the row's
+    /// text as shown (each tab as 4 spaces), each with its highlight's style.
+    pub fn marked_columns(&self, row: usize) -> Vec<(Range<usize>, Style)> {
+        let (Row::Same { new: line, .. } | Row::Added { new: line }) = self.diff.rows[row] else {
+            return Vec::new();
+        };
+        let text = &self.diff.text[self.diff.spans[row].clone()];
+        // The byte a 1-based column is at, or the line's end past it.
+        let at = |column: usize| {
+            text.char_indices()
+                .nth(column.saturating_sub(1))
+                .map_or(text.len(), |(byte, _)| byte)
+        };
+        let path = self.path();
+        self.marks
+            .iter()
+            .filter(|m| m.path == path && (m.lines.start..=m.lines.end).contains(&line))
+            .filter_map(|m| {
+                let columns = m.columns?;
+                let start = if line == m.lines.start {
+                    at(columns.start)
+                } else {
+                    0
+                };
+                let end = if line == m.lines.end {
+                    at(columns.end)
+                } else {
+                    text.len()
+                };
+                let shown = shown_offset(text, start)..shown_offset(text, end);
+                (!shown.is_empty()).then_some((shown, m.style))
+            })
+            .collect()
     }
 
     /// Moves the cursor to line `line` of the shown file's new version and scrolls to it.
@@ -2148,7 +2208,7 @@ impl DiffView {
         }
     }
 
-    /// The color of the last highlight on the row's line of the new version.
+    /// The color of the last whole-line highlight on the row's line of the new version.
     fn marked(&self, row: usize, cx: &gpui::App) -> Option<gpui::Hsla> {
         let (Row::Same { new: line, .. } | Row::Added { new: line }) = self.diff.rows[row] else {
             return None;
@@ -2157,6 +2217,7 @@ impl DiffView {
         self.marks
             .iter()
             .rev()
+            .filter(|m| m.columns.is_none())
             .find(|m| m.path == path && (m.lines.start..=m.lines.end).contains(&line))
             .map(|m| crate::code::style_color(m.style, cx.theme()))
     }
@@ -2224,6 +2285,24 @@ impl DiffView {
                 let shown = shown_offset(line, at);
                 Some(shown..shown + width)
             });
+        // Highlights of characters fill them, on the new version's side.
+        let marks: Vec<_> = match id {
+            "left-text" => Vec::new(),
+            _ => self.marked_columns(row),
+        }
+        .into_iter()
+        .map(|(range, style)| {
+            let fill = gpui::HighlightStyle {
+                background_color: Some(crate::code::style_color(style, theme).opacity(0.35)),
+                ..Default::default()
+            };
+            (range, fill)
+        })
+        .collect();
+        let styles: Vec<_> = match marks.is_empty() {
+            true => styles,
+            false => gpui::combine_highlights(styles, marks).collect(),
+        };
         let styles: Vec<_> = match caret {
             Some(caret) => {
                 let under = gpui::HighlightStyle {
