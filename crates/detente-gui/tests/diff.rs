@@ -601,13 +601,10 @@ fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
     let lines = |start, end| Lines { start, end };
     let selection = |cx: &mut VisualTestContext| match run(cx, Command::GetSelection { view: None })
     {
-        Ok(Outcome::Selection {
-            view,
-            lines,
-            base_lines,
-            text,
-            ..
-        }) => (view.base, lines, base_lines, text),
+        Ok(Outcome::Selection { selection: s, .. }) => {
+            assert_eq!(s.columns, None, "rows are selected, not text");
+            (s.view.base, s.lines, s.base_lines, s.text)
+        }
         other => panic!("{other:?}"),
     };
 
@@ -682,24 +679,30 @@ fn text_within_diff_lines_is_selected_and_copied(cx: &mut TestAppContext) {
         vcx.simulate_keystrokes(&format!("{}-c", detente_gui::SECONDARY));
         let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
         let selection = match run(vcx, Command::GetSelection { view: None }) {
-            Ok(Outcome::Selection { lines, text, .. }) => (lines, text),
+            Ok(Outcome::Selection { selection: s, .. }) => {
+                let columns = s.columns.unwrap();
+                (s.lines, (columns.start, columns.end), s.text)
+            }
             other => panic!("{other:?}"),
         };
-        assert_eq!(copied.as_deref(), Some(selection.1.as_str()));
+        assert_eq!(copied.as_deref(), Some(selection.2.as_str()));
         selection
     };
     let lines = |start, end| Lines { start, end };
 
-    assert_eq!(select((3, 1), (3, 4)), (lines(3, 3), "hre".into()));
-    assert_eq!(select((1, 1), (3, 2)), (lines(2, 3), "wo\nTWO\nth".into()));
+    assert_eq!(select((3, 1), (3, 4)), (lines(3, 3), (2, 5), "hre".into()));
+    assert_eq!(
+        select((1, 1), (3, 2)),
+        (lines(2, 3), (2, 3), "wo\nTWO\nth".into())
+    );
     assert_eq!(
         select((3, 2), (1, 1)),
-        (lines(2, 3), "wo\nTWO\nth".into()),
+        (lines(2, 3), (2, 3), "wo\nTWO\nth".into()),
         "from its end to its start"
     );
     assert_eq!(
         select((2, 1), (2, 99)),
-        (lines(2, 2), "WO".into()),
+        (lines(2, 2), (2, 4), "WO".into()),
         "past a line's end is its end"
     );
 

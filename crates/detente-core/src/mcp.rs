@@ -1136,7 +1136,7 @@ fn tools() -> Value {
         {
             "name": "get_selection",
             "title": "Read the user's selection",
-            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. Use it when the user refers to code they selected or the place their cursor is.",
+            "description": "Read what the user selected in this session's window (before the session opened one, the detente window the user focused last): the view and file, the lines the selection spans (the cursor's line when nothing is selected), and the selected text. In a diff, `lines` are in `rev` and `base_lines` in `base`; a selection of removed lines only has both in `base`. `columns` are the 1-based characters the selection starts at in its first line and ends before in its last: always in a code view (the cursor's column when nothing is selected), and in a diff when the user selected text within lines rather than rows. Use it when the user refers to code they selected or the place their cursor is.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "view": { "type": "integer", "description": "View id; the focused pane's shown view when omitted." } },
@@ -1727,16 +1727,19 @@ mod tests {
                         Target::Window(id) => id,
                         _ => 6,
                     },
-                    view: command::ViewInfo {
-                        view: view.unwrap_or(1),
-                        repo: "/r".into(),
-                        path: "a.rs".into(),
-                        rev: None,
-                        base: None,
+                    selection: command::Selected {
+                        view: command::ViewInfo {
+                            view: view.unwrap_or(1),
+                            repo: "/r".into(),
+                            path: "a.rs".into(),
+                            rev: None,
+                            base: None,
+                        },
+                        lines: Lines { start: 2, end: 3 },
+                        base_lines: None,
+                        columns: Some(command::Columns { start: 1, end: 6 }),
+                        text: "two\nthree".into(),
                     },
-                    lines: Lines { start: 2, end: 3 },
-                    base_lines: None,
-                    text: "two\nthree".into(),
                 }),
                 (
                     _,
@@ -2205,7 +2208,8 @@ mod tests {
             before["structuredContent"],
             json!({
                 "outcome": "selection", "window": 6, "view": 1, "repo": "/r", "path": "a.rs",
-                "lines": {"start": 2, "end": 3}, "text": "two\nthree",
+                "lines": {"start": 2, "end": 3}, "columns": {"start": 1, "end": 6},
+                "text": "two\nthree",
             })
         );
         call(&mut server, 2, "open", json!({"path": "a.rs"}));

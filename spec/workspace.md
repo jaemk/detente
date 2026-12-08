@@ -91,8 +91,10 @@ Built: the command `get_selection`, for a view or the focused pane's shown view:
 shows, the lines the selection spans (the cursor's line when nothing is selected), and the
 selected text (`crates/detente-gui/tests/workspace.rs`). In a diff view, the selected rows (the
 cursor's when none are): `lines` in `rev` and `base_lines` in `base`, or both in `base` for removed
-rows only (`crates/detente-gui/tests/diff.rs`). Not yet: character columns, and selections in
-the conflict view.
+rows only (`crates/detente-gui/tests/diff.rs`). `columns` are the characters, counted from 1,
+the selection starts at in its first line and ends before in its last: in a code view always
+(the cursor's column when nothing is selected), in a diff view when text within lines is
+selected rather than rows (WORKSP-8). Not yet: selections in the conflict view.
 
 ## WORKSP-6 History
 

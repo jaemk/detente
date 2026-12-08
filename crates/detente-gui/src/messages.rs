@@ -18,15 +18,7 @@ pub struct Composing {
 impl Workspace {
     /// Starts a message to the agent with the focused view's selection, focusing its note box.
     pub fn compose_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selection = self
-            .selection(None, cx)
-            .ok()
-            .map(|(view, lines, base_lines, text)| Selected {
-                view,
-                lines,
-                base_lines,
-                text,
-            });
+        let selection = self.selection(None, cx).ok();
         let note = match self.composing.take() {
             Some(composing) => composing.note,
             None => {
