@@ -92,6 +92,23 @@ enum Command {
     /// Connects to the app on the first tool call, starting it when it is not running. Set
     /// up Claude Code with `claude mcp add detente -- detente mcp`.
     Mcp,
+    /// Wait for the user to answer a question, finish a tour, or decide on a proposed patch
+    /// in the detente window, then print the result as JSON (AGENT-4).
+    ///
+    /// The MCP tools `ask`, `tour`, and `propose_patch` return this command for an agent to
+    /// run in the background. Exits 1 when `--timeout` passes first (printing the pending
+    /// result), 2 when the app can't be reached or has no such item.
+    Wait {
+        what: Waited,
+        /// The question, tour, or proposal id.
+        id: u64,
+        /// The window it is in.
+        #[arg(long)]
+        window: u64,
+        /// Give up after this many seconds.
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
     /// Run the app with no window, serving `detente open` and agents (ARCH-6).
     #[command(hide = true)]
     Serve,
@@ -110,6 +127,73 @@ enum Command {
         #[arg(long)]
         session: Option<String>,
     },
+}
+
+/// What `detente wait` waits for.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Waited {
+    Question,
+    Tour,
+    Patch,
+}
+
+/// How often `detente wait` asks the app, in milliseconds; `DETENTE_WAIT_POLL_MS` changes it.
+const WAIT_POLL_MS: u64 = 200;
+
+#[cfg(unix)]
+fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
+    use detente_core::command::Command as Cmd;
+    use std::time::{Duration, Instant};
+
+    let check = match what {
+        Waited::Question => Cmd::GetAnswer { question: id },
+        Waited::Tour => Cmd::GetTour { tour: id },
+        Waited::Patch => Cmd::GetProposal { proposal: id },
+    };
+    let poll = std::env::var("DETENTE_WAIT_POLL_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .unwrap_or(WAIT_POLL_MS);
+    let mut client = match connect() {
+        Ok(client) => client,
+        Err(error) => {
+            eprintln!("error: could not reach the detente app: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let start = Instant::now();
+    loop {
+        let outcome = match client.call(Target::Window(window), check.clone()) {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(error)) => {
+                eprintln!("error: {error}");
+                return ExitCode::from(2);
+            }
+            Err(error) => {
+                eprintln!("error: could not reach the detente app: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        let pending = outcome.pending();
+        let late = timeout.is_some_and(|secs| start.elapsed() >= Duration::from_secs(secs));
+        if !pending || late {
+            match serde_json::to_string(&outcome) {
+                Ok(json) => println!("{json}"),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    return ExitCode::from(2);
+                }
+            }
+            return ExitCode::from(u8::from(pending));
+        }
+        std::thread::sleep(Duration::from_millis(poll));
+    }
+}
+
+#[cfg(not(unix))]
+fn wait(_what: Waited, _id: u64, _window: u64, _timeout: Option<u64>) -> ExitCode {
+    eprintln!("error: `detente wait` needs a Unix socket, which this platform lacks");
+    ExitCode::from(2)
 }
 
 fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
@@ -282,6 +366,12 @@ fn main() -> ExitCode {
             };
             send(&command, target, session)
         }
+        Some(Command::Wait {
+            what,
+            id,
+            window,
+            timeout,
+        }) => wait(what, id, window, timeout),
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
         None => open_gui(),
@@ -482,6 +572,10 @@ fn mcp() -> ExitCode {
     })
     .with_recent(detente_core::recent::path())
     .with_relabel(|new| *label.borrow_mut() = new);
+    // Pending results name this program, which may not be on the agent's `PATH`.
+    if let Ok(exe) = std::env::current_exe() {
+        server = server.with_exe(&exe);
+    }
     let input = std::io::BufReader::new(std::io::stdin());
     match server.run(input, std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,

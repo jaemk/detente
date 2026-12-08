@@ -16,6 +16,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - alt-h highlights the selected lines as the user's; highlights have an `owner`, and `clear` takes one.
 - `highlight` takes `start_column` and `end_column` to mark a range of characters in a code view.
 - `follow_agent = false`: while the window is in use, the agent's opens, focus changes, and scrolls wait behind a bar (alt-g goes there).
+- `detente wait (question | tour | patch) ID --window W`: waits for the user in the window and prints the result.
 - F12 in a diff shows the cursor's line in a code view at the row's revision.
 - Diffs show side by side with alt-s or the Side by side checkbox.
 - Dragging over a diff's text selects text within lines.
@@ -27,6 +28,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Diffs mark the words that differ in replaced lines.
 - `scroll` takes a `path` to choose the shown file of a diff.
 - App menus and a new window action (secondary-shift-n).
+
+### Changed
+
+- `ask`, `tour`, `tour_findings`, and `propose_patch` return at once with status `pending` and `wait`, the command `detente wait ...` for the agent to run in the background, so the chat is not blocked while the window waits for the user. `timeout_seconds` waits in the call as before.
 
 ### Fixed
 

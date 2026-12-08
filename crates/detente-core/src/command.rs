@@ -852,6 +852,25 @@ pub fn parse_location(arg: &str) -> (PathBuf, Option<Lines>) {
     }
 }
 
+impl Outcome {
+    /// Whether this is a question, tour, or proposed patch the user has not settled yet.
+    pub fn pending(&self) -> bool {
+        matches!(
+            self,
+            Outcome::Answer {
+                answer: Answer::Pending,
+                ..
+            } | Outcome::Tour {
+                status: TourStatus::Pending,
+                ..
+            } | Outcome::Proposal {
+                status: ProposalStatus::Pending,
+                ..
+            }
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

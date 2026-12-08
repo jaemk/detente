@@ -71,9 +71,16 @@ answer. Each option may carry an anchor: a location and range, a diff, or a prop
 (AGENT-7); highlighting an option shows its anchor. The call returns the chosen options and any
 text.
 
-A call waits up to a timeout (default 50 seconds, under common client tool timeouts) and then
-returns `pending` with the question's id; `await_answer(id)` waits again. The question stays
-open in the window until answered or cancelled (by the user or `cancel_question`).
+A tool call that waits for the user blocks the agent's turn, so the user cannot talk to the agent
+in the chat meanwhile. So `ask` returns at once: `pending` with the question's id and `wait`, the
+shell command `detente wait question ID --window W` (CLI-8), which exits with the answer. The
+agent runs it as a background shell command and is told when it exits, and the chat stays free;
+when the user answers there instead, the agent cancels the question. `timeout_seconds` makes the
+call itself wait that long first, and `await_answer(id)` waits in a call (default 50 seconds,
+under common client tool timeouts). `tour`, `tour_findings` (AGENT-5, AGENT-6), and
+`propose_patch` (AGENT-7) return the same way, with `detente wait tour` and `detente wait patch`.
+The question stays open in the window until answered or cancelled (by the user or
+`cancel_question`).
 
 Built: the commands `ask`, `get_answer`, and `cancel_question`, and the MCP tools `ask`,
 `await_answer`, and `cancel_question`, which wait by checking `get_answer` every 200 ms. The

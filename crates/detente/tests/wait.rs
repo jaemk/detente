@@ -1,0 +1,106 @@
+//! `detente wait` (AGENT-4) against a stand-in app listening on a socket in a temporary
+//! directory.
+
+#![cfg(unix)]
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use assert_cmd::Command;
+use detente_core::command::{
+    Answer, Command as Cmd, Outcome, ProposalStatus, Request, Target, TourStatus,
+};
+use detente_core::ipc::{self, Bound};
+
+/// A stand-in app that records requests. Question 7 is answered and tour 3 done from the third
+/// time they are asked about; proposal 4 stays pending; there is nothing else.
+fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let Ok(Bound::Server(server)) = ipc::bind(socket) else {
+        panic!("bind {}", socket.display());
+    };
+    std::thread::spawn(move || {
+        server.serve(move |request| {
+            let mut seen = record.lock().unwrap();
+            seen.push(request.clone());
+            let settled = seen.len() >= 3;
+            match request.command {
+                Cmd::GetAnswer { question: 7 } => Ok(Outcome::Answer {
+                    question: 7,
+                    answer: match settled {
+                        true => Answer::Answered {
+                            chosen: vec![1],
+                            labels: vec!["b".into()],
+                            text: None,
+                        },
+                        false => Answer::Pending,
+                    },
+                }),
+                Cmd::GetTour { tour: 3 } => Ok(Outcome::Tour {
+                    tour: 3,
+                    status: match settled {
+                        true => TourStatus::Done,
+                        false => TourStatus::Pending,
+                    },
+                    step: 0,
+                    reactions: Vec::new(),
+                }),
+                Cmd::GetProposal { proposal: 4 } => Ok(Outcome::Proposal {
+                    proposal: 4,
+                    status: ProposalStatus::Pending,
+                    error: None,
+                    edited: None,
+                }),
+                _ => Err("no question 9".into()),
+            }
+        })
+    });
+    seen
+}
+
+fn wait(socket: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("detente")
+        .unwrap()
+        .arg("wait")
+        .args(args)
+        .env(ipc::SOCKET_ENV, socket)
+        .env("DETENTE_WAIT_POLL_MS", "1")
+        .assert()
+}
+
+#[test]
+fn waits_until_the_user_answers_and_prints_the_result() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+
+    wait(&socket, &["question", "7", "--window", "5"])
+        .success()
+        .stdout(
+            "{\"outcome\":\"answer\",\"question\":7,\"status\":\"answered\",\"chosen\":[1],\"labels\":[\"b\"]}\n",
+        );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "asked until it was answered");
+    assert!(seen.iter().all(|r| r.target == Target::Window(5)));
+    assert_eq!(seen[0].command, Cmd::GetAnswer { question: 7 });
+}
+
+#[test]
+fn waits_for_tours_and_gives_up_on_patches_after_the_timeout() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    app(&socket);
+
+    wait(&socket, &["tour", "3", "--window", "5"])
+        .success()
+        .stdout(
+            "{\"outcome\":\"tour\",\"tour\":3,\"status\":\"done\",\"step\":0,\"reactions\":[]}\n",
+        );
+    wait(&socket, &["patch", "4", "--window", "5", "--timeout", "0"])
+        .code(1)
+        .stdout("{\"outcome\":\"proposal\",\"proposal\":4,\"status\":\"pending\"}\n");
+    wait(&socket, &["question", "9", "--window", "5"])
+        .code(2)
+        .stderr("error: no question 9\n");
+}

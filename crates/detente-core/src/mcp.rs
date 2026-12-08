@@ -38,6 +38,8 @@ pub struct Server<'a> {
     watched: Option<Value>,
     /// How often `run` checks a watched selection for changes.
     watch_every: Duration,
+    /// The `detente` command pending results say to wait with.
+    exe: String,
 }
 
 impl<'a> Server<'a> {
@@ -55,7 +57,32 @@ impl<'a> Server<'a> {
             recent: None,
             watched: None,
             watch_every: Duration::from_millis(500),
+            exe: "detente".into(),
         }
+    }
+
+    /// Names the `detente` command pending results say to wait with, e.g. this program's path
+    /// when it may not be on the agent's `PATH`.
+    pub fn with_exe(mut self, exe: &std::path::Path) -> Self {
+        let exe = exe.display().to_string();
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+".contains(c);
+        self.exe = match exe.chars().all(plain) {
+            true => exe,
+            false => format!("'{}'", exe.replace('\'', "'\\''")),
+        };
+        self
+    }
+
+    /// The result of asking where question, tour, or patch (`kind`) `id` stands: `outcome`,
+    /// and while it is pending `wait`, a shell command that waits for the user in its place.
+    fn standing(&self, kind: &str, id: u64, outcome: Outcome) -> Result<Value, String> {
+        let pending = outcome.pending();
+        let mut value = to_value(outcome)?;
+        if let (true, Some(window)) = (pending, self.window) {
+            let exe = &self.exe;
+            value["wait"] = json!(format!("{exe} wait {kind} {id} --window {window}"));
+        }
+        Ok(value)
     }
 
     /// Reads pull requests with the clients `make` returns instead of GitHub's API.
@@ -522,13 +549,13 @@ impl<'a> Server<'a> {
         if let Some(problem) = question.problem() {
             return Err(problem.into());
         }
-        let timeout = timeout(args)?;
+        let timeout = timeout(args, 0)?;
         let Outcome::Asked { question, .. } = self.send_making_window(Command::Ask { question })?
         else {
             return Err("the app did not ask the question".into());
         };
         let outcome = self.wait(question, timeout)?;
-        to_value(outcome)
+        self.standing("question", question, outcome)
     }
 
     fn tour(&mut self, args: &Value) -> Result<Value, String> {
@@ -552,23 +579,23 @@ impl<'a> Server<'a> {
         if steps.is_empty() {
             return Err("a tour needs steps".into());
         }
-        let timeout = timeout(args)?;
+        let timeout = timeout(args, 0)?;
         let Outcome::TourStarted { tour, .. } = self.send_making_window(Command::Tour { steps })?
         else {
             return Err("the app did not start the tour".into());
         };
         let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
-        to_value(outcome)
+        self.standing("tour", tour, outcome)
     }
 
     fn tour_findings(&mut self, args: &Value) -> Result<Value, String> {
-        let timeout = timeout(args)?;
+        let timeout = timeout(args, 0)?;
         let target = self.own_window()?;
         let Outcome::TourStarted { tour, .. } = self.send(target, Command::TourFindings)? else {
             return Err("the app did not start the tour".into());
         };
         let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
-        to_value(outcome)
+        self.standing("tour", tour, outcome)
     }
 
     /// The place `args` names with `path`, `repo`, `rev`, lines, `diff`, and `base`.
@@ -676,9 +703,9 @@ impl<'a> Server<'a> {
 
     fn await_tour(&mut self, args: &Value) -> Result<Value, String> {
         let tour = int(args, "tour")?.ok_or("await_tour needs a tour")?;
-        let timeout = timeout(args)?;
+        let timeout = timeout(args, 50)?;
         let outcome = self.poll_until_settled(Command::GetTour { tour }, timeout)?;
-        to_value(outcome)
+        self.standing("tour", tour, outcome)
     }
 
     fn cancel_tour(&mut self, args: &Value) -> Result<Value, String> {
@@ -695,7 +722,7 @@ impl<'a> Server<'a> {
             None => self.dir.clone(),
         };
         let repo = crate::git::Repo::discover(&dir).map_err(|e| e.to_string())?;
-        let timeout = timeout(args)?;
+        let timeout = timeout(args, 0)?;
         let propose = Command::ProposePatch {
             repo: repo.root().to_path_buf(),
             patch,
@@ -705,14 +732,14 @@ impl<'a> Server<'a> {
             return Err("the app did not show the patch".into());
         };
         let outcome = self.poll_until_settled(Command::GetProposal { proposal }, timeout)?;
-        to_value(outcome)
+        self.standing("patch", proposal, outcome)
     }
 
     fn await_patch(&mut self, args: &Value) -> Result<Value, String> {
         let proposal = int(args, "proposal")?.ok_or("await_patch needs a proposal")?;
-        let timeout = timeout(args)?;
+        let timeout = timeout(args, 50)?;
         let outcome = self.poll_until_settled(Command::GetProposal { proposal }, timeout)?;
-        to_value(outcome)
+        self.standing("patch", proposal, outcome)
     }
 
     fn cancel_patch(&mut self, args: &Value) -> Result<Value, String> {
@@ -724,9 +751,9 @@ impl<'a> Server<'a> {
 
     fn await_answer(&mut self, args: &Value) -> Result<Value, String> {
         let question = int(args, "question")?.ok_or("await_answer needs a question")?;
-        let timeout = timeout(args)?;
+        let timeout = timeout(args, 50)?;
         let outcome = self.wait(question, timeout)?;
-        to_value(outcome)
+        self.standing("question", question, outcome)
     }
 
     fn cancel_question(&mut self, args: &Value) -> Result<Value, String> {
@@ -749,19 +776,7 @@ impl<'a> Server<'a> {
         let start = Instant::now();
         loop {
             let outcome = self.send(target, check.clone())?;
-            let pending = matches!(
-                outcome,
-                Outcome::Answer {
-                    answer: command::Answer::Pending,
-                    ..
-                } | Outcome::Tour {
-                    status: command::TourStatus::Pending,
-                    ..
-                } | Outcome::Proposal {
-                    status: command::ProposalStatus::Pending,
-                    ..
-                }
-            );
+            let pending = outcome.pending();
             let left = timeout.saturating_sub(start.elapsed());
             if !pending || left.is_zero() {
                 return Ok(outcome);
@@ -884,9 +899,12 @@ fn initialize(params: &Value) -> Value {
             lines in a \
             view; get_layout and layout read and arrange the window's panes, e.g. to show two \
             files side by side; get_selection reads what the user selected; ask puts a question \
-            with options (each optionally pointing at code) in the window and waits for the \
-            answer; tour walks the user through steps of code or diffs with notes and returns \
-            their reactions; add_findings lists review findings for the user to accept or \
+            with options (each optionally pointing at code) in the window; tour walks the user \
+            through steps of code or diffs with notes and collects their reactions; \
+            propose_patch shows a change to accept or reject. Those three return at once with \
+            status pending and `wait`, a shell command that exits with the result when the \
+            user is done: run it as a background shell command rather than waiting in a tool \
+            call, so the user can still talk to you in the chat meanwhile; add_findings lists review findings for the user to accept or \
             dismiss, and list_findings reads their triage. Use them to point the user at the \
             code you are discussing.",
     })
@@ -917,11 +935,10 @@ fn severity(args: &Value) -> Result<Option<command::Severity>, String> {
     }
 }
 
-/// How long to wait for an answer: `timeout_seconds`, by default under common client tool
-/// timeouts (AGENT-4).
-fn timeout(args: &Value) -> Result<Duration, String> {
+/// How long to wait for the user: `timeout_seconds`, else `default` seconds (AGENT-4).
+fn timeout(args: &Value, default: u64) -> Result<Duration, String> {
     Ok(Duration::from_secs(
-        int(args, "timeout_seconds")?.unwrap_or(50),
+        int(args, "timeout_seconds")?.unwrap_or(default),
     ))
 }
 
@@ -1188,7 +1205,7 @@ fn tools() -> Value {
         {
             "name": "ask",
             "title": "Ask the user",
-            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Waits for the answer up to timeout_seconds (default 50); if the user has not answered by then, returns status pending with the question id, and await_answer waits again. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Returns at once with status pending, the question id, and `wait`: a shell command that exits when the user answers, printing the result as JSON. Run `wait` as a background shell command, so the user can keep talking to you and you are told when they do; if they answer in the chat instead, call cancel_question. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1199,7 +1216,7 @@ fn tools() -> Value {
                     },
                     "multiple": { "type": "boolean", "description": "Allow choosing several options." },
                     "free_text": { "type": "boolean", "description": "Offer a text box for an answer of the user's own." },
-                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long to wait before returning pending; default 50." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long the call waits before returning pending; default 0." },
                 },
                 "required": ["question"],
             },
@@ -1207,7 +1224,7 @@ fn tools() -> Value {
         {
             "name": "await_answer",
             "title": "Wait for an answer",
-            "description": "Wait again for the answer to a question ask returned as pending. Returns as ask does.",
+            "description": "Wait in the call, up to timeout_seconds (default 50), for the answer to a question ask returned as pending. Returns as ask does. It blocks the chat until then: prefer running the `wait` command the pending result gave as a background shell command.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1230,7 +1247,7 @@ fn tools() -> Value {
         {
             "name": "tour",
             "title": "Walk the user through code",
-            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Waits up to timeout_seconds (default 50); if the user is still on it, returns status pending with the tour id, and await_tour waits again. Returns the status (pending, done, cancelled), the step shown (0-based), and each step's reaction (verdict agree or dismiss, comment).",
+            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once with status pending, the tour id, and `wait`: a shell command that exits when the user finishes the tour, printing the result as JSON. Run `wait` as a background shell command, so the user can keep talking to you and you are told when they do; if they answer in the chat instead, call cancel_tour. With timeout_seconds the call itself waits that long first, which blocks the chat. Returns the status (pending, done, cancelled), the step shown (0-based), and each step's reaction (verdict agree or dismiss, comment).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1254,7 +1271,7 @@ fn tools() -> Value {
                             "required": ["note", "path"],
                         },
                     },
-                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long to wait before returning pending; default 50." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long the call waits before returning pending; default 0." },
                 },
                 "required": ["steps"],
             },
@@ -1262,7 +1279,7 @@ fn tools() -> Value {
         {
             "name": "await_tour",
             "title": "Wait for a tour",
-            "description": "Wait again for a pending tour, as tour does.",
+            "description": "Wait in the call, up to timeout_seconds (default 50), for a pending tour. Returns as tour does. It blocks the chat until then: prefer running the `wait` command the pending result gave as a background shell command.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1285,11 +1302,11 @@ fn tools() -> Value {
         {
             "name": "tour_findings",
             "title": "Walk the user through the findings",
-            "description": "Start a tour of this session's open findings, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Waits and returns as tour does; await_tour and cancel_tour take the tour id. Fails when no finding is open.",
+            "description": "Start a tour of this session's open findings, most severe first: each step shows a finding's code beside its title and body. Agreeing with a step accepts its finding, dismissing it dismisses the finding, and the step's comment is the finding's comment, so list_findings reads the triage afterwards. Returns as tour does, at once with `wait` to run in the background; await_tour and cancel_tour take the tour id. Fails when no finding is open.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long to wait before returning pending; default 50." },
+                    "timeout_seconds": { "type": "integer", "minimum": 0, "description": "How long the call waits before returning pending; default 0." },
                 },
             },
         },
@@ -1391,7 +1408,7 @@ fn tools() -> Value {
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Waits for the decision up to timeout_seconds (default 50); if the user has not decided by then, returns status pending with the proposal id, and await_patch waits again. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited). Fails when the patch does not apply to the work tree.",
+            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, so the user can keep talking to you and you are told when they do; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited). Fails when the patch does not apply to the work tree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1406,7 +1423,7 @@ fn tools() -> Value {
         {
             "name": "await_patch",
             "title": "Wait for a patch decision",
-            "description": "Wait again for the user to accept or reject a proposed patch, up to timeout_seconds (default 50).",
+            "description": "Wait in the call, up to timeout_seconds (default 50), for the user to accept or reject a proposed patch. It blocks the chat until then: prefer running the `wait` command the pending result gave as a background shell command.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2372,7 +2389,7 @@ mod tests {
             &mut server,
             1,
             "propose_patch",
-            json!({"patch": "diff --git a/a.rs b/a.rs\n", "title": "Fix"}),
+            json!({"patch": "diff --git a/a.rs b/a.rs\n", "title": "Fix", "timeout_seconds": 5}),
         );
         assert_eq!(
             result["structuredContent"],
@@ -2435,7 +2452,12 @@ mod tests {
             "nothing is open yet; call open first"
         );
         call(&mut server, 2, "open", json!({"path": "a.rs"}));
-        let done = call(&mut server, 3, "tour_findings", json!({}));
+        let pending = call(&mut server, 3, "tour_findings", json!({}));
+        assert_eq!(
+            pending["structuredContent"]["wait"],
+            "detente wait tour 3 --window 5"
+        );
+        let done = call(&mut server, 4, "await_tour", json!({"tour": 3}));
         assert_eq!(done["structuredContent"]["status"], "done");
         assert_eq!(done["structuredContent"]["tour"], 3);
         assert_eq!(sent.borrow()[1], (Target::Window(5), Command::TourFindings));
@@ -2743,6 +2765,7 @@ mod tests {
                     {"label": "c", "path": "a.rs", "diff": true, "base": "main"},
                     {"label": "d", "patch": "--- a/a.rs\n"},
                 ],
+                "timeout_seconds": 5,
             }),
         );
         assert_eq!(
@@ -2818,10 +2841,17 @@ mod tests {
         let sent = RefCell::new(Vec::new());
         let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
         server.poll = Duration::from_millis(1);
-        let ask = json!({"question": "Why?", "free_text": true, "timeout_seconds": 0});
+        let mut server = server.with_exe(std::path::Path::new("/opt/my apps/detente"));
+        let ask = json!({"question": "Why?", "free_text": true});
         let pending = call(&mut server, 1, "ask", ask);
-        assert_eq!(pending["structuredContent"]["status"], "pending");
-        assert_eq!(pending["structuredContent"]["question"], 7);
+        assert_eq!(
+            pending["structuredContent"],
+            json!({
+                "outcome": "answer", "question": 7, "status": "pending",
+                "wait": "'/opt/my apps/detente' wait question 7 --window 5",
+            }),
+            "ask does not wait unless told to"
+        );
         let answered = call(&mut server, 2, "await_answer", json!({"question": 7}));
         assert_eq!(answered["structuredContent"]["status"], "answered");
         let cancelled = call(&mut server, 3, "cancel_question", json!({"question": 7}));
