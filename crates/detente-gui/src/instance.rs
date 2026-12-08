@@ -78,6 +78,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Proposed { window, .. }
         | Outcome::Layout { window, .. } => Some(*window),
         Outcome::Pong { .. }
+        | Outcome::Snapshot { .. }
         | Outcome::Highlighted { .. }
         | Outcome::Cleared { .. }
         | Outcome::Tour { .. }
@@ -102,6 +103,12 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         Command::Ping => Ok(Outcome::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
         }),
+        Command::MarkReviewed { repo } => {
+            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
+            let previous = repo.last_reviewed();
+            let commit = repo.mark_reviewed().map_err(|e| e.to_string())?;
+            Ok(Outcome::Snapshot { commit, previous })
+        }
         Command::Open {
             repo,
             path,
@@ -579,10 +586,17 @@ fn bring_forward(window: &mut Window, cx: &App) -> bool {
 /// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`.
 /// Both must name commits.
 fn diff_base(repo: &Repo, base: Option<String>, rev: Option<&str>) -> Result<String, String> {
-    let base = base.unwrap_or_else(|| match rev {
-        Some(rev) => format!("{rev}^"),
-        None => "HEAD".into(),
-    });
+    let base = match base {
+        // The last review snapshot (WORKSP-9), unless a revision has the name.
+        Some(base) if base == "reviewed" && !repo.has_commit("reviewed") => repo
+            .last_reviewed()
+            .ok_or("the work tree was not marked reviewed")?,
+        Some(base) => base,
+        None => match rev {
+            Some(rev) => format!("{rev}^"),
+            None => "HEAD".into(),
+        },
+    };
     for rev in std::iter::once(base.as_str()).chain(rev) {
         if !repo.has_commit(rev) {
             return Err(format!("no revision {rev}"));

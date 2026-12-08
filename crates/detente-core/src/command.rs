@@ -401,6 +401,10 @@ pub enum TourStatus {
 pub enum Command {
     /// Checks that the app answers.
     Ping,
+    /// Marks the work tree of the repository at `repo` reviewed: records a snapshot of it
+    /// (WORKSP-9), which changes neither the work tree nor the index. A diff with base
+    /// `reviewed` then shows what changed since.
+    MarkReviewed { repo: PathBuf },
     /// Opens `path` of the repository at `repo` in revision `rev` (the work tree when `None`),
     /// scrolled to `lines`, in pane `pane` (the focused one when `None`).
     Open {
@@ -557,6 +561,12 @@ pub enum Command {
 pub enum Outcome {
     Pong {
         version: String,
+    },
+    /// The review snapshot recorded, and the one before it.
+    Snapshot {
+        commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous: Option<String>,
     },
     /// The view opened, the window it is in, and the focus highlight of the lines opened at.
     Opened {
