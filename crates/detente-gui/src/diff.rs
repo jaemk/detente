@@ -103,12 +103,14 @@ impl Default for GitHub {
     }
 }
 
-/// Asks the window to show the definitions of `name` in revision `rev` (the work tree when
-/// `None`), emitted on secondary-click of an identifier in a row (REVIEW-8).
+/// Asks the window to show the definitions of `name`, or with `references` the references to
+/// it, in revision `rev` (the work tree when `None`): emitted on secondary-click of an
+/// identifier in a row, and by `OpenInCode` and `FindReferences` at the caret (REVIEW-8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenDefinition {
     pub rev: Option<String>,
     pub name: String,
+    pub references: bool,
 }
 
 impl gpui::EventEmitter<OpenDefinition> for DiffView {}
@@ -178,6 +180,8 @@ pub struct DiffView {
     /// When text within lines is selected rather than whole rows: the byte of the anchor
     /// row's line it starts at, and the byte of the cursor row's line it ends at.
     columns: Option<(usize, usize)>,
+    /// The byte of the cursor row's line the caret is at, once a click or a key placed it.
+    caret: Option<usize>,
     /// The row and byte of its line the mouse button went down on, while it is down.
     press: Option<(usize, usize)>,
     /// Whether the mouse moved to other text since its button went down.
@@ -345,6 +349,7 @@ impl DiffView {
             }),
             anchor: None,
             columns: None,
+            caret: None,
             press: None,
             dragged: false,
             marks: Vec::new(),
@@ -752,6 +757,7 @@ impl DiffView {
         self.unfolded.clear();
         self.error = error;
         self.drafting = None;
+        self.caret = None;
         self.lay_out();
         self.move_to(first, window, cx);
         self.reveal_selected(cx);
@@ -1060,8 +1066,9 @@ impl DiffView {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
-    /// Clears the selection.
+    /// Clears the selection and the caret.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.caret = None;
         self.anchor = None;
         self.columns = None;
         cx.notify();
@@ -1183,7 +1190,79 @@ impl DiffView {
             Some(Row::Removed { .. }) => Some(self.base.clone()),
             _ => self.rev.clone(),
         };
-        cx.emit(OpenDefinition { rev, name });
+        cx.emit(OpenDefinition {
+            rev,
+            name,
+            references: false,
+        });
+    }
+
+    /// Places the caret at byte `at` of row `row`'s line, moving the cursor there.
+    pub fn set_caret(
+        &mut self,
+        row: usize,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.move_to(row, window, cx);
+        self.caret = Some(at);
+    }
+
+    /// The cursor row's line and the byte of it the caret is at, when it is placed.
+    pub fn caret(&self) -> Option<(&str, usize)> {
+        let line = &self.diff.text[self.diff.spans.get(self.cursor)?.clone()];
+        let mut at = self.caret?.min(line.len());
+        while !line.is_char_boundary(at) {
+            at -= 1;
+        }
+        Some((line, at))
+    }
+
+    /// Moves the caret a character right in the cursor's line, or left when `back`, placing it
+    /// at the line's start first.
+    pub fn move_caret(&mut self, back: bool, cx: &mut Context<Self>) {
+        let at = match self.caret() {
+            None => 0,
+            Some((line, at)) if back => line[..at].char_indices().next_back().map_or(0, |(i, _)| i),
+            Some((line, at)) => at + line[at..].chars().next().map_or(0, char::len_utf8),
+        };
+        self.caret = Some(at);
+        cx.notify();
+    }
+
+    /// The identifier at the caret.
+    fn caret_word(&self) -> Option<String> {
+        let (line, at) = self.caret()?;
+        detente_core::navigate::word_at(line, at).map(|(_, word)| word.to_owned())
+    }
+
+    /// Asks for the definitions of the identifier at the caret (REVIEW-8), or, with the caret
+    /// on none, for the cursor's line in a code view.
+    pub fn go_to_definition(&mut self, cx: &mut Context<Self>) {
+        match self.caret_word() {
+            Some(name) => self.open_definition(self.cursor, name, cx),
+            None => self.open_in_code(cx),
+        }
+    }
+
+    /// Asks for the references to the identifier at the caret, in the revision the cursor's
+    /// row is from (REVIEW-8).
+    pub fn find_references(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.caret_word() else {
+            self.status = Some("no identifier at the caret".into());
+            cx.notify();
+            return;
+        };
+        let rev = match self.diff.rows.get(self.cursor) {
+            Some(Row::Removed { .. }) => Some(self.base.clone()),
+            _ => self.rev.clone(),
+        };
+        cx.emit(OpenDefinition {
+            rev,
+            name,
+            references: true,
+        });
     }
 
     /// Asks the window to show the cursor's line in a code view: of the old version, at the
@@ -1993,7 +2072,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
-        self.press = None;
+        let pressed = self.press.take();
         if std::mem::take(&mut self.dragged) {
             // The click ends a drag that selected text.
             return;
@@ -2001,7 +2080,11 @@ impl DiffView {
         if event.modifiers().shift {
             self.extend_to(row, window, cx)
         } else {
-            self.move_to(row, window, cx)
+            self.move_to(row, window, cx);
+            // The caret goes where the text was clicked.
+            if let Some((_, at)) = pressed.filter(|pressed| pressed.0 == row) {
+                self.caret = Some(at);
+            }
         }
     }
 
@@ -2130,6 +2213,26 @@ impl DiffView {
             let end = shown_offset(line, columns.end);
             shown_offset(line, columns.start)..end.max(usize::from(line.is_empty() && past))
         });
+        // The caret is drawn under the character it is before.
+        let caret = self
+            .caret()
+            .filter(|_| row == self.cursor && chosen.is_none())
+            .and_then(|(line, at)| {
+                let next = line[at..].chars().next()?;
+                let width = if next == '\t' { 4 } else { next.len_utf8() };
+                let shown = shown_offset(line, at);
+                Some(shown..shown + width)
+            });
+        let styles: Vec<_> = match caret {
+            Some(caret) => {
+                let under = gpui::HighlightStyle {
+                    background_color: Some(theme.info.opacity(0.5)),
+                    ..Default::default()
+                };
+                gpui::combine_highlights(styles, [(caret, under)]).collect()
+            }
+            None => styles,
+        };
         let styles: Vec<_> = match chosen.filter(|chosen| !chosen.is_empty()) {
             Some(chosen) => {
                 let fill = gpui::HighlightStyle {
@@ -2783,7 +2886,12 @@ impl Render for DiffView {
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
-            .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.open_in_code(cx)))
+            .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.go_to_definition(cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::CaretLeft, _, cx| this.move_caret(true, cx)))
+            .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
             .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
             .on_action(
                 cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),

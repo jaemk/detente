@@ -123,8 +123,13 @@ actions!(
         PreviousFile,
         /// Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3).
         ToggleViewed,
-        /// Show the line a diff's cursor is on in a code view, at its revision (REVIEW-8).
+        /// Show the definitions of the identifier at a diff's caret, or without one the line
+        /// its cursor is on in a code view, at its revision (REVIEW-8).
         OpenInCode,
+        /// Move a diff's caret a character left in the cursor's line.
+        CaretLeft,
+        /// Move a diff's caret a character right in the cursor's line.
+        CaretRight,
         /// Show a diff's old and new versions side by side, or unified again (WORKSP-8).
         ToggleSplit,
         /// Move a diff's cursor down a line, selecting the lines it passes.
@@ -270,6 +275,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
         KeyBinding::new("f12", OpenInCode, d),
+        KeyBinding::new("shift-f12", FindReferences, d),
+        KeyBinding::new("left", CaretLeft, d),
+        KeyBinding::new("right", CaretRight, d),
         KeyBinding::new("alt-s", ToggleSplit, d),
         KeyBinding::new("shift-down", ExtendDown, d),
         KeyBinding::new("shift-up", ExtendUp, d),

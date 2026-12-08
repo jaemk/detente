@@ -17,6 +17,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Diffs show side by side with alt-s or the Side by side checkbox.
 - Dragging over a diff's text selects text within lines.
 - `get_selection` gives the columns a selection starts and ends at.
+- A diff has a caret (a click, left, right): F12 on an identifier finds its definitions and shift-F12 its references.
 - Diffs fold unchanged lines away from changes.
 - Choosing a file in a diff computes its diff off the UI thread.
 - Diffs show a renamed file as one entry against its old path.

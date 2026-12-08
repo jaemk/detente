@@ -762,10 +762,15 @@ impl Workspace {
             let d = diff.read(cx);
             (d.repo().clone(), d.path().to_path_buf())
         };
-        let (rev, name) = (event.rev.clone(), event.name.clone());
+        let (rev, name, references) = (event.rev.clone(), event.name.clone(), event.references);
         let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
-        let found =
-            cx.background_spawn(async move { search.definitions(wanted.as_deref(), &query) });
+        let found = cx.background_spawn(async move {
+            if references {
+                search.references(wanted.as_deref(), &query)
+            } else {
+                search.definitions(wanted.as_deref(), &query)
+            }
+        });
         let diff = diff.downgrade();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
@@ -775,10 +780,16 @@ impl Workspace {
                     .map_or("the work tree".into(), crate::short_rev);
                 let status = match found {
                     Err(error) => error.to_string(),
+                    Ok(found) if found.is_empty() && references => {
+                        format!("no references to {name} in {shown}")
+                    }
                     Ok(found) if found.is_empty() => format!("no definition of {name} in {shown}"),
                     Ok(mut found) => {
                         found.sort_by_key(|l| l.path != here);
                         let status = match found.as_slice() {
+                            many if references => {
+                                format!("{name}: {} references in {shown}", many.len())
+                            }
                             [to] => {
                                 format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1)
                             }
@@ -789,7 +800,13 @@ impl Workspace {
                                 if found.len() > 1
                                     && let Some(code) = this.view(view).cloned()
                                 {
-                                    code.update(cx, |code, cx| code.choose(found, window, cx));
+                                    code.update(cx, |code, cx| {
+                                        let count = found.len();
+                                        code.choose(found, window, cx);
+                                        if references {
+                                            code.status = format!("{count} references to {name}");
+                                        }
+                                    });
                                 }
                                 status
                             }
