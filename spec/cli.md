@@ -50,3 +50,12 @@ Hidden; for scripts and the acceptance suite (`scripts/acceptance.sh`). Sends on
 ARCH-6, written as its JSON (e.g. `{"command":"get_layout"}`), to the running app, starting it
 as `detente open` does, and prints the outcome as JSON. Exits 2 when the JSON is not a command,
 the app refuses it, or no app answers (`crates/detente/tests/open.rs`).
+
+## CLI-8 `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`
+
+Waits for the user to answer question `ID`, finish tour `ID`, or accept or reject proposed patch
+`ID` in window `W`, checking every 200 ms, then prints the result as JSON (what `get_answer`,
+`get_tour`, or `get_proposal` gives). For an agent to run in the background after `ask`, `tour`,
+or `propose_patch` (AGENT-4). Exits 0 when it is settled, 1 when `--timeout` passes first (the
+pending result is printed), 2 when the app refuses or no app answers
+(`crates/detente/tests/wait.rs`).
