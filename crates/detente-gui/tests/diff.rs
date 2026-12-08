@@ -161,6 +161,81 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "ONE\nTwo\nthree\nfour\n").unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    assert_eq!(
+        shown(cx, 1).1,
+        [
+            Row::Removed { old: 1 },
+            Row::Removed { old: 2 },
+            Row::Added { new: 1 },
+            Row::Added { new: 2 },
+            Row::Same { old: 3, new: 3 },
+            Row::Added { new: 4 },
+        ]
+    );
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.focus_view(Some(1), None, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let items = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).items.clone());
+    let unified: Vec<Item> = (0..6).map(Item::Row).collect();
+    assert_eq!(items(vcx), unified);
+
+    // alt-s shows the versions side by side: each removed row beside an added one.
+    vcx.simulate_keystrokes("alt-s");
+    assert_eq!(
+        items(vcx),
+        [
+            Item::Pair(Some(0), Some(2)),
+            Item::Pair(Some(1), Some(3)),
+            Item::Row(4),
+            Item::Pair(None, Some(5)),
+        ]
+    );
+
+    // The cursor still moves by row, and a note goes under the pair its row is in.
+    vcx.simulate_keystrokes("pageup down down");
+    let cursor = vcx.update(|_, cx| view.read(cx).cursor_row());
+    assert_eq!(cursor, Some(Row::Added { new: 1 }));
+    let annotate = Command::Annotate {
+        view: 1,
+        lines: Lines { start: 1, end: 1 },
+        note: "why".into(),
+        style: None,
+    };
+    assert_eq!(
+        run(vcx, annotate),
+        Ok(Outcome::Highlighted { highlight: 1 })
+    );
+    assert_eq!(
+        items(vcx)[..2],
+        [Item::Pair(Some(0), Some(2)), Item::Notes(vec![1])]
+    );
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("alt-s");
+    assert_eq!(
+        items(vcx)[..4],
+        [
+            Item::Row(0),
+            Item::Row(1),
+            Item::Row(2),
+            Item::Notes(vec![1])
+        ]
+    );
+}
+
+#[gpui::test]
 fn renamed_files_diff_against_their_old_path(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

@@ -125,6 +125,8 @@ actions!(
         ToggleViewed,
         /// Show the line a diff's cursor is on in a code view, at its revision (REVIEW-8).
         OpenInCode,
+        /// Show a diff's old and new versions side by side, or unified again (WORKSP-8).
+        ToggleSplit,
         /// Move a diff's cursor down a line, selecting the lines it passes.
         ExtendDown,
         /// Move a diff's cursor up a line, selecting the lines it passes.
@@ -268,6 +270,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
         KeyBinding::new("f12", OpenInCode, d),
+        KeyBinding::new("alt-s", ToggleSplit, d),
         KeyBinding::new("shift-down", ExtendDown, d),
         KeyBinding::new("shift-up", ExtendUp, d),
         KeyBinding::new("alt-c", NewComment, d),
