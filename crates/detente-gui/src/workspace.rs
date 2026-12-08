@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use detente_core::command::{self, Direction, Layout, Lines, Style, ViewInfo};
+use detente_core::command::{self, Direction, Layout, Lines, Owner, Style, ViewInfo};
 use detente_core::git::Repo;
 use detente_core::github::PullRequest;
 use detente_core::navigate::Location;
@@ -331,7 +331,7 @@ impl Workspace {
         };
         let view = self.show(repo, rev, location, pane, window, cx)?;
         if let Some(old) = self.opened_at.remove(&view) {
-            let _ = self.clear(Some(view), Some(old), cx);
+            let _ = self.clear(Some(view), Some(old), None, cx);
         }
         let highlight = lines.and_then(|lines| self.highlight(view, lines, Style::Focus, cx).ok());
         if let Some(id) = highlight {
@@ -371,7 +371,7 @@ impl Workspace {
         style: Style,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        self.mark(view, lines, style, None, cx)
+        self.mark(view, lines, style, Owner::Agent, None, cx)
     }
 
     /// Highlights `lines` of the file view `view` shows, with a Markdown note (WORKSP-4).
@@ -386,14 +386,15 @@ impl Workspace {
         if note.trim().is_empty() {
             return Err("the note is empty".into());
         }
-        self.mark(view, lines, style, Some(note), cx)
+        self.mark(view, lines, style, Owner::Agent, Some(note), cx)
     }
 
-    fn mark(
+    pub(crate) fn mark(
         &mut self,
         view: u64,
         lines: Lines,
         style: Style,
+        owner: Owner,
         note: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
@@ -408,7 +409,15 @@ impl Workspace {
                     path.display()
                 ));
             }
-            return self.mark_diff(view, path, lines, style, note, cx);
+            let mark = crate::diff::Mark {
+                id: 0,
+                path,
+                lines,
+                style,
+                owner,
+                note,
+            };
+            return self.mark_diff(view, mark, cx);
         }
         let entity = self.code_view(view)?;
         let text = entity.read(cx).editor.read(cx).value().to_string();
@@ -420,34 +429,27 @@ impl Workspace {
         }
         let id = self.next_highlight;
         self.next_highlight += 1;
-        entity.update(cx, |code, cx| code.highlight(id, lines, style, note, cx));
+        entity.update(cx, |code, cx| {
+            code.highlight(id, lines, style, owner, note, cx)
+        });
         Ok(id)
     }
 
-    /// Highlights `lines` of the new version of `path` in diff view `view`, for a tour step
-    /// (AGENT-5).
+    /// Adds `mark`, lines of the new version of a file, to diff view `view` under a new id,
+    /// e.g. for a tour step (AGENT-5).
     pub(crate) fn mark_diff(
         &mut self,
         view: u64,
-        path: std::path::PathBuf,
-        lines: Lines,
-        style: Style,
-        note: Option<String>,
+        mut mark: crate::diff::Mark,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
         let diff = self
             .diff(view)
             .cloned()
             .ok_or(format!("view {view} is not a diff"))?;
-        let id = self.next_highlight;
+        mark.id = self.next_highlight;
         self.next_highlight += 1;
-        let mark = crate::diff::Mark {
-            id,
-            path,
-            lines,
-            style,
-            note,
-        };
+        let id = mark.id;
         diff.update(cx, |diff, cx| diff.add_mark(mark, cx));
         Ok(id)
     }
@@ -458,15 +460,17 @@ impl Workspace {
         if let Some(diff) = self.diff(view).cloned() {
             diff.update(cx, |diff, cx| diff.remove_marks(|m| m.id == highlight, cx));
         } else {
-            let _ = self.clear(Some(view), Some(highlight), cx);
+            let _ = self.clear(Some(view), Some(highlight), None, cx);
         }
     }
 
-    /// Removes highlight `highlight`, else the highlights of `view`, else every highlight.
+    /// Removes highlight `highlight`, else the highlights of `view`, else every highlight;
+    /// with `owner`, only those it made.
     pub fn clear(
         &mut self,
         view: Option<u64>,
         highlight: Option<u64>,
+        owner: Option<Owner>,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
         let diffs: Vec<Entity<DiffView>> = self
@@ -482,12 +486,18 @@ impl Workspace {
         let mut count = 0;
         for diff in diffs {
             count += diff.update(cx, |diff, cx| {
-                diff.remove_marks(|m| highlight.is_none_or(|id| m.id == id), cx)
+                diff.remove_marks(
+                    |m| highlight.is_none_or(|id| m.id == id) && owner.is_none_or(|o| m.owner == o),
+                    cx,
+                )
             });
         }
         for view in views {
             count += view.update(cx, |code, cx| {
-                code.clear_highlights(|h| highlight.is_none_or(|id| h.id == id), cx)
+                code.clear_highlights(
+                    |h| highlight.is_none_or(|id| h.id == id) && owner.is_none_or(|o| h.owner == o),
+                    cx,
+                )
             });
         }
         Ok(count)
@@ -1761,6 +1771,11 @@ impl Render for Workspace {
                 if this.pull_list.is_some() {
                     this.close_pull_list(cx);
                 } else if let Err(error) = this.list_pulls(cx) {
+                    log::info!("{error}");
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::ToggleHighlight, _, cx| {
+                if let Err(error) = this.toggle_highlight(cx) {
                     log::info!("{error}");
                 }
             }))

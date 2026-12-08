@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use detente_core::command::{Lines, Style};
+use detente_core::command::{Lines, Owner, Style};
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::Repo;
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
@@ -52,6 +52,7 @@ pub struct Mark {
     pub path: PathBuf,
     pub lines: Lines,
     pub style: Style,
+    pub owner: Owner,
     /// A Markdown note on the lines, listed with the tour step.
     pub note: Option<String>,
 }

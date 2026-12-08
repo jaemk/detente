@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
 
-use detente_core::command::{Lines, Style};
+use detente_core::command::{Lines, Owner, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
 use gpui::component::input::{
@@ -102,6 +102,7 @@ pub struct Highlight {
     pub path: PathBuf,
     pub lines: Lines,
     pub style: Style,
+    pub owner: Owner,
     /// A Markdown note shown with the lines, making the highlight an annotation.
     pub note: Option<String>,
 }
@@ -360,6 +361,7 @@ impl CodeView {
         id: u64,
         lines: Lines,
         style: Style,
+        owner: Owner,
         note: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -368,6 +370,7 @@ impl CodeView {
             path: self.location.path.clone(),
             lines,
             style,
+            owner,
             note,
         });
         self.decorate(cx);

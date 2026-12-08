@@ -2,7 +2,7 @@
 //! unfinished tour's current step, its Markdown note, the user's verdict and comment on it,
 //! and buttons to move between steps. Each step shows its file or diff in the window.
 
-use detente_core::command::{Reaction, Severity, Step, Style, TourStatus, Triage, Verdict};
+use detente_core::command::{Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
@@ -281,7 +281,17 @@ impl Workspace {
         for mark in step.highlights {
             let style = mark.style.unwrap_or(Style::Info);
             let placed = match (on_diff.clone(), mark.note) {
-                (Some(path), note) => self.mark_diff(view, path, mark.lines, style, note, cx),
+                (Some(path), note) => {
+                    let mark = crate::diff::Mark {
+                        id: 0,
+                        path,
+                        lines: mark.lines,
+                        style,
+                        owner: Owner::Agent,
+                        note,
+                    };
+                    self.mark_diff(view, mark, cx)
+                }
                 (None, Some(note)) => self.annotate(view, mark.lines, note, style, cx),
                 (None, None) => self.highlight(view, mark.lines, style, cx),
             };

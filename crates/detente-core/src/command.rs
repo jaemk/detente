@@ -68,6 +68,17 @@ pub enum Style {
     Removed,
 }
 
+/// Who made a highlight (WORKSP-4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    /// An agent's command.
+    #[default]
+    Agent,
+    /// The user, in the window.
+    User,
+}
+
 /// The window a command applies to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -583,12 +594,14 @@ pub enum Command {
         style: Option<Style>,
     },
     /// Removes highlight `highlight`, else every highlight of view `view`, else every highlight
-    /// in the window.
+    /// in the window; with `owner`, only those it made.
     Clear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         highlight: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<Owner>,
     },
     /// Reads the highlights and annotations in the window's views.
     ListHighlights,
@@ -603,6 +616,9 @@ pub struct Highlighted {
     pub path: PathBuf,
     pub lines: Lines,
     pub style: Style,
+    /// Who made it: an agent's command, or the user in the window.
+    #[serde(default)]
+    pub owner: Owner,
     /// The Markdown note of an annotation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,

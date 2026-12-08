@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tour steps, question anchors, and findings can name files of a pull request.
 - `highlight`, `annotate`, and `clear` on diff views, with each annotation drawn below its lines.
 - `list_highlights`: an agent reads the highlights and annotations in its window.
+- alt-h highlights the selected lines as the user's; highlights have an `owner`, and `clear` takes one.
 - F12 in a diff shows the cursor's line in a code view at the row's revision.
 - Diffs show side by side with alt-s or the Side by side checkbox.
 - Dragging over a diff's text selects text within lines.

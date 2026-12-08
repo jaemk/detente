@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command as Std;
 
 use detente_core::command::{
-    Command, Direction, Highlighted, Layout, Lines, Outcome, Pane, Request, Split, Style, Target,
-    ViewInfo,
+    Command, Direction, Highlighted, Layout, Lines, Outcome, Owner, Pane, Request, Split, Style,
+    Target, ViewInfo,
 };
 use detente_gui::instance::{self, Instance};
 use gpui::{TestAppContext, VisualTestContext};
@@ -277,7 +277,11 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
         lines: lines(start, end),
         style,
     };
-    let clear = |view, highlight| Command::Clear { view, highlight };
+    let clear = |view, highlight| Command::Clear {
+        view,
+        highlight,
+        owner: None,
+    };
     assert_eq!(
         run(cx, Target::Focused, highlight(1, 1, 1, Style::Info)),
         Err("no window is open".into())
@@ -383,7 +387,8 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
             Target::Focused,
             Command::Clear {
                 view: None,
-                highlight: Some(2)
+                highlight: Some(2),
+                owner: None,
             }
         ),
         Ok(Outcome::Cleared { count: 1 })
@@ -404,6 +409,7 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
         path: path.into(),
         lines: at,
         style,
+        owner: Owner::Agent,
         note: note.map(Into::into),
     };
     assert_eq!(
@@ -415,6 +421,41 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
                 listed(3, 2, "b.rs", lines(1, 1), Style::Error, None),
             ],
         })
+    );
+
+    // The user highlights the selected lines (the cursor's here), as their own.
+    let workspace = cx.update(|cx| cx.global::<Instance>().windows[0].workspace.clone());
+    let toggle = |cx: &mut TestAppContext| {
+        cx.update(|cx| workspace.update(cx, |ws, cx| ws.toggle_highlight(cx)))
+    };
+    let highlights =
+        |cx: &mut TestAppContext| match run(cx, Target::Focused, Command::ListHighlights) {
+            Ok(Outcome::Highlights { highlights, .. }) => highlights,
+            other => panic!("{other:?}"),
+        };
+    assert_eq!(toggle(cx), Ok(Some(4)));
+    let mine = Highlighted {
+        owner: Owner::User,
+        ..listed(4, 2, "b.rs", lines(1, 1), Style::Info, None)
+    };
+    assert_eq!(highlights(cx).last(), Some(&mine));
+    // Clearing the agent's leaves it.
+    let clear = |owner| Command::Clear {
+        view: None,
+        highlight: None,
+        owner,
+    };
+    assert_eq!(
+        run(cx, Target::Focused, clear(Some(Owner::Agent))),
+        Ok(Outcome::Cleared { count: 2 })
+    );
+    assert_eq!(highlights(cx), vec![mine]);
+    assert_eq!(toggle(cx), Ok(None), "again removes it");
+    assert_eq!(highlights(cx), vec![]);
+    assert_eq!(toggle(cx), Ok(Some(5)));
+    assert_eq!(
+        run(cx, Target::Focused, clear(Some(Owner::User))),
+        Ok(Outcome::Cleared { count: 1 })
     );
 }
 
@@ -1499,6 +1540,7 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
         Command::Clear {
             view: None,
             highlight: Some(highlight),
+            owner: None,
         },
     )
     .unwrap();
