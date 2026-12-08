@@ -16,6 +16,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - alt-h highlights the selected lines as the user's; highlights have an `owner`, and `clear` takes one.
 - `highlight` takes `start_column` and `end_column` to mark a range of characters in a code view.
 - `follow_agent = false`: while the window is in use, the agent's opens, focus changes, and scrolls wait behind a bar (alt-g goes there).
+- With `follow_agent` off, `ask`, `tour`, `tour_findings`, and `propose_patch` do not move the window while the user is using it.
 - The results of `open`, `open_diff`, `open_pr`, `focus`, and `scroll` have `held: true` when the window did not follow the agent's move.
 - `detente wait (question | tour | patch) ID --window W`: waits for the user in the window and prints the result.
 - F12 in a diff shows the cursor's line in a code view at the row's revision.

@@ -72,6 +72,15 @@ impl Workspace {
         }
     }
 
+    /// Notes that the agent moved to `place`, a file of the diff in view `view`.
+    pub(crate) fn pend_place(&mut self, view: u64, place: &detente_core::command::Place) {
+        self.pending = Some(Pending {
+            view,
+            lines: place.lines,
+            path: Some(place.path.clone()),
+        });
+    }
+
     /// Goes where the agent moved while its moves were held. Returns whether it had.
     pub fn go_to_pending(
         &mut self,

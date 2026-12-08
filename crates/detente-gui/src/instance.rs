@@ -353,7 +353,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .handle
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
-                    workspace.update(cx, |ws, cx| ws.ask(question, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| ws.ask(question, window, cx))
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(Outcome::Asked {
@@ -376,7 +378,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .handle
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
-                    workspace.update(cx, |ws, cx| ws.tour(steps, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| ws.tour(steps, window, cx))
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(Outcome::TourStarted {
@@ -391,7 +395,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .handle
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
-                    workspace.update(cx, |ws, cx| ws.tour_findings(window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| ws.tour_findings(window, cx))
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(Outcome::TourStarted {
@@ -568,7 +574,11 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .handle
                 .update(cx, |_, window, cx| {
                     bring_forward(window, cx);
-                    workspace.update(cx, |ws, cx| ws.propose(repo, patch, title, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| {
+                            ws.propose(repo, patch, title, window, cx)
+                        })
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(Outcome::Proposed {

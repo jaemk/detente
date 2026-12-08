@@ -313,3 +313,62 @@ fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_tour(1, cx)).unwrap());
     assert_eq!(marks(vcx), [], "ending the tour clears them");
 }
+
+#[gpui::test]
+fn tours_and_questions_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppContext) {
+    use detente_core::command::Question;
+    use detente_core::settings::Settings;
+    use detente_gui::follow::Pending;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "b.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let held = Settings::parse("follow_agent = false").unwrap();
+    vcx.update(|_, cx| detente_gui::settings::set(held, cx));
+    vcx.simulate_keystrokes("alt-[");
+    let focused = vcx.update(|window, cx| window.focused(cx));
+
+    // The tour starts, but its first step's place waits behind the bar.
+    let steps = vec![step(d, "a.rs", Some(Lines { start: 1, end: 1 }), true)];
+    assert_eq!(
+        run(vcx, Command::Tour { steps }),
+        Ok(Outcome::TourStarted { window: 1, tour: 1 })
+    );
+    let at = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            (ws.shown(), ws.pending.clone())
+        })
+    };
+    let pending = Pending {
+        view: 2,
+        lines: Some(Lines { start: 1, end: 1 }),
+        path: Some("a.rs".into()),
+    };
+    assert_eq!(at(vcx), (Some(1), Some(pending.clone())));
+
+    // A question with a text box does not take the focus.
+    let question = Question {
+        text: "Why?".into(),
+        options: Vec::new(),
+        multiple: false,
+        free_text: true,
+    };
+    run(vcx, Command::Ask { question }).unwrap();
+    assert_eq!(vcx.update(|window, cx| window.focused(cx)), focused);
+    assert_eq!(at(vcx), (Some(1), Some(pending)));
+
+    vcx.simulate_keystrokes("alt-g");
+    assert_eq!(at(vcx), (Some(2), None));
+}
