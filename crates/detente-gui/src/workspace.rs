@@ -441,16 +441,14 @@ impl Workspace {
             .ok_or(format!("view {view} is not a diff"))?;
         let id = self.next_highlight;
         self.next_highlight += 1;
-        diff.update(cx, |diff, cx| {
-            diff.marks.push(crate::diff::Mark {
-                id,
-                path,
-                lines,
-                style,
-                note,
-            });
-            cx.notify();
-        });
+        let mark = crate::diff::Mark {
+            id,
+            path,
+            lines,
+            style,
+            note,
+        };
+        diff.update(cx, |diff, cx| diff.add_mark(mark, cx));
         Ok(id)
     }
 
@@ -458,10 +456,7 @@ impl Workspace {
     /// or the highlight is gone.
     pub(crate) fn clear_mark(&mut self, view: u64, highlight: u64, cx: &mut Context<Self>) {
         if let Some(diff) = self.diff(view).cloned() {
-            diff.update(cx, |diff, cx| {
-                diff.marks.retain(|m| m.id != highlight);
-                cx.notify();
-            });
+            diff.update(cx, |diff, cx| diff.remove_marks(|m| m.id == highlight, cx));
         } else {
             let _ = self.clear(Some(view), Some(highlight), cx);
         }
@@ -487,11 +482,7 @@ impl Workspace {
         let mut count = 0;
         for diff in diffs {
             count += diff.update(cx, |diff, cx| {
-                let before = diff.marks.len();
-                diff.marks
-                    .retain(|m| highlight.is_some_and(|id| m.id != id));
-                cx.notify();
-                before - diff.marks.len()
+                diff.remove_marks(|m| highlight.is_none_or(|id| m.id == id), cx)
             });
         }
         for view in views {

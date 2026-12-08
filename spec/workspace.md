@@ -78,8 +78,9 @@ keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). The 
 blocks between lines, so the shown file's notes are listed by line in a strip below the editor,
 each with a bar in its style, and clicking one goes to its lines; `clear` removes them as
 highlights. The command `list_highlights` reads the window's highlights, by view then id: each
-with its id, view, file, lines, style, and note. Not yet: character ranges, owners, and notes
-drawn inline below their line.
+with its id, view, file, lines, style, and note. In a diff view a note is drawn inline, below
+the row of its last line (WORKSP-8). Not yet: character ranges, owners, and notes drawn inline
+in code views.
 
 ## WORKSP-5 Selection
 
@@ -170,7 +171,8 @@ A tour step's highlights color the new line numbers of their lines (AGENT-5).
 `highlight` and `annotate` on a diff view mark lines of the new version of the file it shows,
 coloring their line numbers; they are refused for lines not in it, are listed with the window's
 highlights, and `clear` removes them (`crates/detente-gui/tests/diff.rs`).
-The shown file's annotations are listed below the rows; clicking one goes to its first line.
+Each of the shown file's annotations is drawn below the row of its last line, with a bar in its
+style and its lines; its row is not folded.
 `scroll` with a `path` shows that changed file, at `lines` when given.
 Where a run of removed lines is followed by as many added lines, the words that differ between
 each pair are filled more (`Diff::words`); pairs with no word in common are not.
