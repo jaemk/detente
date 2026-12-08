@@ -502,9 +502,38 @@ fn serve_socket(_cx: &mut App) -> anyhow::Result<bool> {
 }
 
 fn application() -> gpui::Application {
-    gpui::application()
+    let application = gpui::application()
         .with_assets(gpui::assets::Assets)
-        .with_quit_mode(QuitMode::LastWindowClosed)
+        .with_quit_mode(QuitMode::LastWindowClosed);
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    let application = match x11_environment() {
+        Some(environment) => {
+            application.with_windowing(gpui::WindowingRequest::Windowed(environment))
+        }
+        None => application,
+    };
+    application
+}
+
+/// The graphical session without its Wayland compositor, when the settings choose the X server
+/// over it (`Settings::uses_x11`, WORKSP-7).
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn x11_environment() -> Option<gpui::GraphicalEnvironment> {
+    let mut environment = gpui::GraphicalEnvironment::detect();
+    let is_set = |value: &Option<std::ffi::OsString>| value.as_ref().is_some_and(|v| !v.is_empty());
+    let wayland = is_set(&environment.wayland_display);
+    if !wayland {
+        return None;
+    }
+    let settings = detente_core::settings::path()
+        .and_then(|path| detente_core::settings::Settings::load(&path).ok())
+        .unwrap_or_default();
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !settings.uses_x11(wayland, is_set(&environment.x11_display), &desktop) {
+        return None;
+    }
+    environment.wayland_display = None;
+    Some(environment)
 }
 
 /// Runs the app with no window until a client opens one and the last window closes. Exits at

@@ -24,6 +24,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On GNOME, the agent's window comes to the front: the app connects to the X server (Xwayland) there while `raise` is on, since GNOME does not let a Wayland window raise itself. The `display` setting (`auto`, `wayland`, `x11`) overrides this.
 - `detente mcp`: the first tool call after the app restarts no longer fails with "could not reach the detente app: Broken pipe"; a request the old connection could not send is sent on a new one.
 
 ## [0.2.0] - 2026-12-07
