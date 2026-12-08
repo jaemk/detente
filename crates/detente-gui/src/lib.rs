@@ -33,8 +33,9 @@ use std::path::Path;
 use detente_core::git::Repo;
 use detente_core::resolution::Session;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, QuitMode, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Menu, MenuItem, QuitMode,
+    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*,
+    px, size,
 };
 
 actions!(
@@ -42,6 +43,8 @@ actions!(
     [
         /// Quit the application.
         Quit,
+        /// Open an empty workspace window (WORKSP-1).
+        NewWindow,
         /// Settle every conflict that merges cleanly word by word (CONFLI-3).
         MagicWand,
         /// Go to the next open conflict, across files.
@@ -203,6 +206,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     let d = Some(DIFF_CONTEXT);
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
+        KeyBinding::new(secondary("cmd-shift-n", "ctrl-shift-n"), NewWindow, None),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, c),
         KeyBinding::new("f7", NextConflict, c),
         KeyBinding::new("alt-down", NextConflict, c),
@@ -373,11 +377,56 @@ impl Render for Home {
     }
 }
 
-/// Initializes GPUI Kit and registers key bindings and app-wide actions.
+/// The app's menus (WORKSP-1): the platform shows them where it has a menu bar (macOS), with
+/// each item's key from [`key_bindings`]. The first is the app's own menu.
+pub fn menus() -> Vec<Menu> {
+    let menu = |name: &'static str, items: Vec<MenuItem>| Menu {
+        name: name.into(),
+        items,
+        disabled: false,
+    };
+    vec![
+        menu("detente", vec![MenuItem::action("Quit detente", Quit)]),
+        menu(
+            "Window",
+            vec![
+                MenuItem::action("New Window", NewWindow),
+                MenuItem::separator(),
+                MenuItem::action("Close Tab", CloseTab),
+                MenuItem::action("Split Right", SplitRight),
+                MenuItem::action("Split Down", SplitDown),
+                MenuItem::action("Next Pane", NextPane),
+                MenuItem::action("Previous Pane", PreviousPane),
+            ],
+        ),
+        menu(
+            "Go",
+            vec![
+                MenuItem::action("Back", GoBack),
+                MenuItem::action("Forward", GoForward),
+                MenuItem::separator(),
+                MenuItem::action("Pull Requests", ListPulls),
+                MenuItem::action("Next Tour Step", NextStep),
+                MenuItem::action("Previous Tour Step", PreviousStep),
+                MenuItem::action("Next Finding", NextFinding),
+                MenuItem::action("Previous Finding", PreviousFinding),
+                MenuItem::action("Message the Agent", MessageAgent),
+            ],
+        ),
+    ]
+}
+
+/// Initializes GPUI Kit and registers key bindings, the menus, and app-wide actions.
 pub fn init(cx: &mut App) {
     gpui::init(cx);
     cx.bind_keys(key_bindings());
+    cx.set_menus(menus());
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &NewWindow, cx| {
+        if let Err(error) = instance::new_window(cx) {
+            log::error!("{error}");
+        }
+    });
 }
 
 /// Opens a window titled `title` with the view `build` makes.
