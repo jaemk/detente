@@ -28,6 +28,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     window: 7,
                     view: seen.len() as u64,
                     highlight: lines.map(|_| 1),
+                    held: false,
                 }),
                 _ => Err("unsupported".into()),
             }

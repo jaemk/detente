@@ -66,6 +66,7 @@ fn opened(view: u64) -> Result<Outcome, String> {
         window: 1,
         view,
         highlight: None,
+        held: false,
     })
 }
 

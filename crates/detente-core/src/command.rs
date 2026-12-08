@@ -672,11 +672,14 @@ pub enum Outcome {
         previous: Option<String>,
     },
     /// The view opened, the window it is in, and the focus highlight of the lines opened at.
+    /// `held` when the window did not move there because the user was using it (WORKSP-7).
     Opened {
         window: u64,
         view: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         highlight: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        held: bool,
     },
     /// The window raised, or, when `raised` is false, the window that asked for attention
     /// because the settings turn raising off.
@@ -782,6 +785,10 @@ pub enum Outcome {
         layout: Layout,
         views: Vec<ViewInfo>,
         focused: u64,
+        /// Whether the `focus` or `scroll` answered was held because the user was using the
+        /// window (WORKSP-7).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        held: bool,
     },
 }
 

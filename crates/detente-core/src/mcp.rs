@@ -1056,13 +1056,13 @@ fn tools() -> Value {
         {
             "name": "open",
             "title": "Open a file",
-            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids.",
+            "description": "Show a file in this session's detente window, as a new tab or the tab already showing it. With lines, moves the cursor there and highlights them (replacing the highlight of the previous open in that tab). Returns the window, view, and highlight ids. When the user is using the window and has follow_agent off, the window does not move there: the result has held: true and the window shows a bar the user can follow; do not repeat the call.",
             "inputSchema": { "type": "object", "properties": open, "required": ["path"] },
         },
         {
             "name": "open_diff",
             "title": "Open a diff",
-            "description": "Show the files changed between two revisions, or a revision and the work tree (untracked files included), in this session's window: a list of the changed files beside a unified diff of the selected one, with removed and added lines marked, at the first change. The tab already showing the same diff is reloaded. Refused when nothing changed. Returns the window and view ids.",
+            "description": "Show the files changed between two revisions, or a revision and the work tree (untracked files included), in this session's window: a list of the changed files beside a unified diff of the selected one, with removed and added lines marked, at the first change. The tab already showing the same diff is reloaded. Refused when nothing changed. Returns the window and view ids, and held: true when the window did not move there (see open).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1077,7 +1077,7 @@ fn tools() -> Value {
         {
             "name": "open_pr",
             "title": "Open a pull request",
-            "description": "Show a GitHub pull request in this session's window: its title, state, branches, and description beside the files it changes, diffed from the merge base to its head, with the files the user marked viewed on GitHub marked. Fetches the pull request's commits into the repository when they are missing. Returns the window and view ids.",
+            "description": "Show a GitHub pull request in this session's window: its title, state, branches, and description beside the files it changes, diffed from the merge base to its head, with the files the user marked viewed on GitHub marked. Fetches the pull request's commits into the repository when they are missing. Returns the window and view ids, and held: true when the window did not move there (see open).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1369,7 +1369,7 @@ fn tools() -> Value {
         {
             "name": "focus",
             "title": "Focus a view",
-            "description": "Show a view in its pane and focus it, or focus a pane (showing its shown view). Returns the new layout as get_layout does.",
+            "description": "Show a view in its pane and focus it, or focus a pane (showing its shown view). Returns the new layout as get_layout does, with held: true when the window did not move (see open).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1381,7 +1381,7 @@ fn tools() -> Value {
         {
             "name": "scroll",
             "title": "Scroll a view",
-            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. In a diff or pull request view, path chooses the shown file among the changed ones, with or without lines. Use open to also highlight them. Needs start_line or path. Returns the layout as get_layout does.",
+            "description": "Scroll a view to lines without highlighting them: of its file, or in a diff, of the shown file's new version. In a diff or pull request view, path chooses the shown file among the changed ones, with or without lines. Use open to also highlight them. Needs start_line or path. Returns the layout as get_layout does, with held: true when the window did not move (see open).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1628,6 +1628,7 @@ mod tests {
                     },
                     view: 1,
                     highlight: lines.map(|_| 2),
+                    held: false,
                 }),
                 (target, Command::OpenPr { .. }) => Ok(Outcome::Opened {
                     window: match target {
@@ -1636,6 +1637,7 @@ mod tests {
                     },
                     view: 6,
                     highlight: None,
+                    held: false,
                 }),
                 (target, Command::OpenDiff { .. }) => Ok(Outcome::Opened {
                     window: match target {
@@ -1644,6 +1646,7 @@ mod tests {
                     },
                     view: 4,
                     highlight: None,
+                    held: false,
                 }),
                 (target, Command::AddFindings { findings }) => Ok(Outcome::Findings {
                     window: match target {
@@ -1709,6 +1712,7 @@ mod tests {
                     layout,
                     views: Vec::new(),
                     focused: 1,
+                    held: false,
                 }),
                 (Target::Window(window), Command::GetLayout) => Ok(Outcome::Layout {
                     window,
@@ -1719,6 +1723,7 @@ mod tests {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    held: false,
                 }),
                 (Target::Window(window), Command::Raise) => Ok(Outcome::Raised {
                     window,
@@ -1733,6 +1738,7 @@ mod tests {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    held: false,
                 }),
                 (
                     Target::Window(window),
@@ -1749,6 +1755,7 @@ mod tests {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    held: false,
                 }),
                 (Target::Window(window), Command::GetVisible) => Ok(Outcome::Visible {
                     window,

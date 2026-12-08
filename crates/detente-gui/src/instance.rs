@@ -142,6 +142,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 window,
                 view,
                 highlight,
+                held: target.workspace.read(cx).held,
             })
         }
         Command::OpenDiff {
@@ -182,6 +183,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 window: target.workspace.read(cx).id,
                 view,
                 highlight: None,
+                held: target.workspace.read(cx).held,
             })
         }
         Command::OpenPr {
@@ -219,6 +221,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 window: target.workspace.read(cx).id,
                 view,
                 highlight: None,
+                held: target.workspace.read(cx).held,
             })
         }
         Command::Highlight {
@@ -540,7 +543,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     })
                 })
                 .map_err(|e| e.to_string())??;
-            Ok(layout(&target, cx))
+            Ok(moved(&target, cx))
         }
         Command::Scroll { view, lines, path } => {
             let target = window(request.target, false, cx)?;
@@ -555,7 +558,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     })
                 })
                 .map_err(|e| e.to_string())??;
-            Ok(layout(&target, cx))
+            Ok(moved(&target, cx))
         }
         Command::ProposePatch { repo, patch, title } => {
             let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
@@ -695,6 +698,28 @@ fn layout(target: &WorkspaceWindow, cx: &App) -> Outcome {
         layout: ws.layout(),
         views: ws.views(cx),
         focused: ws.focused,
+        held: false,
+    }
+}
+
+/// The layout after a `focus` or `scroll`, saying whether the move was held.
+fn moved(target: &WorkspaceWindow, cx: &App) -> Outcome {
+    let was = target.workspace.read(cx).held;
+    match layout(target, cx) {
+        Outcome::Layout {
+            window,
+            layout,
+            views,
+            focused,
+            ..
+        } => Outcome::Layout {
+            window,
+            layout,
+            views,
+            focused,
+            held: was,
+        },
+        other => other,
     }
 }
 

@@ -124,7 +124,8 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
         Ok(Outcome::Opened {
             window: 1,
             view: 1,
-            highlight: None
+            highlight: None,
+            held: false,
         })
     );
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
@@ -163,7 +164,8 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
         Ok(Outcome::Opened {
             window: 1,
             view: 1,
-            highlight: None
+            highlight: None,
+            held: false,
         })
     );
     assert_eq!(shown(vcx).2, "Fix again");
@@ -182,7 +184,8 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
         Ok(Outcome::Opened {
             window: 1,
             view: 2,
-            highlight: None
+            highlight: None,
+            held: false,
         })
     );
     let labels = vcx.update(|_, cx| {

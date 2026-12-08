@@ -25,6 +25,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     window: 4,
                     view: 1,
                     highlight: None,
+                    held: false,
                 }),
                 Cmd::Highlight { .. } => Ok(Outcome::Highlighted { highlight: 8 }),
                 Cmd::GetLayout => Ok(Outcome::Layout {
@@ -36,6 +37,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    held: false,
                 }),
                 _ => Err("unsupported".into()),
             }
