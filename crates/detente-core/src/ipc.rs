@@ -533,7 +533,16 @@ mod tests {
         let path = dir.path().join("detente.sock");
         drop(UnixListener::bind(&path).unwrap());
         assert!(path.exists(), "an exited app leaves its socket file");
-        assert!(matches!(bind(&path).unwrap(), Bound::Server(_)));
+        // A child another test forked can hold a copy of the listener until it execs, and the
+        // socket answers until then.
+        let replaced = (0..200).any(|_| {
+            let bound = matches!(bind(&path).unwrap(), Bound::Server(_));
+            if !bound {
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
+            bound
+        });
+        assert!(replaced);
     }
 
     #[test]
