@@ -1078,7 +1078,9 @@ impl Workspace {
         if let Some(number) = place.pull {
             let (pane, index, id, view) = self.pull_tab(&place, cx)?;
             self.activate(pane, index, window, cx);
-            if let Some(diff) = view.diff() {
+            if self.holding {
+                self.pend_place(id, &place);
+            } else if let Some(diff) = view.diff() {
                 let line = place.lines.map(|l| l.start);
                 diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))
                     .map_err(|e| format!("#{number}: {e}"))?;
@@ -1091,10 +1093,12 @@ impl Workspace {
                 .open(repo, place.rev, place.path, place.lines, None, window, cx)
                 .map(|(view, _)| view);
         }
-        let base = place.base.unwrap_or_else(|| "HEAD".into());
-        let view = self.open_diff(repo, None, base, place.rev, None, window, cx)?;
+        let base = place.base.clone().unwrap_or_else(|| "HEAD".into());
+        let view = self.open_diff(repo, None, base, place.rev.clone(), None, window, cx)?;
         let line = place.lines.map(|l| l.start);
-        if let Some(diff) = self.diff(view).cloned() {
+        if self.holding {
+            self.pend_place(view, &place);
+        } else if let Some(diff) = self.diff(view).cloned() {
             diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))?;
         }
         Ok(view)

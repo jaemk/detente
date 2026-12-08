@@ -126,12 +126,13 @@ the window commands that open something (`open`, `open_diff`, `open_pr`, `ask`, 
 
 The `follow_agent` setting (on by default; WORKSP-12). With it off, and a key or button pressed
 in the window within the last 5 seconds, the moves of `open`, `open_diff`, `open_pr`, `focus`,
-and `scroll` are held: views open, reload, and get their highlights, but the focus, each pane's
+`scroll`, `ask`, `tour`, `tour_findings`, and `propose_patch` are held: views open, reload, and get their highlights, but the focus, each pane's
 shown tab, and where views are stay. A bar at the top says where the agent moved (the last such
 move), with Go there (`GoToAgent`, alt-g, and in the Go menu) and Dismiss; the agent's next move
 that is not held drops it. The outcome of a held command has `held: true`
-(`crates/detente-gui/tests/workspace.rs`). Not yet: badges, and holding the moves of tours and
-questions.
+(`crates/detente-gui/tests/workspace.rs`). A held question or tour still shows its panel: the
+question's text box does not take the focus, and the tour's first step waits behind the bar
+(`crates/detente-gui/tests/tours.rs`). Not yet: badges.
 
 On GNOME, a Wayland window that asks to come forward only gets marked as wanting attention
 unless a key or button was just pressed in the app, so the agent cannot raise one. An X11 window
