@@ -574,6 +574,10 @@ impl<'a> Server<'a> {
             lines,
             diff: flag(args, "diff")?,
             base: string(args, "base")?,
+            pull: match args.get("pull") {
+                None | Some(Value::Null) => None,
+                Some(number) => Some(number.as_u64().ok_or("pull is a number")?),
+            },
         })
     }
 
@@ -926,11 +930,13 @@ fn tools() -> Value {
         "repo": { "type": "string" },
         "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
         "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+        "pull": { "type": "integer", "description": "The number of a pull request shown in the window (open_pr): show the file's changes in its view; lines are in the new version. Not with rev or base." },
         "patch": { "type": "string", "description": "Instead of path: a unified diff against the work tree, as for propose_patch, shown as a diff when the user picks the option. It is not applied." },
     });
     for (key, value) in lines.as_object().into_iter().flatten() {
         choice[key] = value.clone();
     }
+    let pull_place = json!({ "type": "integer", "description": "The number of a pull request shown in the window (open_pr): show the file's changes in its view; lines are in the new version. Not with rev or base." });
     let step_highlights = json!({
         "type": "array",
         "description": "More lines of the file to highlight while the step is shown, e.g. the callers of the step's lines; with diff, lines of the new version, their notes listed with the step.",
@@ -1154,6 +1160,7 @@ fn tools() -> Value {
                                 "end_line": { "type": "integer", "minimum": 1 },
                                 "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
                                 "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+                                "pull": pull_place,
                                 "highlights": step_highlights,
                             },
                             "required": ["note", "path"],
@@ -1221,6 +1228,7 @@ fn tools() -> Value {
                                 "end_line": { "type": "integer", "minimum": 1 },
                                 "diff": { "type": "boolean", "description": "Show the file's changes from base to rev instead of the file; lines are in the new version." },
                                 "base": { "type": "string", "description": "With diff, the revision to compare from; as for open_diff." },
+                                "pull": pull_place,
                             },
                             "required": ["title", "path"],
                         },
@@ -2271,6 +2279,13 @@ mod tests {
             refused["content"][0]["text"],
             "step 0: highlight 0 needs start_line"
         );
+        let refused = call(
+            &mut server,
+            2,
+            "tour",
+            json!({"steps": [{"note": "n", "path": "a.rs", "pull": "12"}]}),
+        );
+        assert_eq!(refused["content"][0]["text"], "step 0: pull is a number");
 
         let pending = call(
             &mut server,
@@ -2309,6 +2324,7 @@ mod tests {
                 lines,
                 diff,
                 base: base.map(Into::into),
+                pull: None,
             },
             highlights: Vec::new(),
         };
@@ -2464,6 +2480,7 @@ mod tests {
                                     lines: Some(Lines { start: 2, end: 3 }),
                                     diff: false,
                                     base: None,
+                                    pull: None,
                                 }),
                                 patch: None,
                             },
@@ -2481,6 +2498,7 @@ mod tests {
                                     lines: None,
                                     diff: true,
                                     base: Some("main".into()),
+                                    pull: None,
                                 }),
                                 patch: None,
                             },

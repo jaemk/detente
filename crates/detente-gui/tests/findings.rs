@@ -62,6 +62,7 @@ fn finding(repo: &Path, severity: Severity, path: &str, line: usize, diff: bool)
             }),
             diff,
             base: None,
+            pull: None,
         },
     }
 }

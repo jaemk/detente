@@ -1059,6 +1059,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
             }),
             diff: false,
             base: None,
+            pull: None,
         },
     };
     let findings = vec![
@@ -1372,4 +1373,118 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
         .unwrap();
     assert_eq!(state(vcx), all);
     assert_eq!(vcx.update(|_, cx| diff.read(cx).full_range.clone()), None);
+}
+
+#[gpui::test]
+fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
+    use detente_core::command::{Lines, Mark, Place, Step};
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let step = |path: &str, pull: u64, rev: Option<&str>| Step {
+        note: "n".into(),
+        place: Place {
+            repo: d.to_path_buf(),
+            path: path.into(),
+            rev: rev.map(Into::into),
+            lines: Some(Lines { start: 1, end: 1 }),
+            diff: false,
+            base: None,
+            pull: Some(pull),
+        },
+        highlights: vec![Mark {
+            lines: Lines { start: 1, end: 1 },
+            style: None,
+            note: None,
+        }],
+    };
+    let tour = |steps: Vec<Step>| Command::Tour { steps };
+    assert_eq!(
+        run(cx, tour(vec![step("a.rs", 12, Some("HEAD"))])),
+        Err("step 0: a place in a pull request takes no rev or base".into())
+    );
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull(&base_tip, &head, "Fix")),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run(cx, tour(vec![step("a.rs", 13, None)])),
+        Err("step 0: pull request #13 is not shown in the window; open it with open_pr".into())
+    );
+    assert_eq!(
+        run(
+            cx,
+            tour(vec![step("a.rs", 12, None), step("c.rs", 12, None)])
+        ),
+        Err("step 1: c.rs is not a file of pull request #12".into())
+    );
+
+    // Another tab is in front when the tour starts.
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "c.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        run(
+            cx,
+            tour(vec![step("b.rs", 12, None), step("a.rs", 12, None)])
+        ),
+        Ok(Outcome::TourStarted { .. })
+    ));
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
+            let marks: Vec<_> = view.marks.iter().map(|m| m.path.clone()).collect();
+            (
+                view.pull.as_ref().map(|p| p.number),
+                view.path().to_path_buf(),
+                view.cursor_row(),
+                marks,
+            )
+        })
+    };
+    assert_eq!(
+        shown(vcx),
+        (
+            Some(12),
+            "b.rs".into(),
+            Some(Row::Added { new: 1 }),
+            vec!["b.rs".into()]
+        ),
+        "the step shows in the pull request's view, at its line, with its highlights"
+    );
+    vcx.simulate_keystrokes("f9");
+    assert_eq!(
+        shown(vcx),
+        (
+            Some(12),
+            "a.rs".into(),
+            Some(Row::Added { new: 1 }),
+            vec!["a.rs".into()]
+        )
+    );
+    assert_eq!(
+        vcx.update(|_, cx| ws.read(cx).tabs().count()),
+        2,
+        "no other diff view is opened"
+    );
 }

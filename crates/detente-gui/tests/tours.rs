@@ -59,6 +59,7 @@ fn step(repo: &Path, path: &str, lines: Option<Lines>, diff: bool) -> Step {
             lines,
             diff,
             base: None,
+            pull: None,
         },
         highlights: Vec::new(),
     }

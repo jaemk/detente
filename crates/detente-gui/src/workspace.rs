@@ -871,6 +871,48 @@ impl Workspace {
         Ok(id)
     }
 
+    /// The tab showing the pull request `place` is in, when its file is one the pull request
+    /// changes: its pane, index, id, and view.
+    fn pull_tab(
+        &self,
+        place: &command::Place,
+        cx: &gpui::App,
+    ) -> Result<(u64, usize, u64, View), String> {
+        let number = place.pull.ok_or("not a place in a pull request")?;
+        let pull_of = |view: &View, cx: &gpui::App| {
+            view.diff()
+                .and_then(|v| v.read(cx).pull.as_ref().map(|p| p.number))
+        };
+        let tab = self
+            .find_tab(None, cx, |view, cx| pull_of(view, cx) == Some(number))
+            .ok_or(format!(
+                "pull request #{number} is not shown in the window; open it with open_pr"
+            ))?;
+        let changes = tab.3.diff().is_some_and(|v| {
+            let path = place.path.display().to_string();
+            let view = v.read(cx);
+            view.pull
+                .as_ref()
+                .is_some_and(|p| p.files.iter().any(|f| f.path == path))
+        });
+        if !changes {
+            return Err(format!(
+                "{} is not a file of pull request #{number}",
+                place.path.display()
+            ));
+        }
+        Ok(tab)
+    }
+
+    /// Why `place` cannot be shown in the window: only a place in a pull request can fail, when
+    /// the window does not show the pull request or it does not change the file.
+    pub fn check_shown(&self, place: &command::Place, cx: &gpui::App) -> Result<(), String> {
+        match place.pull {
+            Some(_) => self.pull_tab(place, cx).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
     /// Shows `place` (a tour step's or a finding's): its file as for [`Self::open`], or for a
     /// diff the changes from its base with the file selected at its first line. Returns the
     /// view's id.
@@ -880,6 +922,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        if let Some(number) = place.pull {
+            let (pane, index, id, view) = self.pull_tab(&place, cx)?;
+            self.activate(pane, index, window, cx);
+            if let Some(diff) = view.diff() {
+                let line = place.lines.map(|l| l.start);
+                diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))
+                    .map_err(|e| format!("#{number}: {e}"))?;
+            }
+            return Ok(id);
+        }
         let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
         if !place.diff {
             return self

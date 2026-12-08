@@ -36,6 +36,12 @@ impl Workspace {
         if let Some(problem) = question.problem() {
             return Err(problem.into());
         }
+        for (i, option) in question.options.iter().enumerate() {
+            if let Some(anchor) = &option.anchor {
+                self.check_shown(anchor, cx)
+                    .map_err(|e| format!("option {i}: {e}"))?;
+            }
+        }
         let id = self.next_question;
         self.next_question += 1;
         let text = question.free_text.then(|| {

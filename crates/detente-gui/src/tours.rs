@@ -41,6 +41,10 @@ impl Workspace {
         if steps.is_empty() {
             return Err("a tour needs steps".into());
         }
+        for (i, step) in steps.iter().enumerate() {
+            self.check_shown(&step.place, cx)
+                .map_err(|e| format!("step {i}: {e}"))?;
+        }
         let id = self.next_tour;
         self.next_tour += 1;
         let comment = cx.new(|cx| {

@@ -95,6 +95,7 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
         lines: Some(Lines { start: 2, end: 3 }),
         diff: false,
         base: None,
+        pull: None,
     };
     let missing = Anchor {
         path: "nope.rs".into(),
@@ -190,6 +191,7 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
         lines: Some(Lines { start: 1, end: 1 }),
         diff: true,
         base: None,
+        pull: None,
     };
     assert_eq!(
         run(
@@ -246,6 +248,7 @@ fn options_can_show_patches(cx: &mut TestAppContext) {
             lines: None,
             diff: false,
             base: None,
+            pull: None,
         }),
         ..patch_choice("x", d, first)
     };
