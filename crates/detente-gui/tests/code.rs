@@ -664,9 +664,101 @@ fn vim_swaps_ends_and_copies(cx: &mut TestAppContext) {
         Some("fn main() {\n    helper();\n")
     );
     view.read_with(cx, |v, _| assert_eq!(v.status, "copied 2 lines"));
+    cx.simulate_keystrokes("y y");
+    assert_eq!(clipboard(cx).as_deref(), Some("fn main() {\n"), "one line");
     cx.simulate_keystrokes("shift-g shift-y");
     assert_eq!(clipboard(cx).as_deref(), Some("}\n"));
     // o outside a visual mode does nothing.
     cx.simulate_keystrokes("o");
     assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+}
+
+#[gpui::test]
+fn vim_deletes_and_changes(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+
+    cx.simulate_keystrokes("d w");
+    assert_eq!(text(&view, cx), "main() {\n    helper();\n}\n");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("fn "),
+        "what d removes is copied"
+    );
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("NORMAL"));
+        assert!(v.modified(cx));
+    });
+
+    // c deletes, then types.
+    cx.simulate_keystrokes("c w");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    cx.simulate_input("start");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "start() {\n    helper();\n}\n");
+    assert_eq!(cursor(&view, cx), (0, 4));
+
+    // dd deletes the line, to the next line's first character that is not blank.
+    cx.simulate_keystrokes("d d");
+    assert_eq!(text(&view, cx), "    helper();\n}\n");
+    assert_eq!(clipboard(cx).as_deref(), Some("start() {\n"));
+    assert_eq!(cursor(&view, cx), (0, 4));
+
+    // cc keeps the line's break and types in its place.
+    cx.simulate_keystrokes("c c");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "x\n}\n");
+
+    // D and C go to the line's end; another operator cancels the waiting one.
+    cx.simulate_keystrokes("d c shift-c");
+    cx.simulate_input("y();");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "y();\n}\n");
+    cx.simulate_keystrokes("0 l shift-d");
+    assert_eq!(text(&view, cx), "y\n}\n");
+    assert_eq!(cursor(&view, cx), (0, 0), "not after the line's end");
+
+    // Counts before and after the operator multiply.
+    cx.simulate_keystrokes("2 d 1 d");
+    assert_eq!(text(&view, cx), "");
+}
+
+#[gpui::test]
+fn vim_deletes_and_changes_selections(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 3));
+    vim(cx);
+
+    cx.simulate_keystrokes("v e d");
+    assert_eq!(text(&view, cx), "fn () {\n    helper();\n}\n");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+
+    cx.simulate_keystrokes("j shift-v j c");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    cx.simulate_input("}");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "fn () {\n}\n");
+
+    cx.simulate_keystrokes("g g shift-v j d");
+    assert_eq!(text(&view, cx), "");
+}
+
+#[gpui::test]
+fn vim_operators_are_for_the_work_tree(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));
+    vim(cx);
+    for keys in ["d d", "c w", "shift-d", "v d"] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n", "{keys}");
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.vim_mode(cx), Some("NORMAL"), "{keys}");
+            assert_eq!(v.status, "a revision's file is read-only");
+        });
+    }
 }

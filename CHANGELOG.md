@@ -24,6 +24,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With `follow_agent` off, `ask`, `tour`, `tour_findings`, and `propose_patch` do not move the window while the user is using it.
 - The results of `open`, `open_diff`, `open_pr`, `focus`, and `scroll` have `held: true` when the window did not follow the agent's move.
 - `vim = true`: code views have a normal mode (`h j k l`, `w b e`, `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u`, counts; `/ ? n N * #`; `gd`, `ctrl-o`, `ctrl-i`; marks with ``m ' ` ``; `]a`, `[a`), visual modes (`v`, `V`, `o`), copying with `y`, `yy`, and `Y`, vim keys in diff views (`j k h l J K`, `gg G`, `]c [c`, `]f [f`, `gd`, `y`), and an insert mode (`i`, `a`, escape).
+- Vim's `d` and `c` operators in code views on work tree files: with a motion, `dd`, `cc`, `D`, `C`, and on a visual mode's selection.
 - `detente wait (question | tour | patch) ID --window W`: waits for the user in the window and prints the result.
 - F12 in a diff shows the cursor's line in a code view at the row's revision.
 - Diffs show side by side with alt-s or the Side by side checkbox.
