@@ -310,6 +310,20 @@ pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usi
     cursor.byte(cursor.at, text)
 }
 
+/// The bytes a visual mode selects with its ends at bytes `anchor` and `head` of `text`: both
+/// ends' characters and those between, or their whole lines with the line breaks when `line`.
+pub fn visual_range(text: &str, anchor: usize, head: usize, line: bool) -> std::ops::Range<usize> {
+    let first = anchor.min(head).min(text.len());
+    let last = anchor.max(head).min(text.len());
+    if line {
+        let start = text[..first].rfind('\n').map_or(0, |i| i + 1);
+        let end = text[last..].find('\n').map_or(text.len(), |i| last + i + 1);
+        return start..end;
+    }
+    let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
+    first..end
+}
+
 /// Whether `text[start..end]` stands alone as a word: no word character on either side.
 fn whole_word(text: &str, start: usize, end: usize) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| kind(c) == Kind::Word);
@@ -523,6 +537,23 @@ mod tests {
         assert_eq!(word_at(text, 16), None, "an empty line");
         assert_eq!(word_at(text, 17), Some((17, "x")));
         assert_eq!(word_at(text, 99), None);
+    }
+
+    #[test]
+    fn visual_ranges_include_both_ends() {
+        let text = "ab\ncd\n\u{e9}f";
+        assert_eq!(visual_range(text, 0, 0, false), 0..1);
+        assert_eq!(visual_range(text, 0, 4, false), 0..5);
+        assert_eq!(visual_range(text, 4, 0, false), 0..5);
+        assert_eq!(visual_range(text, 3, 6, false), 3..8, "a whole character");
+        assert_eq!(visual_range(text, 1, 1, true), 0..3);
+        assert_eq!(visual_range(text, 4, 1, true), 0..6);
+        assert_eq!(
+            visual_range(text, 6, 6, true),
+            6..9,
+            "the last line has no break"
+        );
+        assert_eq!(visual_range("", 0, 0, false), 0..0);
     }
 
     #[test]

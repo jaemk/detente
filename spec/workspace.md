@@ -297,7 +297,7 @@ keyword = "#cba6f7"
 string = "#a6e3a1"
 
 [keys.Diff]       # by key context: Workspace, Code, Conflicts, ResultEditor, Diff, Picker,
-                  # VimNormal, VimInsert, VimSearch, or global
+                  # VimNormal, VimVisual, VimInsert, VimSearch, or global
 j = "LineDown"    # an action of `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name`
 k = "LineUp"
 down = ""         # removes the bindings of these keys in this context
@@ -321,5 +321,10 @@ in the `VimNormal` context.
 it, and `*` and `#` search for the word at the cursor as a whole word. Searches match the text
 as typed (not a pattern, and case counts), go around the file's ends, and are jumps.
 
-Not yet: patterns in searches, marks, visual modes, operators, and
+`v` and `V` enter the visual and visual line modes, where the motions and searches move one end
+of the editor's selection (the selection of WORKSP-5), from the cursor's character or line when
+the mode began. The same key or escape leaves the mode; so does a click or a move elsewhere.
+These modes have the `VimVisual` key context beside `VimNormal`.
+
+Not yet: patterns in searches, marks, operators, `o` in the visual modes, and
 vim keys outside code views.
