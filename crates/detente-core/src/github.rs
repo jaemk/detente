@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::git::Repo;
+use crate::settings::TokenSource;
 
 mod timeline;
 
@@ -265,19 +266,99 @@ pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loa
     Ok(Loaded { repo, pull, base })
 }
 
-/// The user's GitHub token: `gh auth token`, else `GITHUB_TOKEN`.
+/// The user's GitHub token, from where the settings file's `[github]` table says (ARCH-3).
 pub fn token() -> Result<String, String> {
-    let from_gh = std::process::Command::new("gh")
+    let settings = crate::settings::path()
+        .and_then(|path| crate::settings::Settings::load(&path).ok())
+        .unwrap_or_default();
+    find_token(&settings.github, from_gh, env, keychain_token).map(|(token, _)| token)
+}
+
+/// The token from `gh auth token`, if it gives one.
+pub fn from_gh() -> Option<String> {
+    std::process::Command::new("gh")
         .args(["auth", "token", "--hostname", "github.com"])
         .output()
         .ok()
         .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
-    from_gh
-        .into_iter()
-        .chain(std::env::var("GITHUB_TOKEN").ok())
-        .find(|t| !t.trim().is_empty())
-        .ok_or_else(|| "no GitHub token: run `gh auth login` or set GITHUB_TOKEN".into())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The environment variable `name`, if set.
+pub fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// The GitHub token from where `github` says, reading `gh auth token` with `gh`, an
+/// environment variable with `env`, and the keychain with `keychain`; with where it came
+/// from. [`TokenSource::Auto`] tries them in that order. Blank tokens are none.
+pub fn find_token(
+    github: &crate::settings::GitHub,
+    gh: impl FnOnce() -> Option<String>,
+    env: impl FnOnce(&str) -> Option<String>,
+    keychain: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<(String, TokenSource), String> {
+    let found =
+        |token: Option<String>| token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let name = &github.token_env;
+    match github.token {
+        TokenSource::Gh => found(gh())
+            .map(|t| (t, TokenSource::Gh))
+            .ok_or_else(|| "no GitHub token from `gh auth token`: run `gh auth login`".into()),
+        TokenSource::Env => found(env(name))
+            .map(|t| (t, TokenSource::Env))
+            .ok_or_else(|| format!("no GitHub token in {name}")),
+        TokenSource::Keychain => found(keychain()?)
+            .map(|t| (t, TokenSource::Keychain))
+            .ok_or_else(|| "no GitHub token in the keychain: run `detente auth set-token`".into()),
+        TokenSource::Auto => {
+            if let Some(token) = found(gh()) {
+                return Ok((token, TokenSource::Gh));
+            }
+            if let Some(token) = found(env(name)) {
+                return Ok((token, TokenSource::Env));
+            }
+            // A keychain that cannot be read is no token here.
+            if let Some(token) = found(keychain().ok().flatten()) {
+                return Ok((token, TokenSource::Keychain));
+            }
+            Err(format!(
+                "no GitHub token: run `gh auth login`, set {name}, or run `detente auth \
+                 set-token`"
+            ))
+        }
+    }
+}
+
+/// The keychain entry the token is stored in.
+fn keychain_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new("detente", "github.com")
+        .map_err(|e| format!("the keychain cannot be used: {e}"))
+}
+
+/// The token stored in the system keychain, if there is one.
+pub fn keychain_token() -> Result<Option<String>, String> {
+    match keychain_entry()?.get_password() {
+        Ok(token) => Ok(Some(token)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(format!("the keychain cannot be read: {e}")),
+    }
+}
+
+/// Stores `token` in the system keychain, in place of any stored before.
+pub fn store_token(token: &str) -> Result<(), String> {
+    keychain_entry()?
+        .set_password(token.trim())
+        .map_err(|e| format!("the keychain cannot be written: {e}"))
+}
+
+/// Removes the token from the system keychain. Returns whether there was one.
+pub fn delete_token() -> Result<bool, String> {
+    match keychain_entry()?.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(e) => Err(format!("the keychain cannot be written: {e}")),
+    }
 }
 
 /// Sends a GraphQL request body and returns the response body.
@@ -1050,6 +1131,89 @@ mod tests {
     use super::*;
     use std::process::Command as Std;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn tokens_come_from_the_chosen_source() {
+        let github = |token, env: &str| crate::settings::GitHub {
+            token,
+            token_env: env.into(),
+        };
+        let some = |t: &str| Some(t.to_owned());
+        let find = |github: &crate::settings::GitHub,
+                    gh: Option<String>,
+                    var: Option<(&str, &str)>,
+                    keychain: Result<Option<String>, String>| {
+            find_token(
+                github,
+                || gh,
+                |name| var.filter(|(n, _)| *n == name).map(|(_, v)| v.to_owned()),
+                || keychain,
+            )
+        };
+        let all = |g: crate::settings::GitHub| {
+            find(&g, some("gh\n"), Some(("PAT", "env")), Ok(some("kc")))
+        };
+
+        let auto = github(TokenSource::Auto, "PAT");
+        assert_eq!(all(auto.clone()), Ok(("gh".into(), TokenSource::Gh)));
+        assert_eq!(
+            find(&auto, some(" "), Some(("PAT", "env")), Ok(some("kc"))),
+            Ok(("env".into(), TokenSource::Env)),
+            "a blank token is none"
+        );
+        assert_eq!(
+            find(&auto, None, None, Ok(some("kc"))),
+            Ok(("kc".into(), TokenSource::Keychain))
+        );
+        assert_eq!(
+            find(&auto, None, Some(("OTHER", "env")), Err("locked".into())),
+            Err(
+                "no GitHub token: run `gh auth login`, set PAT, or run `detente auth set-token`"
+                    .into()
+            ),
+            "only the named variable counts, and an unreadable keychain is none"
+        );
+
+        assert_eq!(
+            all(github(TokenSource::Env, "PAT")),
+            Ok(("env".into(), TokenSource::Env))
+        );
+        assert_eq!(
+            find(&github(TokenSource::Env, "PAT"), some("gh"), None, Ok(None)),
+            Err("no GitHub token in PAT".into())
+        );
+        assert_eq!(
+            all(github(TokenSource::Keychain, "PAT")),
+            Ok(("kc".into(), TokenSource::Keychain))
+        );
+        assert_eq!(
+            find(
+                &github(TokenSource::Keychain, "PAT"),
+                some("gh"),
+                None,
+                Ok(None)
+            ),
+            Err("no GitHub token in the keychain: run `detente auth set-token`".into())
+        );
+        assert_eq!(
+            find(
+                &github(TokenSource::Keychain, "PAT"),
+                None,
+                None,
+                Err("locked".into())
+            ),
+            Err("locked".into())
+        );
+        assert_eq!(
+            find(
+                &github(TokenSource::Gh, "PAT"),
+                None,
+                Some(("PAT", "env")),
+                Ok(None)
+            ),
+            Err("no GitHub token from `gh auth token`: run `gh auth login`".into())
+        );
+    }
 
     fn repository() -> Repository {
         Repository {

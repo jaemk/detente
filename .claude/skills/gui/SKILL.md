@@ -91,7 +91,8 @@ viewed use the user's real token: viewed marks change on GitHub, so put them bac
   shows what a window receives (`state 0x8` is Alt).
 - **The app reached GitHub when it should not have**: `gh auth token` finds the user's token
   through the system keyring even with an empty `GH_CONFIG_DIR`. `GUI_OFFLINE=1` puts a `gh`
-  that always fails first on the app's PATH and unsets `GH_TOKEN` and `GITHUB_TOKEN`.
+  that always fails first on the app's PATH, unsets `GH_TOKEN` and `GITHUB_TOKEN`, and points
+  `DBUS_SESSION_BUS_ADDRESS` at nothing so the keychain token (`detente auth`) is out of reach.
 - **Window cut off**: windows open at 1400x860. A display smaller than that (e.g. an Xvfb at
   1280x800) clips them; start Xvfb at 1600x1000 or larger.
 - **`display :98 is in use`**: a previous suite run was killed. Stop that Xvfb, or set

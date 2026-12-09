@@ -291,6 +291,10 @@ follow_agent = true  # false: the agent's moves wait while you are using the win
 vim = false       # true: code views are modal, with vim's keys
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 
+[github]
+token = "auto"    # or "gh", "env", "keychain" (`detente auth set-token`); ARCH-3
+token_env = "GITHUB_TOKEN"
+
 [colors.dark]     # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa
 background = "#1e1e2e"
 foreground = "#cdd6f4"

@@ -1,0 +1,57 @@
+//! `detente auth` (ARCH-3) with the settings file in a temporary directory. The keychain is not
+//! used: test machines have none.
+
+use assert_cmd::Command;
+use predicates::str::contains;
+
+/// `detente auth ARGS` with the settings file `config` and no `gh` on the path.
+fn auth(dir: &tempfile::TempDir, config: &str, args: &[&str]) -> Command {
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, config).unwrap();
+    let mut cmd = Command::cargo_bin("detente").unwrap();
+    cmd.arg("auth")
+        .args(args)
+        .env("DETENTE_CONFIG", &path)
+        .env("PATH", dir.path())
+        .env_remove("GITHUB_TOKEN");
+    cmd
+}
+
+#[test]
+fn status_names_where_the_token_comes_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = "[github]\ntoken = \"env\"\ntoken_env = \"DETENTE_TEST_PAT\"\n";
+    auth(&dir, env, &["status"])
+        .env("DETENTE_TEST_PAT", "secret")
+        .assert()
+        .success()
+        .stdout("the GitHub token comes from DETENTE_TEST_PAT\n");
+    auth(&dir, env, &["status"])
+        .assert()
+        .code(1)
+        .stderr("no GitHub token in DETENTE_TEST_PAT\n");
+    auth(&dir, "[github]\ntoken = \"gh\"\n", &["status"])
+        .env("GITHUB_TOKEN", "secret")
+        .assert()
+        .code(1)
+        .stderr("no GitHub token from `gh auth token`: run `gh auth login`\n");
+    auth(&dir, "", &["status"])
+        .env("GITHUB_TOKEN", "secret")
+        .assert()
+        .success()
+        .stdout("the GitHub token comes from GITHUB_TOKEN\n");
+    auth(&dir, "[github]\ntoken = \"file\"\n", &["status"])
+        .assert()
+        .code(2)
+        .stderr(contains("config.toml"));
+}
+
+#[test]
+fn an_empty_token_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    auth(&dir, "", &["set-token"])
+        .write_stdin("\n")
+        .assert()
+        .code(2)
+        .stderr("error: no token given\n");
+}

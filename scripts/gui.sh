@@ -64,11 +64,13 @@ start() {
   rm -f "$DETENTE_SOCKET"
   if [ "${GUI_OFFLINE:-}" = 1 ]; then
     # `gh auth token` finds the user's token even with an empty GH_CONFIG_DIR (the system
-    # keyring), so the app gets a `gh` that has none.
+    # keyring), so the app gets a `gh` that has none. A session bus that is not there keeps
+    # it from the token `detente auth set-token` stored in the keychain.
     mkdir -p "$state/offline"
     printf '#!/bin/sh\necho "offline: no GitHub token" >&2\nexit 1\n' >"$state/offline/gh"
     chmod +x "$state/offline/gh"
     env -u GH_TOKEN -u GITHUB_TOKEN PATH="$state/offline:$PATH" RUST_LOG="${RUST_LOG:-info}" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$state/offline/no-bus" \
       "$bin" serve >"$state/app.log" 2>&1 &
   else
     RUST_LOG="${RUST_LOG:-info}" "$bin" serve >"$state/app.log" 2>&1 &

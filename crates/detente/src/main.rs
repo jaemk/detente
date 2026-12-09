@@ -71,7 +71,7 @@ enum Command {
     },
     /// Show a GitHub pull request in the detente window (CLI-4, REVIEW-1).
     ///
-    /// Reads it with the token from `gh auth token` or `GITHUB_TOKEN`, fetches its commits
+    /// Reads it with the GitHub token (see `detente auth`), fetches its commits
     /// into the current repository when they are missing, and prints `#N TITLE: window W, view
     /// V`. Without a pull request, prints the open ones that ask for your review and your own.
     /// Exits 2 when it can't be read or shown.
@@ -109,6 +109,15 @@ enum Command {
         #[arg(long)]
         timeout: Option<u64>,
     },
+    /// Set and check the GitHub token (ARCH-3).
+    ///
+    /// The settings file's `[github]` table picks where the token comes from: `token = "auto"`
+    /// (the default: `gh auth token`, else the variable `token_env` names, `GITHUB_TOKEN` by
+    /// default, else the keychain), `"gh"`, `"env"`, or `"keychain"`.
+    Auth {
+        #[command(subcommand)]
+        action: Auth,
+    },
     /// Run the app with no window, serving `detente open` and agents (ARCH-6).
     #[command(hide = true)]
     Serve,
@@ -127,6 +136,18 @@ enum Command {
         #[arg(long)]
         session: Option<String>,
     },
+}
+
+/// What `detente auth` does.
+#[derive(Debug, Subcommand)]
+enum Auth {
+    /// Store a GitHub token (a personal access token) in the system keychain, read from
+    /// standard input or typed at a hidden prompt.
+    SetToken,
+    /// Remove the token from the system keychain.
+    ClearToken,
+    /// Print where the token comes from. Exits 1 when there is none.
+    Status,
 }
 
 /// What `detente wait` waits for.
@@ -372,9 +393,103 @@ fn main() -> ExitCode {
             window,
             timeout,
         }) => wait(what, id, window, timeout),
+        Some(Command::Auth { action }) => auth(action),
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
         None => open_gui(),
+    }
+}
+
+fn auth(action: Auth) -> ExitCode {
+    use detente_core::github;
+    use detente_core::settings::{Settings, TokenSource};
+
+    let settings = match detente_core::settings::path().map(|path| Settings::load(&path)) {
+        Some(Ok(settings)) => settings,
+        Some(Err(error)) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+        None => Settings::default(),
+    };
+    let source = |source: TokenSource| match source {
+        TokenSource::Auto => "auto".to_owned(),
+        TokenSource::Gh => "`gh auth token`".to_owned(),
+        TokenSource::Env => settings.github.token_env.clone(),
+        TokenSource::Keychain => "the keychain".to_owned(),
+    };
+    let result = match action {
+        Auth::SetToken => read_token().and_then(|token| {
+            if token.trim().is_empty() {
+                return Err("no token given".into());
+            }
+            github::store_token(&token)?;
+            let mut said = "stored the GitHub token in the keychain".to_owned();
+            match settings.github.token {
+                TokenSource::Keychain => {}
+                TokenSource::Auto => said.push_str(
+                    "\nnote that `gh auth token` and the environment come first while the \
+                     settings have `[github] token = \"auto\"`; set it to \"keychain\" to use \
+                     this one",
+                ),
+                other => said.push_str(&format!(
+                    "\nnote that the settings read the token from {}; set `[github] token = \
+                     \"keychain\"` to use this one",
+                    source(other)
+                )),
+            }
+            Ok(said)
+        }),
+        Auth::ClearToken => github::delete_token().map(|deleted| {
+            if deleted {
+                "removed the GitHub token from the keychain".into()
+            } else {
+                "no GitHub token was stored in the keychain".into()
+            }
+        }),
+        Auth::Status => {
+            let found = github::find_token(
+                &settings.github,
+                github::from_gh,
+                github::env,
+                github::keychain_token,
+            );
+            return match found {
+                Ok((_, from)) => {
+                    println!("the GitHub token comes from {}", source(from));
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::from(1)
+                }
+            };
+        }
+    };
+    match result {
+        Ok(said) => {
+            println!("{said}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// A token from a hidden prompt when standard input is a terminal, else its first line.
+fn read_token() -> Result<String, String> {
+    use std::io::IsTerminal;
+
+    if std::io::stdin().is_terminal() {
+        rpassword::prompt_password("GitHub token: ").map_err(|e| e.to_string())
+    } else {
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        Ok(line)
     }
 }
 
