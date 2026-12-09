@@ -10,6 +10,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Review snapshots: `mark_reviewed` (and Mark Reviewed in the window, secondary-alt-r) records the work tree as reviewed, and `open_diff` with base `reviewed` shows what changed since.
 - `add_review_comments` and `get_review`: an agent adds comments to the pending review of a pull request and reads it back.
+- `submit_review`: an agent submits the pending review as a comment, approval, or request for changes.
 - Tour steps, question anchors, and findings can name files of a pull request.
 - `highlight`, `annotate`, and `clear` on diff views, with each annotation drawn below its lines.
 - `list_highlights`: an agent reads the highlights and annotations in its window.

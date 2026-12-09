@@ -1498,6 +1498,7 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
 
     cx.update(detente_gui::init);
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let sent_copy = sent.clone();
     let record = sent.clone();
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move || {
@@ -1513,6 +1514,8 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
                         "comments": {"nodes": [{"id": "C_p", "author": {"login": "me"},
                             "body": vars["body"], "createdAt": "2026-12-06T00:00:00Z",
                             "url": "u", "state": "PENDING"}]}}}}})
+                } else if query.contains("submitPullRequestReview") {
+                    json!({"data": {"submitPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
                 } else {
                     json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
                 })
@@ -1683,5 +1686,50 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
             json!(["PRR_1", "b.rs", 1, 2, "RIGHT", "second"]),
             json!(["PRR_1", "a.rs", null, 1, "RIGHT", "x"]),
         ]
+    );
+    drop(sent);
+
+    // The agent submits it.
+    let submit = |pull| Command::SubmitReview {
+        pull,
+        event: ReviewEvent::RequestChanges,
+        body: Some("see the comments".into()),
+    };
+    assert_eq!(
+        run(vcx, submit(Some(13))),
+        Err("pull request #13 is not shown in the window; open it with open_pr".into())
+    );
+    assert!(matches!(
+        run(vcx, submit(None)),
+        Ok(Outcome::Review { sending: true, .. })
+    ));
+    vcx.run_until_parked();
+    assert_eq!(
+        run(vcx, Command::GetReview { pull: None }),
+        Ok(Outcome::Review {
+            window: 1,
+            pull: 12,
+            sending: false,
+            comments: vec![],
+            error: None,
+        }),
+        "nothing is pending once GitHub has it"
+    );
+    let submitted = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let notice = ws.diff(2).unwrap().read(cx).notice.clone();
+        (notice, ws.activity.last().map(|a| a.summary()))
+    });
+    assert_eq!(
+        submitted,
+        (
+            Some("submitted the request for changes".into()),
+            Some("submit review #12: request changes".into())
+        )
+    );
+    let last = sent_copy.lock().unwrap().last().unwrap()["variables"].clone();
+    assert_eq!(
+        last,
+        json!({"review": "PRR_1", "event": "REQUEST_CHANGES", "body": "see the comments"})
     );
 }

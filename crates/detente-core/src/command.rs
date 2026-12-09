@@ -576,8 +576,8 @@ pub enum Command {
     /// GitHub has it.
     ReviewFindings,
     /// Adds `comments` to the pending review of pull request `pull`, which the window shows
-    /// (the one in front when `None`), starting a review when there is none; the user submits
-    /// it (AGENT-8). The outcome counts those being sent; the view reports what GitHub refuses.
+    /// (the one in front when `None`), starting a review when there is none, submitted by the user
+    /// or [`Command::SubmitReview`] (AGENT-8). The outcome counts those being sent; the view reports what GitHub refuses.
     AddReviewComments {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pull: Option<u64>,
@@ -588,6 +588,17 @@ pub enum Command {
     GetReview {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pull: Option<u64>,
+    },
+    /// Submits the pending review of pull request `pull`, which the window shows (the one in
+    /// front when `None`), as `event`, starting one when there is none (AGENT-8). `body` replaces
+    /// the text of the review's summary box. The outcome is the review's state as it is sent;
+    /// [`Command::GetReview`] reads whether GitHub took it.
+    SubmitReview {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
+        event: crate::github::ReviewEvent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
     },
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },

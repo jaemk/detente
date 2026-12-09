@@ -24,6 +24,11 @@ pub enum Did {
     OpenedPull { number: u64, title: String },
     /// Added `comments` comments to the pending review of pull request `number` (AGENT-8).
     Reviewed { number: u64, comments: usize },
+    /// Submitted the pending review of pull request `number` as `event` (AGENT-8).
+    Submitted {
+        number: u64,
+        event: detente_core::github::ReviewEvent,
+    },
     /// Recorded the work tree as reviewed, as `commit` (WORKSP-9).
     Marked { commit: String },
     /// Highlighted `lines`, annotated with `note` when there is one.
@@ -70,6 +75,14 @@ impl Activity {
                 comments: 1,
             } => format!("review #{number}: 1 comment"),
             Did::Reviewed { number, comments } => format!("review #{number}: {comments} comments"),
+            Did::Submitted { number, event } => {
+                let event = match event {
+                    detente_core::github::ReviewEvent::Comment => "comment",
+                    detente_core::github::ReviewEvent::Approve => "approve",
+                    detente_core::github::ReviewEvent::RequestChanges => "request changes",
+                };
+                format!("submit review #{number}: {event}")
+            }
             Did::Marked { commit } => format!("mark reviewed {}", crate::short_rev(commit)),
             Did::Highlighted {
                 lines, note: None, ..
