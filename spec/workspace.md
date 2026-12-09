@@ -157,9 +157,9 @@ dimmed, until the panel is cleared.
 Built: the panel lists each `open`, `open_diff`, `open_pr`, `highlight`, and `annotate` (with
 the note's first line) with its file or scope, lines, a bar in the highlight's style, and its
 age; Previous, Next, and Clear buttons, alt-`]` and
-alt-`[`, and a collapsible header. Stepping skips entries whose view was closed or whose
+alt-`[` (and `]a` and `[a` in a code view in vim mode), and a collapsible header. Stepping skips entries whose view was closed or whose
 highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). Not
-yet: vim-mode keys, and entries for the user's own actions.
+yet: entries for the user's own actions.
 
 ## WORKSP-8 Diff view
 
@@ -326,5 +326,10 @@ of the editor's selection (the selection of WORKSP-5), from the cursor's charact
 the mode began. The same key or escape leaves the mode; so does a click or a move elsewhere.
 These modes have the `VimVisual` key context beside `VimNormal`.
 
-Not yet: patterns in searches, marks, operators, `o` in the visual modes, and
+`m` and a letter set a mark at the cursor; `` ` `` and the letter go to it, and `'` to its line's
+first character that is not blank. Marks belong to the view, name a file and place (so one in
+another file shows that file), and going to one is a jump. `]a` and `[a` step through the
+agent's activity (WORKSP-10).
+
+Not yet: patterns in searches, operators, `o` in the visual modes, and
 vim keys outside code views.

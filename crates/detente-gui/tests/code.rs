@@ -582,3 +582,50 @@ fn vim_visual_modes_select(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (0, 8));
     assert_eq!(selected(&view, cx), "");
 }
+
+#[gpui::test]
+fn vim_marks(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    vim(cx);
+
+    // The letter after m is the mark's, not a command.
+    cx.simulate_keystrokes("m h");
+    assert_eq!(cursor(&view, cx), (1, 6));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "mark h: main.rs:2");
+        assert_eq!(v.vim.marks[&'h'], at("main.rs", 1, 6));
+        assert_eq!(v.vim.pending, None);
+    });
+
+    cx.simulate_keystrokes("g g ` h");
+    assert_eq!(cursor(&view, cx), (1, 6));
+    cx.simulate_keystrokes("shift-g ' h");
+    assert_eq!(
+        cursor(&view, cx),
+        (1, 4),
+        "the line's first character that is not blank"
+    );
+    // Going to a mark is a jump.
+    cx.simulate_keystrokes("ctrl-o");
+    assert_eq!(cursor(&view, cx), (2, 0));
+
+    cx.simulate_keystrokes("` z");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "mark z is not set"));
+    cx.simulate_keystrokes("m 1");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "not a mark: 1"));
+    cx.simulate_keystrokes("m escape h");
+    assert_eq!(cursor(&view, cx), (2, 0));
+    view.read_with(cx, |v, _| assert_eq!(v.vim.marks.len(), 1));
+
+    // A mark in another file shows that file, and ctrl-o comes back.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 7), window, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("` h");
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 6)));
+    cx.simulate_keystrokes("ctrl-o");
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+    assert_eq!(text(&view, cx), "pub fn helper() {}\n");
+}
