@@ -331,5 +331,9 @@ first character that is not blank. Marks belong to the view, name a file and pla
 another file shows that file), and going to one is a jump. `]a` and `[a` step through the
 agent's activity (WORKSP-10).
 
-Not yet: patterns in searches, operators, `o` in the visual modes, and
+In the visual modes `o` moves the cursor to the selection's other end, and `y` copies the
+selection to the clipboard and returns to normal mode; in normal mode `yy` and `Y` copy the
+cursor's line (and with a count, that many lines).
+
+Not yet: patterns in searches, operators other than `y`, and
 vim keys outside code views.
