@@ -402,3 +402,47 @@ fn vim_keys_are_rebound_in_settings(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("l");
     assert_eq!(cursor(&view, cx), (0, 2), "unbound");
 }
+
+#[gpui::test]
+fn vim_jumps_go_back_and_forward(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "fn main() {\n    helper();\n}\n\nfn other(a: [u8; 2]) {}\n";
+    std::fs::write(dir.path().join("main.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+
+    for (keys, expected) in [
+        ("%", (0, 8)),
+        ("%", (0, 7)),
+        ("$ %", (2, 0)),
+        ("}", (3, 0)),
+        ("}", (4, 22)),
+        ("{", (3, 0)),
+        ("j %", (4, 19)),
+        ("g g", (0, 0)),
+        // Half of the lines in view.
+        ("ctrl-d", (3, 0)),
+        ("1 ctrl-u", (2, 0)),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(cursor(&view, cx), expected, "after {keys}");
+    }
+    assert_eq!(text(&view, cx), source);
+
+    // Jumps are gone back to, most recent first; moves by lines are not jumps.
+    view.update(cx, |v, _| v.back.clear());
+    cx.simulate_keystrokes("shift-g");
+    assert_eq!(cursor(&view, cx), (4, 0));
+    cx.simulate_keystrokes("k k k");
+    cx.simulate_keystrokes("ctrl-o");
+    assert_eq!(cursor(&view, cx), (2, 0));
+    cx.simulate_keystrokes("ctrl-i");
+    assert_eq!(cursor(&view, cx), (1, 0));
+
+    // gd goes to the definition, and ctrl-o comes back.
+    cx.simulate_keystrokes("w g d");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+    cx.simulate_keystrokes("ctrl-o");
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 4)));
+}
