@@ -465,6 +465,17 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 pending,
             })
         }
+        Command::SubmitReview { pull, event, body } => {
+            let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.submit_review(pull, event, body, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
+            target.workspace.read(cx).review_state(pull, cx)
+        }
         Command::GetReview { pull } => {
             let target = window(request.target, false, cx)?;
             target.workspace.read(cx).review_state(pull, cx)

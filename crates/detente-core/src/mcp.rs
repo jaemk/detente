@@ -289,6 +289,7 @@ impl<'a> Server<'a> {
                 let target = self.own_window()?;
                 to_value(self.send(target, Command::GetReview { pull })?)
             }),
+            "submit_review" => self.submit_review(&args),
             "await_tour" => self.await_tour(&args),
             "cancel_tour" => self.cancel_tour(&args),
             "add_findings" => self.add_findings(&args),
@@ -688,6 +689,21 @@ impl<'a> Server<'a> {
         to_value(outcome)
     }
 
+    fn submit_review(&mut self, args: &Value) -> Result<Value, String> {
+        let event = match args.get("event") {
+            None | Some(Value::Null) => return Err("submit_review needs an event".into()),
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|_| "event must be comment, approve, or request_changes")?,
+        };
+        let submit = Command::SubmitReview {
+            pull: int(args, "pull")?,
+            event,
+            body: string(args, "body")?,
+        };
+        let target = self.own_window()?;
+        to_value(self.send(target, submit)?)
+    }
+
     fn update_finding(&mut self, args: &Value) -> Result<Value, String> {
         let finding = int(args, "finding")?.ok_or("update_finding needs a finding")?;
         let update = Command::UpdateFinding {
@@ -1049,7 +1065,7 @@ fn tools() -> Value {
     let review_findings = json!({
         "name": "review_findings",
         "title": "Add accepted findings to the review",
-        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version with its title, body, and the user's comment. Only findings with lines in files the pull request changes are added; the user submits the review. Returns the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding is on its files.",
+        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version with its title, body, and the user's comment. Only findings with lines in files the pull request changes are added; nothing is published until the review is submitted (by the user, or submit_review when the user asks). Returns the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding is on its files.",
         "inputSchema": { "type": "object", "properties": {} },
     });
     let tools = json!([
@@ -1468,7 +1484,7 @@ fn tools() -> Value {
     all.push(json!({
         "name": "add_review_comments",
         "title": "Add comments to the review",
-        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of the new version of a file the pull request changes. Nothing is published until the user submits the review in the window. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
+        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of the new version of a file the pull request changes. Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1503,6 +1519,20 @@ fn tools() -> Value {
             "properties": {
                 "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
             },
+        },
+    }));
+    all.push(json!({
+        "name": "submit_review",
+        "title": "Submit the review",
+        "description": "Submit the pending GitHub review of a pull request the window shows, publishing its comments, as a comment, an approval, or a request for changes (starting a review when there is none). This posts to GitHub as the user: call it only when the user asked for the review to be submitted. body replaces the review's summary; without it, the text in the window's summary box is used. Returns the review's state as it is sent; call get_review until sending is false: an empty list with no error means GitHub took it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "event": { "type": "string", "enum": ["comment", "approve", "request_changes"] },
+                "body": { "type": "string", "description": "The review's summary, in Markdown." },
+                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+            },
+            "required": ["event"],
         },
     }));
     all.extend(views.as_array().cloned().unwrap_or_default());
@@ -1690,6 +1720,15 @@ mod tests {
                     comments: Vec::new(),
                     error: Some("no".into()),
                 }),
+                (Target::Window(window), Command::SubmitReview { pull, .. }) => {
+                    Ok(Outcome::Review {
+                        window,
+                        pull: pull.unwrap_or(12),
+                        sending: true,
+                        comments: Vec::new(),
+                        error: None,
+                    })
+                }
                 (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
@@ -1811,6 +1850,7 @@ mod tests {
                     | Command::ReviewFindings
                     | Command::AddReviewComments { .. }
                     | Command::GetReview { .. }
+                    | Command::SubmitReview { .. }
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -1889,6 +1929,7 @@ mod tests {
                 "add_review_comments",
                 "mark_reviewed",
                 "get_review",
+                "submit_review",
                 "focus",
                 "scroll",
                 "get_visible",
@@ -2564,6 +2605,37 @@ mod tests {
         assert_eq!(
             sent.borrow()[2],
             (Target::Window(5), Command::GetReview { pull: None })
+        );
+        for (args, refusal) in [
+            (json!({}), "submit_review needs an event"),
+            (
+                json!({"event": "merge"}),
+                "event must be comment, approve, or request_changes",
+            ),
+        ] {
+            let refused = call(&mut server, 6, "submit_review", args);
+            assert_eq!(refused["content"][0]["text"], refusal);
+        }
+        let submitted = call(
+            &mut server,
+            7,
+            "submit_review",
+            json!({"event": "request_changes", "body": "see the comments", "pull": 7}),
+        );
+        assert_eq!(
+            submitted["structuredContent"],
+            json!({"outcome": "review", "window": 5, "pull": 7, "sending": true, "comments": []})
+        );
+        assert_eq!(
+            sent.borrow()[3],
+            (
+                Target::Window(5),
+                Command::SubmitReview {
+                    pull: Some(7),
+                    event: crate::github::ReviewEvent::RequestChanges,
+                    body: Some("see the comments".into()),
+                }
+            )
         );
         assert_eq!(
             sent.borrow()[1],

@@ -176,7 +176,7 @@ and reviews (REVIEW-*). Each appears in the activity list (WORKSP-10).
 Built: the command `add_review_comments` and the MCP tool of the same name add comments to the
 pending review of a pull request the window shows (by number, else the one in front), each on
 lines of the new version of a file it changes, starting a review when there is none. Nothing is
-published until the user submits the review (REVIEW-6). The result counts the comments being
+published until the review is submitted, by the user (REVIEW-6) or with `submit_review`. The result counts the comments being
 sent and those the review already had; the view reports those GitHub refuses. It is refused
 when the pull request is not shown, a path is not one of its files, or a body is empty
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). It and
@@ -185,7 +185,12 @@ goes to the pull request's view. `get_review` (command and MCP tool) reads the p
 back: whether something is still being sent, its comments on lines of the new version, and the
 error when GitHub refused the last change. `mark_reviewed` (command and MCP tool) records a
 review snapshot of a repository's work tree, and `open_diff` with base `reviewed` shows what
-changed since (WORKSP-9). Not yet: conflict resolution, operations, and submitting reviews.
+changed since (WORKSP-9). `submit_review` (command and MCP tool) submits the pending review as
+a comment, approval, or request for changes, starting one when there is none, with `body`
+replacing the window's summary text; it adds `submit review #N: EVENT` to the activity list, and
+`get_review` reads whether GitHub took it. It is refused while the review is still being sent
+(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). Not yet: conflict
+resolution and operations.
 
 ## AGENT-9 User to agent
 

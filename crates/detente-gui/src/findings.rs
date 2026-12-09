@@ -133,6 +133,48 @@ impl Workspace {
         }
     }
 
+    /// Submits the pending review of pull request `pull`, which the window shows (the one
+    /// [`Self::pull_view`] picks when `None`), as `event`, with `body` as its summary when
+    /// given (AGENT-8), and records it in the activity list. The view reports what GitHub
+    /// refuses.
+    pub fn submit_review(
+        &mut self,
+        pull: Option<u64>,
+        event: detente_core::github::ReviewEvent,
+        body: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let diff = self.review_view(pull, cx)?;
+        let number = diff
+            .read(cx)
+            .pull
+            .as_ref()
+            .ok_or("no pull request is shown")?
+            .number;
+        if diff.read(cx).sending {
+            return Err(format!(
+                "the review of pull request #{number} is still being sent; call get_review until \
+                 sending is false"
+            ));
+        }
+        diff.update(cx, |diff, cx| {
+            if let Some(body) = body {
+                diff.set_summary_text(&body, window, cx);
+            }
+            diff.submit_review(event, window, cx)
+        })?;
+        let view = self
+            .tabs()
+            .find(|tab| tab.view.diff() == Some(&diff))
+            .map(|tab| tab.id);
+        if let Some(view) = view {
+            let did = crate::activity::Did::Submitted { number, event };
+            self.record(view, None, did, cx);
+        }
+        Ok(())
+    }
+
     /// The view of pull request `pull`, which the window shows (the one [`Self::pull_view`]
     /// picks when `None`).
     fn review_view(&self, pull: Option<u64>, cx: &App) -> Result<Entity<DiffView>, String> {
@@ -190,8 +232,8 @@ impl Workspace {
 
     /// Adds `comments` to the pending review of pull request `pull`, which the window shows
     /// (the one [`Self::pull_view`] picks when `None`), each on its lines in the new version of
-    /// a file the pull request changes, starting a review when there is none; the user submits
-    /// it (AGENT-8). Returns the pull request's number, how many are being sent, and how many
+    /// a file the pull request changes, starting a review when there is none, to be submitted later
+    /// (AGENT-8). Returns the pull request's number, how many are being sent, and how many
     /// comments the review already had. The view reports those GitHub refuses.
     pub fn add_review_comments(
         &mut self,
