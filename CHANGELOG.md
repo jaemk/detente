@@ -17,6 +17,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `highlight` takes `start_column` and `end_column` to mark a range of characters in a code or diff view.
 - `follow_agent = false`: while the window is in use, the agent's opens, focus changes, and scrolls wait behind a bar (alt-g goes there).
 - Tabs the agent opened have a dot before their label, and `agent: true` in `get_layout`.
+- The gutter labels each of the agent's highlights with its id, and the user's with a dot, in code and diff views.
 - With `follow_agent` off, `ask`, `tour`, `tour_findings`, and `propose_patch` do not move the window while the user is using it.
 - The results of `open`, `open_diff`, `open_pr`, `focus`, and `scroll` have `held: true` when the window did not follow the agent's move.
 - `vim = true`: code views have a normal mode (`h j k l`, `w b e`, `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u`, counts; `/ ? n N * #`; `gd`, `ctrl-o`, `ctrl-i`; marks with ``m ' ` ``; `]a`, `[a`), visual modes (`v`, `V`, `o`), copying with `y`, `yy`, and `Y`, vim keys in diff views (`j k h l J K`, `gg G`, `]c [c`, `]f [f`, `gd`, `y`), and an insert mode (`i`, `a`, escape).

@@ -2017,10 +2017,8 @@ impl DiffView {
             .when_some(color, |d, c| d.bg(c.opacity(0.15)))
             .when(selected, |d| d.bg(selection.opacity(0.5)))
             .child(self.number(old, cx))
-            .child(
-                self.number(new, cx)
-                    .when_some(marked, |d, c| d.bg(c.opacity(0.35))),
-            )
+            .child(Self::badge_cell(marked, cx))
+            .child(self.number(new, cx))
             .child(
                 div()
                     .w(px(3.))
@@ -2087,10 +2085,8 @@ impl DiffView {
                 })
                 .when_some(color, |d, c| d.bg(c.opacity(0.15)))
                 .when(selected, |d| d.bg(selection.opacity(0.5)))
-                .child(
-                    self.number(Some(line), cx)
-                        .when_some(marked, |d, c| d.bg(c.opacity(0.35))),
-                )
+                .when(!old, |d| d.child(Self::badge_cell(marked.clone(), cx)))
+                .child(self.number(Some(line), cx))
                 .child(
                     div()
                         .w(px(3.))
@@ -2209,8 +2205,9 @@ impl DiffView {
         }
     }
 
-    /// The color of the last whole-line highlight on the row's line of the new version.
-    fn marked(&self, row: usize, cx: &gpui::App) -> Option<gpui::Hsla> {
+    /// The last whole-line highlight on the row's line of the new version: its color, and
+    /// its gutter label on its first line.
+    fn marked(&self, row: usize, cx: &gpui::App) -> Option<(gpui::Hsla, Option<String>)> {
         let (Row::Same { new: line, .. } | Row::Added { new: line }) = self.diff.rows[row] else {
             return None;
         };
@@ -2220,7 +2217,39 @@ impl DiffView {
             .rev()
             .filter(|m| m.columns.is_none())
             .find(|m| m.path == path && (m.lines.start..=m.lines.end).contains(&line))
-            .map(|m| crate::code::style_color(m.style, cx.theme()))
+            .map(|m| {
+                let label = (m.lines.start == line).then(|| crate::code::badge(m.owner, m.id));
+                (crate::code::style_color(m.style, cx.theme()), label)
+            })
+    }
+
+    /// The gutter labels of the shown file's highlights, by row.
+    pub fn badges(&self, cx: &gpui::App) -> Vec<(usize, String)> {
+        (0..self.diff.rows.len())
+            .filter_map(|row| Some((row, self.marked(row, cx)?.1?)))
+            .collect()
+    }
+
+    /// The strip beside a row's line number that marks a highlight, labeled on its first line.
+    fn badge_cell(marked: Option<(gpui::Hsla, Option<String>)>, cx: &gpui::App) -> gpui::Div {
+        let fg = cx.theme().background;
+        div()
+            .w(px(18.))
+            .flex_none()
+            .self_stretch()
+            .flex()
+            .justify_center()
+            .text_xs()
+            .text_color(fg)
+            .when_some(marked, |d, (color, label)| {
+                let d = d.bg(color.opacity(if label.is_some() { 1. } else { 0.4 }));
+                match label {
+                    Some(label) if label == crate::code::USER_BADGE => d
+                        .items_center()
+                        .child(div().size(px(8.)).flex_none().rounded_full().bg(fg)),
+                    label => d.children(label),
+                }
+            })
     }
 
     /// A line number's cell.
