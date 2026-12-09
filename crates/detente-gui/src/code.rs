@@ -124,12 +124,28 @@ pub(crate) fn style_color(style: Style, theme: &gpui::component::Theme) -> Hsla 
     }
 }
 
-/// The editor decorations that draw highlights: a fill over the text, a bar in the gutter,
-/// and a mark on the scrollbar.
+/// The editor decorations that draw highlights: a fill over the text, a bar in the gutter
+/// labeled with [`badge`], and a mark on the scrollbar.
 struct Decorations {
     fills: RangeDecorationCollection,
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
+    /// The label and color of each gutter bar, in the same order.
+    labels: RefCell<Vec<(gpui::SharedString, Hsla)>>,
+}
+
+/// The width of the gutter strip highlights are marked in, wide enough for a label.
+const GUTTER_WIDTH: f32 = 18.;
+
+/// The gutter label of the user's highlights, drawn as a dot.
+pub const USER_BADGE: &str = "\u{2022}";
+
+/// The label of highlight `id` in the gutter: the id of an agent's, a dot for the user's.
+pub fn badge(owner: Owner, id: u64) -> String {
+    match owner {
+        Owner::Agent => id.to_string(),
+        Owner::User => USER_BADGE.into(),
+    }
 }
 
 pub struct CodeView {
@@ -194,10 +210,15 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
-        let decorations = editor.update(cx, |state, cx| Decorations {
-            fills: state.create_range_decorations_collection(Vec::new(), cx),
-            gutter: state.create_gutter_decorations_collection(Vec::new(), cx),
-            ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
+        let decorations = editor.update(cx, |state, cx| {
+            let gutter = state.create_gutter_decorations_collection(Vec::new(), cx);
+            state.set_gutter_decorations_width(px(GUTTER_WIDTH), cx);
+            Decorations {
+                fills: state.create_range_decorations_collection(Vec::new(), cx),
+                gutter,
+                ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
+                labels: RefCell::default(),
+            }
         });
         let mut code = CodeView {
             repo,
@@ -506,6 +527,97 @@ impl CodeView {
         before - self.highlights.len()
     }
 
+    /// The gutter labels of the shown file's highlights, by the line each starts on, in
+    /// drawing order.
+    pub fn badges(&self, cx: &App) -> Vec<(usize, String)> {
+        let text = self.editor.read(cx).value();
+        let labels = self.decorations.labels.borrow();
+        self.decorations
+            .gutter
+            .get_ranges(cx)
+            .iter()
+            .zip(labels.iter())
+            .map(|(range, (label, _))| {
+                let line = text[..range.start.min(text.len())].matches('\n').count() + 1;
+                (line, label.to_string())
+            })
+            .collect()
+    }
+
+    /// Paints the highlights' labels over their gutter bars, at the top of each.
+    fn paint_badges(&self, cx: &App) -> impl IntoElement {
+        let editor = self.editor.clone();
+        let ranges = self.decorations.gutter.get_ranges(cx);
+        let labels = self.decorations.labels.borrow().clone();
+        let (font, size, fg) = (
+            cx.theme().mono_font_family.clone(),
+            cx.theme().mono_font_size * 0.8,
+            cx.theme().background,
+        );
+        gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, cx| {
+                if ranges.len() != labels.len() {
+                    return;
+                }
+                let state = editor.read(cx);
+                let (Some(height), viewport) = (state.line_height(), state.input_bounds()) else {
+                    return;
+                };
+                let mut placed = Vec::new();
+                for (range, (label, color)) in ranges.iter().zip(&labels) {
+                    let Some(at) = state.range_to_bounds(&(range.start..range.start)) else {
+                        continue;
+                    };
+                    let top = at.origin.y;
+                    if top < viewport.top() || top + height > viewport.bottom() {
+                        continue;
+                    }
+                    placed.push((top, label.clone(), *color));
+                }
+                for (top, label, color) in placed {
+                    let origin = gpui::point(viewport.origin.x, top);
+                    window.paint_quad(gpui::fill(
+                        gpui::Bounds::new(origin, gpui::size(px(GUTTER_WIDTH), height)),
+                        color,
+                    ));
+                    if label.as_ref() == USER_BADGE {
+                        let dot = px(8.);
+                        let at = origin
+                            + gpui::point((px(GUTTER_WIDTH) - dot) / 2., (height - dot) / 2.);
+                        window.paint_quad(
+                            gpui::fill(gpui::Bounds::new(at, gpui::size(dot, dot)), fg)
+                                .corner_radii(dot / 2.),
+                        );
+                        continue;
+                    }
+                    let run = gpui::TextRun {
+                        len: label.len(),
+                        font: gpui::font(font.clone()),
+                        color: fg,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let line = window.text_system().shape_line(label, size, &[run], None);
+                    let x = origin.x + (px(GUTTER_WIDTH) - line.width) / 2.;
+                    let _ = line.paint(
+                        gpui::point(x, top),
+                        height,
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
     /// The byte ranges filled in the editor, in drawing order.
     pub fn decorated(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
         self.decorations.fills.get_ranges(cx)
@@ -517,7 +629,7 @@ impl CodeView {
         let shown = self.shown.borrow().clone();
         let theme = cx.theme();
         let color = |style: Style| style_color(style, theme);
-        let drawn: Vec<(std::ops::Range<usize>, Hsla)> = self
+        let drawn: Vec<(std::ops::Range<usize>, Hsla, String)> = self
             .highlights
             .iter()
             .filter(|h| h.path == shown)
@@ -526,12 +638,12 @@ impl CodeView {
                     Some(columns) => columns.byte_range(h.lines, &text),
                     None => h.lines.byte_range(&text),
                 };
-                Some((range?, color(h.style)))
+                Some((range?, color(h.style), badge(h.owner, h.id)))
             })
             .collect();
         let fills = drawn
             .iter()
-            .map(|(range, color)| {
+            .map(|(range, color, _)| {
                 RangeDecoration::new(range.clone())
                     .with_style(RangeDecorationStyle::Fill)
                     .with_color(color.opacity(0.25))
@@ -539,11 +651,17 @@ impl CodeView {
             .collect();
         let gutter = drawn
             .iter()
-            .map(|(range, color)| GutterDecoration::new(range.clone()).with_color(*color))
+            .map(|(range, color, _)| {
+                GutterDecoration::new(range.clone()).with_color(color.opacity(0.4))
+            })
+            .collect();
+        *self.decorations.labels.borrow_mut() = drawn
+            .iter()
+            .map(|(_, color, label)| (label.clone().into(), *color))
             .collect();
         let ruler = drawn
             .iter()
-            .map(|(range, color)| {
+            .map(|(range, color, _)| {
                 OverviewRulerDecoration::new(range.clone())
                     .with_lane(OverviewRulerLane::Left)
                     .with_color(*color)
@@ -775,12 +893,17 @@ impl Render for CodeView {
             )
             .when(!self.choices.is_empty(), |d| d.child(self.picker(cx)))
             .child(
-                div().flex_1().min_h_0().child(
-                    Editor::new(&self.editor)
-                        .h(gpui::relative(1.0))
-                        // In vim's normal mode keys are commands, not text.
-                        .readonly(self.rev.is_some() || normal),
-                ),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        Editor::new(&self.editor)
+                            .h(gpui::relative(1.0))
+                            // In vim's normal mode keys are commands, not text.
+                            .readonly(self.rev.is_some() || normal),
+                    )
+                    .child(self.paint_badges(cx)),
             )
             .children(self.notes_strip(cx))
             .children(

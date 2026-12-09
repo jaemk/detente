@@ -1065,6 +1065,9 @@ fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
             (1, 2, "new.rs".into(), Style::Info, Some("why".into())),
         ]
     );
+    // The last on a line is the one labeled in the gutter.
+    let badges = cx.update(|cx| ws.read(cx).diff(1).unwrap().read(cx).badges(cx));
+    assert_eq!(badges, [(0, "2".into())]);
     let clear = |view, highlight| Command::Clear {
         view,
         highlight,

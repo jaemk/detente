@@ -87,7 +87,11 @@ owner's (`crates/detente-gui/tests/workspace.rs`). `highlight` with `columns` (a
 characters counted from 1, `start` in the first line and `end`, the column after the last, in
 the last line, each clamped to its line's end) fills only those characters, in a code view or
 of the new version's lines in a diff view, and `list_highlights` reports them
-(`crates/detente-gui/tests/diff.rs`). Not yet: notes drawn inline in code views.
+(`crates/detente-gui/tests/diff.rs`). The gutter bar is labeled on a highlight's first line:
+with its id for the agent's, so the agent can name it, and with a dot for the user's; in a
+diff view the bar is a strip beside the new line number, labeled on the last highlight of a line
+(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/diff.rs`). Not yet: notes
+drawn inline in code views.
 
 ## WORKSP-5 Selection
 
@@ -136,8 +140,8 @@ question's text box does not take the focus, and the tour's first step waits beh
 
 A view opened by a command of an agent session (AGENT-1) has a dot before its tab's label, and
 `agent: true` in `get_layout`'s views; one opened by `detente open` or in the window does not
-(`crates/detente-gui/tests/workspace.rs`). Highlights have an owner (WORKSP-4). Not yet: a badge
-on the agent's highlights.
+(`crates/detente-gui/tests/workspace.rs`). Highlights have an owner, and the agent's are labeled
+with their ids in the gutter (WORKSP-4).
 
 On GNOME, a Wayland window that asks to come forward only gets marked as wanting attention
 unless a key or button was just pressed in the app, so the agent cannot raise one. An X11 window
