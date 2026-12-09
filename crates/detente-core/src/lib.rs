@@ -26,3 +26,4 @@ pub mod patch;
 pub mod recent;
 pub mod resolution;
 pub mod settings;
+pub mod vim;

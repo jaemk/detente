@@ -1,5 +1,5 @@
 //! The code view in gpui's headless test platform (NAVIGA-1, NAVIGA-2, NAVIGA-3, NAVIGA-8,
-//! NAVIGA-9).
+//! NAVIGA-9, WORKSP-12).
 
 use std::path::Path;
 use std::process::Command;
@@ -303,4 +303,102 @@ fn a_missing_file_is_reported(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert!(v.status.contains("gone.rs"), "{}", v.status);
     });
+}
+
+/// The cursor's line and column.
+fn cursor(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> (u32, u32) {
+    view.read_with(cx, |v, cx| {
+        let at = v.editor.read(cx).cursor_position();
+        (at.line, at.character)
+    })
+}
+
+fn vim(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn vim_normal_mode_moves_and_insert_mode_types(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    // Off by default: keys are text.
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), None));
+    vim(cx);
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+
+    let source = "fn main() {\n    helper();\n}\n";
+    for (keys, expected) in [
+        ("l l", (0, 2)),
+        ("w", (0, 3)),
+        ("j", (1, 3)),
+        ("$", (1, 12)),
+        ("0", (1, 0)),
+        ("^", (1, 4)),
+        ("e", (1, 9)),
+        ("b", (1, 4)),
+        ("k", (0, 4)),
+        ("shift-g", (2, 0)),
+        ("g g", (0, 0)),
+        ("2 shift-g", (1, 4)),
+        ("3 l", (1, 7)),
+        ("1 0 h", (1, 0)),
+        ("h", (1, 0)),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(cursor(&view, cx), expected, "after {keys}");
+        assert_eq!(text(&view, cx), source, "{keys} typed nothing");
+    }
+    // Keys that are not commands type nothing either.
+    cx.simulate_input("x");
+    assert_eq!(text(&view, cx), source);
+
+    cx.simulate_keystrokes("w i");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    cx.simulate_input("jk");
+    assert_eq!(text(&view, cx), "fn main() {\n    jkhelper();\n}\n");
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    assert_eq!(cursor(&view, cx), (1, 5), "on the last character typed");
+
+    // `a` inserts after the cursor's character.
+    cx.simulate_keystrokes("$ a");
+    cx.simulate_input("!");
+    assert_eq!(text(&view, cx), "fn main() {\n    jkhelper();!\n}\n");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(cursor(&view, cx), (1, 15));
+}
+
+#[gpui::test]
+fn vim_insert_mode_is_for_the_work_tree(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("l i");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("NORMAL"));
+        assert_eq!(v.status, "a revision's file is read-only");
+    });
+    assert_eq!(cursor(&view, cx), (0, 1));
+}
+
+#[gpui::test]
+fn vim_keys_are_rebound_in_settings(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse(
+            "vim = true\n[keys.VimNormal]\n\"h\" = \"vim::Right\"\n\"l\" = \"\"\n",
+        )
+        .unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("h h");
+    assert_eq!(cursor(&view, cx), (0, 2));
+    cx.simulate_keystrokes("l");
+    assert_eq!(cursor(&view, cx), (0, 2), "unbound");
 }
