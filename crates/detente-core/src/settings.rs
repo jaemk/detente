@@ -36,7 +36,7 @@ pub enum DisplayChoice {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenSource {
-    /// `gh auth token`, else the environment variable, else the keychain.
+    /// The keychain, else `gh auth token`, else the environment variable.
     #[default]
     Auto,
     /// `gh auth token`.

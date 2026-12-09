@@ -112,8 +112,8 @@ enum Command {
     /// Set and check the GitHub token (ARCH-3).
     ///
     /// The settings file's `[github]` table picks where the token comes from: `token = "auto"`
-    /// (the default: `gh auth token`, else the variable `token_env` names, `GITHUB_TOKEN` by
-    /// default, else the keychain), `"gh"`, `"env"`, or `"keychain"`.
+    /// (the default: the keychain, else `gh auth token`, else the variable `token_env` names,
+    /// `GITHUB_TOKEN` by default), `"gh"`, `"env"`, or `"keychain"`.
     Auth {
         #[command(subcommand)]
         action: Auth,
@@ -426,12 +426,7 @@ fn auth(action: Auth) -> ExitCode {
             github::store_token(&token)?;
             let mut said = "stored the GitHub token in the keychain".to_owned();
             match settings.github.token {
-                TokenSource::Keychain => {}
-                TokenSource::Auto => said.push_str(
-                    "\nnote that `gh auth token` and the environment come first while the \
-                     settings have `[github] token = \"auto\"`; set it to \"keychain\" to use \
-                     this one",
-                ),
+                TokenSource::Keychain | TokenSource::Auto => {}
                 other => said.push_str(&format!(
                     "\nnote that the settings read the token from {}; set `[github] token = \
                      \"keychain\"` to use this one",

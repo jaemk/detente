@@ -12,7 +12,7 @@ token_env = "GITHUB_TOKEN"
 
 | `token` | Source |
 |---------|--------|
-| `auto` (default) | `gh auth token`, else the variable `token_env` names, else the keychain |
+| `auto` (default) | the keychain, else `gh auth token`, else the variable `token_env` names |
 | `gh` | `gh auth token` only |
 | `env` | the variable `token_env` names only |
 | `keychain` | the system keychain only |
@@ -33,7 +33,7 @@ printf '%s\n' "$TOKEN" | detente auth set-token
 
 The token is kept in the platform's keychain: Keychain Services on macOS, the Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) on Linux. It is under the service `detente` and the user `github.com`.
 
-Under `auto`, `gh auth token` and the environment come first, so a stored token is used only when neither has one. Set `token = "keychain"` to use the stored one always. `set-token` says so when the setting is not `keychain`.
+Under `auto`, a stored token is used before `gh auth token` and the environment. `set-token` says so when the setting names another source.
 
 `detente auth status` never prints the token.
 

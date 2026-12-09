@@ -35,8 +35,8 @@ pull requests asking for review and the viewer's own, and writes: viewed files, 
 resolving, comments, reviews, and commits of suggestions to the head branch (REVIEW-*).
 
 The settings file's `[github]` table (WORKSP-12) picks the token: `token = "auto"` (the
-default) tries `gh auth token`, then the variable `token_env` names (`GITHUB_TOKEN` by default),
-then the keychain; `"gh"`, `"env"`, and `"keychain"` use only that one and say what is missing.
+default) tries the keychain, then `gh auth token`, then the variable `token_env` names
+(`GITHUB_TOKEN` by default); `"gh"`, `"env"`, and `"keychain"` use only that one and say what is missing.
 `detente auth set-token` stores a token in the keychain (the platform's: Keychain Services,
 the Credential Manager, or the Secret Service, through `keyring`), from a hidden prompt or
 standard input; `detente auth clear-token` removes it; `detente auth status` names where the
