@@ -5,7 +5,7 @@
 # only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
 #
 # Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
-# Scenarios: open diff pull question tour findings settings session
+# Scenarios: open diff pull question tour findings patch settings session docs
 #
 # Writes local/acceptance/: report.md (each screenshot and what it should show), the
 # screenshots, and each scenario's app log. Exits 1 when a check fails.
@@ -333,7 +333,81 @@ scenario_session() {
     '.messages[0].note == "Why is this public?" and .messages[0].selection.path == "src/lib.rs"'
 }
 
-all=(open diff pull question tour findings patch settings session)
+# Screens for the docs (docs/src), beside what they document: a question and findings over a
+# diff, vim mode, and the conflict view. scripts/docs-shots.sh crops these.
+scenario_docs() {
+  local r q cr app
+  r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --arg rev "$head" \
+    '{command:"open_diff", repo:$repo, base:$base, rev:$rev}')")
+  check "open_diff opens a view" "$r" '.outcome == "opened"'
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"ask", question:{
+    text: "Which **function** should change?",
+    options: [
+      {label: "f3", anchor: {repo:$repo, path:"src/lib.rs", lines:{start:11, end:13}}},
+      {label: "f20", anchor: {repo:$repo, path:"src/lib.rs", lines:{start:79, end:81}}}
+    ], free_text: true}}')")
+  check "ask answers with a question id" "$r" '.outcome == "asked"'
+  q=$(jq -r .question <<<"$r")
+  sleep 0.5
+  shot question "the diff with the question panel beside it: 'Which function should change?', options f3 and f20 with their places, a text box, Answer and Dismiss"
+  gui send "{\"command\":\"cancel_question\",\"question\":$q}" >/dev/null
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"add_findings", findings:[
+    {severity:"low", title:"Name is vague", body:"`f20` says nothing.", repo:$repo, path:"src/lib.rs", lines:{start:79, end:81}},
+    {severity:"high", title:"Overflow", body:"`x + 3` can **overflow**.", repo:$repo, path:"src/lib.rs", lines:{start:11, end:13}}
+  ]}')")
+  check "add_findings answers with both" "$r" '.outcome == "findings"'
+  sleep 0.5
+  shot findings "the diff with the findings panel beside it: Overflow (high) above Name is vague (low), and 'Tour the open findings'"
+  # Vim mode: a visual line selection in a code view.
+  printf 'theme = "light"\nvim = true\n' >"$DETENTE_CONFIG"
+  sleep 1.5
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"src/lib.rs", lines:{start:9, end:12}}')")
+  check "open shows the file" "$r" '.outcome == "opened"'
+  focus
+  key g g
+  key 8 j
+  key shift+v
+  key j j
+  sleep 0.5
+  shot vim "a code view in vim mode: three lines selected from line 9, and a status line that says VISUAL LINE"
+  settings_light
+  # The conflict view: `detente` with no command in a repository with unmerged files.
+  cr="$out/conflict-repo"
+  mkdir -p "$cr"
+  git -C "$cr" init -q -b main
+  cgit() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+      git -c user.name=acceptance -c user.email=acceptance@example.com -C "$cr" "$@"
+  }
+  printf 'fn greet(name: &str) -> String {\n    format!("hello {name}")\n}\n\nfn scale(x: u32) -> u32 {\n    x * 2\n}\n\nfn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n' >"$cr/lib.rs"
+  cgit add .
+  cgit commit -qm start
+  cgit checkout -q -b theirs
+  sed -i 's/hello {name}/hello, {name}!/; s/fn scale(x: u32) -> u32/fn scale(x: u32) -> u64/; s/    a + b/    a.saturating_add(b)/' "$cr/lib.rs"
+  cgit commit -qam theirs
+  cgit checkout -q main
+  sed -i 's/hello {name}/hi {name}/; s/fn scale(x: u32) -> u32/fn scale(x: u64) -> u32/; s/    a + b/    a.wrapping_add(b)/' "$cr/lib.rs"
+  cgit commit -qam ours
+  cgit merge theirs >/dev/null 2>&1 || true
+  (
+    cd "$cr"
+    DETENTE_SOCKET="$GUI_STATE/conflicts.sock" \
+      VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+      VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+      "$root/target/debug/detente" >"$out/conflicts-app.log" 2>&1 &
+    echo $! >"$out/conflicts.pid"
+  )
+  app=$(<"$out/conflicts.pid")
+  sleep 4
+  shot conflicts "the conflict view: lib.rs with three regions of ours, result, and theirs; two are conflicts (greet, add) and scale (type on one side, return type on the other) is also a conflict until the wand runs"
+  focus
+  key ctrl+shift+m
+  sleep 1
+  shot wand "after the magic wand: the scale region is settled (u64 in the parameter and u64 in the return type), the other two are still open"
+  kill "$app" 2>/dev/null || true
+}
+
+all=(open diff pull question tour findings patch settings session docs)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 
