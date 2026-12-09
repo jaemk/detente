@@ -30,6 +30,10 @@ Waits for you to answer a question, finish a tour, or decide on a proposed patch
 
 Stores, removes, and checks the [GitHub token](github-token.md).
 
+## `detente config [show | edit | path]`
+
+Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, creating its directory first, and exits with the editor's status.
+
 ## Environment
 
 | Variable | Does |

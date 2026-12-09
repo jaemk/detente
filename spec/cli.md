@@ -59,3 +59,13 @@ Waits for the user to answer question `ID`, finish tour `ID`, or accept or rejec
 or `propose_patch` (AGENT-4). Exits 0 when it is settled, 1 when `--timeout` passes first (the
 pending result is printed), 2 when the app refuses or no app answers
 (`crates/detente/tests/wait.rs`).
+
+## CLI-9 `detente config [show | edit | path]`
+
+Works on the settings file (WORKSP-12): `DETENTE_CONFIG`, else
+`$XDG_CONFIG_HOME/detente/config.toml`, else `~/.config/detente/config.toml`. `show` (the
+default) prints the file; it exits 1 when there is none. `path` prints the path, whether or not
+the file exists. `edit` creates the file's directory and runs the editor `$VISUAL` names, else
+`$EDITOR`, else `vi` (it may carry arguments, as in `code --wait`) on the file, and exits with
+the editor's status. All exit 2 when no settings directory is known or the editor can't run
+(`crates/detente/tests/config.rs`).

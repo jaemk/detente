@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `detente config`: print the settings file, open it in `$VISUAL` or `$EDITOR`, or print its path.
 - `detente auth set-token`, `clear-token`, and `status`: store a GitHub personal access token in the system keychain, and see where the token comes from.
 - `[github] token` setting: read the token from `gh auth token`, an environment variable (`token_env`), or the keychain.
 - Review snapshots: `mark_reviewed` (and Mark Reviewed in the window, secondary-alt-r) records the work tree as reviewed, and `open_diff` with base `reviewed` shows what changed since.
