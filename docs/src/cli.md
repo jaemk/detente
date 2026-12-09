@@ -1,0 +1,39 @@
+# Command line
+
+With no command, `detente` opens the GUI.
+
+## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
+
+Opens files at a revision in the running app, starting it when none runs: in the most recently focused window, a given one, or a new one. Each file is a tab with the cursor on its first line, and lines get a focus highlight. A file already open at that revision reuses its tab. Prints `PATH: window W, view V` per file. Exits 2 when a path is outside a repository, a file is missing at the revision, or no app answers.
+
+## `detente review [--window ID | --new-window] [PR]`
+
+Opens a pull request in the running app. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
+
+## `detente conflicts FILE...`
+
+Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS`. Exits 0 when there are none, 1 when there are, 2 on an unreadable file or malformed markers.
+
+## `detente resolve [--dry-run] [FILE...]`
+
+Applies the [magic wand](conflicts.md) to the repository's unmerged files, or the given ones. Exits 0 when everything resolved, 1 when conflicts remain, 2 on errors.
+
+## `detente mcp`
+
+Runs the [agent API](agents.md) as an MCP server on stdin and stdout.
+
+## `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`
+
+Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none answers.
+
+## `detente auth (set-token | clear-token | status)`
+
+Stores, removes, and checks the [GitHub token](github-token.md).
+
+## Environment
+
+| Variable | Does |
+|----------|------|
+| `DETENTE_CONFIG` | the [settings](settings.md) file to use |
+| `DETENTE_SOCKET` | the socket the app listens on and commands connect to |
+| `DETENTE_RECENT` | the file of recently viewed pull requests (default `$XDG_STATE_HOME/detente/recent.json`) |

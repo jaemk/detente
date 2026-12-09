@@ -1,0 +1,65 @@
+# Working with an agent
+
+`detente mcp` is a stdio [MCP](https://modelcontextprotocol.io) server. Each server process is one agent session with its own window, titled with the session's label (the repository's directory name, unless the agent sets one). It starts the app when none is running. If you close the window, the next command opens a new one. When the session ends the window stays and is marked disconnected.
+
+For Claude Code:
+
+```sh
+claude mcp add detente -- detente mcp
+```
+
+Any MCP client can run `detente mcp` as a stdio server.
+
+## Tools
+
+| Tool | Does |
+|------|------|
+| `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff, or a pull request. |
+| `highlight`, `annotate`, `clear`, `list_highlights` | Mark lines or characters, with an optional Markdown note. |
+| `layout`, `focus`, `scroll`, `close`, `raise` | Arrange the window and bring it forward. |
+| `get_layout`, `get_selection`, `get_visible` | Read what is open, what you have selected, and what is in view. |
+| `ask`, `await_answer`, `cancel_question` | Ask a question with options anchored to code. |
+| `tour`, `await_tour`, `cancel_tour` | Walk through ordered steps, each a place with a note. |
+| `add_findings`, `update_finding`, `list_findings`, `tour_findings`, `review_findings` | A list of findings you triage. |
+| `propose_patch`, `await_patch`, `cancel_patch` | Show a unified diff without applying it. |
+| `add_review_comments`, `get_review`, `submit_review` | Comments on a pull request's pending review. |
+| `mark_reviewed` | Record a review snapshot of the work tree. |
+| `get_messages` | Read what you sent from the window. |
+
+Paths are absolute, or relative to the server's working directory. Lines are 1-based and inclusive.
+
+## Asking and waiting
+
+A tool call that waits for you blocks the agent's turn, so you could not talk to it meanwhile. So `ask`, `tour`, `tour_findings`, and `propose_patch` return at once with a pending id and a shell command, for example:
+
+```sh
+detente wait question ID --window W
+```
+
+The agent runs it in the background and is told when it exits with your answer, so the chat stays free. `await_answer`, `await_tour`, and `await_patch` wait inside a call instead (50 seconds by default).
+
+## Questions
+
+`ask` shows a question in the side panel with options, single or multiple choice, and optional free text. An option can carry an anchor (a place, a diff, or a patch), and choosing it shows the anchor. `alt-1` to `alt-9` choose options and `secondary-enter` answers.
+
+## Tours
+
+A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction.
+
+## Findings
+
+A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel lists them by severity, and you Accept or Dismiss each (`secondary-alt-a`, `secondary-alt-d`) and comment on it. "Tour the open findings" walks through them. With a pull request shown, "Add N accepted to the review" adds the accepted ones to its pending review. You submit it.
+
+## Patches
+
+`propose_patch` shows a unified diff in a tab without applying it. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first.
+
+## Following the agent
+
+The agent's moves take effect at once by default. With `follow_agent = false` in [Settings](settings.md), while you are using the window its opens and scrolls wait behind a bar; `alt-g` goes there. `raise = false` stops the agent bringing the window forward and marks it as wanting attention instead.
+
+Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` step through the entries.
+
+## Sending context to the agent
+
+`secondary-alt-m` starts a message with the focused view's selection (the cursor's line when nothing is selected). Send queues it with your note, and the agent reads the queue with `get_messages`. The server also offers the selection as the resource `detente://selection`.

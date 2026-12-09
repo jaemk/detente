@@ -33,7 +33,7 @@ detente mcp                 # the MCP server agents drive the window with
 
 For Claude Code: `claude mcp add detente -- detente mcp`.
 
-See `spec/` for what is built and planned.
+Docs: <https://jaemk.github.io/detente/>. See `spec/` for what is built and planned.
 
 ## Testing
 

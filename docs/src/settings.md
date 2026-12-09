@@ -1,0 +1,50 @@
+# Settings
+
+Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. The file is read at start and again within a second of changing, so edits apply without a restart.
+
+A missing file is the defaults. A file that does not parse, or has a key it does not know, is logged and the settings in effect stay.
+
+```toml
+theme = "system"     # or "light", "dark"
+raise = true         # false: the agent's windows ask for attention instead of coming forward
+follow_agent = true  # false: the agent's moves wait while you are using the window
+vim = false          # true: code views are modal, with vim's keys
+display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
+
+[github]
+token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
+token_env = "GITHUB_TOKEN"
+
+[colors.dark]        # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+focus = "#89b4fa"    # and info, warning, error, added, removed
+
+[colors.dark.syntax] # by token kind
+keyword = "#cba6f7"
+string = "#a6e3a1"
+
+[keys.Diff]          # by key context
+j = "LineDown"
+k = "LineUp"
+down = ""            # removes the bindings of this key in this context
+```
+
+## Theme and colors
+
+`theme = "system"` follows each window's appearance and switches when it changes. `[colors.light]` and `[colors.dark]` override theme colors and, under `.syntax`, syntax colors by token kind. A value that is not a color, or a token kind that does not exist, is an error like an unknown key.
+
+## Key bindings
+
+`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimInsert`, `VimSearch`, and `VimDiff`, or `global`.
+
+An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is logged and skipped, and the others apply.
+
+## Agent behavior
+
+- `raise = false`: an agent's `raise` marks the window as wanting attention (the urgency hint or dock bounce) without taking focus.
+- `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the top says where it moved. `alt-g` goes there.
+
+## Display (Linux)
+
+On GNOME, a Wayland window can't raise itself without a recent key press, so while `raise` is on the app connects to the X server (Xwayland) instead. `display` overrides that.

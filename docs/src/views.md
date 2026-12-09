@@ -1,0 +1,50 @@
+# Code and diff views
+
+Every tab in a window is a view with a repository and a revision (any tree-ish, or the work tree). A window is a tree of splits, and each pane holds tabs.
+
+## Code view
+
+One file at a revision, scrolled to a line range, with syntax highlighting. Files at other revisions are read from git objects, so nothing is checked out.
+
+- **Go to definition**: `secondary-click` an identifier, or `f12`. With several candidates a picker lists each as `path:line`; up and down move, enter goes, escape closes.
+- **References**: `shift-f12` lists every whole-word occurrence of the name in the revision.
+- **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5.
+- **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace. `secondary-s` saves. Other revisions are read-only. Unsaved edits are kept while you navigate to other files.
+
+`secondary` is cmd on macOS and ctrl elsewhere.
+
+## Diff view
+
+The files changed between two revisions, or a revision and the work tree, in a list beside the selected file's diff.
+
+- Removed lines are red and added lines green, with word-level changes filled more.
+- `alt-s` (or the Side by side checkbox) puts the old version beside the new.
+- Unchanged rows more than 3 rows from a change are folded; click a fold to open it.
+- Select rows with `shift-down` and `shift-up` or `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line.
+- `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files.
+- `alt-h` highlights the selected lines as yours. Your highlights are marked with a dot in the gutter, and an agent's with its number.
+- `f12` shows the cursor's line in a code view at the row's revision, where definitions and references are a key away.
+- A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.
+
+Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff.
+
+## Highlights and annotations
+
+A highlight marks lines or a range of characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note. An agent makes them with the `highlight` and `annotate` tools; you make yours with `alt-h`. A side panel lists the agent's activity, and `alt-]` and `alt-[` step through it.
+
+## Review snapshots
+
+Mark Reviewed (`secondary-alt-r`, or the Go menu) records the work tree as reviewed. A diff with base `reviewed` then shows what changed since you last looked, so reviewing an agent's work is incremental.
+
+## Panes and tabs
+
+| Action | Keys |
+|--------|------|
+| Close tab | `secondary-w` |
+| Split right | `secondary-\` |
+| Split down | `secondary-alt-\` |
+| Next or previous pane | `secondary-k secondary-right`, `secondary-k secondary-left` |
+| Move tab to next or previous pane | `secondary-k shift-right`, `secondary-k shift-left` |
+| New window | `secondary-shift-n` |
+
+Drag a tab onto another tab to put it before that one, or onto a pane to put it last.
