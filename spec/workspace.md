@@ -297,7 +297,7 @@ keyword = "#cba6f7"
 string = "#a6e3a1"
 
 [keys.Diff]       # by key context: Workspace, Code, Conflicts, ResultEditor, Diff, Picker,
-                  # VimNormal, VimInsert, or global
+                  # VimNormal, VimInsert, VimSearch, or global
 j = "LineDown"    # an action of `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name`
 k = "LineUp"
 down = ""         # removes the bindings of these keys in this context
@@ -317,5 +317,9 @@ and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work tree file, and
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
-Not yet: search, marks, visual modes, operators, and
+`/` and `?` open a box to type a search in (enter searches, escape leaves), `n` and `N` repeat
+it, and `*` and `#` search for the word at the cursor as a whole word. Searches match the text
+as typed (not a pattern, and case counts), go around the file's ends, and are jumps.
+
+Not yet: patterns in searches, marks, visual modes, operators, and
 vim keys outside code views.

@@ -2,13 +2,16 @@
 //! mode, where keys move the cursor, until a key enters insert mode.
 
 use detente_core::vim::{self, Motion};
-use gpui::component::input::{Escape, GoToDefinition, Position};
-use gpui::{App, Context, KeyBinding, Window, actions, prelude::*};
+use gpui::component::Sizable;
+use gpui::component::input::{Escape, GoToDefinition, Input, InputEvent, InputState, Position};
+use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
 
 use crate::code::CodeView;
 
 /// The key context of a code view in normal mode, beside [`crate::CODE_CONTEXT`].
 pub const NORMAL_CONTEXT: &str = "VimNormal";
+/// The key context of a code view while a search is being typed.
+pub const SEARCH_CONTEXT: &str = "VimSearch";
 /// The key context of a code view in insert mode.
 pub const INSERT_CONTEXT: &str = "VimInsert";
 
@@ -49,6 +52,18 @@ actions!(
         HalfPageDown,
         /// Move up half the lines in view, or the count (`ctrl-u`).
         HalfPageUp,
+        /// Type a search for the text after the cursor (`/`).
+        SearchForward,
+        /// Type a search for the text before the cursor (`?`).
+        SearchBackward,
+        /// Repeat the search (`n`).
+        SearchNext,
+        /// Repeat the search the other way (`N`).
+        SearchPrevious,
+        /// Search for the word at the cursor (`*`).
+        SearchWord,
+        /// Search backward for the word at the cursor (`#`).
+        SearchWordBackward,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -93,6 +108,12 @@ pub fn bindings() -> Vec<KeyBinding> {
         // Jumps are the view's locations to go back to (WORKSP-6).
         KeyBinding::new("ctrl-o", crate::GoBack, normal),
         KeyBinding::new("ctrl-i", crate::GoForward, normal),
+        KeyBinding::new("/", SearchForward, normal),
+        KeyBinding::new("?", SearchBackward, normal),
+        KeyBinding::new("n", SearchNext, normal),
+        KeyBinding::new("shift-n", SearchPrevious, normal),
+        KeyBinding::new("*", SearchWord, normal),
+        KeyBinding::new("#", SearchWordBackward, normal),
         KeyBinding::new("i", Insert, normal),
         KeyBinding::new("a", Append, normal),
         KeyBinding::new("1", Count1, normal),
@@ -108,12 +129,37 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 /// A code view's vim state.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Vim {
     /// Whether the view is in insert mode rather than normal mode.
     pub insert: bool,
     /// The count typed for the next motion.
     pub count: Option<usize>,
+    /// The direction (forward when true) of the search being typed, while one is.
+    pub typing: Option<bool>,
+    /// The last search, for `n` and `N`.
+    pub search: Option<Search>,
+}
+
+/// A search to repeat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search {
+    pub pattern: String,
+    pub forward: bool,
+    /// Whether only whole words match, as for `*` and `#`.
+    pub word: bool,
+}
+
+/// The box a search is typed in, entered with enter.
+pub(crate) fn search_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
+    let input = cx.new(|cx| InputState::new(window, cx));
+    cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+        if let InputEvent::PressEnter { .. } = event {
+            this.vim_search_entered(window, cx);
+        }
+    })
+    .detach();
+    input
 }
 
 /// The lines `ctrl-d` and `ctrl-u` move before the view has been laid out.
@@ -136,11 +182,14 @@ impl CodeView {
 
     /// The view's key contexts.
     pub(crate) fn key_contexts(&self, cx: &App) -> String {
-        match (self.vim_on(cx), self.vim.insert) {
-            (false, _) => crate::CODE_CONTEXT.to_owned(),
-            (true, false) => format!("{} {NORMAL_CONTEXT}", crate::CODE_CONTEXT),
-            (true, true) => format!("{} {INSERT_CONTEXT}", crate::CODE_CONTEXT),
-        }
+        let mode = match (self.vim_on(cx), self.vim.insert, self.vim.typing) {
+            (false, ..) => return crate::CODE_CONTEXT.to_owned(),
+            // Keys typed in the search box are text, not commands.
+            (true, _, Some(_)) => SEARCH_CONTEXT,
+            (true, false, None) => NORMAL_CONTEXT,
+            (true, true, None) => INSERT_CONTEXT,
+        };
+        format!("{} {mode}", crate::CODE_CONTEXT)
     }
 
     /// The mode, as the status line names it, when vim mode is on.
@@ -196,6 +245,122 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Opens the box to type a search in.
+    pub fn vim_search_start(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.typing = Some(forward);
+        self.vim_search.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Closes the search box, returning to the text. True when it was open.
+    fn vim_search_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        let forward = self.vim.typing.take()?;
+        self.editor.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+        Some(forward)
+    }
+
+    /// Searches for what was typed in the search box; with nothing typed, for the last
+    /// search's text.
+    fn vim_search_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(forward) = self.vim_search_close(window, cx) else {
+            return;
+        };
+        let typed = self.vim_search.read(cx).value().to_string();
+        let search = match (typed.is_empty(), &self.vim.search) {
+            (false, _) => Search {
+                pattern: typed,
+                forward,
+                word: false,
+            },
+            (true, Some(last)) => Search {
+                forward,
+                ..last.clone()
+            },
+            (true, None) => return,
+        };
+        self.vim.search = Some(search);
+        self.vim_search_again(false, window, cx);
+    }
+
+    /// Repeats the last search as many times as the count typed, the other way when
+    /// `reverse`. A search is a jump.
+    pub fn vim_search_again(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.vim.count.take().unwrap_or(1).max(1);
+        let Some(search) = self.vim.search.clone() else {
+            self.status = "no search to repeat".into();
+            cx.notify();
+            return;
+        };
+        let (text, at) = {
+            let editor = self.editor.read(cx);
+            (editor.value().to_string(), editor.cursor())
+        };
+        let forward = search.forward != reverse;
+        let mut to = at;
+        for _ in 0..count {
+            match vim::search(&text, to, &search.pattern, forward, search.word) {
+                Some(found) => to = found,
+                None => {
+                    self.status = format!("not found: {}", search.pattern);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        if to != at {
+            let here = self.here(cx);
+            self.back.push(here);
+            self.forward.clear();
+        }
+        self.status = format!("{}{}", if forward { '/' } else { '?' }, search.pattern);
+        self.vim_go(&text, to, window, cx);
+    }
+
+    /// Searches for the word at the cursor, or the next one in its line, as a whole word.
+    pub fn vim_search_word(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, at) = {
+            let editor = self.editor.read(cx);
+            (editor.value().to_string(), editor.cursor())
+        };
+        let Some((start, word)) = vim::word_at(&text, at) else {
+            self.vim.count = None;
+            self.status = "no word at the cursor".into();
+            cx.notify();
+            return;
+        };
+        self.vim.search = Some(Search {
+            pattern: word.to_owned(),
+            forward,
+            word: true,
+        });
+        // From the word's start, so searching backward does not find the word itself.
+        if start != at {
+            self.vim_go(&text, start, window, cx);
+        }
+        self.vim_search_again(false, window, cx);
+    }
+
+    /// The search box with its `/` or `?`, while a search is being typed.
+    pub(crate) fn vim_search_prompt(&self) -> Option<impl IntoElement + use<>> {
+        let forward = self.vim.typing?;
+        Some(
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(if forward { "/" } else { "?" })
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .child(Input::new(&self.vim_search).small()),
+                ),
+        )
+    }
+
     /// Adds `digit` to the count of the next motion.
     pub fn vim_count(&mut self, digit: usize, cx: &mut Context<Self>) {
         let count = self.vim.count.unwrap_or(0) * 10 + digit;
@@ -231,7 +396,7 @@ impl CodeView {
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
     pub fn vim_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
-        if !self.vim.insert {
+        if self.vim_search_close(window, cx).is_some() || !self.vim.insert {
             return;
         }
         self.vim.insert = false;
@@ -290,6 +455,24 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &HalfPageUp, window, cx| {
             this.vim_half_page(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SearchForward, window, cx| {
+            this.vim_search_start(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SearchBackward, window, cx| {
+            this.vim_search_start(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SearchNext, window, cx| {
+            this.vim_search_again(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SearchPrevious, window, cx| {
+            this.vim_search_again(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SearchWord, window, cx| {
+            this.vim_search_word(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SearchWordBackward, window, cx| {
+            this.vim_search_word(false, window, cx);
         }))
         .on_action(cx.listener(|this, _: &Insert, window, cx| {
             this.vim_insert(false, window, cx);
