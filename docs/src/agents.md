@@ -8,6 +8,14 @@ For Claude Code:
 claude mcp add detente -- detente mcp
 ```
 
+For Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.detente]
+command = "detente"
+args = ["mcp"]
+```
+
 Any MCP client can run `detente mcp` as a stdio server.
 
 ## Tools
