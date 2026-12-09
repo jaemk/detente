@@ -43,6 +43,8 @@ pub struct Settings {
     /// Whether an agent's moves take effect while the user is using the window (WORKSP-7).
     /// When not, they wait for the user to go to them.
     pub follow_agent: bool,
+    /// Whether code views are modal, with vim's keys (WORKSP-12).
+    pub vim: bool,
     /// The display server to connect to on Linux, read when the app starts.
     pub display: DisplayChoice,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -59,6 +61,7 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             raise: true,
             follow_agent: true,
+            vim: false,
             display: DisplayChoice::Auto,
             colors: Colors::default(),
             keys: BTreeMap::new(),

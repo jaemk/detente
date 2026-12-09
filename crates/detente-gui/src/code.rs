@@ -159,6 +159,8 @@ pub struct CodeView {
     /// Highlights of every file the view has shown; those of the shown file are drawn.
     pub highlights: Vec<Highlight>,
     decorations: Decorations,
+    /// The vim mode and count, used while the `vim` setting is on (WORKSP-12).
+    pub vim: crate::vim::Vim,
 }
 
 impl CodeView {
@@ -212,6 +214,7 @@ impl CodeView {
             unsaved: HashMap::new(),
             highlights: Vec::new(),
             decorations,
+            vim: Default::default(),
         };
         code.show(location, window, cx);
         code
@@ -724,11 +727,14 @@ impl Render for CodeView {
             theme.muted_foreground,
         );
         let modified = self.modified(cx);
-        v_flex()
+        let normal = self.vim_normal(cx);
+        let mode = self.vim_mode(cx);
+        let contexts = self.key_contexts(cx);
+        crate::vim::handlers(v_flex(), cx)
             .size_full()
             .bg(bg)
             .text_color(fg)
-            .key_context(crate::CODE_CONTEXT)
+            .key_context(contexts.as_str())
             // With nothing to go back or forward to in the view, the workspace goes to the view
             // shown before (NAVIGA-3).
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {
@@ -768,7 +774,8 @@ impl Render for CodeView {
                 div().flex_1().min_h_0().child(
                     Editor::new(&self.editor)
                         .h(gpui::relative(1.0))
-                        .readonly(self.rev.is_some()),
+                        // In vim's normal mode keys are commands, not text.
+                        .readonly(self.rev.is_some() || normal),
                 ),
             )
             .children(self.notes_strip(cx))
@@ -778,7 +785,10 @@ impl Render for CodeView {
                     .py_1()
                     .border_t_1()
                     .border_color(border)
-                    .child(self.status.clone()),
+                    .child(match mode {
+                        Some(mode) => format!("{mode}  {}", self.status),
+                        None => self.status.clone(),
+                    }),
             )
     }
 }

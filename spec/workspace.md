@@ -284,6 +284,7 @@ does not parse, or has a key it does not know, is logged and keeps the settings 
 theme = "system"  # or "light", "dark"
 raise = true      # false: the agent's windows ask for attention instead of coming forward
 follow_agent = true  # false: the agent's moves wait while you are using the window
+vim = false       # true: code views are modal, with vim's keys
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 
 [colors.dark]     # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa
@@ -295,7 +296,8 @@ focus = "#89b4fa"   # and info, warning, error, added, removed
 keyword = "#cba6f7"
 string = "#a6e3a1"
 
-[keys.Diff]       # by key context: Workspace, Code, Conflicts, ResultEditor, Diff, Picker, or global
+[keys.Diff]       # by key context: Workspace, Code, Conflicts, ResultEditor, Diff, Picker,
+                  # VimNormal, VimInsert, or global
 j = "LineDown"    # an action of `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name`
 k = "LineUp"
 down = ""         # removes the bindings of these keys in this context
@@ -306,4 +308,12 @@ A key binding that cannot be made (an unknown action, keystroke, or context) is 
 skipped; the others apply. Key bindings from the file take precedence over the defaults in the
 same context, and when the file changes they replace the ones it made before.
 
-Not yet: vim mode.
+Vim mode (`detente_core::vim` for where motions go, `crates/detente-gui/src/vim.rs`; tests there
+and in `crates/detente-gui/tests/code.rs`): with `vim = true` a code view is in normal mode,
+where keys type nothing, and its status line names the mode. Normal mode has `h j k l`,
+`w b e`, `0 ^ $`, `gg`, `G`, and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work
+tree file, and escape returns. The actions are in the `vim` namespace (`vim::NextWord`), bound
+in the `VimNormal` context.
+
+Not yet: `ctrl-d ctrl-u`, `{ }`, `%`, search, marks, jumps, `gd`, visual modes, operators, and
+vim keys outside code views.

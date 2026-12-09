@@ -25,6 +25,7 @@ pub mod pulls;
 pub mod questions;
 pub mod settings;
 pub mod tours;
+pub mod vim;
 pub mod workspace;
 
 use gpui::component::input::GoToDefinition;
@@ -340,6 +341,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-9", ChooseOption9, w),
         KeyBinding::new(secondary("cmd-enter", "ctrl-enter"), AnswerQuestion, w),
     ]
+    .into_iter()
+    .chain(vim::bindings())
+    .collect()
 }
 
 /// `rev` for display: a full commit id (40 or 64 hex digits) shortened to 7, keeping any
