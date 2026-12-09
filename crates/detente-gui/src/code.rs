@@ -161,6 +161,8 @@ pub struct CodeView {
     decorations: Decorations,
     /// The vim mode and count, used while the `vim` setting is on (WORKSP-12).
     pub vim: crate::vim::Vim,
+    /// The box a vim search is typed in.
+    pub vim_search: Entity<gpui::component::input::InputState>,
 }
 
 impl CodeView {
@@ -215,6 +217,7 @@ impl CodeView {
             highlights: Vec::new(),
             decorations,
             vim: Default::default(),
+            vim_search: crate::vim::search_box(window, cx),
         };
         code.show(location, window, cx);
         code
@@ -779,6 +782,10 @@ impl Render for CodeView {
                 ),
             )
             .children(self.notes_strip(cx))
+            .children(
+                self.vim_search_prompt()
+                    .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
+            )
             .child(
                 div()
                     .px_2()

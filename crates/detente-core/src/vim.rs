@@ -310,6 +310,70 @@ pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usi
     cursor.byte(cursor.at, text)
 }
 
+/// Whether `text[start..end]` stands alone as a word: no word character on either side.
+fn whole_word(text: &str, start: usize, end: usize) -> bool {
+    let word = |c: Option<char>| c.is_some_and(|c| kind(c) == Kind::Word);
+    !word(text[..start].chars().next_back()) && !word(text[end..].chars().next())
+}
+
+/// The start of the match of `pattern` (as written, case and all) that a search from byte
+/// `at` of `text` finds: the next one after `at`, or the one before it when not `forward`,
+/// going around the text's ends. With `word`, only matches that are whole words count.
+pub fn search(text: &str, at: usize, pattern: &str, forward: bool, word: bool) -> Option<usize> {
+    if pattern.is_empty() {
+        return None;
+    }
+    let mut matches = text
+        .match_indices(pattern)
+        .map(|(start, _)| start)
+        .filter(|&start| !word || whole_word(text, start, start + pattern.len()));
+    match forward {
+        true => {
+            let mut first = None;
+            for start in matches {
+                if start > at {
+                    return Some(start);
+                }
+                first = first.or(Some(start));
+            }
+            first
+        }
+        false => {
+            let mut before = None;
+            let mut last = None;
+            for start in matches.by_ref() {
+                if start < at {
+                    before = Some(start);
+                }
+                last = Some(start);
+            }
+            before.or(last)
+        }
+    }
+}
+
+/// The word at byte `at` of `text`, or the next one in its line, with where it starts: what
+/// `*` and `#` search for.
+pub fn word_at(text: &str, at: usize) -> Option<(usize, &str)> {
+    let at = at.min(text.len());
+    let is_word = |c: char| kind(c) == Kind::Word;
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let start = match text[at..line_end].chars().next().is_some_and(is_word) {
+        // Back to the start of the word the cursor is in.
+        true => text[..at]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| is_word(*c))
+            .last()
+            .map_or(at, |(i, _)| i),
+        false => at + text[at..line_end].find(is_word)?,
+    };
+    let end = text[start..]
+        .find(|c| !is_word(c))
+        .map_or(text.len(), |i| start + i);
+    Some((start, &text[start..end]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +482,47 @@ mod tests {
         assert_eq!(apply("a)", 0, Motion::MatchingBracket, None), 0);
         assert!(Motion::MatchingBracket.is_jump());
         assert!(!Motion::Down.is_jump());
+    }
+
+    #[test]
+    fn searches_go_around() {
+        let text = "let a = ab;\nlet ab = a;\n";
+        assert_eq!(search(text, 0, "ab", true, false), Some(8));
+        assert_eq!(search(text, 8, "ab", true, false), Some(16));
+        assert_eq!(
+            search(text, 16, "ab", true, false),
+            Some(8),
+            "around the end"
+        );
+        assert_eq!(search(text, 16, "ab", false, false), Some(8));
+        assert_eq!(
+            search(text, 8, "ab", false, false),
+            Some(16),
+            "around the start"
+        );
+        assert_eq!(search(text, 9, "ab", true, false), Some(16));
+        assert_eq!(search(text, 0, "let a", true, false), Some(12));
+        assert_eq!(search(text, 0, "nope", true, false), None);
+        assert_eq!(search(text, 0, "", true, false), None);
+        // Whole words only: not the a of ab.
+        assert_eq!(search(text, 4, "a", true, true), Some(21));
+        assert_eq!(search(text, 4, "a", true, false), Some(8));
+        assert_eq!(search(text, 4, "a", false, true), Some(21));
+        assert_eq!(search(text, 21, "a", true, true), Some(4));
+    }
+
+    #[test]
+    fn the_word_at_or_after_the_cursor() {
+        let text = "let a_b = (cd);\n\nx";
+        assert_eq!(word_at(text, 0), Some((0, "let")));
+        assert_eq!(word_at(text, 2), Some((0, "let")));
+        assert_eq!(word_at(text, 3), Some((4, "a_b")));
+        assert_eq!(word_at(text, 6), Some((4, "a_b")));
+        assert_eq!(word_at(text, 7), Some((11, "cd")));
+        assert_eq!(word_at(text, 13), None, "none left in the line");
+        assert_eq!(word_at(text, 16), None, "an empty line");
+        assert_eq!(word_at(text, 17), Some((17, "x")));
+        assert_eq!(word_at(text, 99), None);
     }
 
     #[test]

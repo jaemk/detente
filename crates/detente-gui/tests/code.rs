@@ -446,3 +446,73 @@ fn vim_jumps_go_back_and_forward(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-o");
     view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 4)));
 }
+
+#[gpui::test]
+fn vim_searches(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "fn main() {\n    helper();\n    help();\n}\n\nfn help() {}\n";
+    std::fs::write(dir.path().join("main.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+
+    cx.simulate_keystrokes("n");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "no search to repeat"));
+
+    // Keys typed in the search box are its text, not commands.
+    cx.simulate_keystrokes("/");
+    view.read_with(cx, |v, _| assert_eq!(v.vim.typing, Some(true)));
+    cx.simulate_input("help");
+    assert_eq!(cursor(&view, cx), (0, 0));
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.vim.typing, None);
+        assert_eq!(v.status, "/help");
+    });
+    assert_eq!(cursor(&view, cx), (1, 4));
+    assert_eq!(text(&view, cx), source);
+
+    for (keys, expected) in [
+        ("n", (2, 4)),
+        ("n", (5, 3)),
+        ("n", (1, 4)),
+        ("shift-n", (5, 3)),
+        ("2 n", (2, 4)),
+        // The word at the cursor, as a whole word: not the help of helper.
+        ("*", (5, 3)),
+        ("*", (2, 4)),
+        ("#", (5, 3)),
+        ("n", (2, 4)),
+        ("shift-n", (5, 3)),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(cursor(&view, cx), expected, "after {keys}");
+    }
+
+    // Backward, and escape leaves the box without searching.
+    cx.simulate_keystrokes("?");
+    cx.simulate_input("main");
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert_eq!(v.vim.typing, None));
+    assert_eq!(cursor(&view, cx), (5, 3));
+    cx.simulate_keystrokes("k");
+    assert_eq!(cursor(&view, cx), (4, 0), "the text has the keys again");
+    cx.simulate_keystrokes("?");
+    cx.simulate_input("fn");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(cursor(&view, cx), (0, 0));
+    cx.simulate_keystrokes("n");
+    assert_eq!(cursor(&view, cx), (5, 0), "around the start");
+
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("nope");
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "not found: nope"));
+    assert_eq!(cursor(&view, cx), (5, 0));
+
+    // A search is a jump.
+    view.update(cx, |v, _| v.back.clear());
+    cx.simulate_keystrokes("*");
+    assert_eq!(cursor(&view, cx), (0, 0));
+    cx.simulate_keystrokes("ctrl-o");
+    assert_eq!(cursor(&view, cx), (5, 0));
+}
