@@ -1,0 +1,33 @@
+# Pull requests
+
+```sh
+detente review 12
+detente review OWNER/NAME#12
+detente review https://github.com/OWNER/NAME/pull/12
+detente review                 # list the pull requests asking for your review, and yours
+```
+
+The pull request is read with your [GitHub token](github-token.md), and its commits are fetched into the current repository when missing, so nothing is checked out. It opens as a diff from the merge base to the head, under a header with its state, number, title, author, branches, and description.
+
+`secondary-alt-p` lists pull requests in the side panel: review requested from you, yours, and recently viewed.
+
+## Reading
+
+- **Files**: each file's added and removed lines and a viewed checkbox, synced with GitHub. `alt-v` marks the shown file viewed. Progress shows over the list.
+- **Conversation**: the header's Conversation button shows the timeline (commits, force-pushes, reviews, comments, review requests, labels) beside the diff, with a box to post a top-level comment.
+- **Review threads** show under their lines, with Resolve, Reply, and outdated threads marked.
+- **Code navigation** works inside the pull request's revisions: `secondary-click` an identifier for its definition, `shift-f12` for references.
+
+## Reviewing
+
+Select rows and press `alt-c` to comment on them. With no review pending, Comment now posts it at once and Start a review begins one; with one pending, Add to review adds it. Suggest adds the lines in a `suggestion` block, and a suggestion in a thread has Commit suggestion, which commits it to the head branch.
+
+The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit.
+
+## Incremental review
+
+Click a commit in the timeline to limit the diff to it, and shift-click another to take the range. Since my review limits the diff to what changed after the commit you last reviewed, across force-pushes. All changes goes back.
+
+## Agents and pull requests
+
+An agent can open a pull request (`open_pr`), add comments to the pending review (`add_review_comments`), read it back (`get_review`), and submit it (`submit_review`). Accepted [findings](agents.md#findings) become comments in the pending review. See [Working with an agent](agents.md).

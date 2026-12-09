@@ -1,0 +1,41 @@
+# Merge conflicts
+
+For the unmerged files of a merge, rebase, cherry-pick, or revert.
+
+## From the command line
+
+```sh
+detente conflicts FILE...   # print each hunk as PATH:START-END: OURS <-> THEIRS
+detente resolve             # settle every obvious conflict in the unmerged files
+detente resolve --dry-run   # write and stage nothing
+```
+
+`detente conflicts` exits 0 when there are no conflicts, 1 when there are, and 2 when a file can't be read or its markers are malformed. It reads git's `merge`, `diff3`, and `zdiff3` marker styles.
+
+`detente resolve` merges each file's three index stages. A file with no conflicts left is written and staged and prints `PATH: resolved`. Any other is rewritten with its remaining conflicts as diff3-style markers and prints `PATH: N conflicts left`. It exits 0 when everything resolved, 1 when conflicts remain, and 2 on errors.
+
+## The magic wand
+
+A region only one side changed takes that side, and a region both sides changed identically takes the change. A region both changed differently is a conflict.
+
+The wand then re-merges each conflict by words (runs of word characters, runs of whitespace, single other characters) and settles it when the finer merge has no conflicts. For example, ours changes a parameter's type and theirs changes the return type on the same line.
+
+## The conflict view
+
+Ours, the result, and theirs side by side in one scroll, with the file list showing each file's open count, `resolved`, or `staged`. Unchanged text longer than 8 lines shows its first and last 3.
+
+| Action | Keys |
+|--------|------|
+| Magic wand | `secondary-shift-m` |
+| Next or previous conflict | `f7`, `alt-down` or `shift-f7`, `alt-up` |
+| Accept ours or theirs | `alt-left` or `alt-right` |
+| Accept ours then theirs, or theirs then ours | `alt-shift-left` or `alt-shift-right` |
+| Accept base | `alt-b` |
+| Reopen a settled conflict | `alt-backspace` |
+| Mark resolved | `secondary-s` |
+| Edit the result | `enter` |
+| Apply the edit | `alt-enter` (escape closes the editor without a change) |
+
+`secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree.
+
+Not built yet: non-text conflicts (delete/modify, rename/rename, binary), and continuing or aborting the operation from the window.

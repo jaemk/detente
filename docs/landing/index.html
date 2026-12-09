@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>detente - review code beside your coding agent</title>
+  <meta name="description" content="A native GUI for reviewing and exploring code beside a coding agent, resolving merge conflicts, and reviewing GitHub pull requests." />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#top">
+      <img src="favicon.svg" alt="" width="26" height="26" />
+      <span>detente</span>
+    </a>
+    <nav>
+      <a href="guide/">Docs</a>
+      <a href="guide/quickstart.html">Quickstart</a>
+      <a href="guide/agents.html">Agents</a>
+      <a href="https://github.com/jaemk/detente">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <h1>detente</h1>
+      <p class="tagline">
+        A native GUI for reviewing and exploring code beside a coding agent. The agent drives the
+        window over MCP to show files, diffs, and pull requests, ask questions anchored to code,
+        and walk through its findings. You review, resolve conflicts, and work with GitHub pull
+        requests.
+      </p>
+      <div class="actions">
+        <a class="button primary" href="guide/quickstart.html">Quickstart</a>
+        <a class="button" href="#install">Install</a>
+      </div>
+      <img class="shot" src="screenshot.png" width="1280" height="800"
+           alt="A diff with an agent's annotation drawn below the lines it marks, and the activity panel beside it" />
+    </section>
+
+    <section class="install" id="install">
+      <h2>Install</h2>
+      <pre><code>brew tap jaemk/detente https://github.com/jaemk/detente
+brew trust jaemk/detente
+brew install detente          # or, on macOS, brew install --cask detente
+
+cargo install detente</code></pre>
+      <p>Then, for Claude Code: <code>claude mcp add detente -- detente mcp</code></p>
+    </section>
+
+    <section class="features">
+      <article>
+        <h3>The agent shows you</h3>
+        <p>Over MCP an agent opens files and diffs, highlights lines, asks questions, runs tours,
+           proposes patches, and lists findings. Each session gets its own window.</p>
+        <a href="guide/agents.html">Working with an agent</a>
+      </article>
+      <article>
+        <h3>Review pull requests</h3>
+        <p>Files with viewed state, review threads, a pending review, and incremental review
+           since your last one. Nothing is checked out.</p>
+        <a href="guide/review.html">Pull requests</a>
+      </article>
+      <article>
+        <h3>Resolve conflicts</h3>
+        <p>A magic wand settles the obvious conflicts, merging by lines and then by words, and
+           you step through the rest.</p>
+        <a href="guide/conflicts.html">Merge conflicts</a>
+      </article>
+      <article>
+        <h3>Read and edit code</h3>
+        <p>Syntax highlighting, go to definition and references at any revision, word-level
+           diffs, and a vim mode.</p>
+        <a href="guide/views.html">Code and diff views</a>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <span>detente</span>
+    <a href="https://github.com/jaemk/detente/tree/main/spec">Spec</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,18 @@
+[book]
+title = "detente"
+description = "A native GUI for reviewing and exploring code beside a coding agent, resolving merge conflicts, and reviewing GitHub pull requests."
+authors = ["James Kominick"]
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/jaemk/detente"
+edit-url-template = "https://github.com/jaemk/detente/edit/main/docs/{path}"
+# Docs are served under /guide/ on the Pages site; the landing page owns the root.
+site-url = "/detente/guide/"
+
+[output.html.fold]
+enable = true
+level = 1
