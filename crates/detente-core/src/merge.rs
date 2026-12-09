@@ -177,39 +177,37 @@ struct Change {
     repl: std::ops::Range<usize>,
 }
 
+/// The changes from `base` to `side`: what lies between the runs of tokens they share.
 fn changes(base: &[&str], side: &[&str]) -> Vec<Change> {
-    let mut out: Vec<Change> = Vec::new();
-    for op in capture_diff_slices(Algorithm::Myers, base, side) {
-        let (start, end, repl) = match op {
-            DiffOp::Equal { .. } => continue,
-            DiffOp::Delete {
-                old_index,
-                old_len,
-                new_index,
-            } => (old_index, old_index + old_len, new_index..new_index),
-            DiffOp::Insert {
+    let mut out = Vec::new();
+    let (mut old, mut new) = (0, 0);
+    let equal = capture_diff_slices(Algorithm::Myers, base, side)
+        .into_iter()
+        .filter_map(|op| match op {
+            DiffOp::Equal {
                 old_index,
                 new_index,
-                new_len,
-            } => (old_index, old_index, new_index..new_index + new_len),
-            DiffOp::Replace {
-                old_index,
-                old_len,
-                new_index,
-                new_len,
-            } => (
-                old_index,
-                old_index + old_len,
-                new_index..new_index + new_len,
-            ),
-        };
-        match out.last_mut() {
-            Some(last) if last.end == start && last.repl.end == repl.start => {
-                last.end = end;
-                last.repl.end = repl.end;
-            }
-            _ => out.push(Change { start, end, repl }),
+                len,
+            } => Some((old_index, new_index, len)),
+            _ => None,
+        })
+        // The end of both, as one more run, closes the last change.
+        .chain([(base.len(), side.len(), 0)]);
+    for (old_index, new_index, len) in equal {
+        // The ops of a diff can come out overlapping, so only runs that advance both sides
+        // count as shared.
+        if old_index < old || new_index < new {
+            continue;
         }
+        if old_index > old || new_index > new {
+            out.push(Change {
+                start: old,
+                end: old_index,
+                repl: new..new_index,
+            });
+        }
+        old = old_index + len;
+        new = new_index + len;
     }
     out
 }
@@ -397,6 +395,108 @@ mod tests {
         assert_eq!(m.conflicts().count(), 1);
         let m = Merge::lines("a\n", "a\nb\n", "a\nb\n");
         assert_eq!(m.text().unwrap(), "a\nb\n");
+    }
+
+    #[test]
+    fn the_wand_does_not_panic_on_changes_a_diff_reports_overlapping() {
+        let m = Merge::lines("a b\nc\nb a\na b\n", "c\nb a\na\na\n", "a b\na\nb\na b\n");
+        assert_eq!(m.magic_wand().conflicts().count(), 1);
+    }
+
+    /// A text of up to `max` lines from a small alphabet, so the sides overlap often.
+    fn random_text(seed: &mut u64, max: u64) -> String {
+        let mut next = |n: u64| {
+            *seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (*seed >> 33) % n
+        };
+        let count = next(max + 1);
+        (0..count)
+            .map(|_| format!("{}\n", ["a", "b", "c", "a b", "b a"][next(5) as usize]))
+            .collect()
+    }
+
+    /// The base text a merge covers, put back together from its chunks.
+    fn base_of(m: &Merge) -> String {
+        m.chunks
+            .iter()
+            .map(|c| match c {
+                Chunk::Unchanged(text) => text.as_str(),
+                Chunk::Resolved { base, .. } => base.as_str(),
+                Chunk::Conflict(c) => c.base.as_str(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn merges_keep_to_their_invariants() {
+        let mut seed = 7;
+        for _ in 0..3000 {
+            let base = random_text(&mut seed, 6);
+            let ours = random_text(&mut seed, 6);
+            let theirs = random_text(&mut seed, 6);
+            let case = format!("base {base:?} ours {ours:?} theirs {theirs:?}");
+            let m = Merge::lines(&base, &ours, &theirs);
+            assert_eq!(base_of(&m), base, "the chunks cover the base: {case}");
+            if ours == base {
+                assert_eq!(m.text().as_ref(), Some(&theirs), "{case}");
+            }
+            if theirs == base {
+                assert_eq!(m.text().as_ref(), Some(&ours), "{case}");
+            }
+            if ours == theirs {
+                assert_eq!(m.text().as_ref(), Some(&ours), "{case}");
+            }
+            let swapped = Merge::lines(&base, &theirs, &ours);
+            assert_eq!(
+                m.text(),
+                swapped.text(),
+                "swapping the sides changes the merge: {case}"
+            );
+            let wand = m.clone().magic_wand();
+            assert_eq!(base_of(&wand), base, "the wand keeps the base: {case}");
+            assert!(
+                wand.conflicts().count() <= m.conflicts().count(),
+                "the wand adds a conflict: {case}"
+            );
+            if m.text().is_some() {
+                assert_eq!(wand, m, "the wand changes a clean merge: {case}");
+            }
+        }
+    }
+
+    #[test]
+    fn word_merges_of_any_text_do_not_panic_and_agree_with_each_side() {
+        let mut seed = 11;
+        let text = |seed: &mut u64| -> String {
+            let mut next = |n: u64| {
+                *seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (*seed >> 33) % n
+            };
+            let count = next(12);
+            (0..count)
+                .map(|_| ["a", "b", " ", "\n", "(", "_", "é"][next(7) as usize])
+                .collect()
+        };
+        for _ in 0..3000 {
+            let (base, ours, theirs) = (text(&mut seed), text(&mut seed), text(&mut seed));
+            let case = format!("base {base:?} ours {ours:?} theirs {theirs:?}");
+            let conflict = Conflict {
+                base: base.clone(),
+                ours: ours.clone(),
+                theirs: theirs.clone(),
+            };
+            let combined = conflict.combine();
+            if ours == base {
+                assert_eq!(combined.as_ref(), Some(&theirs), "{case}");
+            }
+            if theirs == base || ours == theirs {
+                assert_eq!(combined.as_ref(), Some(&ours), "{case}");
+            }
+        }
     }
 
     #[test]
