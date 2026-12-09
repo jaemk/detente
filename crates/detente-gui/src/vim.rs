@@ -1,6 +1,7 @@
 //! Vim mode in code views (WORKSP-12): with the `vim` setting on, a code view is in normal
 //! mode, where keys move the cursor, until a key enters insert mode.
 
+use detente_core::navigate::Location;
 use detente_core::vim::{self, Motion};
 use gpui::component::Sizable;
 use gpui::component::input::{Escape, GoToDefinition, Input, InputEvent, InputState, Position};
@@ -12,6 +13,9 @@ use crate::code::CodeView;
 pub const NORMAL_CONTEXT: &str = "VimNormal";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] in the visual modes.
 pub const VISUAL_CONTEXT: &str = "VimVisual";
+/// The key context of a code view while a command waits for a mark's letter. It has no
+/// bindings, so the letter reaches the view as a key.
+pub const PENDING_CONTEXT: &str = "VimPending";
 /// The key context of a code view while a search is being typed.
 pub const SEARCH_CONTEXT: &str = "VimSearch";
 /// The key context of a code view in insert mode.
@@ -66,6 +70,12 @@ actions!(
         SearchWord,
         /// Search backward for the word at the cursor (`#`).
         SearchWordBackward,
+        /// Set the mark of the letter typed next at the cursor (`m`).
+        SetMark,
+        /// Go to the line of the mark of the letter typed next (`'`).
+        GoToMarkLine,
+        /// Go to the mark of the letter typed next (`` ` ``).
+        GoToMark,
         /// Select from the cursor as it moves, or stop selecting (`v`).
         Visual,
         /// Select whole lines from the cursor's as it moves, or stop selecting (`V`).
@@ -120,6 +130,12 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-n", SearchPrevious, normal),
         KeyBinding::new("*", SearchWord, normal),
         KeyBinding::new("#", SearchWordBackward, normal),
+        KeyBinding::new("m", SetMark, normal),
+        KeyBinding::new("'", GoToMarkLine, normal),
+        KeyBinding::new("`", GoToMark, normal),
+        // The agent's activity (WORKSP-10).
+        KeyBinding::new("] a", crate::NextActivity, normal),
+        KeyBinding::new("[ a", crate::PreviousActivity, normal),
         KeyBinding::new("v", Visual, normal),
         KeyBinding::new("shift-v", VisualLine, normal),
         KeyBinding::new("i", Insert, normal),
@@ -149,6 +165,21 @@ pub struct Vim {
     pub search: Option<Search>,
     /// The selection of a visual mode, while in one.
     pub visual: Option<Selecting>,
+    /// The marks set in the view, by letter.
+    pub marks: std::collections::HashMap<char, Location>,
+    /// The command waiting for a mark's letter.
+    pub pending: Option<Pending>,
+}
+
+/// A command that takes the letter typed after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    /// `m`
+    SetMark,
+    /// `'`
+    MarkLine,
+    /// `` ` ``
+    Mark,
 }
 
 /// A visual mode's selection: from the character at `anchor` to the one at `head`, the
@@ -201,6 +232,9 @@ impl CodeView {
 
     /// The view's key contexts.
     pub(crate) fn key_contexts(&self, cx: &App) -> String {
+        if self.vim_on(cx) && self.vim.pending.is_some() {
+            return format!("{} {PENDING_CONTEXT}", crate::CODE_CONTEXT);
+        }
         let mode = match (self.vim_on(cx), self.vim.insert, self.vim.typing) {
             (false, ..) => return crate::CODE_CONTEXT.to_owned(),
             // Keys typed in the search box are text, not commands.
@@ -466,9 +500,91 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Waits for the letter of the mark `pending` is for.
+    pub fn vim_pend(&mut self, pending: Pending, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        self.vim.pending = Some(pending);
+        cx.notify();
+    }
+
+    /// Takes `key` as the letter the pending command waits for. False when none waits.
+    pub fn vim_pending_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pending) = self.vim.pending.take() else {
+            return false;
+        };
+        cx.notify();
+        let mut chars = key.chars();
+        let (Some(mark), None) = (chars.next().filter(|c| c.is_alphabetic()), chars.next()) else {
+            self.status = format!("not a mark: {key}");
+            return true;
+        };
+        self.vim_sync(cx);
+        let (text, at) = self.vim_at(cx);
+        if pending == Pending::SetMark {
+            let before = &text[..at.min(text.len())];
+            let start = before.rfind('\n').map_or(0, |newline| newline + 1);
+            let here = Location {
+                path: self.location.path.clone(),
+                line: before.matches('\n').count(),
+                column: before[start..].encode_utf16().count(),
+            };
+            self.status = format!("mark {mark}: {}:{}", here.path.display(), here.line + 1);
+            self.vim.marks.insert(mark, here);
+            return true;
+        }
+        let Some(to) = self.vim.marks.get(&mark).cloned() else {
+            self.status = format!("mark {mark} is not set");
+            return true;
+        };
+        // A mark is a jump. One in another file shows that file.
+        if to.path != self.location.path {
+            self.navigate(to, window, cx);
+            if pending == Pending::MarkLine {
+                self.vim_move(Motion::FirstNonBlank, window, cx);
+            }
+            return true;
+        }
+        let line = text
+            .split_inclusive('\n')
+            .take(to.line)
+            .map(str::len)
+            .sum::<usize>();
+        let line = line.min(text.len());
+        let mut column = to.column;
+        let within = text[line..]
+            .chars()
+            .take_while(|c| {
+                let fits = *c != '\n' && column >= c.len_utf16();
+                column = column.saturating_sub(c.len_utf16());
+                fits
+            })
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let to = match pending {
+            Pending::MarkLine => vim::apply(&text, line, Motion::FirstNonBlank, None),
+            _ => line + within,
+        };
+        if to != at {
+            let here = self.here(cx);
+            self.back.push(here);
+            self.forward.clear();
+        }
+        self.vim_go(&text, to, window, cx);
+        true
+    }
+
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
     pub fn vim_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
+        if self.vim.pending.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self.vim_search_close(window, cx).is_some() {
             return;
         }
@@ -555,6 +671,29 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &SearchWordBackward, window, cx| {
             this.vim_search_word(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SetMark, _, cx| {
+            this.vim_pend(Pending::SetMark, cx);
+        }))
+        .on_action(cx.listener(|this, _: &GoToMarkLine, _, cx| {
+            this.vim_pend(Pending::MarkLine, cx);
+        }))
+        .on_action(cx.listener(|this, _: &GoToMark, _, cx| {
+            this.vim_pend(Pending::Mark, cx);
+        }))
+        // The key after a command that takes a letter, before the editor sees it.
+        .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+            if !this.vim_on(cx) || this.vim.pending.is_none() {
+                return;
+            }
+            let keystroke = &event.keystroke;
+            if keystroke.key == "escape" {
+                return;
+            }
+            let key = keystroke.key_char.clone().unwrap_or(keystroke.key.clone());
+            if this.vim_pending_key(&key, window, cx) {
+                cx.stop_propagation();
+            }
         }))
         .on_action(cx.listener(|this, _: &Visual, window, cx| {
             this.vim_visual(false, window, cx);

@@ -1599,6 +1599,20 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     assert_eq!(shown(vcx), ("a.rs".into(), 0), "the highlight's line");
     assert_eq!(step(vcx, true), Err("no more activity".into()));
 
+    // In vim mode, [a and ]a step from a code view.
+    let vim = |cx: &mut VisualTestContext, on: bool| {
+        let settings = detente_core::settings::Settings::parse(&format!("vim = {on}")).unwrap();
+        cx.update(|_, cx| detente_gui::settings::set(settings, cx));
+        cx.run_until_parked();
+    };
+    vim(vcx, true);
+    vcx.simulate_keystrokes("[ a");
+    assert_eq!(entries(vcx).1, Some(1));
+    assert_eq!(shown(vcx), ("b.rs".into(), 0));
+    vcx.simulate_keystrokes("] a");
+    assert_eq!(entries(vcx).1, Some(2));
+    vim(vcx, false);
+
     // A cleared highlight and a closed view are dimmed and stepped over.
     run(
         vcx,
