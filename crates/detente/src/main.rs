@@ -118,6 +118,14 @@ enum Command {
         #[command(subcommand)]
         action: Auth,
     },
+    /// Print the settings file, open it in an editor, or print where it is (WORKSP-12).
+    ///
+    /// Without an action, prints the file. The file is `~/.config/detente/config.toml`, or the
+    /// one `DETENTE_CONFIG` names.
+    Config {
+        #[command(subcommand)]
+        action: Option<Config>,
+    },
     /// Run the app with no window, serving `detente open` and agents (ARCH-6).
     #[command(hide = true)]
     Serve,
@@ -148,6 +156,18 @@ enum Auth {
     ClearToken,
     /// Print where the token comes from. Exits 1 when there is none.
     Status,
+}
+
+/// What `detente config` does.
+#[derive(Debug, Clone, Copy, Subcommand)]
+enum Config {
+    /// Print the settings file. Exits 1 when there is none.
+    Show,
+    /// Open the settings file in the editor `$VISUAL` or `$EDITOR` names (`vi` without either),
+    /// creating its directory when missing. Exits with the editor's status.
+    Edit,
+    /// Print the path of the settings file, whether or not it exists.
+    Path,
 }
 
 /// What `detente wait` waits for.
@@ -394,6 +414,7 @@ fn main() -> ExitCode {
             timeout,
         }) => wait(what, id, window, timeout),
         Some(Command::Auth { action }) => auth(action),
+        Some(Command::Config { action }) => config(action.unwrap_or(Config::Show)),
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
         None => open_gui(),
@@ -469,6 +490,62 @@ fn auth(action: Auth) -> ExitCode {
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn config(action: Config) -> ExitCode {
+    let Some(path) = detente_core::settings::path() else {
+        eprintln!("error: no settings directory: set HOME, XDG_CONFIG_HOME, or DETENTE_CONFIG");
+        return ExitCode::from(2);
+    };
+    match action {
+        Config::Path => {
+            println!("{}", path.display());
+            ExitCode::SUCCESS
+        }
+        Config::Show => match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("no settings file at {}", path.display());
+                ExitCode::from(1)
+            }
+            Err(e) => {
+                eprintln!("error: {}: {e}", path.display());
+                ExitCode::from(2)
+            }
+        },
+        Config::Edit => {
+            let var = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+            let editor = var("VISUAL")
+                .or_else(|| var("EDITOR"))
+                .unwrap_or("vi".into());
+            // The variable may carry arguments, as in `code --wait`.
+            let mut words = editor.split_whitespace();
+            let Some(program) = words.next() else {
+                return ExitCode::from(2);
+            };
+            if let Some(dir) = path.parent()
+                && let Err(e) = std::fs::create_dir_all(dir)
+            {
+                eprintln!("error: {}: {e}", dir.display());
+                return ExitCode::from(2);
+            }
+            match std::process::Command::new(program)
+                .args(words)
+                .arg(&path)
+                .status()
+            {
+                Ok(status) if status.success() => ExitCode::SUCCESS,
+                Ok(status) => ExitCode::from(status.code().map_or(2, |c| c.clamp(1, 255) as u8)),
+                Err(e) => {
+                    eprintln!("error: could not run {program}: {e}");
+                    ExitCode::from(2)
+                }
+            }
         }
     }
 }
