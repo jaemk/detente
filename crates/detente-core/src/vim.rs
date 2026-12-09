@@ -324,6 +324,117 @@ pub fn visual_range(text: &str, anchor: usize, head: usize, line: bool) -> std::
     first..end
 }
 
+/// An operator: what `d` and `c` do to the text a motion covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operator {
+    /// `d`: deletes the text.
+    Delete,
+    /// `c`: deletes the text and enters insert mode, keeping a whole line's line break.
+    Change,
+}
+
+/// The bytes of `text` an operator covers with `motion` from byte `at`, done `count` times,
+/// and whether they are whole lines. Line motions (`j`, `k`, `gg`, `G`) cover whole lines,
+/// `e`, `$` and `%` cover the character they end on, and the others stop before it. As in
+/// vim, `w` stops at its line's end, and `cw` on a word is `ce`.
+pub fn motion_range(
+    text: &str,
+    at: usize,
+    motion: Motion,
+    count: Option<usize>,
+    operator: Operator,
+) -> (std::ops::Range<usize>, bool) {
+    let at = at.min(text.len());
+    let next_char = |i: usize| text[i..].chars().next();
+    let line_end = |i: usize| text[i..].find('\n').map_or(text.len(), |n| i + n);
+    match motion {
+        Motion::Up | Motion::Down | Motion::FileStart | Motion::FileEnd => {
+            let to = apply(text, at, motion, count);
+            return (line_range(text, at, to, operator), true);
+        }
+        // `l` does not stop on the line's last character here: `dl` deletes it.
+        Motion::Right => {
+            let end = text[at..line_end(at)]
+                .char_indices()
+                .nth(count.unwrap_or(1).max(1))
+                .map_or(line_end(at), |(i, _)| at + i);
+            return (at..end, false);
+        }
+        Motion::NextWord
+            if operator == Operator::Change
+                && next_char(at).is_some_and(|c| kind(c) != Kind::Space) =>
+        {
+            // The end of the word the cursor is in, then of the count's next words.
+            let same = kind(next_char(at).unwrap_or(' '));
+            let mut last = at;
+            for (i, c) in text[at..].char_indices() {
+                if kind(c) != same {
+                    break;
+                }
+                last = at + i;
+            }
+            let more = count.unwrap_or(1).max(1) - 1;
+            if more > 0 {
+                last = apply(text, last, Motion::WordEnd, Some(more));
+            }
+            return (at..last + next_char(last).map_or(0, char::len_utf8), false);
+        }
+        _ => {}
+    }
+    let to = apply(text, at, motion, count);
+    let (first, last) = (at.min(to), at.max(to));
+    let inclusive = matches!(
+        motion,
+        Motion::WordEnd | Motion::LineEnd | Motion::MatchingBracket
+    );
+    let mut end = match next_char(last) {
+        Some(c) if inclusive && c != '\n' => last + c.len_utf8(),
+        _ => last,
+    };
+    if motion == Motion::NextWord {
+        end = end.min(line_end(first));
+    }
+    (first..end, false)
+}
+
+/// The whole lines from byte `first` to byte `last` of `text`, as an operator covers them:
+/// with the last one's line break, or for [`Operator::Delete`] of the text's last line that
+/// has none, the line break before. [`Operator::Change`] keeps the last line break.
+pub fn line_range(
+    text: &str,
+    first: usize,
+    last: usize,
+    operator: Operator,
+) -> std::ops::Range<usize> {
+    let mut range = visual_range(text, first, last, true);
+    let broken = text[range.clone()].ends_with('\n');
+    match operator {
+        Operator::Change if broken => range.end -= 1,
+        Operator::Delete if !broken && range.start > 0 => range.start -= 1,
+        _ => {}
+    }
+    range
+}
+
+/// Where the cursor goes in `text` after deleting at byte `at`: there, on the line's first
+/// character that is not blank after deleting whole lines, and never after a line's last
+/// character.
+pub fn after_delete(text: &str, at: usize, line: bool) -> usize {
+    let mut at = at.min(text.len());
+    if line {
+        if at == text.len() && at > 0 {
+            // The last line went: to the start of the one before.
+            at = text[..at - 1].rfind('\n').map_or(0, |i| i + 1);
+        }
+        return apply(text, at, Motion::FirstNonBlank, None);
+    }
+    let on_break = text[at..].chars().next().is_none_or(|c| c == '\n');
+    match text[..at].chars().next_back() {
+        Some(c) if on_break && c != '\n' => at - c.len_utf8(),
+        _ => at,
+    }
+}
+
 /// Whether `text[start..end]` stands alone as a word: no word character on either side.
 fn whole_word(text: &str, start: usize, end: usize) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| kind(c) == Kind::Word);
@@ -554,6 +665,82 @@ mod tests {
             "the last line has no break"
         );
         assert_eq!(visual_range("", 0, 0, false), 0..0);
+    }
+
+    #[test]
+    fn operators_cover_what_vim_does() {
+        let d = |at, motion, count| {
+            let (range, line) = motion_range(TEXT, at, motion, count, Operator::Delete);
+            (&TEXT[range], line)
+        };
+        let c = |at, motion, count| {
+            let (range, line) = motion_range(TEXT, at, motion, count, Operator::Change);
+            (&TEXT[range], line)
+        };
+        assert_eq!(d(0, Motion::NextWord, None), ("fn ", false));
+        assert_eq!(c(0, Motion::NextWord, None), ("fn", false), "cw is ce");
+        assert_eq!(c(16, Motion::NextWord, Some(2)), ("let x", false));
+        assert_eq!(c(15, Motion::NextWord, None), (" ", false), "on a blank");
+        assert_eq!(d(30, Motion::NextWord, None), ("10", false));
+        assert_eq!(
+            d(30, Motion::NextWord, Some(2)),
+            ("10;", false),
+            "not the break"
+        );
+        assert_eq!(d(16, Motion::WordEnd, None), ("let", false));
+        assert_eq!(
+            d(16, Motion::PreviousWord, None),
+            ("{\n    ", false),
+            "joins lines"
+        );
+        assert_eq!(d(20, Motion::PreviousWord, None), ("let ", false));
+        assert_eq!(d(24, Motion::LineEnd, None), ("a_b + 10;", false));
+        assert_eq!(d(34, Motion::LineEnd, None), ("", false), "an empty line");
+        assert_eq!(d(32, Motion::Right, None), (";", false));
+        assert_eq!(d(31, Motion::Right, Some(5)), ("0;", false));
+        assert_eq!(d(16, Motion::Left, None), (" ", false));
+        assert_eq!(d(20, Motion::LineStart, None), ("    let ", false));
+        assert_eq!(
+            d(10, Motion::MatchingBracket, None),
+            ("{\n    let x = a_b + 10;\n\n}", false)
+        );
+        assert_eq!(
+            d(0, Motion::Down, None),
+            ("fn main() {\n    let x = a_b + 10;\n", true)
+        );
+        assert_eq!(
+            c(0, Motion::Down, None),
+            ("fn main() {\n    let x = a_b + 10;", true)
+        );
+        assert_eq!(
+            d(20, Motion::Up, None),
+            ("fn main() {\n    let x = a_b + 10;\n", true)
+        );
+        assert_eq!(d(35, Motion::FileEnd, None), ("}\n", true));
+    }
+
+    #[test]
+    fn whole_lines_for_operators() {
+        assert_eq!(line_range("a\nb\n", 2, 2, Operator::Delete), 2..4);
+        assert_eq!(
+            line_range("a\nb", 2, 2, Operator::Delete),
+            1..3,
+            "the break before"
+        );
+        assert_eq!(line_range("a", 0, 0, Operator::Delete), 0..1);
+        assert_eq!(line_range("a\nb\n", 0, 0, Operator::Change), 0..1);
+        assert_eq!(line_range("a\nb", 2, 2, Operator::Change), 2..3);
+    }
+
+    #[test]
+    fn the_cursor_after_a_delete() {
+        assert_eq!(after_delete("ab\ncd", 0, false), 0);
+        assert_eq!(after_delete("ab\ncd", 2, false), 1, "not on the break");
+        assert_eq!(after_delete("ab\n\ncd", 3, false), 3, "an empty line");
+        assert_eq!(after_delete("ab", 2, false), 1, "the end");
+        assert_eq!(after_delete("a\n  b\n", 2, true), 4);
+        assert_eq!(after_delete("a\n  b\n", 6, true), 4, "the last line went");
+        assert_eq!(after_delete("", 0, true), 0);
     }
 
     #[test]

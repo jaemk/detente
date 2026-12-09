@@ -343,10 +343,19 @@ In the visual modes `o` moves the cursor to the selection's other end, and `y` c
 selection to the clipboard and returns to normal mode; in normal mode `yy` and `Y` copy the
 cursor's line (and with a count, that many lines).
 
+On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mode) what the
+motion typed after it covers: `j k gg G` cover whole lines, `e $ %` the character they end on,
+and the others stop before it; `w` stops at its line's end, and `cw` on a word is `ce`. `dd`
+and `cc` cover the cursor's line (`cc` keeps its line break), `D` and `C` the rest of the
+line, and in the visual modes `d` and `c` cover the selection. A count before the operator and
+one after multiply. What they remove is copied to the clipboard. On a revision's file they do
+nothing and say it is read-only.
+
 Diff views take vim's keys too, while the view itself has the focus (not its filter or a
 comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` a
 page, `gg G` to the first and last row, `]c [c` to the next and previous change, `]f [f` to the
 next and previous file, `]a [a` through the activity, `gd` to the definition, and `y` copies the
 selected rows. Their key context is `VimDiff` beside `Diff`.
 
-Not yet: patterns in searches, operators other than `y`, and vim keys in the conflict view.
+Not yet: patterns in searches, searches and marks as an operator's motion, operators other than
+`y`, `d`, and `c`, and vim keys in the conflict view.

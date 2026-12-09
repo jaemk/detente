@@ -2,7 +2,7 @@
 //! mode, where keys move the cursor, until a key enters insert mode.
 
 use detente_core::navigate::Location;
-use detente_core::vim::{self, Motion};
+use detente_core::vim::{self, Motion, Operator};
 use gpui::component::Sizable;
 use gpui::component::input::{Escape, GoToDefinition, Input, InputEvent, InputState, Position};
 use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
@@ -89,6 +89,15 @@ actions!(
         /// Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode,
         /// `yy` otherwise).
         Yank,
+        /// Delete over the motion typed next, the selection in a visual mode, or with a
+        /// second `d` the cursor's line and the count's lines after it (`d`).
+        Delete,
+        /// Delete like `d`, then enter insert mode (`c`).
+        Change,
+        /// Delete to the line's end (`D`).
+        DeleteToEnd,
+        /// Change to the line's end (`C`).
+        ChangeToEnd,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -171,6 +180,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         // Not in the visual modes, where y alone copies without waiting for a second y.
         KeyBinding::new("y y", Yank, Some("VimNormal && !VimVisual")),
         KeyBinding::new("shift-y", Yank, normal),
+        KeyBinding::new("d", Delete, normal),
+        KeyBinding::new("c", Change, normal),
+        KeyBinding::new("shift-d", DeleteToEnd, normal),
+        KeyBinding::new("shift-c", ChangeToEnd, normal),
         KeyBinding::new("i", Insert, normal),
         KeyBinding::new("a", Append, normal),
         KeyBinding::new("1", Count1, normal),
@@ -202,6 +215,8 @@ pub struct Vim {
     pub marks: std::collections::HashMap<char, Location>,
     /// The command waiting for a mark's letter.
     pub pending: Option<Pending>,
+    /// The operator waiting for a motion, with the count typed before it.
+    pub operator: Option<(Operator, Option<usize>)>,
 }
 
 /// A command that takes the letter typed after it.
@@ -321,6 +336,7 @@ impl CodeView {
     /// already in that one.
     pub fn vim_visual(&mut self, line: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
+        self.vim.operator = None;
         self.vim_sync(cx);
         let (text, at) = self.vim_at(cx);
         self.vim.visual = match self.vim.visual {
@@ -340,6 +356,16 @@ impl CodeView {
         self.vim_sync(cx);
         let count = self.vim.count.take();
         let (text, at) = self.vim_at(cx);
+        if let Some((operator, before)) = self.vim.operator.take() {
+            // `2d3w` is `d6w`.
+            let count = match (before, count) {
+                (Some(a), Some(b)) => Some(a.saturating_mul(b)),
+                (a, b) => a.or(b),
+            };
+            let (range, line) = vim::motion_range(&text, at, motion, count, operator);
+            self.vim_operate(operator, &text, range, line, window, cx);
+            return;
+        }
         let to = vim::apply(&text, at, motion, count);
         if motion.is_jump() && to != at {
             let here = self.here(cx);
@@ -390,6 +416,8 @@ impl CodeView {
 
     /// Opens the box to type a search in.
     pub fn vim_search_start(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        self.vim.operator = None;
         self.vim.typing = Some(forward);
         self.vim_search.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -432,6 +460,7 @@ impl CodeView {
     /// Repeats the last search as many times as the count typed, the other way when
     /// `reverse`. A search is a jump.
     pub fn vim_search_again(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.operator = None;
         self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let Some(search) = self.vim.search.clone() else {
@@ -463,6 +492,7 @@ impl CodeView {
 
     /// Searches for the word at the cursor, or the next one in its line, as a whole word.
     pub fn vim_search_word(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.operator = None;
         self.vim_sync(cx);
         let (text, at) = self.vim_at(cx);
         let Some((start, word)) = vim::word_at(&text, at) else {
@@ -513,6 +543,7 @@ impl CodeView {
     /// read-only, so the view stays in normal mode there.
     pub fn vim_insert(&mut self, append: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
+        self.vim.operator = None;
         self.vim_sync(cx);
         if self.vim.visual.is_some() {
             return;
@@ -536,6 +567,7 @@ impl CodeView {
     /// Moves the cursor to the selection's other end, in a visual mode.
     pub fn vim_swap_ends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
+        self.vim.operator = None;
         self.vim_sync(cx);
         let Some(visual) = self.vim.visual.as_mut() else {
             return;
@@ -549,6 +581,7 @@ impl CodeView {
     /// Copies the selection to the clipboard and leaves the visual mode, or outside one
     /// copies the cursor's line and the count's lines after it.
     pub fn vim_yank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.operator = None;
         self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let (text, at) = self.vim_at(cx);
@@ -563,7 +596,10 @@ impl CodeView {
                 (range, to)
             }
             None => {
-                let last = vim::apply(&text, at, Motion::Down, Some(count - 1).filter(|n| *n > 0));
+                let last = match count {
+                    1 => at,
+                    count => vim::apply(&text, at, Motion::Down, Some(count - 1)),
+                };
                 (vim::visual_range(&text, at, last, true), at)
             }
         };
@@ -577,9 +613,91 @@ impl CodeView {
         self.vim_go(&text, to, window, cx);
     }
 
+    /// Starts `operator`: in a visual mode on the selection, after the same operator on the
+    /// cursor's line and the count's lines after it, otherwise on the motion typed next. A
+    /// revision's file is read-only.
+    pub fn vim_operator(
+        &mut self,
+        operator: Operator,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take();
+        let waiting = self.vim.operator.take();
+        if self.rev.is_some() {
+            self.vim.visual = None;
+            self.status = "a revision's file is read-only".into();
+            cx.notify();
+            return;
+        }
+        let (text, at) = self.vim_at(cx);
+        if let Some(visual) = self.vim.visual.take() {
+            let range = match visual.line {
+                true => vim::line_range(&text, visual.anchor, visual.head, operator),
+                false => vim::visual_range(&text, visual.anchor, visual.head, false),
+            };
+            self.vim_operate(operator, &text, range, visual.line, window, cx);
+            return;
+        }
+        match waiting {
+            // `dd` and `cc`: the lines.
+            Some((waiting, before)) if waiting == operator => {
+                let lines = before
+                    .unwrap_or(1)
+                    .max(1)
+                    .saturating_mul(count.unwrap_or(1).max(1));
+                let last = match lines {
+                    1 => at,
+                    lines => vim::apply(&text, at, Motion::Down, Some(lines - 1)),
+                };
+                let range = vim::line_range(&text, at, last, operator);
+                self.vim_operate(operator, &text, range, true, window, cx);
+            }
+            // Another operator cancels the waiting one, as in vim.
+            Some(_) => cx.notify(),
+            None => {
+                self.vim.operator = Some((operator, count));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Does `operator` to `range` of `text`, the editor's, whole lines when `line`: copies
+    /// what it removes to the clipboard, and for [`Operator::Change`] enters insert mode.
+    fn vim_operate(
+        &mut self,
+        operator: Operator,
+        text: &str,
+        range: std::ops::Range<usize>,
+        line: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let removed = &text[range.clone()];
+        if !removed.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(removed.to_owned()));
+        }
+        let start = range.start;
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, false, cx);
+            state.replace("", window, cx);
+        });
+        let text = self.editor.read(cx).value().to_string();
+        let to = match operator {
+            Operator::Delete => vim::after_delete(&text, start, line),
+            Operator::Change => {
+                self.vim.insert = true;
+                start
+            }
+        };
+        self.vim_go(&text, to, window, cx);
+    }
+
     /// Waits for the letter of the mark `pending` is for.
     pub fn vim_pend(&mut self, pending: Pending, cx: &mut Context<Self>) {
         self.vim.count = None;
+        self.vim.operator = None;
         self.vim.pending = Some(pending);
         cx.notify();
     }
@@ -658,6 +776,7 @@ impl CodeView {
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
     pub fn vim_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
+        self.vim.operator = None;
         if self.vim.pending.take().is_some() {
             cx.notify();
             return;
@@ -783,6 +902,26 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &VisualLine, window, cx| {
             this.vim_visual(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Delete, window, cx| {
+            this.vim_operator(Operator::Delete, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Change, window, cx| {
+            this.vim_operator(Operator::Change, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &DeleteToEnd, window, cx| {
+            this.vim.visual = None;
+            this.vim_operator(Operator::Delete, window, cx);
+            if this.vim.operator.is_some() {
+                this.vim_move(Motion::LineEnd, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &ChangeToEnd, window, cx| {
+            this.vim.visual = None;
+            this.vim_operator(Operator::Change, window, cx);
+            if this.vim.operator.is_some() {
+                this.vim_move(Motion::LineEnd, window, cx);
+            }
         }))
         .on_action(cx.listener(|this, _: &Insert, window, cx| {
             this.vim_insert(false, window, cx);
