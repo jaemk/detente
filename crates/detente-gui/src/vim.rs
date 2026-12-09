@@ -80,6 +80,12 @@ actions!(
         Visual,
         /// Select whole lines from the cursor's as it moves, or stop selecting (`V`).
         VisualLine,
+        /// Swap the selection's ends, moving the cursor to the other one (`o` in a visual
+        /// mode).
+        SwapEnds,
+        /// Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode,
+        /// `yy` otherwise).
+        Yank,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -138,6 +144,11 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("[ a", crate::PreviousActivity, normal),
         KeyBinding::new("v", Visual, normal),
         KeyBinding::new("shift-v", VisualLine, normal),
+        KeyBinding::new("o", SwapEnds, Some(VISUAL_CONTEXT)),
+        KeyBinding::new("y", Yank, Some(VISUAL_CONTEXT)),
+        // Not in the visual modes, where y alone copies without waiting for a second y.
+        KeyBinding::new("y y", Yank, Some("VimNormal && !VimVisual")),
+        KeyBinding::new("shift-y", Yank, normal),
         KeyBinding::new("i", Insert, normal),
         KeyBinding::new("a", Append, normal),
         KeyBinding::new("1", Count1, normal),
@@ -500,6 +511,50 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Moves the cursor to the selection's other end, in a visual mode.
+    pub fn vim_swap_ends(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        self.vim_sync(cx);
+        let Some(visual) = self.vim.visual.as_mut() else {
+            return;
+        };
+        let head = std::mem::replace(&mut visual.head, visual.anchor);
+        visual.anchor = head;
+        let (text, at) = self.vim_at(cx);
+        self.vim_go(&text, at, window, cx);
+    }
+
+    /// Copies the selection to the clipboard and leaves the visual mode, or outside one
+    /// copies the cursor's line and the count's lines after it.
+    pub fn vim_yank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take().unwrap_or(1).max(1);
+        let (text, at) = self.vim_at(cx);
+        let (range, to) = match self.vim.visual.take() {
+            Some(visual) => {
+                let range = vim::visual_range(&text, visual.anchor, visual.head, visual.line);
+                // The cursor goes to the start, or the first line's start.
+                let to = match visual.line {
+                    true => range.start,
+                    false => visual.anchor.min(visual.head),
+                };
+                (range, to)
+            }
+            None => {
+                let last = vim::apply(&text, at, Motion::Down, Some(count - 1).filter(|n| *n > 0));
+                (vim::visual_range(&text, at, last, true), at)
+            }
+        };
+        let copied = &text[range];
+        let lines = copied.lines().count();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.to_owned()));
+        self.status = match lines {
+            0 | 1 => "copied".into(),
+            lines => format!("copied {lines} lines"),
+        };
+        self.vim_go(&text, to, window, cx);
+    }
+
     /// Waits for the letter of the mark `pending` is for.
     pub fn vim_pend(&mut self, pending: Pending, cx: &mut Context<Self>) {
         self.vim.count = None;
@@ -694,6 +749,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             if this.vim_pending_key(&key, window, cx) {
                 cx.stop_propagation();
             }
+        }))
+        .on_action(cx.listener(|this, _: &SwapEnds, window, cx| {
+            this.vim_swap_ends(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Yank, window, cx| {
+            this.vim_yank(window, cx);
         }))
         .on_action(cx.listener(|this, _: &Visual, window, cx| {
             this.vim_visual(false, window, cx);

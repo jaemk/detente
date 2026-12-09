@@ -629,3 +629,44 @@ fn vim_marks(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
     assert_eq!(text(&view, cx), "pub fn helper() {}\n");
 }
+
+#[gpui::test]
+fn vim_swaps_ends_and_copies(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 3));
+    vim(cx);
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+
+    cx.simulate_keystrokes("v e");
+    assert_eq!(selected(&view, cx), "main");
+    cx.simulate_keystrokes("o");
+    assert_eq!(selected(&view, cx), "main");
+    cx.simulate_keystrokes("h");
+    assert_eq!(selected(&view, cx), " main", "the other end moves");
+    cx.simulate_keystrokes("y");
+    assert_eq!(clipboard(cx).as_deref(), Some(" main"));
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("NORMAL"));
+        assert_eq!(v.status, "copied");
+    });
+    assert_eq!(cursor(&view, cx), (0, 2), "at the selection's start");
+
+    cx.simulate_keystrokes("j shift-v y");
+    assert_eq!(clipboard(cx).as_deref(), Some("    helper();\n"));
+    assert_eq!(cursor(&view, cx), (1, 0));
+
+    // yy and Y copy lines, from the cursor's.
+    cx.simulate_keystrokes("g g 2 y y");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("fn main() {\n    helper();\n")
+    );
+    view.read_with(cx, |v, _| assert_eq!(v.status, "copied 2 lines"));
+    cx.simulate_keystrokes("shift-g shift-y");
+    assert_eq!(clipboard(cx).as_deref(), Some("}\n"));
+    // o outside a visual mode does nothing.
+    cx.simulate_keystrokes("o");
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+}
