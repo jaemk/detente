@@ -13,6 +13,9 @@ use crate::code::CodeView;
 pub const NORMAL_CONTEXT: &str = "VimNormal";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] in the visual modes.
 pub const VISUAL_CONTEXT: &str = "VimVisual";
+/// The key context a diff view has beside [`crate::DIFF_CONTEXT`] in vim mode, while it has
+/// the focus itself (not a box in it being typed in).
+pub const DIFF_CONTEXT: &str = "VimDiff";
 /// The key context of a code view while a command waits for a mark's letter. It has no
 /// bindings, so the letter reaches the view as a key.
 pub const PENDING_CONTEXT: &str = "VimPending";
@@ -143,6 +146,25 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("] a", crate::NextActivity, normal),
         KeyBinding::new("[ a", crate::PreviousActivity, normal),
         KeyBinding::new("v", Visual, normal),
+        // Diff views move by rows.
+        KeyBinding::new("j", crate::LineDown, Some(DIFF_CONTEXT)),
+        KeyBinding::new("k", crate::LineUp, Some(DIFF_CONTEXT)),
+        KeyBinding::new("h", crate::CaretLeft, Some(DIFF_CONTEXT)),
+        KeyBinding::new("l", crate::CaretRight, Some(DIFF_CONTEXT)),
+        KeyBinding::new("shift-j", crate::ExtendDown, Some(DIFF_CONTEXT)),
+        KeyBinding::new("shift-k", crate::ExtendUp, Some(DIFF_CONTEXT)),
+        KeyBinding::new("ctrl-d", crate::PageDown, Some(DIFF_CONTEXT)),
+        KeyBinding::new("ctrl-u", crate::PageUp, Some(DIFF_CONTEXT)),
+        KeyBinding::new("g g", FileStart, Some(DIFF_CONTEXT)),
+        KeyBinding::new("shift-g", FileEnd, Some(DIFF_CONTEXT)),
+        KeyBinding::new("] c", crate::NextChange, Some(DIFF_CONTEXT)),
+        KeyBinding::new("[ c", crate::PreviousChange, Some(DIFF_CONTEXT)),
+        KeyBinding::new("] f", crate::NextFile, Some(DIFF_CONTEXT)),
+        KeyBinding::new("[ f", crate::PreviousFile, Some(DIFF_CONTEXT)),
+        KeyBinding::new("] a", crate::NextActivity, Some(DIFF_CONTEXT)),
+        KeyBinding::new("[ a", crate::PreviousActivity, Some(DIFF_CONTEXT)),
+        KeyBinding::new("g d", crate::OpenInCode, Some(DIFF_CONTEXT)),
+        KeyBinding::new("y", crate::CopyRows, Some(DIFF_CONTEXT)),
         KeyBinding::new("shift-v", VisualLine, normal),
         KeyBinding::new("o", SwapEnds, Some(VISUAL_CONTEXT)),
         KeyBinding::new("y", Yank, Some(VISUAL_CONTEXT)),

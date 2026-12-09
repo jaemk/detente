@@ -297,7 +297,7 @@ keyword = "#cba6f7"
 string = "#a6e3a1"
 
 [keys.Diff]       # by key context: Workspace, Code, Conflicts, ResultEditor, Diff, Picker,
-                  # VimNormal, VimVisual, VimInsert, VimSearch, or global
+                  # VimNormal, VimVisual, VimInsert, VimSearch, VimDiff, or global
 j = "LineDown"    # an action of `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name`
 k = "LineUp"
 down = ""         # removes the bindings of these keys in this context
@@ -335,5 +335,10 @@ In the visual modes `o` moves the cursor to the selection's other end, and `y` c
 selection to the clipboard and returns to normal mode; in normal mode `yy` and `Y` copy the
 cursor's line (and with a count, that many lines).
 
-Not yet: patterns in searches, operators other than `y`, and
-vim keys outside code views.
+Diff views take vim's keys too, while the view itself has the focus (not its filter or a
+comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` a
+page, `gg G` to the first and last row, `]c [c` to the next and previous change, `]f [f` to the
+next and previous file, `]a [a` through the activity, `gd` to the definition, and `y` copies the
+selected rows. Their key context is `VimDiff` beside `Diff`.
+
+Not yet: patterns in searches, operators other than `y`, and vim keys in the conflict view.
