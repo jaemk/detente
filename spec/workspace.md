@@ -311,9 +311,11 @@ same context, and when the file changes they replace the ones it made before.
 Vim mode (`detente_core::vim` for where motions go, `crates/detente-gui/src/vim.rs`; tests there
 and in `crates/detente-gui/tests/code.rs`): with `vim = true` a code view is in normal mode,
 where keys type nothing, and its status line names the mode. Normal mode has `h j k l`,
-`w b e`, `0 ^ $`, `gg`, `G`, and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work
-tree file, and escape returns. The actions are in the `vim` namespace (`vim::NextWord`), bound
+`w b e`, `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u` (half the lines in view, or the count),
+and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work tree file, and escape returns.
+`gd` goes to the definition; `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
+`ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
-Not yet: `ctrl-d ctrl-u`, `{ }`, `%`, search, marks, jumps, `gd`, visual modes, operators, and
+Not yet: search, marks, visual modes, operators, and
 vim keys outside code views.

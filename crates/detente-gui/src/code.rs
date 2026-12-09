@@ -647,7 +647,7 @@ impl CodeView {
     }
 
     /// The cursor's location in the shown file.
-    fn here(&self, cx: &App) -> Location {
+    pub(crate) fn here(&self, cx: &App) -> Location {
         let at = self.editor.read(cx).cursor_position();
         Location {
             path: self.location.path.clone(),

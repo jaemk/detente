@@ -2,7 +2,7 @@
 //! mode, where keys move the cursor, until a key enters insert mode.
 
 use detente_core::vim::{self, Motion};
-use gpui::component::input::{Escape, Position};
+use gpui::component::input::{Escape, GoToDefinition, Position};
 use gpui::{App, Context, KeyBinding, Window, actions, prelude::*};
 
 use crate::code::CodeView;
@@ -39,6 +39,16 @@ actions!(
         FileStart,
         /// Move to the last line, or the count's (`G`).
         FileEnd,
+        /// Move to the next empty line (`}`).
+        ParagraphForward,
+        /// Move to the previous empty line (`{`).
+        ParagraphBack,
+        /// Move to the matching bracket (`%`).
+        MatchingBracket,
+        /// Move down half the lines in view, or the count (`ctrl-d`).
+        HalfPageDown,
+        /// Move up half the lines in view, or the count (`ctrl-u`).
+        HalfPageUp,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -74,6 +84,15 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("$", LineEnd, normal),
         KeyBinding::new("g g", FileStart, normal),
         KeyBinding::new("shift-g", FileEnd, normal),
+        KeyBinding::new("}", ParagraphForward, normal),
+        KeyBinding::new("{", ParagraphBack, normal),
+        KeyBinding::new("%", MatchingBracket, normal),
+        KeyBinding::new("ctrl-d", HalfPageDown, normal),
+        KeyBinding::new("ctrl-u", HalfPageUp, normal),
+        KeyBinding::new("g d", GoToDefinition, normal),
+        // Jumps are the view's locations to go back to (WORKSP-6).
+        KeyBinding::new("ctrl-o", crate::GoBack, normal),
+        KeyBinding::new("ctrl-i", crate::GoForward, normal),
         KeyBinding::new("i", Insert, normal),
         KeyBinding::new("a", Append, normal),
         KeyBinding::new("1", Count1, normal),
@@ -96,6 +115,9 @@ pub struct Vim {
     /// The count typed for the next motion.
     pub count: Option<usize>,
 }
+
+/// The lines `ctrl-d` and `ctrl-u` move before the view has been laid out.
+const HALF_PAGE: usize = 10;
 
 /// The largest count taken; further digits are dropped.
 const MAX_COUNT: usize = 99_999;
@@ -137,7 +159,29 @@ impl CodeView {
             (editor.value().to_string(), editor.cursor())
         };
         let to = vim::apply(&text, at, motion, count);
+        if motion.is_jump() && to != at {
+            let here = self.here(cx);
+            self.back.push(here);
+            self.forward.clear();
+        }
         self.vim_go(&text, to, window, cx);
+    }
+
+    /// Moves the cursor half the lines in view, or the count typed, down or up.
+    pub fn vim_half_page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vim.count.is_none() {
+            let rows = self.editor.read(cx).visible_row_range();
+            let half = rows.map_or(0, |rows| rows.len() / 2);
+            self.vim.count = Some(match half {
+                0 => HALF_PAGE,
+                half => half,
+            });
+        }
+        let motion = match down {
+            true => Motion::Down,
+            false => Motion::Up,
+        };
+        self.vim_move(motion, window, cx);
     }
 
     /// Puts the cursor at byte `to` of `text`, the editor's.
@@ -224,6 +268,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         LineEnd => Motion::LineEnd,
         FileStart => Motion::FileStart,
         FileEnd => Motion::FileEnd,
+        ParagraphForward => Motion::ParagraphForward,
+        ParagraphBack => Motion::ParagraphBack,
+        MatchingBracket => Motion::MatchingBracket,
     );
     let element = counts!(
         element,
@@ -237,6 +284,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
                 Some(_) => this.vim_count(0, cx),
                 None => this.vim_move(Motion::LineStart, window, cx),
             }
+        }))
+        .on_action(cx.listener(|this, _: &HalfPageDown, window, cx| {
+            this.vim_half_page(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &HalfPageUp, window, cx| {
+            this.vim_half_page(false, window, cx);
         }))
         .on_action(cx.listener(|this, _: &Insert, window, cx| {
             this.vim_insert(false, window, cx);

@@ -27,6 +27,39 @@ pub enum Motion {
     FileStart,
     /// `G`: the last line, or with a count that line.
     FileEnd,
+    /// `}`: the next empty line after text, or the text's end.
+    ParagraphForward,
+    /// `{`: the previous empty line before text, or the text's start.
+    ParagraphBack,
+    /// `%`: the bracket matching the first one at or after the cursor in its line.
+    MatchingBracket,
+}
+
+impl Motion {
+    /// Whether vim counts the motion as a jump, one `ctrl-o` goes back from.
+    pub fn is_jump(self) -> bool {
+        matches!(
+            self,
+            Motion::FileStart
+                | Motion::FileEnd
+                | Motion::ParagraphForward
+                | Motion::ParagraphBack
+                | Motion::MatchingBracket
+        )
+    }
+}
+
+/// The bracket pairing with `c`, and whether `c` opens the pair.
+fn pair(c: char) -> Option<(char, bool)> {
+    Some(match c {
+        '(' => (')', true),
+        '[' => (']', true),
+        '{' => ('}', true),
+        ')' => ('(', false),
+        ']' => ('[', false),
+        '}' => ('{', false),
+        _ => return None,
+    })
 }
 
 /// What a word motion counts a character as: runs of one kind are a word.
@@ -126,6 +159,34 @@ impl Cursor {
         start
     }
 
+    /// Whether the line `i` is in has no characters.
+    fn in_empty_line(&self, i: usize) -> bool {
+        self.line_start(i) == self.line_break(i)
+    }
+
+    /// The bracket matching the first one at or after `at` in its line.
+    fn matching_bracket(&self, at: usize) -> Option<usize> {
+        let from = (at..self.line_break(at)).find(|&i| self.char(i).and_then(pair).is_some())?;
+        let open = self.char(from)?;
+        let (close, forward) = pair(open)?;
+        let mut depth = 0usize;
+        let mut i = from;
+        loop {
+            match self.char(i)? {
+                c if c == open => depth += 1,
+                c if c == close => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return Some(i);
+            }
+            i = match forward {
+                true => i + 1,
+                false => i.checked_sub(1)?,
+            };
+        }
+    }
+
     fn last_line(&self) -> usize {
         self.line(usize::MAX)
     }
@@ -190,6 +251,32 @@ impl Cursor {
             Motion::LineEnd => self.line_last(at),
             Motion::FileStart => self.first_non_blank(0),
             Motion::FileEnd => self.first_non_blank(self.last_line()),
+            Motion::ParagraphForward => {
+                let mut text = !self.in_empty_line(at);
+                let mut end = self.line_break(at);
+                while end + 1 < len {
+                    let start = end + 1;
+                    match self.in_empty_line(start) {
+                        true if text => return start,
+                        empty => text |= !empty,
+                    }
+                    end = self.line_break(start);
+                }
+                self.rest(len)
+            }
+            Motion::ParagraphBack => {
+                let mut text = !self.in_empty_line(at);
+                let mut start = self.line_start(at);
+                while start > 0 {
+                    start = self.line_start(start - 1);
+                    match self.in_empty_line(start) {
+                        true if text => return start,
+                        empty => text |= !empty,
+                    }
+                }
+                0
+            }
+            Motion::MatchingBracket => self.matching_bracket(at).unwrap_or(at),
         }
     }
 
@@ -208,7 +295,12 @@ pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usi
         let start = cursor.line(line.saturating_sub(1));
         return cursor.byte(cursor.first_non_blank(start), text);
     }
-    for _ in 0..count.unwrap_or(1).max(1) {
+    // `%` with a count is not a repeat in vim; it goes to the match once.
+    let times = match motion {
+        Motion::MatchingBracket => 1,
+        _ => count.unwrap_or(1).max(1),
+    };
+    for _ in 0..times {
         let next = cursor.step(motion);
         if next == cursor.at {
             break;
@@ -294,6 +386,38 @@ mod tests {
         assert_eq!(go(0, Motion::FileEnd, Some(99)), 35);
         assert_eq!(apply("", 0, Motion::FileEnd, None), 0);
         assert_eq!(apply("a\nb", 0, Motion::FileEnd, None), 2);
+    }
+
+    #[test]
+    fn paragraphs_and_brackets() {
+        let text = "a\nb\n\n\nc (d [e] f)\n  g\n\nh\n";
+        let go = |at, motion| apply(text, at, motion, None);
+        assert_eq!(go(0, Motion::ParagraphForward), 4);
+        assert_eq!(
+            go(4, Motion::ParagraphForward),
+            22,
+            "over the empty lines and the text"
+        );
+        assert_eq!(go(22, Motion::ParagraphForward), 23, "the text's end");
+        assert_eq!(apply(text, 0, Motion::ParagraphForward, Some(2)), 22);
+        assert_eq!(go(23, Motion::ParagraphBack), 22);
+        assert_eq!(go(22, Motion::ParagraphBack), 5);
+        assert_eq!(go(5, Motion::ParagraphBack), 0, "the text's start");
+        // c (d [e] f): the first bracket at or after the cursor.
+        assert_eq!(go(6, Motion::MatchingBracket), 16);
+        assert_eq!(go(16, Motion::MatchingBracket), 8);
+        assert_eq!(go(9, Motion::MatchingBracket), 13);
+        assert_eq!(go(13, Motion::MatchingBracket), 11);
+        assert_eq!(apply(text, 6, Motion::MatchingBracket, Some(2)), 16);
+        assert_eq!(go(0, Motion::MatchingBracket), 0, "no bracket in the line");
+        assert_eq!(
+            apply("(a", 0, Motion::MatchingBracket, None),
+            0,
+            "unmatched"
+        );
+        assert_eq!(apply("a)", 0, Motion::MatchingBracket, None), 0);
+        assert!(Motion::MatchingBracket.is_jump());
+        assert!(!Motion::Down.is_jump());
     }
 
     #[test]
