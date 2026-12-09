@@ -516,3 +516,69 @@ fn vim_searches(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-o");
     assert_eq!(cursor(&view, cx), (5, 0));
 }
+
+/// The editor's selected text.
+fn selected(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| v.editor.read(cx).selected_value().to_string())
+}
+
+#[gpui::test]
+fn vim_visual_modes_select(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 3));
+    vim(cx);
+    let mode = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.vim_mode(cx))
+    };
+
+    cx.simulate_keystrokes("v");
+    assert_eq!(mode(&view, cx), Some("VISUAL"));
+    for (keys, expected) in [
+        ("", "m"),
+        ("e", "main"),
+        ("j", "main() {\n    hel"),
+        // Back past where it started: the selection turns around.
+        ("g g", "fn m"),
+        ("w", "m"),
+        ("$", "main() {"),
+        ("shift-v", "fn main() {\n"),
+        ("j", "fn main() {\n    helper();\n"),
+        ("v", "main() {\n    helper("),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(selected(&view, cx), expected, "after {keys}");
+    }
+    assert_eq!(mode(&view, cx), Some("VISUAL"));
+    // Nothing is typed or inserted while selecting.
+    cx.simulate_keystrokes("i");
+    assert_eq!(mode(&view, cx), Some("VISUAL"));
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+
+    // Escape leaves the cursor where the selection's moving end was.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(mode(&view, cx), Some("NORMAL"));
+    assert_eq!(selected(&view, cx), "");
+    assert_eq!(cursor(&view, cx), (1, 10));
+
+    cx.simulate_keystrokes("shift-v");
+    assert_eq!(mode(&view, cx), Some("VISUAL LINE"));
+    assert_eq!(selected(&view, cx), "    helper();\n");
+    cx.simulate_keystrokes("shift-v");
+    assert_eq!(mode(&view, cx), Some("NORMAL"));
+
+    // A search extends the selection to its match.
+    cx.simulate_keystrokes("g g v /");
+    cx.simulate_input("help");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(selected(&view, cx), "fn main() {\n    h");
+
+    // Going elsewhere ends the mode.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 7), window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(mode(&view, cx), Some("NORMAL"));
+    cx.simulate_keystrokes("l");
+    assert_eq!(cursor(&view, cx), (0, 8));
+    assert_eq!(selected(&view, cx), "");
+}

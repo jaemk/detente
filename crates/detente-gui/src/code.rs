@@ -730,6 +730,7 @@ impl Render for CodeView {
             theme.muted_foreground,
         );
         let modified = self.modified(cx);
+        self.vim_sync(cx);
         let normal = self.vim_normal(cx);
         let mode = self.vim_mode(cx);
         let contexts = self.key_contexts(cx);

@@ -10,6 +10,8 @@ use crate::code::CodeView;
 
 /// The key context of a code view in normal mode, beside [`crate::CODE_CONTEXT`].
 pub const NORMAL_CONTEXT: &str = "VimNormal";
+/// The key context a code view has beside [`NORMAL_CONTEXT`] in the visual modes.
+pub const VISUAL_CONTEXT: &str = "VimVisual";
 /// The key context of a code view while a search is being typed.
 pub const SEARCH_CONTEXT: &str = "VimSearch";
 /// The key context of a code view in insert mode.
@@ -64,6 +66,10 @@ actions!(
         SearchWord,
         /// Search backward for the word at the cursor (`#`).
         SearchWordBackward,
+        /// Select from the cursor as it moves, or stop selecting (`v`).
+        Visual,
+        /// Select whole lines from the cursor's as it moves, or stop selecting (`V`).
+        VisualLine,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -114,6 +120,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-n", SearchPrevious, normal),
         KeyBinding::new("*", SearchWord, normal),
         KeyBinding::new("#", SearchWordBackward, normal),
+        KeyBinding::new("v", Visual, normal),
+        KeyBinding::new("shift-v", VisualLine, normal),
         KeyBinding::new("i", Insert, normal),
         KeyBinding::new("a", Append, normal),
         KeyBinding::new("1", Count1, normal),
@@ -139,6 +147,17 @@ pub struct Vim {
     pub typing: Option<bool>,
     /// The last search, for `n` and `N`.
     pub search: Option<Search>,
+    /// The selection of a visual mode, while in one.
+    pub visual: Option<Selecting>,
+}
+
+/// A visual mode's selection: from the character at `anchor` to the one at `head`, the
+/// cursor, or the whole lines of both when `line`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selecting {
+    pub anchor: usize,
+    pub head: usize,
+    pub line: bool,
 }
 
 /// A search to repeat.
@@ -189,24 +208,71 @@ impl CodeView {
             (true, false, None) => NORMAL_CONTEXT,
             (true, true, None) => INSERT_CONTEXT,
         };
-        format!("{} {mode}", crate::CODE_CONTEXT)
+        // The visual modes have normal mode's keys, and their own context for more.
+        match self.vim.visual.is_some() && mode == NORMAL_CONTEXT {
+            true => format!("{} {mode} {VISUAL_CONTEXT}", crate::CODE_CONTEXT),
+            false => format!("{} {mode}", crate::CODE_CONTEXT),
+        }
     }
 
     /// The mode, as the status line names it, when vim mode is on.
     pub fn vim_mode(&self, cx: &App) -> Option<&'static str> {
-        self.vim_on(cx).then_some(match self.vim.insert {
-            true => "INSERT",
-            false => "NORMAL",
-        })
+        self.vim_on(cx)
+            .then_some(match (self.vim.insert, self.vim.visual) {
+                (true, _) => "INSERT",
+                (false, None) => "NORMAL",
+                (false, Some(Selecting { line: false, .. })) => "VISUAL",
+                (false, Some(Selecting { line: true, .. })) => "VISUAL LINE",
+            })
+    }
+
+    /// The editor's text and the byte the cursor is at: in a visual mode the selection's
+    /// moving end.
+    fn vim_at(&self, cx: &App) -> (String, usize) {
+        let editor = self.editor.read(cx);
+        let at = self
+            .vim
+            .visual
+            .map_or(editor.cursor(), |visual| visual.head);
+        (editor.value().to_string(), at)
+    }
+
+    /// Leaves the visual mode when the editor's selection is no longer its own: a click or
+    /// a move to another place changed it.
+    pub(crate) fn vim_sync(&mut self, cx: &App) {
+        let Some(visual) = self.vim.visual else {
+            return;
+        };
+        let editor = self.editor.read(cx);
+        let range = vim::visual_range(&editor.value(), visual.anchor, visual.head, visual.line);
+        if editor.selected_range() != range {
+            self.vim.visual = None;
+        }
+    }
+
+    /// Enters the visual mode selecting characters, or lines when `line`; leaves it when
+    /// already in that one.
+    pub fn vim_visual(&mut self, line: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        self.vim_sync(cx);
+        let (text, at) = self.vim_at(cx);
+        self.vim.visual = match self.vim.visual {
+            Some(visual) if visual.line == line => None,
+            Some(visual) => Some(Selecting { line, ..visual }),
+            None => Some(Selecting {
+                anchor: at,
+                head: at,
+                line,
+            }),
+        };
+        self.vim_go(&text, at, window, cx);
     }
 
     /// Moves the cursor by `motion`, as many times as the count typed.
     pub fn vim_move(&mut self, motion: Motion, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
         let count = self.vim.count.take();
-        let (text, at) = {
-            let editor = self.editor.read(cx);
-            (editor.value().to_string(), editor.cursor())
-        };
+        let (text, at) = self.vim_at(cx);
         let to = vim::apply(&text, at, motion, count);
         if motion.is_jump() && to != at {
             let here = self.here(cx);
@@ -240,8 +306,18 @@ impl CodeView {
         let start = before.rfind('\n').map_or(0, |newline| newline + 1);
         let character = before[start..].encode_utf16().count();
         let at = Position::new(line as u32, character as u32);
-        self.editor
-            .update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+        if let Some(visual) = &mut self.vim.visual {
+            visual.head = to;
+            let range = vim::visual_range(text, visual.anchor, to, visual.line);
+            let reversed = to < visual.anchor;
+            self.editor.update(cx, |state, cx| {
+                state.set_selected_range_with_direction(range, reversed, cx);
+                state.focus(window, cx);
+            });
+        } else {
+            self.editor
+                .update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+        }
         cx.notify();
     }
 
@@ -289,16 +365,14 @@ impl CodeView {
     /// Repeats the last search as many times as the count typed, the other way when
     /// `reverse`. A search is a jump.
     pub fn vim_search_again(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let Some(search) = self.vim.search.clone() else {
             self.status = "no search to repeat".into();
             cx.notify();
             return;
         };
-        let (text, at) = {
-            let editor = self.editor.read(cx);
-            (editor.value().to_string(), editor.cursor())
-        };
+        let (text, at) = self.vim_at(cx);
         let forward = search.forward != reverse;
         let mut to = at;
         for _ in 0..count {
@@ -322,10 +396,8 @@ impl CodeView {
 
     /// Searches for the word at the cursor, or the next one in its line, as a whole word.
     pub fn vim_search_word(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (text, at) = {
-            let editor = self.editor.read(cx);
-            (editor.value().to_string(), editor.cursor())
-        };
+        self.vim_sync(cx);
+        let (text, at) = self.vim_at(cx);
         let Some((start, word)) = vim::word_at(&text, at) else {
             self.vim.count = None;
             self.status = "no word at the cursor".into();
@@ -374,16 +446,17 @@ impl CodeView {
     /// read-only, so the view stays in normal mode there.
     pub fn vim_insert(&mut self, append: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
+        self.vim_sync(cx);
+        if self.vim.visual.is_some() {
+            return;
+        }
         if self.rev.is_some() {
             self.status = "a revision's file is read-only".into();
             cx.notify();
             return;
         }
         if append {
-            let (text, at) = {
-                let editor = self.editor.read(cx);
-                (editor.value().to_string(), editor.cursor())
-            };
+            let (text, at) = self.vim_at(cx);
             let next = text[at.min(text.len())..].chars().next();
             if let Some(c) = next.filter(|c| *c != '\n') {
                 self.vim_go(&text, at + c.len_utf8(), window, cx);
@@ -396,7 +469,16 @@ impl CodeView {
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
     pub fn vim_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
-        if self.vim_search_close(window, cx).is_some() || !self.vim.insert {
+        if self.vim_search_close(window, cx).is_some() {
+            return;
+        }
+        self.vim_sync(cx);
+        if let Some(visual) = self.vim.visual.take() {
+            let text = self.editor.read(cx).value().to_string();
+            self.vim_go(&text, visual.head, window, cx);
+            return;
+        }
+        if !self.vim.insert {
             return;
         }
         self.vim.insert = false;
@@ -473,6 +555,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &SearchWordBackward, window, cx| {
             this.vim_search_word(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Visual, window, cx| {
+            this.vim_visual(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &VisualLine, window, cx| {
+            this.vim_visual(true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &Insert, window, cx| {
             this.vim_insert(false, window, cx);
