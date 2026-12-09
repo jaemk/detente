@@ -207,7 +207,8 @@ pub struct DiffView {
     comment: Entity<TextareaState>,
     timeline_scroll: ScrollHandle,
     /// Narrows the file list to paths containing its text (REVIEW-3).
-    filter: Entity<InputState>,
+    /// The box the file list's filter is typed in.
+    pub filter: Entity<InputState>,
     /// Whether the file list leaves out files marked viewed.
     pub unviewed_only: bool,
     /// Generated files whose diff is shown; the others show a placeholder (REVIEW-3).
@@ -2720,7 +2721,7 @@ impl Focusable for DiffView {
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (bg, fg, border, muted, red, green) = (
             theme.background,
@@ -2929,8 +2930,14 @@ impl Render for DiffView {
                     .py_1(),
                 )
         });
+        // Vim's keys only while no box in the view is being typed in (WORKSP-12).
+        let vim = crate::settings::settings(cx).vim && self.focus.is_focused(window);
+        let context = match vim {
+            true => format!("{} {}", crate::DIFF_CONTEXT, crate::vim::DIFF_CONTEXT),
+            false => crate::DIFF_CONTEXT.to_owned(),
+        };
         v_flex()
-            .key_context(crate::DIFF_CONTEXT)
+            .key_context(context.as_str())
             .track_focus(&self.focus)
             .size_full()
             .bg(bg)
@@ -2952,6 +2959,12 @@ impl Render for DiffView {
                     this.move_by(PAGE as isize, window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::vim::FileStart, window, cx| {
+                this.move_to(0, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::vim::FileEnd, window, cx| {
+                this.move_to(usize::MAX, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| {
                 this.move_by(-(PAGE as isize), window, cx)
             }))

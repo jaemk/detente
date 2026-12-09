@@ -399,6 +399,44 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     vcx.simulate_keystrokes("pageup");
     assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
 
+    // In vim mode, vim's keys too; letters are text in the filter box.
+    let vim = |cx: &mut VisualTestContext, on: bool| {
+        let settings = detente_core::settings::Settings::parse(&format!("vim = {on}")).unwrap();
+        cx.update(|_, cx| detente_gui::settings::set(settings, cx));
+        cx.run_until_parked();
+    };
+    vim(vcx, true);
+    vcx.simulate_keystrokes("j");
+    assert_eq!(view(vcx).2, Some(Row::Added { new: 1 }));
+    vcx.simulate_keystrokes("k");
+    assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
+    vcx.simulate_keystrokes("shift-g");
+    assert_eq!(view(vcx).2, Some(Row::Added { new: 4 }));
+    vcx.simulate_keystrokes("g g");
+    assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
+    vcx.simulate_keystrokes("] c");
+    assert_eq!(view(vcx).2, Some(Row::Added { new: 4 }));
+    vcx.simulate_keystrokes("[ c");
+    assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
+    let filter = vcx.update(|_, cx| {
+        let diff = w.workspace.read(cx).diff(1).unwrap().read(cx);
+        diff.filter.clone()
+    });
+    vcx.update(|window, cx| filter.update(cx, |input, cx| input.focus(window, cx)));
+    vcx.simulate_input("jk");
+    assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
+    assert_eq!(
+        vcx.update(|_, cx| filter.read(cx).value().to_string()),
+        "jk"
+    );
+    vcx.update(|window, cx| filter.update(cx, |input, cx| input.set_value("", window, cx)));
+    vim(vcx, false);
+    vcx.update(|window, cx| {
+        let diff = w.workspace.read(cx).diff(1).unwrap().clone();
+        window.focus(&gpui::Focusable::focus_handle(&diff, cx), cx);
+    });
+    vcx.run_until_parked();
+
     // a.rs has two hunks: lines 1-2 replaced, line 4 added.
     vcx.simulate_keystrokes("f7");
     assert_eq!(view(vcx).2, Some(Row::Added { new: 4 }));
