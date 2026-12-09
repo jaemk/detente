@@ -19,20 +19,29 @@ Reads that run often (status, blobs at a revision, diffs of large trees) may mov
 
 GitHub only; no other hosts. The GraphQL API covers pull requests, review threads (including
 resolve/unresolve), reviews, and the timeline; REST fills gaps (e.g. file viewed state if not in
-GraphQL, check runs). The token comes from `gh auth token`, else `GITHUB_TOKEN`, else a device
-flow login stored in the platform keychain. The remote's `github.com` URL picks the repository.
+GraphQL, check runs). The token comes from `gh auth token`, an environment variable, or a
+personal access token stored in the platform keychain, as the settings choose. The remote's
+`github.com` URL picks the repository.
 
 Built so far (`detente_core::github`; tests there): the repository from the `upstream`, else
 `origin`, else another `github.com` remote; pull requests named as `N`, `#N`, `OWNER/NAME#N`,
-or a URL; the token from `gh auth token`, else `GITHUB_TOKEN`; and a GraphQL client (`ureq`
+or a URL; the token (below); and a GraphQL client (`ureq`
 with rustls on ring) reading a pull request's overview and every page of its changed files
 with their viewed state; and fetching a pull request's base and head commits into the work
 tree (by commit, else by `refs/pull/N/head` and the base branch) and finding the merge base.
 `cargo run -p detente-core --example pull -- OWNER/NAME#N` prints one. The client also reads
 review threads, the pending review, checks, reviewers, labels, and the timeline, lists the
 pull requests asking for review and the viewer's own, and writes: viewed files, replies,
-resolving, comments, reviews, and commits of suggestions to the head branch (REVIEW-*). Not yet:
-the device flow login.
+resolving, comments, reviews, and commits of suggestions to the head branch (REVIEW-*).
+
+The settings file's `[github]` table (WORKSP-12) picks the token: `token = "auto"` (the
+default) tries `gh auth token`, then the variable `token_env` names (`GITHUB_TOKEN` by default),
+then the keychain; `"gh"`, `"env"`, and `"keychain"` use only that one and say what is missing.
+`detente auth set-token` stores a token in the keychain (the platform's: Keychain Services,
+the Credential Manager, or the Secret Service, through `keyring`), from a hidden prompt or
+standard input; `detente auth clear-token` removes it; `detente auth status` names where the
+token comes from without printing it (`detente_core::github::find_token`, tests there and in
+`crates/detente/tests/auth.rs`).
 
 ## ARCH-4 Code intelligence *(planned)*
 

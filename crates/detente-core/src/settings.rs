@@ -32,6 +32,39 @@ pub enum DisplayChoice {
     X11,
 }
 
+/// Where the GitHub token comes from (ARCH-3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenSource {
+    /// `gh auth token`, else the environment variable, else the keychain.
+    #[default]
+    Auto,
+    /// `gh auth token`.
+    Gh,
+    /// The environment variable [`GitHub::token_env`] names.
+    Env,
+    /// The token `detente auth set-token` stored in the system keychain.
+    Keychain,
+}
+
+/// GitHub access (ARCH-3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GitHub {
+    pub token: TokenSource,
+    /// The environment variable the token is read from.
+    pub token_env: String,
+}
+
+impl Default for GitHub {
+    fn default() -> Self {
+        GitHub {
+            token: TokenSource::Auto,
+            token_env: "GITHUB_TOKEN".into(),
+        }
+    }
+}
+
 /// The settings. A key missing from the file has its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -47,6 +80,8 @@ pub struct Settings {
     pub vim: bool,
     /// The display server to connect to on Linux, read when the app starts.
     pub display: DisplayChoice,
+    /// Where the GitHub token comes from.
+    pub github: GitHub,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
     pub colors: Colors,
     /// Key bindings added to or removed from the defaults: by key context (`global` for
@@ -63,6 +98,7 @@ impl Default for Settings {
             follow_agent: true,
             vim: false,
             display: DisplayChoice::Auto,
+            github: GitHub::default(),
             colors: Colors::default(),
             keys: BTreeMap::new(),
         }
@@ -314,6 +350,26 @@ mod tests {
         );
         assert!(error("[colors.dark.syntax]\nstring = \"#ffff\"").contains("`string`"));
         assert!(error("[colors.light]\nbackgruond = \"#fff\"").contains("backgruond"));
+    }
+
+    #[test]
+    fn the_token_source_is_read() {
+        let github = Settings::parse("[github]\ntoken = \"env\"\ntoken_env = \"GH_PAT\"")
+            .unwrap()
+            .github;
+        assert_eq!(
+            github,
+            GitHub {
+                token: TokenSource::Env,
+                token_env: "GH_PAT".into()
+            }
+        );
+        let keychain = Settings::parse("[github]\ntoken = \"keychain\"")
+            .unwrap()
+            .github;
+        assert_eq!(keychain.token, TokenSource::Keychain);
+        assert_eq!(keychain.token_env, "GITHUB_TOKEN");
+        assert!(Settings::parse("[github]\ntoken = \"file\"").is_err());
     }
 
     #[test]
