@@ -291,7 +291,8 @@ pub fn env(name: &str) -> Option<String> {
 
 /// The GitHub token from where `github` says, reading `gh auth token` with `gh`, an
 /// environment variable with `env`, and the keychain with `keychain`; with where it came
-/// from. [`TokenSource::Auto`] tries them in that order. Blank tokens are none.
+/// from. [`TokenSource::Auto`] tries the keychain, then `gh`, then the environment. Blank
+/// tokens are none.
 pub fn find_token(
     github: &crate::settings::GitHub,
     gh: impl FnOnce() -> Option<String>,
@@ -312,15 +313,15 @@ pub fn find_token(
             .map(|t| (t, TokenSource::Keychain))
             .ok_or_else(|| "no GitHub token in the keychain: run `detente auth set-token`".into()),
         TokenSource::Auto => {
+            // A keychain that cannot be read is no token here.
+            if let Some(token) = found(keychain().ok().flatten()) {
+                return Ok((token, TokenSource::Keychain));
+            }
             if let Some(token) = found(gh()) {
                 return Ok((token, TokenSource::Gh));
             }
             if let Some(token) = found(env(name)) {
                 return Ok((token, TokenSource::Env));
-            }
-            // A keychain that cannot be read is no token here.
-            if let Some(token) = found(keychain().ok().flatten()) {
-                return Ok((token, TokenSource::Keychain));
             }
             Err(format!(
                 "no GitHub token: run `gh auth login`, set {name}, or run `detente auth \
@@ -1155,15 +1156,24 @@ mod tests {
         };
 
         let auto = github(TokenSource::Auto, "PAT");
-        assert_eq!(all(auto.clone()), Ok(("gh".into(), TokenSource::Gh)));
         assert_eq!(
-            find(&auto, some(" "), Some(("PAT", "env")), Ok(some("kc"))),
+            all(auto.clone()),
+            Ok(("kc".into(), TokenSource::Keychain)),
+            "the keychain comes first"
+        );
+        assert_eq!(
+            find(&auto, some("gh\n"), Some(("PAT", "env")), Ok(None)),
+            Ok(("gh".into(), TokenSource::Gh))
+        );
+        assert_eq!(
+            find(&auto, some(" "), Some(("PAT", "env")), Ok(some(" "))),
             Ok(("env".into(), TokenSource::Env)),
             "a blank token is none"
         );
         assert_eq!(
-            find(&auto, None, None, Ok(some("kc"))),
-            Ok(("kc".into(), TokenSource::Keychain))
+            find(&auto, some("gh"), None, Err("locked".into())),
+            Ok(("gh".into(), TokenSource::Gh)),
+            "an unreadable keychain is none"
         );
         assert_eq!(
             find(&auto, None, Some(("OTHER", "env")), Err("locked".into())),
