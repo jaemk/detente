@@ -42,17 +42,27 @@ The agent runs it in the background and is told when it exits with your answer, 
 
 `ask` shows a question in the side panel with options, single or multiple choice, and optional free text. An option can carry an anchor (a place, a diff, or a patch), and choosing it shows the anchor. `alt-1` to `alt-9` choose options and `secondary-enter` answers.
 
+![A question in the side panel with two options, each with its place, and a text box](images/question.png)
+
 ## Tours
 
 A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction.
 
+![Step 1 of a tour: a note, Agree and Dismiss, a comment box, and Back and Next beside the diff](images/tour.png)
+
 ## Findings
 
-A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel lists them by severity, and you Accept or Dismiss each (`secondary-alt-a`, `secondary-alt-d`) and comment on it. "Tour the open findings" walks through them. With a pull request shown, "Add N accepted to the review" adds the accepted ones to its pending review. You submit it.
+A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel lists them by severity, and you Accept or Dismiss each (`secondary-alt-a`, `secondary-alt-d`) and comment on it. "Tour the open findings" walks through them.
+
+![The findings panel listing a high and a low finding](images/findings.png)
+
+With a pull request shown, "Add N accepted to the review" adds the accepted ones to its pending review. You submit it.
 
 ## Patches
 
 `propose_patch` shows a unified diff in a tab without applying it. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first.
+
+![A proposed patch as a diff, with Accept, Reject, Edit, and Show in the side panel](images/patch.png)
 
 ## Following the agent
 
@@ -63,3 +73,5 @@ Tabs an agent opened have a dot before their label. The activity panel lists wha
 ## Sending context to the agent
 
 `secondary-alt-m` starts a message with the focused view's selection (the cursor's line when nothing is selected). Send queues it with your note, and the agent reads the queue with `get_messages`. The server also offers the selection as the resource `detente://selection`.
+
+![The side panel's message box holding a note, with the selection's place above it](images/message.png)

@@ -11,6 +11,8 @@ The pull request is read with your [GitHub token](github-token.md), and its comm
 
 `secondary-alt-p` lists pull requests in the side panel: review requested from you, yours, and recently viewed.
 
+![A pull request's description, files with viewed state, and a review thread under its line](images/pull.png)
+
 ## Reading
 
 - **Files**: each file's added and removed lines and a viewed checkbox, synced with GitHub. `alt-v` marks the shown file viewed. Progress shows over the list.

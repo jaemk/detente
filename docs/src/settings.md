@@ -32,6 +32,8 @@ down = ""            # removes the bindings of this key in this context
 
 ## Theme and colors
 
+![A diff in the dark theme](images/dark.png)
+
 `theme = "system"` follows each window's appearance and switches when it changes. `[colors.light]` and `[colors.dark]` override theme colors and, under `.syntax`, syntax colors by token kind. A value that is not a color, or a token kind that does not exist, is an error like an unknown key.
 
 ## Key bindings

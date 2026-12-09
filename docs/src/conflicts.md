@@ -22,7 +22,15 @@ The wand then re-merges each conflict by words (runs of word characters, runs of
 
 ## The conflict view
 
+Run `detente` with no command in a repository with unmerged files to open it.
+
 Ours, the result, and theirs side by side in one scroll, with the file list showing each file's open count, `resolved`, or `staged`. Unchanged text longer than 8 lines shows its first and last 3.
+
+![The conflict view with three regions, each shown as ours, the result, and theirs](images/conflicts.png)
+
+After the magic wand (`secondary-shift-m`), the region whose two sides changed different parts of a line is settled, and the status line reports what is left:
+
+![The conflict view after the magic wand settled one region](images/conflicts-wand.png)
 
 | Action | Keys |
 |--------|------|

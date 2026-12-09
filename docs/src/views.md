@@ -6,6 +6,8 @@ Every tab in a window is a view with a repository and a revision (any tree-ish, 
 
 One file at a revision, scrolled to a line range, with syntax highlighting. Files at other revisions are read from git objects, so nothing is checked out.
 
+![A code view with two highlights labeled in the gutter and a note below the editor](images/code.png)
+
 - **Go to definition**: `secondary-click` an identifier, or `f12`. With several candidates a picker lists each as `path:line`; up and down move, enter goes, escape closes.
 - **References**: `shift-f12` lists every whole-word occurrence of the name in the revision.
 - **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5.
@@ -16,6 +18,8 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 ## Diff view
 
 The files changed between two revisions, or a revision and the work tree, in a list beside the selected file's diff.
+
+![A diff with removed lines in red, added lines in green, and the changed words filled more](images/diff.png)
 
 - Removed lines are red and added lines green, with word-level changes filled more.
 - `alt-s` (or the Side by side checkbox) puts the old version beside the new.
