@@ -13,7 +13,9 @@ fn auth(dir: &tempfile::TempDir, config: &str, args: &[&str]) -> Command {
         .args(args)
         .env("DETENTE_CONFIG", &path)
         .env("PATH", dir.path())
-        .env_remove("GITHUB_TOKEN");
+        .env_remove("GITHUB_TOKEN")
+        // No Secret Service to reach, so a token stored on this machine is not found.
+        .env("DBUS_SESSION_BUS_ADDRESS", dir.path().join("no-bus"));
     cmd
 }
 
