@@ -393,6 +393,12 @@ pub fn motion_range(
     };
     if motion == Motion::NextWord {
         end = end.min(line_end(first));
+        // `dw` on an empty line deletes it.
+        let empty =
+            text[first..].starts_with('\n') && (first == 0 || text[..first].ends_with('\n'));
+        if empty && operator == Operator::Delete {
+            end = first + 1;
+        }
     }
     (first..end, false)
 }
@@ -424,7 +430,8 @@ pub fn after_delete(text: &str, at: usize, line: bool) -> usize {
     if line {
         if at == text.len() && at > 0 {
             // The last line went: to the start of the one before.
-            at = text[..at - 1].rfind('\n').map_or(0, |i| i + 1);
+            let last = text[..at].char_indices().next_back().map_or(0, |(i, _)| i);
+            at = text[..last].rfind('\n').map_or(0, |i| i + 1);
         }
         return apply(text, at, Motion::FirstNonBlank, None);
     }
@@ -687,6 +694,12 @@ mod tests {
             ("10;", false),
             "not the break"
         );
+        assert_eq!(
+            d(34, Motion::NextWord, None),
+            ("\n", false),
+            "an empty line"
+        );
+        assert_eq!(c(34, Motion::NextWord, None), ("", false), "cw keeps it");
         assert_eq!(d(16, Motion::WordEnd, None), ("let", false));
         assert_eq!(
             d(16, Motion::PreviousWord, None),
@@ -741,6 +754,75 @@ mod tests {
         assert_eq!(after_delete("a\n  b\n", 2, true), 4);
         assert_eq!(after_delete("a\n  b\n", 6, true), 4, "the last line went");
         assert_eq!(after_delete("", 0, true), 0);
+        assert_eq!(
+            after_delete("a\n\u{e9}", 4, true),
+            2,
+            "the last character is more than one byte"
+        );
+    }
+
+    #[test]
+    fn every_motion_and_operator_keeps_to_character_boundaries() {
+        use Motion::*;
+        let motions = [
+            Left,
+            Right,
+            Up,
+            Down,
+            NextWord,
+            PreviousWord,
+            WordEnd,
+            LineStart,
+            FirstNonBlank,
+            LineEnd,
+            FileStart,
+            FileEnd,
+            ParagraphForward,
+            ParagraphBack,
+            MatchingBracket,
+        ];
+        let mut seed: u64 = 5;
+        let mut next = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let alphabet = ["a", " ", "\t", "\n", "(", ")", ".", "\u{e9}", "\u{1f980}"];
+        for _ in 0..3000 {
+            let count = next(10);
+            let text: String = (0..count)
+                .map(|_| alphabet[next(alphabet.len() as u64) as usize])
+                .collect();
+            let boundaries: Vec<usize> = (0..=text.len())
+                .filter(|&i| text.is_char_boundary(i))
+                .collect();
+            let at = boundaries[next(boundaries.len() as u64) as usize];
+            let count = [None, Some(2), Some(9)][next(3) as usize];
+            for motion in motions {
+                let case = format!("{text:?} at {at} {motion:?} {count:?}");
+                let to = apply(&text, at, motion, count);
+                assert!(text.is_char_boundary(to), "{case}");
+                for operator in [Operator::Delete, Operator::Change] {
+                    let (range, line) = motion_range(&text, at, motion, count, operator);
+                    let case = format!("{case} {operator:?} {range:?}");
+                    assert!(text.get(range.clone()).is_some(), "{case}");
+                    let mut left = text.clone();
+                    left.replace_range(range.clone(), "");
+                    let cursor = after_delete(&left, range.start, line);
+                    assert!(left.is_char_boundary(cursor), "{case}");
+                }
+            }
+            for line in [false, true] {
+                assert!(text.get(visual_range(&text, at, 0, line)).is_some());
+            }
+            if let Some((start, word)) = word_at(&text, at) {
+                for forward in [false, true] {
+                    let found = search(&text, start, word, forward, true);
+                    assert!(found.is_none_or(|i| text.is_char_boundary(i)), "{text:?}");
+                }
+            }
+        }
     }
 
     #[test]
