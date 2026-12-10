@@ -1,0 +1,6 @@
+{"status":"error"}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"path":"a.rs","start_line":1,"end_line":2}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask","arguments":{"question":"q","options":["a","b"],"timeout_seconds":1}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tour","arguments":{"stops":[{"path":"a","start_line":1,"note":"n"}]}}}
+{"jsonrpc":"2.0","id":5,"method":"resources/subscribe","params":{"uri":"detente://selection"}}

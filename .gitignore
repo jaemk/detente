@@ -1,4 +1,7 @@
 /target
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
 /local
 !/local/.gitkeep
 /docs/book

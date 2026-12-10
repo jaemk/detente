@@ -1,0 +1,55 @@
+[package]
+name = "detente-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+detente-core = { path = "../crates/detente-core" }
+libfuzzer-sys = "0.4"
+serde_json = "1.0.154"
+
+[[bin]]
+name = "merge"
+path = "fuzz_targets/merge.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "markers"
+path = "fuzz_targets/markers.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "diff"
+path = "fuzz_targets/diff.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "motions"
+path = "fuzz_targets/motions.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "settings"
+path = "fuzz_targets/settings.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "mcp"
+path = "fuzz_targets/mcp.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "github"
+path = "fuzz_targets/github.rs"
+test = false
+doc = false
