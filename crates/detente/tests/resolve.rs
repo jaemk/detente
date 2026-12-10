@@ -129,6 +129,84 @@ fn reports_delete_modify_conflicts() {
         .stderr(predicate::str::starts_with("error: file: git show :2:file"));
 }
 
+const EDITED: &str = "edited by hand, so left as it is; --force overwrites it";
+
+#[test]
+fn keeps_files_edited_by_hand_unless_forced() {
+    let dir = conflicted("a b c\n", "A b c\n", "a b C\n");
+    let d = dir.path();
+    // Still has markers, and then does not.
+    let merged = std::fs::read_to_string(d.join("file")).unwrap();
+    for edit in [format!("{merged}more\n"), "by hand\n".to_owned()] {
+        std::fs::write(d.join("file"), &edit).unwrap();
+        for args in [&["resolve"][..], &["resolve", "--dry-run"]] {
+            detente(d)
+                .args(args)
+                .assert()
+                .code(2)
+                .stdout("")
+                .stderr(predicate::str::contains(EDITED));
+        }
+        assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), edit);
+        assert_eq!(
+            git(d, &["diff", "--name-only", "--diff-filter=U"]),
+            "file\n"
+        );
+    }
+    detente(d).args(["resolve", "--force"]).assert().success();
+    assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), "A b C\n");
+}
+
+#[test]
+fn takes_files_as_git_or_detente_wrote_them() {
+    let (base, ours, theirs) = (
+        "top\nx = 1\nend\n",
+        "top\nx = 2\nend\n",
+        "top\nx = 3\nend\n",
+    );
+    for style in ["merge", "diff3", "zdiff3"] {
+        let dir = conflicted(base, ours, theirs);
+        let d = dir.path();
+        git(
+            d,
+            &["checkout", &format!("--conflict={style}"), "--", "file"],
+        );
+        detente(d).arg("resolve").assert().code(1);
+        // What it just wrote.
+        detente(d).arg("resolve").assert().code(1);
+    }
+
+    // CRLF in the work tree only.
+    let dir = conflicted(base, ours, theirs);
+    let d = dir.path();
+    let merged = std::fs::read_to_string(d.join("file")).unwrap();
+    std::fs::write(d.join("file"), merged.replace('\n', "\r\n")).unwrap();
+    detente(d).arg("resolve").assert().code(1);
+}
+
+#[test]
+fn takes_files_added_on_both_sides_as_git_wrote_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    git(d, &["commit", "-qm", "base", "--allow-empty"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("file"), "same\ntheirs\n").unwrap();
+    git(d, &["add", "file"]);
+    git(d, &["commit", "-qm", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("file"), "same\nours\n").unwrap();
+    git(d, &["add", "file"]);
+    git(d, &["commit", "-qm", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+
+    detente(d)
+        .arg("resolve")
+        .assert()
+        .code(1)
+        .stdout("file: 1 conflicts left\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn leaves_conflicted_symlinks_and_what_they_point_to_alone() {

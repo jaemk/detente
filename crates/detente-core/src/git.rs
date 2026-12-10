@@ -119,6 +119,53 @@ impl Repo {
         })
     }
 
+    /// The files with conflict markers `git merge-file` makes of three versions, in each
+    /// conflict style, with each diff algorithm git merges with (`ort` uses histogram, and
+    /// `checkout --merge` myers).
+    pub(crate) fn merge_files(
+        &self,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Result<Vec<String>, Error> {
+        static MERGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let merge = MERGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let git_dir = self.git(&["rev-parse", "--absolute-git-dir"])?;
+        let dir = PathBuf::from(String::from_utf8_lossy(&git_dir).trim_end())
+            .join(format!("detente-{}-{merge}.merge", std::process::id()));
+        let failed = |e: std::io::Error| Error {
+            command: "merge-file".into(),
+            message: e.to_string(),
+        };
+        let merged = || -> Result<Vec<String>, Error> {
+            std::fs::create_dir_all(&dir).map_err(failed)?;
+            for (name, text) in [("ours", ours), ("base", base), ("theirs", theirs)] {
+                std::fs::write(dir.join(name), text).map_err(failed)?;
+            }
+            let mut merged = Vec::new();
+            for style in [None, Some("--diff3"), Some("--zdiff3")] {
+                for algorithm in [None, Some("--diff-algorithm=histogram")] {
+                    let out = Command::new("git")
+                        .args(["merge-file", "-p"])
+                        .args(style)
+                        .args(algorithm)
+                        .args(["ours", "base", "theirs"])
+                        .current_dir(&dir)
+                        .output()
+                        .map_err(failed)?;
+                    // The status counts the conflicts; 128 and up is a failure, such as an
+                    // option this git does not have.
+                    if out.status.code().is_some_and(|code| code < 128) {
+                        merged.push(String::from_utf8_lossy(&out.stdout).into_owned());
+                    }
+                }
+            }
+            Ok(merged)
+        }();
+        let _ = std::fs::remove_dir_all(&dir);
+        merged
+    }
+
     /// Records a review snapshot (WORKSP-9): a commit of the work tree, untracked files that
     /// are not ignored included, built in a copy of the index so that neither the index nor
     /// the work tree changes (`HEAD` when the work tree matches it), kept as [`REVIEWED_REF`]

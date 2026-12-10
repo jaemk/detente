@@ -12,13 +12,17 @@ Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS` (CON
 0 when there are none, 1 when there are, 2 when a file can't be read or its markers are
 malformed.
 
-## CLI-3 `detente resolve [--dry-run] [FILE...]`
+## CLI-3 `detente resolve [--dry-run] [--force] [FILE...]`
 
 Applies the magic wand (CONFLI-3) to the repository's unmerged files, or the given ones, from
 their index stages (a conflicted symbolic link or submodule is an error and is left as it is). A file with no conflicts left is written and staged and prints
 `PATH: resolved`; any other is rewritten with its remaining conflicts as diff3-style markers and
 prints `PATH: N conflicts left`. `--dry-run` writes and stages nothing. Exits 0 when everything
 resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unmerged).
+
+A work tree file that is neither what git's merge wrote (in any conflict style) nor what the magic
+wand writes has been edited by hand: it is an error and is left as it is, also with `--dry-run`.
+`--force` overwrites it. Line endings and conflict marker labels are not compared.
 
 ## CLI-4 `detente review [--window ID | --new-window] PR`
 

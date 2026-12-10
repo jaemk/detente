@@ -42,13 +42,17 @@ enum Command {
     /// cherry-pick (the magic wand, CONFLI-3).
     ///
     /// A file that resolves fully is written and staged. Any other is rewritten with only its
-    /// remaining conflicts, as diff3-style markers. Exits 1 when conflicts remain, 2 on errors.
+    /// remaining conflicts, as diff3-style markers. A file edited by hand since the merge wrote
+    /// it is left as it is, unless --force. Exits 1 when conflicts remain, 2 on errors.
     Resolve {
         /// Unmerged files to resolve; all of them when omitted.
         files: Vec<PathBuf>,
         /// Print what would be resolved without writing or staging anything.
         #[arg(long)]
         dry_run: bool,
+        /// Resolve files edited by hand too, overwriting the edits.
+        #[arg(long)]
+        force: bool,
     },
     /// Show files in the detente window, starting the app when it is not running (CLI-5).
     ///
@@ -237,7 +241,7 @@ fn wait(_what: Waited, _id: u64, _window: u64, _timeout: Option<u64>) -> ExitCod
     ExitCode::from(2)
 }
 
-fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
+fn resolve(files: &[PathBuf], dry_run: bool, force: bool) -> ExitCode {
     use detente_core::git::Repo;
     use detente_core::resolution::Session;
 
@@ -286,6 +290,27 @@ fn resolve(files: &[PathBuf], dry_run: bool) -> ExitCode {
     let mut out = std::io::stdout().lock();
     let mut remaining = false;
     for file in &mut session.files {
+        let edited = if force {
+            Ok(false)
+        } else {
+            file.edited_by_hand(&repo)
+        };
+        match edited {
+            Ok(false) => {}
+            Ok(true) => {
+                eprintln!(
+                    "error: {}: edited by hand, so left as it is; --force overwrites it",
+                    file.path.display()
+                );
+                failed = true;
+                continue;
+            }
+            Err(error) => {
+                eprintln!("error: {}: {error}", file.path.display());
+                failed = true;
+                continue;
+            }
+        }
         file.magic_wand();
         let path = &file.path;
         let left = file.open().count();
@@ -365,7 +390,11 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Conflicts { files }) => conflicts(&files),
-        Some(Command::Resolve { files, dry_run }) => resolve(&files, dry_run),
+        Some(Command::Resolve {
+            files,
+            dry_run,
+            force,
+        }) => resolve(&files, dry_run, force),
         Some(Command::Open {
             paths,
             rev,
