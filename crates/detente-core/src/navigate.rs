@@ -73,11 +73,12 @@ fn pattern(name: &str) -> String {
         .map(|k| k.replace('!', "[!]"))
         .collect::<Vec<_>>()
         .join("|");
-    // An optional generic list (`impl<T>`) or receiver (`func (r *T)`) may sit between the
-    // keyword and the name.
+    // An optional generic list (`impl<T>`, nested up to twice), receiver (`func (r *T)`), or
+    // `mut` may sit between the keyword and the name.
+    let generics = "<([^<>]|<([^<>]|<[^<>]*>)*>)*>";
     format!(
-        "(^|[^[:alnum:]_])({keywords})(<[^>]*>)?[[:space:]]+(\\([^)]*\\)[[:space:]]*)?\
-         {name}([^[:alnum:]_]|$)"
+        "(^|[^[:alnum:]_])({keywords})({generics})?[[:space:]]+(\\([^)]*\\)[[:space:]]*)?\
+         (mut[[:space:]]+)?{name}([^[:alnum:]_]|$)"
     )
 }
 
@@ -146,7 +147,8 @@ impl Repo {
         pattern_args: &[&str],
         columns: impl Fn(&str) -> Vec<usize>,
     ) -> Result<Vec<Location>, Error> {
-        let mut args = vec!["grep", "-n", "-I", "-z"];
+        // The output is parsed, so the user's `color.grep` and `grep.column` must not shape it.
+        let mut args = vec!["grep", "-n", "-I", "-z", "--no-color", "--no-column"];
         args.extend(pattern_args);
         args.extend(rev);
         args.push("--");
@@ -344,6 +346,50 @@ mod tests {
         assert_eq!(repo.references(Some("HEAD"), "run").unwrap(), found);
         assert_eq!(repo.references(None, "run").unwrap().len(), 3);
         assert_eq!(repo.references(None, "a b").unwrap(), vec![]);
+    }
+
+    #[test]
+    fn the_user_s_grep_settings_do_not_change_what_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join("a.rs"), "fn run() {}\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        for (key, value) in [
+            ("grep.column", "true"),
+            ("grep.lineNumber", "false"),
+            ("color.ui", "always"),
+            ("color.grep", "always"),
+        ] {
+            git(d, &["config", key, value]);
+        }
+        let repo = Repo::discover(d).unwrap();
+        for rev in [None, Some("HEAD")] {
+            assert_eq!(repo.definitions(rev, "run").unwrap(), [at("a.rs", 0, 3)]);
+            assert_eq!(repo.references(rev, "run").unwrap(), [at("a.rs", 0, 3)]);
+        }
+    }
+
+    #[test]
+    fn definitions_with_mut_and_nested_generics_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(
+            d.join("a.rs"),
+            "static mut COUNT: u8 = 0;\nfn f() { let mut total = 0; }\nimpl<T: Into<String>> Widget for T {}\n",
+        )
+        .unwrap();
+        git(d, &["add", "."]);
+        let repo = Repo::discover(d).unwrap();
+        for (name, line, column) in [("COUNT", 0, 11), ("total", 1, 17), ("Widget", 2, 22)] {
+            assert_eq!(
+                repo.definitions(None, name).unwrap(),
+                [at("a.rs", line, column)],
+                "{name}"
+            );
+        }
     }
 
     #[test]

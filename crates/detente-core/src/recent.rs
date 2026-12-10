@@ -72,14 +72,23 @@ pub fn record(path: &Path, pull: &PullRequest) -> Result<(), String> {
 }
 
 fn put(path: &Path, new: Viewed) -> Result<(), String> {
-    let mut viewed = load(path);
-    viewed.retain(|v| !(v.repository == new.repository && v.pull.number == new.pull.number));
-    viewed.insert(0, new);
-    viewed.truncate(KEPT);
     let failed = |e: std::io::Error| format!("{}: {e}", path.display());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(failed)?;
     }
+    // Each agent session is a process of its own: one at a time reads and writes the file.
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("json.lock"))
+        .map_err(failed)?;
+    // Released when the file closes, on return.
+    lock.lock().map_err(failed)?;
+    let mut viewed = load(path);
+    viewed.retain(|v| !(v.repository == new.repository && v.pull.number == new.pull.number));
+    viewed.insert(0, new);
+    viewed.truncate(KEPT);
     let text = serde_json::to_string_pretty(&viewed).map_err(|e| e.to_string())?;
     // Written beside the file and renamed, so a reader never sees half of it.
     let partial = path.with_extension("json.partial");
@@ -103,6 +112,23 @@ mod tests {
                 url: "u".into(),
             },
         }
+    }
+
+    #[test]
+    fn views_recorded_at_the_same_time_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recent.json");
+        std::thread::scope(|scope| {
+            for thread in 0..4 {
+                let path = &path;
+                scope.spawn(move || {
+                    for number in 0..10 {
+                        put(path, viewed("o/n", thread * 100 + number)).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(load(&path).len(), 40);
     }
 
     #[test]
