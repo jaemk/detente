@@ -49,6 +49,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente resolve` no longer overwrites a conflicted file you have edited. It reports the file and leaves it; `--force` overwrites it.
 - The conflict view no longer overwrites a conflicted file you have edited unless you mark it resolved a second time. A file you edited and added with git is left as it is.
 - Merging and showing large files with many changed lines is faster: a 20,000-line file rewritten on both sides took over a minute to merge.
+- "Show" on a proposed patch opens its diff again after the tab is closed.
 - Go to definition and references work with `color.ui`, `color.grep`, or `grep.column` set in the git config.
 - Go to definition finds `let mut` and `static mut` bindings, and `impl` with nested generics.
 - Pull requests opened at the same time are all kept in the recently viewed list.
