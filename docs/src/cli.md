@@ -14,7 +14,7 @@ Opens a pull request in the running app. `PR` is `N` or `#N` of the current repo
 
 Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS`. Exits 0 when there are none, 1 when there are, 2 on an unreadable file or malformed markers.
 
-## `detente resolve [--dry-run] [FILE...]`
+## `detente resolve [--dry-run] [--force] [FILE...]`
 
 Applies the [magic wand](conflicts.md) to the repository's unmerged files, or the given ones. Exits 0 when everything resolved, 1 when conflicts remain, 2 on errors.
 

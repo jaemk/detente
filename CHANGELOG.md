@@ -46,6 +46,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `detente resolve` and the conflict view leave conflicted symbolic links and submodules alone and report them. Resolving a conflicted link wrote through it, into the file it pointed to.
+- `detente resolve` no longer overwrites a conflicted file you have edited. It reports the file and leaves it; `--force` overwrites it.
 - Go to definition and references work with `color.ui`, `color.grep`, or `grep.column` set in the git config.
 - Go to definition finds `let mut` and `static mut` bindings, and `impl` with nested generics.
 - Pull requests opened at the same time are all kept in the recently viewed list.

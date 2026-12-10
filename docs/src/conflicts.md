@@ -8,11 +8,14 @@ For the unmerged files of a merge, rebase, cherry-pick, or revert.
 detente conflicts FILE...   # print each hunk as PATH:START-END: OURS <-> THEIRS
 detente resolve             # settle every obvious conflict in the unmerged files
 detente resolve --dry-run   # write and stage nothing
+detente resolve --force     # overwrite files edited by hand
 ```
 
 `detente conflicts` exits 0 when there are no conflicts, 1 when there are, and 2 when a file can't be read or its markers are malformed. It reads git's `merge`, `diff3`, and `zdiff3` marker styles.
 
 `detente resolve` merges each file's three index stages. A file with no conflicts left is written and staged and prints `PATH: resolved`. Any other is rewritten with its remaining conflicts as diff3-style markers and prints `PATH: N conflicts left`. It exits 0 when everything resolved, 1 when conflicts remain, and 2 on errors.
+
+A file you have edited since the merge is an error and is left as it is. `--force` rebuilds it from the index stages, discarding the edits.
 
 ## The magic wand
 

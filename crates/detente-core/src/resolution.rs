@@ -32,6 +32,24 @@ impl Choice {
     }
 }
 
+/// `text` with LF line endings and conflict markers without their labels.
+fn unlabelled(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| {
+            let content = line.trim_end_matches(['\n', '\r']);
+            let marker = ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
+                .into_iter()
+                .find(|marker| {
+                    content
+                        .strip_prefix(marker)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                });
+            let end = if line.ends_with('\n') { "\n" } else { "" };
+            format!("{}{end}", marker.unwrap_or(content))
+        })
+        .collect()
+}
+
 /// `a` then `b`, with a line break between them when `a` lacks one.
 fn joined(a: &str, b: &str) -> String {
     let mut out = a.to_owned();
@@ -200,6 +218,32 @@ impl FileResolution {
 
     pub fn is_resolved(&self) -> bool {
         self.open().next().is_none()
+    }
+
+    /// Whether the work tree's copy of the file holds something that neither git's merge nor
+    /// the magic wand wrote, so that writing a result would lose it. Called on a file as
+    /// loaded, before any choice. Line endings and the labels of markers are not compared.
+    pub fn edited_by_hand(&self, repo: &Repo) -> Result<bool, git::Error> {
+        let Ok(found) = std::fs::read_to_string(repo.root().join(&self.path)) else {
+            // Removed, or no longer text.
+            return Ok(true);
+        };
+        let found = unlabelled(&found);
+        let mut wand = self.clone();
+        wand.magic_wand();
+        if [self.result(), wand.result()]
+            .iter()
+            .any(|written| unlabelled(written) == found)
+        {
+            return Ok(false);
+        }
+        let side = |of: fn(&Region) -> &str| -> String { self.regions.iter().map(of).collect() };
+        let merged = repo.merge_files(
+            &side(Region::base),
+            &side(Region::ours),
+            &side(Region::theirs),
+        )?;
+        Ok(!merged.iter().any(|written| unlabelled(written) == found))
     }
 
     /// The result text, with each open conflict as diff3-style markers.
