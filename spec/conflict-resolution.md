@@ -72,6 +72,9 @@ waits on NAVIGA-9.
 A file whose result has no conflicts left is saved and staged (`git add`). Saving a result that
 still contains conflict markers (CONFLI-8) asks first.
 
+A work tree file edited by hand (as in CLI-3) is overwritten only when marked resolved a second
+time. One that was also added with git is left as it is.
+
 ## CONFLI-6 Exploring while resolving
 
 Every pane supports click-through navigation (NAVIGA-1 to NAVIGA-6). Ours and theirs navigate
