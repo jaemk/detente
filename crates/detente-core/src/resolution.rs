@@ -221,23 +221,29 @@ impl FileResolution {
     }
 
     /// Whether the work tree's copy of the file holds something that neither git's merge nor
-    /// the magic wand wrote, so that writing a result would lose it. Called on a file as
-    /// loaded, before any choice. Line endings and the labels of markers are not compared.
+    /// the magic wand wrote, so that writing a result would lose it. Choices made since the
+    /// file was loaded do not count. Line endings and the labels of markers are not compared.
     pub fn edited_by_hand(&self, repo: &Repo) -> Result<bool, git::Error> {
         let Ok(found) = std::fs::read_to_string(repo.root().join(&self.path)) else {
             // Removed, or no longer text.
             return Ok(true);
         };
         let found = unlabelled(&found);
-        let mut wand = self.clone();
+        let mut loaded = self.clone();
+        for region in &mut loaded.regions {
+            if let Region::Conflict { state, .. } = region {
+                *state = State::Open;
+            }
+        }
+        let mut wand = loaded.clone();
         wand.magic_wand();
-        if [self.result(), wand.result()]
+        if [loaded.result(), wand.result()]
             .iter()
             .any(|written| unlabelled(written) == found)
         {
             return Ok(false);
         }
-        let side = |of: fn(&Region) -> &str| -> String { self.regions.iter().map(of).collect() };
+        let side = |of: fn(&Region) -> &str| -> String { loaded.regions.iter().map(of).collect() };
         let merged = repo.merge_files(
             &side(Region::base),
             &side(Region::ours),

@@ -17,6 +17,8 @@ detente resolve --force     # overwrite files edited by hand
 
 A file you have edited since the merge is an error and is left as it is. `--force` rebuilds it from the index stages, discarding the edits.
 
+In the app, marking resolved a file you have edited asks first: mark it resolved again to overwrite it, or `git add` it to keep your edits.
+
 ## The magic wand
 
 A region only one side changed takes that side, and a region both sides changed identically takes the change. A region both changed differently is a conflict.

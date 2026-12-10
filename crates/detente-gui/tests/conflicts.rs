@@ -361,6 +361,86 @@ fn mark_resolved_writes_and_stages(cx: &mut TestAppContext) {
     );
 }
 
+/// A merge stopped on a conflict in `file`, which is then edited by hand.
+fn edited_conflict() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    git(d, &["config", "user.name", "t"]);
+    git(d, &["config", "user.email", "t@example.com"]);
+    std::fs::write(d.join("file"), "x = 1\n").unwrap();
+    git(d, &["add", "file"]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("file"), "x = 3\n").unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("file"), "x = 2\n").unwrap();
+    git(d, &["commit", "-qam", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+    std::fs::write(d.join("file"), "x = 23\n").unwrap();
+    dir
+}
+
+#[gpui::test]
+fn a_file_edited_by_hand_is_overwritten_when_marked_twice(cx: &mut TestAppContext) {
+    let dir = edited_conflict();
+    let d = dir.path();
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let read = || std::fs::read_to_string(d.join("file")).unwrap();
+    cx.simulate_keystrokes("alt-left");
+
+    cx.dispatch_action(MarkResolved);
+    view.read_with(cx, |v, _| {
+        assert!(
+            v.status.starts_with("file was edited by hand"),
+            "{}",
+            v.status
+        );
+        assert!(v.staged.is_empty());
+    });
+    assert_eq!(read(), "x = 23\n");
+
+    cx.dispatch_action(MarkResolved);
+    view.read_with(cx, |v, _| assert!(v.staged.contains(&0)));
+    assert_eq!(read(), "x = 2\n");
+
+    // What the view wrote is not an edit.
+    view.update(cx, |v, _| {
+        v.select_region(0);
+        v.set(State::Chosen(Choice::Theirs));
+    });
+    cx.dispatch_action(MarkResolved);
+    view.read_with(cx, |v, _| assert!(v.staged.contains(&0)));
+    assert_eq!(read(), "x = 3\n");
+}
+
+#[gpui::test]
+fn continuing_keeps_a_file_edited_and_added_with_git(cx: &mut TestAppContext) {
+    let dir = edited_conflict();
+    let d = dir.path();
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-left");
+
+    cx.dispatch_action(ContinueOperation);
+    view.read_with(cx, |v, _| {
+        assert!(
+            v.status.starts_with("file was edited by hand"),
+            "{}",
+            v.status
+        );
+        assert!(!v.busy);
+    });
+
+    git(d, &["add", "file"]);
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.status, "merge finished"));
+    assert_eq!(git(d, &["show", "HEAD:file"]), "x = 23\n");
+}
+
 /// A repository on `topic` whose two commits conflict with `main`, one in `f` and one in `g`.
 /// The identity is in the repository's config, so the view's git commands can commit.
 fn two_conflicting_commits() -> tempfile::TempDir {

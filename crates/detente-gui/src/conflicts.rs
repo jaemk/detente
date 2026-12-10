@@ -2,7 +2,7 @@
 //! file's regions in three aligned columns (ours, result, theirs) under a toolbar, which also
 //! continues, skips, or aborts the operation in progress.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use detente_core::git::{self, Repo};
 use detente_core::operation::Operation;
@@ -151,6 +151,10 @@ pub struct ConflictView {
     pub operation: Option<Operation>,
     /// Whether the next abort runs: the first one asks.
     confirm_abort: bool,
+    /// The file edited by hand that marking resolved again overwrites.
+    overwrite: Option<usize>,
+    /// What the view last wrote to each file.
+    written: BTreeMap<usize, String>,
     /// Whether a step is running.
     pub busy: bool,
 }
@@ -173,6 +177,8 @@ impl ConflictView {
         let mut view = ConflictView {
             operation,
             confirm_abort: false,
+            overwrite: None,
+            written: BTreeMap::new(),
             busy: false,
             file,
             session,
@@ -301,6 +307,7 @@ impl ConflictView {
             return;
         }
         self.confirm_abort = false;
+        self.overwrite = None;
         self.staged.remove(&c.file);
         if c.file == self.file {
             self.rows.remeasure_items(c.region..c.region + 1);
@@ -442,22 +449,27 @@ impl ConflictView {
         )
     }
 
-    /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5).
+    /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5). A file
+    /// edited by hand is overwritten only when marked resolved a second time.
     pub fn mark_resolved(&mut self) {
         let Some(f) = self.session.files.get(self.file) else {
             return;
         };
         let path = f.path.display().to_string();
-        self.status = match self.stage(self.file) {
-            Ok(()) => format!("{path} resolved and staged; {}", self.summary()),
+        let overwrite = self.overwrite.take() == Some(self.file);
+        self.status = match self.stage(self.file, overwrite) {
+            Ok(true) => format!("{path} resolved and staged; {}", self.summary()),
+            Ok(false) => format!("{path} was added with git; left as it is"),
             Err(error) => error,
         };
     }
 
-    /// Writes file `i` and stages it, when it has no open conflicts.
-    fn stage(&mut self, i: usize) -> Result<(), String> {
+    /// Writes file `i` and stages it, when it has no open conflicts. False when the file was
+    /// edited and added outside the view, which is left as it is. A file edited and still
+    /// unmerged is written only with `overwrite`.
+    fn stage(&mut self, i: usize, overwrite: bool) -> Result<bool, String> {
         let Some(f) = self.session.files.get(i) else {
-            return Ok(());
+            return Ok(true);
         };
         let path = f.path.display().to_string();
         if !f.is_resolved() {
@@ -466,12 +478,30 @@ impl ConflictView {
         let Some(repo) = &self.repo else {
             return Err(format!("{path}: no repository to write to"));
         };
-        std::fs::write(repo.root().join(&f.path), f.result())
-            .map_err(|e| e.to_string())
-            .and_then(|()| repo.add(&f.path).map_err(|e| e.to_string()))
-            .map_err(|error| format!("{path}: {error}"))?;
+        let failed = |error: String| format!("{path}: {error}");
+        let target = repo.root().join(&f.path);
+        let ours = self.written.get(&i).is_some_and(|written| {
+            std::fs::read_to_string(&target).is_ok_and(|found| found == *written)
+        });
+        if !overwrite && !ours && f.edited_by_hand(repo).map_err(|e| failed(e.to_string()))? {
+            let unmerged = repo.unmerged().map_err(|e| failed(e.to_string()))?;
+            if !unmerged.contains(&f.path) {
+                self.staged.insert(i);
+                return Ok(false);
+            }
+            self.overwrite = Some(i);
+            return Err(format!(
+                "{path} was edited by hand; mark resolved again to overwrite it, or `git add` it \
+                 to keep the edits"
+            ));
+        }
+        let result = f.result();
+        std::fs::write(&target, &result)
+            .map_err(|e| failed(e.to_string()))
+            .and_then(|()| repo.add(&f.path).map_err(|e| failed(e.to_string())))?;
+        self.written.insert(i, result);
         self.staged.insert(i);
-        Ok(())
+        Ok(true)
     }
 
     /// Ends the step the operation in progress stopped on (GITOPS-6). Continuing first writes
@@ -494,8 +524,11 @@ impl ConflictView {
                 }
                 for i in 0..self.session.files.len() {
                     if !self.staged.contains(&i)
-                        && let Err(error) = self.stage(i)
+                        && let Err(error) = self.stage(i, false)
                     {
+                        // Shown, for marking it resolved again.
+                        self.show(i);
+                        self.cursor = None;
                         self.status = error;
                         return;
                     }
@@ -566,6 +599,8 @@ impl ConflictView {
     fn replace(&mut self, session: Session) {
         self.session = session;
         self.staged.clear();
+        self.overwrite = None;
+        self.written.clear();
         self.editing = None;
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;
