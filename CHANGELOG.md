@@ -45,6 +45,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `open_diff` of a repository's root directory (e.g. path `.`) shows the repository's changes instead of failing to find the repository.
+- A `tour` step with `highlights: null` is accepted.
 - A proposed patch that renames or copies a file is previewed against the work tree's copy of that file, not the last commit's.
 - Proposed patches checked at the same time no longer fail over a shared temporary index.
 - The app goes on taking connections after one fails to be accepted for a passing reason, such as running out of file descriptors.

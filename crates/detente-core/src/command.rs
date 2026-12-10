@@ -839,9 +839,10 @@ pub fn open_command(
 ) -> Result<Command, String> {
     let (path, parsed) = parse_location(arg);
     let path = dir.join(path);
-    // The nearest directory that exists: the file may exist only at `rev`.
-    let parent = path.ancestors().skip(1).find(|p| p.is_dir()).unwrap_or(dir);
-    let repo = crate::git::Repo::discover(parent).map_err(|e| format!("{arg}: {e}"))?;
+    // The path itself when it is a directory, else the nearest one that exists: the file may
+    // exist only at `rev`.
+    let nearest = path.ancestors().find(|p| p.is_dir()).unwrap_or(dir);
+    let repo = crate::git::Repo::discover(nearest).map_err(|e| format!("{arg}: {e}"))?;
     Ok(Command::Open {
         repo: repo.root().to_path_buf(),
         path,
@@ -916,6 +917,28 @@ mod tests {
         );
         assert_eq!(parse_location("f:9-3"), ("f:9-3".into(), None), "backwards");
         assert_eq!(parse_location(":3"), (":3".into(), None), "no path");
+    }
+
+    #[test]
+    fn a_repository_s_root_is_in_that_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        let ok = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let found = root.canonicalize().unwrap();
+        for arg in [".", "", root.to_str().unwrap()] {
+            let Ok(Command::Open { repo, .. }) = open_command(&root, arg, None, None) else {
+                panic!("{arg:?} is not found in a repository");
+            };
+            assert_eq!(repo.canonicalize().unwrap(), found, "{arg:?}");
+        }
     }
 
     #[test]
