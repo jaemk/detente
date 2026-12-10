@@ -170,8 +170,11 @@ pub struct CodeView {
     picker: FocusHandle,
     /// The shown file's text as last read or saved.
     saved: String,
-    /// Unsaved text of files navigated away from, by path (NAVIGA-9).
-    pub unsaved: HashMap<PathBuf, String>,
+    /// Unsaved edits of files navigated away from, by path: the text they were made to, and
+    /// the edited text (NAVIGA-9).
+    pub unsaved: HashMap<PathBuf, (String, String)>,
+    /// The changed disk contents the last save refused to overwrite.
+    overwrite: Option<Vec<u8>>,
     /// Highlights of every file the view has shown; those of the shown file are drawn.
     pub highlights: Vec<Highlight>,
     decorations: Decorations,
@@ -235,6 +238,7 @@ impl CodeView {
             picker: cx.focus_handle(),
             saved: String::new(),
             unsaved: HashMap::new(),
+            overwrite: None,
             highlights: Vec::new(),
             decorations,
             vim: Default::default(),
@@ -691,7 +695,13 @@ impl CodeView {
         self.rev.is_none() && self.editor.read(cx).value().as_ref() != self.saved
     }
 
-    /// Writes the shown file to the work tree (NAVIGA-9).
+    /// Whether the shown file or one navigated away from has unsaved edits.
+    pub fn has_unsaved(&self, cx: &App) -> bool {
+        self.modified(cx) || !self.unsaved.is_empty()
+    }
+
+    /// Writes the shown file to the work tree (NAVIGA-9). A file changed on disk since it was
+    /// read is only overwritten by saving a second time.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         if self.rev.is_some() {
             self.status = "only the work tree can be saved".into();
@@ -699,8 +709,22 @@ impl CodeView {
         }
         let text = self.editor.read(cx).value().to_string();
         let path = self.shown.borrow().clone();
-        match std::fs::write(self.repo.root().join(&path), &text) {
+        let file = self.repo.root().join(&path);
+        if let Ok(disk) = std::fs::read(&file)
+            && disk != self.saved.as_bytes()
+            && disk != text.as_bytes()
+            && self.overwrite.as_ref() != Some(&disk)
+        {
+            self.overwrite = Some(disk);
+            self.status = format!(
+                "{} changed on disk; save again to overwrite it",
+                path.display()
+            );
+            return;
+        }
+        match std::fs::write(&file, &text) {
             Ok(()) => {
+                self.overwrite = None;
                 self.saved = text;
                 self.status = format!("saved {}", path.display());
             }
@@ -712,17 +736,25 @@ impl CodeView {
     fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
         let same_file = *self.shown.borrow() == to.path;
         if !same_file {
-            match self.repo.read(self.rev.as_deref(), &to.path) {
-                Ok(text) => {
+            // Unsaved edits are restored with the text they were made to, so saving them
+            // notices a change made on disk since.
+            let read = match self.unsaved.get(&to.path) {
+                Some(edit) => Ok(edit.clone()),
+                None => self
+                    .repo
+                    .read(self.rev.as_deref(), &to.path)
+                    .map(|text| (text.clone(), text)),
+            };
+            match read {
+                Ok((saved, shown)) => {
                     if self.modified(cx) {
                         let edited = self.editor.read(cx).value().to_string();
-                        self.unsaved.insert(self.shown.borrow().clone(), edited);
+                        let from = self.shown.borrow().clone();
+                        self.unsaved.insert(from, (self.saved.clone(), edited));
                     }
-                    let shown = self
-                        .unsaved
-                        .remove(&to.path)
-                        .unwrap_or_else(|| text.clone());
-                    self.saved = text;
+                    self.unsaved.remove(&to.path);
+                    self.overwrite = None;
+                    self.saved = saved;
                     let language = crate::language_for(&to.path).unwrap_or("text");
                     self.editor.update(cx, |state, cx| {
                         state.set_highlighter(language, cx);

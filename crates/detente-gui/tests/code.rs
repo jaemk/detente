@@ -260,6 +260,40 @@ fn work_tree_edits_are_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn saving_over_a_change_on_disk_takes_a_second_save(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let file = dir.path().join("main.rs");
+    let save = format!("{}-s", detente_gui::SECONDARY);
+    cx.simulate_input("x");
+    std::fs::write(&file, "theirs\n").unwrap();
+
+    // Leaving and returning must not forget what the edit was made to.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx);
+        assert!(v.has_unsaved(cx), "main.rs is still unsaved");
+        v.go_back(window, cx);
+    });
+    cx.simulate_keystrokes(&save);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs\n");
+    view.read_with(cx, |v, cx| {
+        assert!(v.modified(cx));
+        assert_eq!(
+            v.status,
+            "main.rs changed on disk; save again to overwrite it"
+        );
+    });
+
+    // A further change is asked about again.
+    std::fs::write(&file, "theirs again\n").unwrap();
+    cx.simulate_keystrokes(&save);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs again\n");
+    cx.simulate_keystrokes(&save);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text(&view, cx));
+    view.read_with(cx, |v, cx| assert!(!v.has_unsaved(cx)));
+}
+
+#[gpui::test]
 fn unsaved_edits_survive_navigation(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));

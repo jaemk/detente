@@ -70,4 +70,6 @@ The code view edits work tree files (`rev` is `None`); other revisions are read-
 editor provides selection, clipboard, undo/redo (secondary-z, redo cmd-shift-z or ctrl-y),
 find (secondary-f), and replace (cmd-shift-f or ctrl-h). Secondary-s writes the shown file,
 and the header marks a file with unsaved edits as modified. Navigating to another file keeps
-the unsaved text and restores it on return; it is only written by saving.
+the unsaved text and restores it on return; it is only written by saving, and its tab is not
+closed. Saving a file that changed on disk since it was read keeps the disk contents and says
+so; saving again overwrites them.
