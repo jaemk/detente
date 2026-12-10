@@ -129,6 +129,44 @@ fn reports_delete_modify_conflicts() {
         .stderr(predicate::str::starts_with("error: file: git show :2:file"));
 }
 
+#[cfg(unix)]
+#[test]
+fn leaves_conflicted_symlinks_and_what_they_point_to_alone() {
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(outside.path(), "precious\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let link = |to: &Path| {
+        let _ = std::fs::remove_file(d.join("link"));
+        symlink(to, d.join("link")).unwrap();
+        git(d, &["add", "link"]);
+    };
+    git(d, &["init", "-q"]);
+    link(Path::new("base"));
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    link(Path::new("theirs"));
+    git(d, &["commit", "-qm", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    link(outside.path());
+    git(d, &["commit", "-qm", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+
+    detente(d)
+        .arg("resolve")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("link: "))
+        .stderr(predicate::str::contains("symbolic link"));
+    assert_eq!(
+        std::fs::read_to_string(outside.path()).unwrap(),
+        "precious\n"
+    );
+    assert_eq!(std::fs::read_link(d.join("link")).unwrap(), outside.path());
+}
+
 #[test]
 fn rejects_files_that_are_not_unmerged() {
     let dir = conflicted("x = 1\n", "x = 2\n", "x = 3\n");

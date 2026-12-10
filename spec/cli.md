@@ -15,7 +15,7 @@ malformed.
 ## CLI-3 `detente resolve [--dry-run] [FILE...]`
 
 Applies the magic wand (CONFLI-3) to the repository's unmerged files, or the given ones, from
-their index stages. A file with no conflicts left is written and staged and prints
+their index stages (a conflicted symbolic link or submodule is an error and is left as it is). A file with no conflicts left is written and staged and prints
 `PATH: resolved`; any other is rewritten with its remaining conflicts as diff3-style markers and
 prints `PATH: N conflicts left`. `--dry-run` writes and stages nothing. Exits 0 when everything
 resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unmerged).
