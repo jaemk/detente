@@ -76,7 +76,8 @@ One app process runs per user. It listens on a Unix socket only the user can rea
 (`$XDG_RUNTIME_DIR/detente/detente.sock`, or the user's temporary directory where there is no
 runtime directory) for newline-delimited JSON: a client says who it is (CLI, or an agent
 session) and which window it targets, then sends commands and receives results and events.
-`detente` with no command, or a client finding no socket, starts the app.
+`detente` with no command, or a client finding no socket, starts the app. Apps starting at once take turns binding
+the socket, through a lock file beside it, so one app serves it.
 
 Built so far: the command types (`detente_core::command`); the socket, its server, and its
 client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`); and the app serving it

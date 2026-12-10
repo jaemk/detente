@@ -76,8 +76,18 @@ pub enum Bound {
 }
 
 /// Listens on `path`. A socket file nobody answers on is left over from an app that exited,
-/// and is replaced.
+/// and is replaced. Apps starting at once take turns, through a lock file beside the socket,
+/// so one cannot remove the socket another has just bound.
 pub fn bind(path: &Path) -> io::Result<Bound> {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock)?;
+    // Released when the file closes, on return.
+    lock.lock()?;
     match UnixListener::bind(path) {
         Ok(listener) => Ok(Bound::Server(Server {
             listener,
@@ -545,6 +555,32 @@ mod tests {
             bound
         });
         assert!(replaced);
+    }
+
+    #[test]
+    fn apps_starting_at_once_agree_on_one_server() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..200 {
+            let path = dir.path().join(format!("{round}.sock"));
+            drop(UnixListener::bind(&path).unwrap());
+            let start = std::sync::Barrier::new(4);
+            let bound: Vec<Bound> = thread::scope(|scope| {
+                let apps: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            bind(&path).unwrap()
+                        })
+                    })
+                    .collect();
+                apps.into_iter().map(|app| app.join().unwrap()).collect()
+            });
+            let servers = bound
+                .iter()
+                .filter(|b| matches!(b, Bound::Server(_)))
+                .count();
+            assert_eq!(servers, 1, "round {round}");
+        }
     }
 
     #[test]
