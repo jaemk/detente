@@ -25,7 +25,7 @@ if [[ ${1:-} == coverage ]]; then
   seconds=${1:-60}
   [[ $# -gt 0 ]] && shift
   targets=("$@")
-  [[ ${#targets[@]} -gt 0 ]] || targets=(merge markers diff motions settings mcp github)
+  [[ ${#targets[@]} -gt 0 ]] || targets=(merge markers diff motions settings mcp github positions protocol session)
   host=$(rustc -vV | sed -n 's/^host: //p')
   # No sanitizer: the workspace forbids unsafe code, and it would take most of the memory.
   # The larger stack is for LLVM, which has overflowed the default building the instrumented crate.
