@@ -46,7 +46,18 @@ fn edit_runs_the_editor_on_the_file() {
         .assert()
         .success()
         .stdout(format!("opened {}\n", path.display()));
-    assert!(path.parent().unwrap().is_dir(), "the directory is created");
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert!(written.contains("\n# vim = false"), "{written}");
+    std::fs::write(&path, "vim = true\n").unwrap();
+    config(&path, &["edit"])
+        .env("EDITOR", "true")
+        .assert()
+        .success();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "vim = true\n",
+        "a file already there is kept"
+    );
     config(&path, &["edit"])
         .env("EDITOR", "false")
         .env("VISUAL", "echo visual")

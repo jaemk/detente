@@ -1,0 +1,60 @@
+## detente settings. To change one, remove the "# " in front of it and set its value.
+## Each is shown with its default; colors and keys show examples. Changes apply when saved.
+## https://jaemk.github.io/detente/settings.html
+
+# theme = "system"      # or "light", "dark"
+# raise = true          # false: the agent's windows ask for attention instead of coming forward
+# follow_agent = true   # false: the agent's moves wait while you are using the window
+# vim = false           # true: code views are modal, with vim's keys
+# display = "auto"      # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
+
+[github]
+# token = "auto"        # where the token comes from: "gh", "env", or "keychain"
+# token_env = "GITHUB_TOKEN"
+
+## Colors in place of a theme's, each #rgb, #rrggbb, or #rrggbbaa.
+
+[colors.light]
+# background = "#eff1f5"
+# foreground = "#4c4f69"
+# focus = "#1e66f5"
+# info = "#209fb5"
+# warning = "#df8e1d"
+# error = "#d20f39"
+# added = "#40a02b"
+# removed = "#e64553"
+
+[colors.dark]
+# background = "#1e1e2e"
+# foreground = "#cdd6f4"
+# focus = "#89b4fa"
+# info = "#74c7ec"
+# warning = "#f9e2af"
+# error = "#f38ba8"
+# added = "#a6e3a1"
+# removed = "#eba0ac"
+
+## Syntax colors, by token kind: attribute, boolean, comment, comment.doc, constant,
+## constructor, embedded, emphasis, emphasis.strong, enum, function, hint, keyword, label,
+## link_text, link_uri, number, operator, predictive, preproc, primary, property, punctuation,
+## punctuation.bracket, punctuation.delimiter, punctuation.list_marker, punctuation.special,
+## string, string.escape, string.regex, string.special, string.special.symbol, tag,
+## tag.doctype, text.code.span, text.literal, title, type, variable, variable.special, variant.
+## A name with a dot is quoted: "comment.doc" = "#6c7086"
+
+[colors.light.syntax]
+# keyword = "#8839ef"
+# string = "#40a02b"
+
+[colors.dark.syntax]
+# keyword = "#cba6f7"
+# string = "#a6e3a1"
+
+## Key bindings, by context: global, Workspace, Code, Conflicts, ResultEditor, Diff, Picker,
+## VimNormal, VimVisual, VimInsert, VimSearch, or VimDiff. A value is an action name, or ""
+## to remove the bindings of those keys.
+
+[keys.Diff]
+# j = "LineDown"
+# k = "LineUp"
+# down = ""

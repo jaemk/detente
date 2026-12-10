@@ -19,6 +19,10 @@ token_env = "GITHUB_TOKEN"
 
 With a single source, the error names what is missing, for example `no GitHub token in GITHUB_TOKEN`.
 
+## Proxies
+
+Requests to GitHub use the proxy `HTTPS_PROXY` or `ALL_PROXY` names, except for hosts in `NO_PROXY`. Certificates are checked against the system's trust store, so a proxy that re-signs TLS works when its certificate authority is installed there. On Linux, `SSL_CERT_FILE` names another bundle.
+
 ## Storing a personal access token
 
 ```sh

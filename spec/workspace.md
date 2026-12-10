@@ -282,7 +282,9 @@ Every vim motion and command is an action, so the settings file rebinds them lik
 Built (`detente_core::settings`, `crates/detente-gui/src/settings.rs`; tests there and in
 `crates/detente-gui/tests/settings.rs`): the file (or the one `DETENTE_CONFIG` names), read at
 start and again within a second of changing; a missing file is the defaults, and a file that
-does not parse, or has a key it does not know, is logged and keeps the settings in effect. Keys:
+does not parse, or has a key it does not know, is logged and keeps the settings in effect.
+`detente config edit` starts a missing file as `detente_core::settings::SAMPLE`, which has every
+key commented out. Keys:
 
 ```toml
 theme = "system"  # or "light", "dark"
