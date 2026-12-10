@@ -952,6 +952,20 @@ diff --git a/a.rs b/a.rs
 
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     let ws = w.workspace.clone();
+
+    // Showing it again after its tab is closed opens the diff anew.
+    let shown = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.close(1, window, cx)?;
+            ws.show_proposal(1, window, cx)?;
+            let view = ws.proposals[0].view;
+            ws.diff(view)
+                .map(|diff| diff.read(cx).revs())
+                .ok_or("no diff".to_string())
+        })
+    });
+    assert_eq!(shown, Ok("proposed: Shout".into()));
+
     let decide = |vcx: &mut VisualTestContext, id, to| {
         vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.decide(id, to, window, cx)))
             .unwrap();

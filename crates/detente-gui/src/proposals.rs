@@ -49,16 +49,7 @@ impl Workspace {
             return Err("the patch changes nothing".into());
         }
         let files = repo.patch_paths(&patch).map_err(|e| e.to_string())?.len();
-        let view = self.open_diff(repo.clone(), None, base, Some(proposed), None, window, cx)?;
-        if let Some(diff) = self.diff(view) {
-            let label = title
-                .clone()
-                .map_or("proposed patch".to_string(), |t| format!("proposed: {t}"));
-            diff.update(cx, |diff, cx| {
-                diff.label = Some(label);
-                cx.notify();
-            });
-        }
+        let view = self.proposal_diff(&repo, title.as_deref(), (base, proposed), window, cx)?;
         let id = self.next_proposal;
         self.next_proposal += 1;
         self.proposals.push(Proposing {
@@ -75,6 +66,51 @@ impl Workspace {
         });
         cx.notify();
         Ok((id, view))
+    }
+
+    /// Opens the diff of a proposed patch's trees in the focused pane; returns its view.
+    fn proposal_diff(
+        &mut self,
+        repo: &Repo,
+        title: Option<&str>,
+        (base, proposed): (String, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let view = self.open_diff(repo.clone(), None, base, Some(proposed), None, window, cx)?;
+        if let Some(diff) = self.diff(view) {
+            let label = title.map_or("proposed patch".to_string(), |t| format!("proposed: {t}"));
+            diff.update(cx, |diff, cx| {
+                diff.label = Some(label);
+                cx.notify();
+            });
+        }
+        Ok(view)
+    }
+
+    /// Focuses proposal `id`'s diff, opening it again if its tab was closed.
+    pub fn show_proposal(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let p = self.proposing(id)?;
+        let (repo, patch, title, view) = (p.repo.clone(), p.patch.clone(), p.title.clone(), p.view);
+        if self.tabs().any(|t| t.id == view) {
+            return self.focus_view(Some(view), None, window, cx);
+        }
+        let shown = repo
+            .patch_trees(&patch)
+            .map_err(|e| e.to_string())
+            .and_then(|trees| self.proposal_diff(&repo, title.as_deref(), trees, window, cx));
+        let p = self.proposing(id)?;
+        match shown {
+            Ok(view) => p.view = view,
+            Err(ref error) => p.error = Some(error.clone()),
+        }
+        cx.notify();
+        shown.map(drop)
     }
 
     fn proposing(&mut self, id: u64) -> Result<&mut Proposing, String> {
@@ -236,7 +272,6 @@ impl Workspace {
                 log::warn!("{error}");
             }
         });
-        let view = p.view;
         let edited = p.edited;
         if let Some(editor) = p.editor.clone() {
             let save = cx.listener(move |this, _, window, cx| {
@@ -342,7 +377,7 @@ impl Workspace {
                         )
                         .child(Button::new("show-patch").ghost().label("Show").on_click(
                             cx.listener(move |this, _, window, cx| {
-                                if let Err(error) = this.focus_view(Some(view), None, window, cx) {
+                                if let Err(error) = this.show_proposal(id, window, cx) {
                                     log::info!("{error}");
                                 }
                             }),
