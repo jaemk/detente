@@ -168,7 +168,8 @@ enum Config {
     /// Print the settings file. Exits 1 when there is none.
     Show,
     /// Open the settings file in the editor `$VISUAL` or `$EDITOR` names (`vi` without either),
-    /// creating its directory when missing. Exits with the editor's status.
+    /// first writing one with every option commented out when there is none. Exits with the
+    /// editor's status.
     Edit,
     /// Print the path of the settings file, whether or not it exists.
     Path,
@@ -561,6 +562,16 @@ fn config(action: Config) -> ExitCode {
                 && let Err(e) = std::fs::create_dir_all(dir)
             {
                 eprintln!("error: {}: {e}", dir.display());
+                return ExitCode::from(2);
+            }
+            // A new file starts as the sample; one already there is left alone.
+            let started = std::fs::File::create_new(&path).and_then(|mut file| {
+                std::io::Write::write_all(&mut file, detente_core::settings::SAMPLE.as_bytes())
+            });
+            if let Err(e) = started
+                && e.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                eprintln!("error: {}: {e}", path.display());
                 return ExitCode::from(2);
             }
             match std::process::Command::new(program)

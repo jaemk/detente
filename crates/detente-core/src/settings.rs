@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// A settings file with every option commented out, to start one from.
+pub const SAMPLE: &str = include_str!("sample.toml");
+
 /// Names the settings file in place of the default.
 pub const CONFIG_ENV: &str = "DETENTE_CONFIG";
 
@@ -280,6 +283,58 @@ pub fn path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sample_shows_every_option_and_changes_nothing_until_edited() {
+        let defaults = Settings::default();
+        // The empty `[keys.Diff]` table binds nothing.
+        let untouched = |mut settings: Settings| {
+            settings.keys.retain(|_, bindings| !bindings.is_empty());
+            settings
+        };
+        assert_eq!(untouched(Settings::parse(SAMPLE).unwrap()), defaults);
+
+        // With every option uncommented, the ones that have defaults are those defaults.
+        let uncommented: String = SAMPLE
+            .lines()
+            .map(|line| format!("{}\n", line.strip_prefix("# ").unwrap_or(line)))
+            .collect();
+        let all = Settings::parse(&uncommented).unwrap();
+        assert_eq!(
+            Settings {
+                colors: Colors::default(),
+                keys: BTreeMap::new(),
+                ..all.clone()
+            },
+            defaults
+        );
+
+        // And every option is among them.
+        let names = |value: &dyn Fn() -> serde_json::Value| {
+            let value = value();
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for key in names(&|| serde_json::to_value(&defaults).unwrap())
+            .into_iter()
+            .chain(names(&|| serde_json::to_value(&defaults.github).unwrap()))
+        {
+            let shown = SAMPLE.lines().any(|line| {
+                line.starts_with(&format!("# {key} = ")) || line.starts_with(&format!("[{key}"))
+            });
+            assert!(shown, "`{key}` is not in the sample");
+        }
+        for palette in [&all.colors.light, &all.colors.dark] {
+            assert_eq!(palette.theme_colors().count(), 8);
+        }
+        for kind in SYNTAX_KINDS {
+            assert!(SAMPLE.contains(kind), "`{kind}` is not in the sample");
+        }
+    }
 
     #[test]
     fn missing_keys_have_defaults_and_unknown_keys_are_errors() {

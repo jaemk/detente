@@ -373,6 +373,8 @@ pub fn http(token: String) -> Box<Transport> {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .unversioned_rustls_crypto_provider(provider)
+        // The system's trust store, which holds the authority of a proxy that re-signs TLS.
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
     let agent = ureq::Agent::config_builder()
         .tls_config(tls)

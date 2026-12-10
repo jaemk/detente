@@ -1,6 +1,6 @@
 # Settings
 
-Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. `detente config edit` opens it in your editor, and `detente config path` prints where it is. The file is read at start and again within a second of changing, so edits apply without a restart.
+Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. `detente config edit` opens it in your editor, starting a new file with every option commented out, and `detente config path` prints where it is. The file is read at start and again within a second of changing, so edits apply without a restart.
 
 A missing file is the defaults. A file that does not parse, or has a key it does not know, is logged and the settings in effect stay.
 

@@ -6,8 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `detente config edit` starts a new settings file with every option commented out.
+
 ### Fixed
 
+- Opening a pull request through a proxy that re-signs TLS no longer fails with `UnknownIssuer`: certificates are checked against the system's trust store.
 - Saving in the code view no longer silently overwrites a file changed on disk since it was opened; saving again does.
 - A tab with unsaved edits in a file navigated away from is no longer closed.
 

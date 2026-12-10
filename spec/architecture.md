@@ -23,6 +23,9 @@ GraphQL, check runs). The token comes from `gh auth token`, an environment varia
 personal access token stored in the platform keychain, as the settings choose. The remote's
 `github.com` URL picks the repository.
 
+Requests follow `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`, and trust the certificate
+authorities the system does (`crates/detente-core/tests/proxy.rs`).
+
 Built so far (`detente_core::github`; tests there): the repository from the `upstream`, else
 `origin`, else another `github.com` remote; pull requests named as `N`, `#N`, `OWNER/NAME#N`,
 or a URL; the token (below); and a GraphQL client (`ureq`

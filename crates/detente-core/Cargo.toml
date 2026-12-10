@@ -17,10 +17,11 @@ serde_json = "1.0.154"
 similar = "2.7.0"
 toml = { version = "1.2.2", default-features = false, features = ["std", "serde", "parse"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
-ureq = { version = "3.6.0", default-features = false, features = ["gzip", "json", "rustls-no-provider", "rustls-webpki-roots"] }
+ureq = { version = "3.6.0", default-features = false, features = ["gzip", "json", "rustls-no-provider", "platform-verifier"] }
 keyring = "4.2.0"
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 tempfile = "3.27.0"
 
 [lints]
