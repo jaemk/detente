@@ -2,8 +2,12 @@
 //! and applied with `git apply` once accepted.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::git::{Error, Repo};
+
+/// Numbers the temporary indexes, so patches diffed at the same time each have their own.
+static INDEXES: AtomicU64 = AtomicU64::new(0);
 
 impl Repo {
     /// The trees of the work tree before and after `patch` is applied to it, made in a
@@ -13,10 +17,19 @@ impl Repo {
     pub fn patch_trees(&self, patch: &str) -> Result<(String, String), Error> {
         let input = patch.as_bytes();
         self.git_with(&["apply", "--check"], &[], input)?;
-        let paths = self.patch_paths(patch)?;
-        let index = self.git(&["rev-parse", "--git-path", "detente-patch-index"])?;
+        // A renamed or copied file is listed by its new name, and by its old one when the
+        // patch is read in reverse.
+        let mut paths = self.patch_paths(patch)?;
+        paths.extend(self.numstat(&["--reverse"], patch)?);
+        paths.sort();
+        paths.dedup();
+        let name = format!(
+            "detente-patch-index-{}-{}",
+            std::process::id(),
+            INDEXES.fetch_add(1, Ordering::Relaxed)
+        );
+        let index = self.git(&["rev-parse", "--git-path", &name])?;
         let index = self.root().join(String::from_utf8_lossy(&index).trim_end());
-        let _ = std::fs::remove_file(&index);
         let result = (|| {
             let env = [("GIT_INDEX_FILE", index.as_path())];
             let git = |args: &[&str], input: &[u8]| self.git_with(args, &env, input);
@@ -43,29 +56,23 @@ impl Repo {
         result
     }
 
-    /// The paths `patch` touches, old and new names of renames both.
+    /// The files `patch` changes, a renamed one by its new name.
     pub fn patch_paths(&self, patch: &str) -> Result<Vec<PathBuf>, Error> {
-        let out = self.git_with(&["apply", "--numstat", "-z"], &[], patch.as_bytes())?;
-        // `added<TAB>deleted<TAB>path<NUL>`, or for a rename `added<TAB>deleted<TAB><NUL>old<NUL>new<NUL>`.
-        let mut fields = out.split(|b| *b == 0);
-        let mut paths = Vec::new();
-        while let Some(record) = fields.next() {
-            if record.is_empty() {
-                continue;
-            }
-            let record = String::from_utf8_lossy(record);
-            match record.splitn(3, '\t').nth(2) {
-                Some("") | None => {
-                    for _ in 0..2 {
-                        if let Some(path) = fields.next() {
-                            paths.push(PathBuf::from(String::from_utf8_lossy(path).into_owned()));
-                        }
-                    }
-                }
-                Some(path) => paths.push(PathBuf::from(path)),
-            }
-        }
-        Ok(paths)
+        self.numstat(&[], patch)
+    }
+
+    /// The paths `git apply --numstat` lists for `patch`.
+    fn numstat(&self, options: &[&str], patch: &str) -> Result<Vec<PathBuf>, Error> {
+        let args = [&["apply", "--numstat", "-z"], options].concat();
+        let out = self.git_with(&args, &[], patch.as_bytes())?;
+        // `added<TAB>deleted<TAB>path<NUL>` for each file.
+        Ok(out
+            .split(|b| *b == 0)
+            .filter_map(|record| {
+                let record = String::from_utf8_lossy(record);
+                record.splitn(3, '\t').nth(2).map(PathBuf::from)
+            })
+            .collect())
     }
 
     /// Applies `patch` to the work tree.
@@ -156,5 +163,64 @@ new file mode 100644
             "one\nTWO\n"
         );
         assert_eq!(std::fs::read_to_string(d.join("new.txt")).unwrap(), "new\n");
+    }
+
+    #[test]
+    fn renames_start_from_the_work_tree_s_copy_of_the_old_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join("old name.txt"), "one\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        // Not what HEAD has.
+        std::fs::write(d.join("old name.txt"), "one\ntwo\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let patch = "\
+diff --git a/old name.txt b/new.txt
+similarity index 50%
+rename from old name.txt
+rename to new.txt
+--- a/old name.txt\t
++++ b/new.txt
+@@ -1,2 +1,2 @@
+ one
+-two
++TWO
+";
+
+        assert_eq!(repo.patch_paths(patch).unwrap(), [PathBuf::from("new.txt")]);
+        let (base, proposed) = repo.patch_trees(patch).unwrap();
+        assert_eq!(
+            git(d, &["show", &format!("{base}:old name.txt")]),
+            "one\ntwo\n"
+        );
+        assert_eq!(git(d, &["ls-tree", "--name-only", &proposed]), "new.txt\n");
+        assert_eq!(
+            git(d, &["show", &format!("{proposed}:new.txt")]),
+            "one\nTWO\n"
+        );
+    }
+
+    #[test]
+    fn patches_can_be_diffed_at_the_same_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(d.join("a.txt"), "one\ntwo\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let repo = Repo::discover(d).unwrap();
+        let patch = &PATCH[..PATCH.find("diff --git a/new.txt").unwrap()];
+
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..10 {
+                        repo.patch_trees(patch).unwrap();
+                    }
+                });
+            }
+        });
     }
 }

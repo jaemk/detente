@@ -45,6 +45,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A proposed patch that renames or copies a file is previewed against the work tree's copy of that file, not the last commit's.
+- Proposed patches checked at the same time no longer fail over a shared temporary index.
 - The app goes on taking connections after one fails to be accepted for a passing reason, such as running out of file descriptors.
 - Two apps started at once, over a socket left by one that exited, no longer leave one running where nothing can reach it.
 - The magic wand (`detente resolve` and the conflict view) no longer panics on some conflicts: the word-level diff could report overlapping changes for one side.
