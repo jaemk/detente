@@ -990,7 +990,7 @@ fn lines(args: &Value) -> Result<Option<Lines>, String> {
 
 /// A tour step's `highlights`: each with lines, and optionally a `style` and a `note`.
 fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
-    let Some(items) = step.get("highlights") else {
+    let Some(items) = step.get("highlights").filter(|items| !items.is_null()) else {
         return Ok(Vec::new());
     };
     let items = items.as_array().ok_or("highlights must be an array")?;
@@ -1870,6 +1870,11 @@ mod tests {
         let reply = server.handle(&request.to_string()).unwrap();
         assert_eq!(reply["id"], id);
         reply["result"].clone()
+    }
+
+    #[test]
+    fn a_step_s_highlights_may_be_null() {
+        assert_eq!(marks(&json!({ "highlights": null })), Ok(Vec::new()));
     }
 
     #[test]
