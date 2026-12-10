@@ -1,7 +1,9 @@
 //! Three-way merge of a base text and two sides, by lines, with a finer word-level pass (the
 //! magic wand, CONFLI-3) for the regions that conflict by lines.
 
-use similar::{Algorithm, DiffOp, capture_diff_slices};
+use similar::Algorithm;
+
+use crate::diff::shared;
 
 /// How a region that both sides could have touched was settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,24 +183,11 @@ struct Change {
 fn changes(base: &[&str], side: &[&str]) -> Vec<Change> {
     let mut out = Vec::new();
     let (mut old, mut new) = (0, 0);
-    let equal = capture_diff_slices(Algorithm::Myers, base, side)
+    // The end of both, as one more pair, closes the last change.
+    let pairs = shared(Algorithm::Myers, base, side)
         .into_iter()
-        .filter_map(|op| match op {
-            DiffOp::Equal {
-                old_index,
-                new_index,
-                len,
-            } => Some((old_index, new_index, len)),
-            _ => None,
-        })
-        // The end of both, as one more run, closes the last change.
-        .chain([(base.len(), side.len(), 0)]);
-    for (old_index, new_index, len) in equal {
-        // The ops of a diff can come out overlapping, so only runs that advance both sides
-        // count as shared.
-        if old_index < old || new_index < new {
-            continue;
-        }
+        .chain([(base.len(), side.len())]);
+    for (old_index, new_index) in pairs {
         if old_index > old || new_index > new {
             out.push(Change {
                 start: old,
@@ -206,8 +195,8 @@ fn changes(base: &[&str], side: &[&str]) -> Vec<Change> {
                 repl: new..new_index,
             });
         }
-        old = old_index + len;
-        new = new_index + len;
+        old = old_index + 1;
+        new = new_index + 1;
     }
     out
 }
@@ -497,6 +486,16 @@ mod tests {
                 assert_eq!(combined.as_ref(), Some(&ours), "{case}");
             }
         }
+    }
+
+    #[test]
+    fn rewritten_files_merge_quickly() {
+        let text = |side: &str| -> String { (0..20_000).map(|i| format!("{side}{i}\n")).collect() };
+        let start = std::time::Instant::now();
+        let m = Merge::lines(&text("base"), &text("ours"), &text("theirs")).magic_wand();
+        assert_eq!(m.conflicts().count(), 1);
+        // A diff that compares every line with every other takes minutes.
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     }
 
     #[test]

@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use std::collections::HashSet;
+
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
 use crate::git::{Error, Repo};
@@ -245,43 +247,62 @@ pub struct Diff {
     pub spans: Vec<Range<usize>>,
 }
 
+/// The indexes of the tokens `old` and `new` share, each pair after the one before in both.
+///
+/// A diff takes time in proportion to the length times the number of differences, so it gets
+/// only the tokens both have: the others cannot be shared.
+pub(crate) fn shared(algorithm: Algorithm, old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+    let common = |of: &[&str], other: &[&str]| -> Vec<usize> {
+        let other: HashSet<&str> = other.iter().copied().collect();
+        (0..of.len()).filter(|&i| other.contains(of[i])).collect()
+    };
+    let (old_at, new_at) = (common(old, new), common(new, old));
+    let kept_old: Vec<&str> = old_at.iter().map(|&i| old[i]).collect();
+    let kept_new: Vec<&str> = new_at.iter().map(|&i| new[i]).collect();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for op in capture_diff_slices(algorithm, &kept_old, &kept_new) {
+        let DiffOp::Equal {
+            old_index,
+            new_index,
+            len,
+        } = op
+        else {
+            continue;
+        };
+        for k in 0..len {
+            let (i, j) = (old_at[old_index + k], new_at[new_index + k]);
+            // The ops of a diff can come out overlapping, so only pairs that advance both
+            // sides count.
+            if pairs.last().is_none_or(|&(x, y)| i > x && j > y) {
+                pairs.push((i, j));
+            }
+        }
+    }
+    pairs
+}
+
 impl Diff {
     /// The diff of `old` to `new` by lines.
     pub fn lines(old: &str, new: &str) -> Diff {
         let old: Vec<&str> = old.lines().collect();
         let new: Vec<&str> = new.lines().collect();
         let mut diff = Diff::default();
-        for op in capture_diff_slices(Algorithm::Patience, &old, &new) {
-            match op {
-                DiffOp::Equal {
-                    old_index,
-                    new_index,
-                    len,
-                } => {
-                    for i in 0..len {
-                        let row = Row::Same {
-                            old: old_index + i + 1,
-                            new: new_index + i + 1,
-                        };
-                        diff.push(row, old[old_index + i]);
-                    }
-                }
-                DiffOp::Delete {
-                    old_index, old_len, ..
-                } => diff.removed(&old, old_index, old_len),
-                DiffOp::Insert {
-                    new_index, new_len, ..
-                } => diff.added(&new, new_index, new_len),
-                DiffOp::Replace {
-                    old_index,
-                    old_len,
-                    new_index,
-                    new_len,
-                } => {
-                    diff.removed(&old, old_index, old_len);
-                    diff.added(&new, new_index, new_len);
-                }
+        let (mut was, mut now) = (0, 0);
+        // The end of both, as one more pair, closes the last change.
+        let pairs = shared(Algorithm::Patience, &old, &new)
+            .into_iter()
+            .chain([(old.len(), new.len())]);
+        for (at_old, at_new) in pairs {
+            diff.removed(&old, was, at_old - was);
+            diff.added(&new, now, at_new - now);
+            if at_old < old.len() {
+                let row = Row::Same {
+                    old: at_old + 1,
+                    new: at_new + 1,
+                };
+                diff.push(row, old[at_old]);
             }
+            (was, now) = (at_old + 1, at_new + 1);
         }
         diff
     }
