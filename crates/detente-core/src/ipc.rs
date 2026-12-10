@@ -563,6 +563,10 @@ mod tests {
         for round in 0..200 {
             let path = dir.path().join(format!("{round}.sock"));
             drop(UnixListener::bind(&path).unwrap());
+            // A child another test forked can hold a copy of the listener until it execs.
+            while UnixStream::connect(&path).is_ok() {
+                thread::sleep(std::time::Duration::from_millis(1));
+            }
             let start = std::sync::Barrier::new(4);
             let bound: Vec<Bound> = thread::scope(|scope| {
                 let apps: Vec<_> = (0..4)
