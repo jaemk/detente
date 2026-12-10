@@ -82,9 +82,25 @@ impl Repo {
     }
 
     /// The base, ours, and theirs versions of an unmerged file. Fails for a file one side
-    /// deleted or that is not UTF-8 text.
+    /// deleted, that is not UTF-8 text, or that is a symbolic link or submodule in any version.
     pub fn stages(&self, path: &Path) -> Result<Stages, Error> {
         let path = path.to_string_lossy();
+        // Writing a resolution to a link would go through it to the file it points to.
+        let args = ["--literal-pathspecs", "ls-files", "-s", "-z", "--", &path];
+        let entries = self.git(&args)?;
+        let special = String::from_utf8_lossy(&entries)
+            .split_terminator('\0')
+            .find_map(|entry| match entry.split(' ').next() {
+                Some("120000") => Some("a symbolic link"),
+                Some("160000") => Some("a submodule"),
+                _ => None,
+            });
+        if let Some(special) = special {
+            return Err(Error {
+                command: format!("ls-files {path}"),
+                message: format!("{special}, which has to be resolved with git"),
+            });
+        }
         let stage = |n: u8, required: bool| -> Result<String, Error> {
             let spec = format!(":{n}:{path}");
             match self.git(&["show", &spec]) {

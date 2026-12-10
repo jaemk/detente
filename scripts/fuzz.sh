@@ -28,7 +28,8 @@ if [[ ${1:-} == coverage ]]; then
   [[ ${#targets[@]} -gt 0 ]] || targets=(merge markers diff motions settings mcp github)
   host=$(rustc -vV | sed -n 's/^host: //p')
   # No sanitizer: the workspace forbids unsafe code, and it would take most of the memory.
-  CARGO_BUILD_JOBS=2 cargo +nightly fuzz build -s none
+  # The larger stack is for LLVM, which has overflowed the default building the instrumented crate.
+  RUST_MIN_STACK=16777216 CARGO_BUILD_JOBS=2 cargo +nightly fuzz build -s none
   failed=()
   for target in "${targets[@]}"; do
     dir=$root/local/fuzz/coverage/$target
