@@ -1,0 +1,11 @@
+theme = "dark"
+vim = true
+raise = false
+
+[github]
+token = "env"
+token_env = "PAT"
+
+[colors.dark]
+background = "#101010"
+keyword = "#fff"
