@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving in the code view no longer silently overwrites a file changed on disk since it was opened; saving again does.
+- A tab with unsaved edits in a file navigated away from is no longer closed.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

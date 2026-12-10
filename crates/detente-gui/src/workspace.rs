@@ -57,7 +57,7 @@ impl View {
     /// Whether the view has unsaved edits.
     pub fn modified(&self, cx: &gpui::App) -> bool {
         match self {
-            View::Code(v) => v.read(cx).modified(cx),
+            View::Code(v) => v.read(cx).has_unsaved(cx),
             View::Diff(_) => false,
         }
     }
