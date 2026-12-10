@@ -45,6 +45,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The app goes on taking connections after one fails to be accepted for a passing reason, such as running out of file descriptors.
 - Two apps started at once, over a socket left by one that exited, no longer leave one running where nothing can reach it.
 - The magic wand (`detente resolve` and the conflict view) no longer panics on some conflicts: the word-level diff could report overlapping changes for one side.
 - On GNOME, the agent's window comes to the front: the app connects to the X server (Xwayland) there while `raise` is on, since GNOME does not let a Wayland window raise itself. The `display` setting (`auto`, `wayland`, `x11`) overrides this.

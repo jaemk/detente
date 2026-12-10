@@ -8,6 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use crate::command::{Command, Outcome, Request, Response, Target};
 
@@ -138,8 +139,9 @@ impl Server {
     {
         let handler = Arc::new(handler);
         let closed = Arc::new(closed);
-        for (stream, number) in self.listener.incoming().zip(1..) {
-            let stream = stream?;
+        let mut number = 0;
+        accept(self.listener.incoming(), |stream| {
+            number += 1;
             let handler = Arc::clone(&handler);
             let closed = Arc::clone(&closed);
             thread::spawn(move || {
@@ -148,9 +150,39 @@ impl Server {
                 }
                 closed(number);
             });
-        }
-        Ok(())
+        })
     }
+}
+
+/// Hands each of `incoming`'s connections to `serve`, going on past errors that pass.
+fn accept<T>(
+    incoming: impl Iterator<Item = io::Result<T>>,
+    mut serve: impl FnMut(T),
+) -> io::Result<()> {
+    for stream in incoming {
+        match stream {
+            Ok(stream) => serve(stream),
+            Err(err) if passes(&err) => {
+                log_error(&err);
+                // Out of descriptors, the next accept fails at once until one is closed.
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+/// Whether accepting may work again later: the client gave up, a signal arrived, or the
+/// process or system ran short of descriptors or memory.
+fn passes(err: &io::Error) -> bool {
+    // The same numbers on Linux and macOS.
+    const ENFILE: i32 = 23;
+    const EMFILE: i32 = 24;
+    matches!(
+        err.kind(),
+        io::ErrorKind::ConnectionAborted | io::ErrorKind::Interrupted | io::ErrorKind::OutOfMemory
+    ) || matches!(err.raw_os_error(), Some(ENFILE | EMFILE))
 }
 
 fn log_error(err: &io::Error) {
@@ -585,6 +617,27 @@ mod tests {
                 .count();
             assert_eq!(servers, 1, "round {round}");
         }
+    }
+
+    #[test]
+    fn accepting_goes_on_past_errors_that_pass() {
+        let os = io::Error::from_raw_os_error;
+        let incoming = [
+            Ok(1),
+            Err(os(24)),
+            Err(io::Error::from(io::ErrorKind::ConnectionAborted)),
+            Ok(2),
+            Err(os(9)),
+            Ok(3),
+        ];
+        let mut served = Vec::new();
+        let ended = accept(incoming.into_iter(), |n| served.push(n));
+        assert_eq!(served, [1, 2]);
+        assert_eq!(
+            ended.unwrap_err().raw_os_error(),
+            Some(9),
+            "a bad descriptor"
+        );
     }
 
     #[test]
