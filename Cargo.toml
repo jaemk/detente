@@ -5,7 +5,7 @@ members = ["crates/*", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.3.2-dev"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -21,8 +21,8 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-detente-core = { path = "crates/detente-core", version = "0.3.2-dev" }
-detente-gui = { path = "crates/detente-gui", version = "0.3.2-dev" }
+detente-core = { path = "crates/detente-core", version = "0.3.2" }
+detente-gui = { path = "crates/detente-gui", version = "0.3.2" }
 
 # Full debuginfo makes linking the gpui test binaries memory hungry; line
 # tables keep line numbers in backtraces.
