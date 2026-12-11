@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-11
+
 ### Added
 
 - The pull request header has GitHub, which opens the pull request's page, and Refresh (`f5`, `secondary-r`), which reads it from GitHub again.
