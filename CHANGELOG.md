@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The pull request header has GitHub, which opens the pull request's page, and Refresh (`f5`, `secondary-r`), which reads it from GitHub again.
+- The conversation panel's thread list shows each thread's state and comment count; clicking a thread shows its comments there with Reply, Resolve, and Go to code. Unresolved only filters the list.
+
 ## [0.3.1] - 2026-12-11
 
 ### Changed

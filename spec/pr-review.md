@@ -22,7 +22,13 @@ review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 three groups in the side panel for the repository of the focused pane's view (else the first
 view's), read off the UI thread, with Refresh and Close; choosing one reads it, fetches its
 commits, records it as viewed, and shows it in the focused pane, and a failure shows in the
-panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`).
+panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`). The
+header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
+reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
+shown file, the description's toggle, the reply box when its thread remains, and the threads
+open in the conversation panel; a failure shows in the header and leaves the view as it was
+(`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
+There is no automatic refresh.
 
 ## REVIEW-2 Overview
 
@@ -95,8 +101,12 @@ opened again (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/gith
 While reading code, a side panel lists the top-level comments and reviews, newest first, and
 can be collapsed. Selecting a review thread there jumps to its line.
 
-Built: the panel lists the review threads (where, the first author and comment line, resolved
-or outdated, and the count open); clicking one shows its file at its first line, expanding the
+Built: the panel lists the review threads (where, the first author and comment line, its state:
+open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
+count open), and Unresolved only leaves out resolved ones. Clicking one opens it in the list,
+with its comments as Markdown, Go to code, Reply, and Resolve (or Unresolve), without moving
+the diff; the reply box opens in the list, with REVIEW-4's Reply now and Add to review, and
+closes when the thread is closed. Go to code shows its file at its first line, expanding the
 thread and the file when collapsed, and gives the diff the focus
 (`crates/detente-gui/tests/pulls.rs`). The timeline is REVIEW-2's.
 

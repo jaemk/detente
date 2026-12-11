@@ -550,6 +550,145 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub answers replies with the comment sent; reading the pull request again fails.
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap();
+                if !query.contains("Reply") {
+                    return Err("offline".into());
+                }
+                Ok(
+                    json!({"data": {"addPullRequestReviewThreadReply": {"comment": {
+                    "id": "C_r", "author": {"login": "me"}, "body": body["variables"]["body"],
+                    "createdAt": "2026-12-06T00:00:00Z", "url": "u"}}}}),
+                )
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("b.rs", Side::Right, Some(1), "old"),
+    ];
+    pull.threads[1].resolved = true;
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull.clone()),
+            base: fork.clone(),
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let mut open: Vec<String> = d.panel_threads.iter().cloned().collect();
+            open.sort();
+            (open, d.replying, d.reply_in_panel, d.path().to_owned())
+        })
+    };
+
+    // Opening a thread in the list shows it there and leaves the diff where it is.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(1, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(
+        state(vcx),
+        (vec!["T_old".into()], None, false, "a.rs".into())
+    );
+
+    // Replying from the list opens the box there, on a resolved thread of another file too.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(Some(0), window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(
+        state(vcx),
+        (
+            vec!["T_new".into(), "T_old".into()],
+            Some(0),
+            true,
+            "a.rs".into()
+        )
+    );
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text("thanks", window, cx)));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.send_reply(false, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let comments = vcx.update(|_, cx| {
+        diff.read(cx).pull.as_ref().unwrap().threads[0]
+            .comments
+            .iter()
+            .map(|c| c.body.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(comments, ["new", "thanks"]);
+    assert_eq!(state(vcx).1, None, "the box closes once sent");
+
+    // Closing a thread being replied to in the list closes the box.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(Some(1), window, cx)))
+        .unwrap();
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(1, window, cx)))
+        .unwrap();
+    assert_eq!(
+        state(vcx),
+        (vec!["T_new".into()], None, false, "a.rs".into())
+    );
+
+    // Refreshing reads the pull request again (F5): when that fails, the view stays.
+    vcx.update(|window, cx| {
+        let focus = diff.focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    vcx.simulate_keystrokes("f5");
+    vcx.run_until_parked();
+    let (refreshing, error) =
+        vcx.update(|_, cx| (diff.read(cx).refreshing, diff.read(cx).sync_error.clone()));
+    assert!(!refreshing);
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("could not refresh: ")),
+        "{error:?}"
+    );
+
+    // What it read replaces the pull request, keeping the reply box and the threads open
+    // in the list, now at their new places.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(Some(0), window, cx)))
+        .unwrap();
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.description = false));
+    let mut read = pull.clone();
+    read.title = "Fix, again".into();
+    read.threads
+        .insert(0, thread("b.rs", Side::Right, Some(1), "newer"));
+    read.threads.remove(2);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.update_pull(read, fork, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(
+        state(vcx),
+        (vec!["T_new".into()], Some(1), true, "a.rs".into())
+    );
+    let (title, description) = vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        (d.pull.as_ref().unwrap().title.clone(), d.description)
+    });
+    assert_eq!((title.as_str(), description), ("Fix, again", false));
+}
+
+#[gpui::test]
 fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub refuses the first commit and makes the next one.

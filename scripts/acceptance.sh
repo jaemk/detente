@@ -214,16 +214,23 @@ scenario_pull() {
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
   gui click 442 313
   sleep 0.3
-  gui click 994 129
+  gui click 844 129
   sleep 0.5
-  shot conversation "the header's 'Conversation (5)' opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with src/lib.rs:12 (reviewer: Why **multiply** here?), src/lib.rs:80 resolved and dimmed, src/lib.rs:5 outdated (ghost: Typo.); Timeline of 5 dated lines (commit, review request, 'reviewer requested changes' in red with 'See the f3 thread.' in a card, 'someone commented' with 'Answered there.' (each card with Quote), label added); a comment box with Comment at the bottom"
-  focus
-  key F7
+  shot conversation "the header's 'Conversation (5)' (now Hide conversation, beside Refresh and GitHub) opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in green; reviewer: Why **multiply** here?), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in yellow; ghost: Typo.); the Timeline below them, scrolled; a comment box with Comment at the bottom"
+  # In the diff, clear of the conversation panel.
+  gui click 600 400
+  key F7 F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and Show"
   gui click 820 652
   sleep 0.5
-  shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads put the cursor on line 79 (status '79 -> 79') and expanded the thread in full (with Hide and Unresolve)"
+  shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
+  gui click 802 723
+  sleep 0.5
+  shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with Hide and Unresolve)"
+  gui click 1086 562
+  sleep 0.5
+  shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'ghost: Typo.') in Threads, still '2 open of 3'"
   gui click 275 362
   sleep 0.5
   shot unviewed "with Unviewed checked (beside the 'Filter: path, *.rs, !test' box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"

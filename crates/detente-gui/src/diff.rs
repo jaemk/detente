@@ -27,7 +27,7 @@ use gpui::{
 
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, NewComment, NextChange,
-    NextFile, PageDown, PageUp, PreviousChange, PreviousFile, ToggleViewed,
+    NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull, ToggleViewed,
 };
 
 mod conversation;
@@ -173,6 +173,14 @@ pub struct DiffView {
     pub sync_error: Option<String>,
     /// The thread (an index into the pull request's) the reply box is open on.
     pub replying: Option<usize>,
+    /// Whether the reply box is in the conversation panel rather than under the thread's lines.
+    pub reply_in_panel: bool,
+    /// Threads open in the conversation panel's list, by node id (REVIEW-5).
+    pub panel_threads: HashSet<String>,
+    /// Whether the conversation panel lists only unresolved threads.
+    pub unresolved_only: bool,
+    /// Whether the pull request is being read again.
+    pub refreshing: bool,
     /// Resolved threads shown in full, by node id; the others show one line (REVIEW-4).
     pub expanded: HashSet<String>,
     /// Whether a reply, comment, or review is being sent.
@@ -344,6 +352,10 @@ impl DiffView {
             description: false,
             sync_error: None,
             replying: None,
+            reply_in_panel: false,
+            panel_threads: HashSet::new(),
+            unresolved_only: false,
+            refreshing: false,
             expanded: HashSet::new(),
             sending: false,
             reply: cx.new(|cx| {
@@ -405,6 +417,69 @@ impl DiffView {
         self.lay_out();
         window.set_window_title(&self.title());
         cx.notify();
+    }
+
+    /// Reads the shown pull request from GitHub again, with its commits, off the UI thread,
+    /// then shows it with [`DiffView::update_pull`]. When it cannot be read, the error is shown
+    /// and the view stays as it was.
+    pub fn refresh_pull(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if self.refreshing {
+            return Err("the pull request is being read".into());
+        }
+        let (root, url) = (self.repo.root().to_path_buf(), pull.url.clone());
+        self.refreshing = true;
+        self.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let loaded =
+            cx.background_spawn(async move { github::load(&root, &url, &mut connect.0()?) });
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = loaded.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.refreshing = false;
+                let shown = loaded
+                    .and_then(|loaded| this.update_pull(loaded.pull, loaded.base, window, cx));
+                if let Err(error) = shown {
+                    this.sync_error = Some(format!("could not refresh: {error}"));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Shows `pull`, diffed from `base` to its head, in place of the pull request shown,
+    /// keeping the shown file, the description's toggle, the reply box (when its thread is
+    /// still there), and the threads open in the conversation. A diff limited to some commits
+    /// shows all the changes again.
+    pub fn update_pull(
+        &mut self,
+        pull: PullRequest,
+        base: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let replying = self.replying.and_then(|i| self.thread_id(i).ok());
+        let description = self.description;
+        self.base = base;
+        self.rev = Some(pull.head_oid.clone());
+        self.set_pull(pull, window, cx);
+        self.description = description;
+        let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
+        self.replying = replying.and_then(|id| threads.iter().position(|t| t.id == id));
+        let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
+        self.panel_threads.retain(|id| ids.contains(id));
+        if self.replying.is_none() {
+            self.reply_in_panel = false;
+        }
+        self.reload(window, cx)
     }
 
     /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its
@@ -1621,10 +1696,36 @@ impl DiffView {
         Ok(())
     }
 
-    /// Opens the reply box on thread `index` of the pull request, or closes it with `None`.
+    /// Opens the reply box on thread `index` of the pull request, under its lines, or closes it
+    /// with `None`.
     pub fn open_reply(
         &mut self,
         index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.open_reply_in(index, false, window, cx)
+    }
+
+    /// Opens the reply box on thread `index` of the pull request in the conversation panel's
+    /// list of threads, opening the thread there, or closes it with `None` (REVIEW-5).
+    pub fn open_panel_reply(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if let Some(index) = index {
+            let id = self.thread_id(index)?;
+            self.panel_threads.insert(id);
+        }
+        self.open_reply_in(index, true, window, cx)
+    }
+
+    fn open_reply_in(
+        &mut self,
+        index: Option<usize>,
+        panel: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -1636,8 +1737,10 @@ impl DiffView {
                 .update(cx, |state, cx| state.set_value("", window, cx));
         }
         self.replying = index;
+        self.reply_in_panel = panel && index.is_some();
         self.lay_out();
         match index {
+            Some(_) if panel => self.reply.update(cx, |state, cx| state.focus(window, cx)),
             Some(index) => {
                 let item = self.items.iter().position(|item| match item {
                     Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
@@ -1721,6 +1824,7 @@ impl DiffView {
                         }
                         if this.replying == Some(index) {
                             this.replying = None;
+                            this.reply_in_panel = false;
                         }
                         this.lay_out();
                     }
@@ -1794,6 +1898,25 @@ impl DiffView {
                     )
                 })
         };
+        let url = pull.url.clone();
+        let github = Button::new("open-on-github")
+            .ghost()
+            .label("GitHub")
+            .tooltip(format!("Open {url}"))
+            .on_click(move |_, _, cx| cx.open_url(&url));
+        let refresh = Button::new("refresh-pull")
+            .ghost()
+            .label(if self.refreshing {
+                "Refreshing..."
+            } else {
+                "Refresh"
+            })
+            .disabled(self.refreshing)
+            .tooltip("Read the pull request again (F5)")
+            .on_click(cx.listener(|this, _, window, cx| {
+                let result = this.refresh_pull(window, cx);
+                this.report(result, cx);
+            }));
         let has_body = !pull.body.trim().is_empty();
         let toggle = has_body.then(|| {
             Button::new("description")
@@ -1839,6 +1962,8 @@ impl DiffView {
                     )
                     .children(toggle)
                     .child(conversation)
+                    .child(refresh)
+                    .child(github)
                     .child(review),
             )
             .child(
@@ -2634,7 +2759,7 @@ impl DiffView {
                         .children(toggle),
                 )
                 .children(comments)
-                .child(self.thread_actions(i, thread.resolved, cx))
+                .child(self.thread_actions(i, thread.resolved, false, cx))
                 .when(rows.is_some(), |d| {
                     d.cursor_pointer().on_click(
                         cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
@@ -2668,26 +2793,39 @@ impl DiffView {
             .into_any_element()
     }
 
-    /// Thread `i`'s reply box when it is open, else its Reply button, and its Resolve or
-    /// Unresolve button.
-    fn thread_actions(&self, i: usize, resolved: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Thread `i`'s reply box when it is open here (in the conversation panel when `panel`,
+    /// else under the thread's lines), else its Reply button, and its Resolve or Unresolve
+    /// button.
+    pub(super) fn thread_actions(
+        &self,
+        i: usize,
+        resolved: bool,
+        panel: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let resolve = Button::new(("resolve", i))
             .ghost()
             .small()
             .label(if resolved { "Unresolve" } else { "Resolve" })
             .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
                 if let Err(error) = this.set_resolved(i, !resolved, cx) {
                     this.sync_error = Some(error);
                     cx.notify();
                 }
             }));
-        if self.replying != Some(i) {
+        if self.replying != Some(i) || self.reply_in_panel != panel {
             let reply = Button::new(("reply", i))
                 .ghost()
                 .small()
                 .label("Reply")
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let result = this.open_reply(Some(i), window, cx);
+                    cx.stop_propagation();
+                    let result = if panel {
+                        this.open_panel_reply(Some(i), window, cx)
+                    } else {
+                        this.open_reply(Some(i), window, cx)
+                    };
                     this.report(result, cx);
                 }));
             return h_flex()
@@ -3008,6 +3146,10 @@ impl Render for DiffView {
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
+            .on_action(cx.listener(|this, _: &RefreshPull, window, cx| {
+                let result = this.refresh_pull(window, cx);
+                this.report(result, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.go_to_definition(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),

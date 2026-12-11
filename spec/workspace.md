@@ -194,6 +194,7 @@ Keys, in the `Diff` key context:
 | PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
+| RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
 | OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |
 | FindReferences (the references to the caret's identifier) | shift-f12 |
 | CaretLeft / CaretRight | left / right |

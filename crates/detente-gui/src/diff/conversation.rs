@@ -158,6 +158,167 @@ impl DiffView {
         Ok(())
     }
 
+    /// Opens thread `index` in the conversation panel's list, with its comments and replies,
+    /// or closes it there (REVIEW-5).
+    pub fn toggle_panel_thread(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let id = self
+            .pull
+            .as_ref()
+            .and_then(|p| p.threads.get(index))
+            .ok_or("no such thread")?
+            .id
+            .clone();
+        if !self.panel_threads.remove(&id) {
+            self.panel_threads.insert(id);
+        } else if self.replying == Some(index) && self.reply_in_panel {
+            self.open_panel_reply(None, window, cx)?;
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    /// Whether the conversation panel lists only unresolved threads, or all of them.
+    pub fn set_unresolved_only(&mut self, only: bool, cx: &mut Context<Self>) {
+        self.unresolved_only = only;
+        cx.notify();
+    }
+
+    /// Thread `i` in the conversation panel's list: where it is, its state, and who started it,
+    /// and while open there, its comments with Go to code, Reply, and Resolve.
+    fn panel_thread(&self, i: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thread = self.pull.as_ref()?.threads.get(i)?;
+        if self.unresolved_only && thread.resolved {
+            return None;
+        }
+        let theme = cx.theme();
+        let (muted, border, hover, warning, success) = (
+            theme.muted_foreground,
+            theme.border,
+            theme.list_hover,
+            theme.warning,
+            theme.success,
+        );
+        let at = match thread.line.or(thread.original_line) {
+            Some(line) => format!("{}:{line}", thread.path),
+            None => thread.path.clone(),
+        };
+        let (state, color) = match (thread.resolved, thread.outdated) {
+            (true, _) => ("resolved", muted),
+            (false, true) => ("outdated", warning),
+            (false, false) => ("open", success),
+        };
+        let count = match thread.comments.len() {
+            1 => "1 comment".to_owned(),
+            n => format!("{n} comments"),
+        };
+        let pending = thread.comments.iter().any(|c| c.pending);
+        let open = self.panel_threads.contains(&thread.id);
+        let first = thread.comments.first();
+        let author = first
+            .and_then(|c| c.author.clone())
+            .unwrap_or("ghost".into());
+        let excerpt = first
+            .and_then(|c| c.body.lines().find(|l| !l.trim().is_empty()))
+            .unwrap_or("")
+            .to_owned();
+        let head = v_flex()
+            .id(("thread-link", i))
+            .px_1()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|d| d.bg(hover))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(muted)
+                            .child(at),
+                    )
+                    .when(pending, |d| {
+                        d.child(div().flex_none().text_color(warning).child("pending"))
+                    })
+                    .child(div().flex_none().text_color(muted).child(count))
+                    .child(div().flex_none().text_color(color).child(state)),
+            )
+            .when(!open, |d| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .when(thread.resolved, |d| d.text_color(muted))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(format!("{author}: {excerpt}")),
+                )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let result = this.toggle_panel_thread(i, window, cx);
+                this.report(result, cx);
+            }));
+        if !open {
+            return Some(head.into_any_element());
+        }
+        let comments = thread.comments.iter().enumerate().map(|(j, comment)| {
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(comment.author.clone().unwrap_or("ghost".into()))
+                        .child(comment.created_at.get(..10).unwrap_or("").to_owned())
+                        .when(comment.pending, |d| {
+                            d.child(div().text_color(warning).child("pending"))
+                        }),
+                )
+                .child(TextView::markdown(
+                    ("panel-comment", i * 1000 + j),
+                    super::review::shown_body(&comment.body),
+                ))
+        });
+        let go = Button::new(("go-to-thread", i))
+            .ghost()
+            .small()
+            .label("Go to code")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let result = this.go_to_thread(i, window, cx);
+                this.report(result, cx);
+            }));
+        let resolved = thread.resolved;
+        Some(
+            v_flex()
+                .id(("panel-thread", i))
+                .gap_2()
+                .p_1()
+                .border_1()
+                .rounded_md()
+                .border_color(border)
+                .child(head)
+                .child(v_flex().px_1().gap_2().children(comments))
+                .child(
+                    v_flex()
+                        .px_1()
+                        .gap_1()
+                        .child(h_flex().child(go))
+                        .child(self.thread_actions(i, resolved, true, cx)),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The header's Conversation button.
     pub(super) fn conversation_button(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Button {
         let open = self.conversation;
@@ -174,6 +335,10 @@ impl DiffView {
     /// The conversation panel, when it is open on a pull request.
     pub(super) fn conversation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.conversation)?;
+        let count = pull.threads.len();
+        let links: Vec<_> = (0..count)
+            .filter_map(|i| self.panel_thread(i, cx))
+            .collect();
         let theme = cx.theme();
         let (muted, border, bg) = (theme.muted_foreground, theme.border, theme.background);
         let heading = |text: &'static str| div().text_xs().text_color(muted).child(text);
@@ -242,71 +407,27 @@ impl DiffView {
                 )
             });
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
-        let threads = (!pull.threads.is_empty()).then(|| {
-            let links = pull.threads.iter().enumerate().map(|(i, thread)| {
-                let at = match thread.line.or(thread.original_line) {
-                    Some(line) => format!("{}:{line}", thread.path),
-                    None => thread.path.clone(),
-                };
-                let first = thread.comments.first();
-                let author = first
-                    .and_then(|c| c.author.clone())
-                    .unwrap_or("ghost".into());
-                let excerpt = first
-                    .and_then(|c| c.body.lines().find(|l| !l.trim().is_empty()))
-                    .unwrap_or("")
-                    .to_owned();
-                let state = if thread.resolved {
-                    Some("resolved")
-                } else if thread.outdated {
-                    Some("outdated")
-                } else {
-                    None
-                };
-                v_flex()
-                    .id(("thread-link", i))
-                    .px_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(theme.list_hover))
-                    .when(thread.resolved, |d| d.text_color(muted))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .text_xs()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_color(muted)
-                                    .child(at),
-                            )
-                            .children(state.map(|s| div().flex_none().text_color(muted).child(s))),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("{author}: {excerpt}")),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let result = this.go_to_thread(i, window, cx);
-                        this.report(result, cx);
-                    }))
-            });
+        let only = self.unresolved_only;
+        let threads = (count > 0).then(|| {
+            let filter = Button::new("unresolved-only")
+                .ghost()
+                .xsmall()
+                .label(if only { "Show all" } else { "Unresolved only" })
+                .on_click(cx.listener(move |this, _, _, cx| this.set_unresolved_only(!only, cx)));
             v_flex()
                 .gap_1()
                 .child(
-                    h_flex().gap_2().child(heading("Threads")).child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(format!("{open} open of {}", pull.threads.len())),
-                    ),
+                    h_flex()
+                        .gap_2()
+                        .child(heading("Threads"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!("{open} open of {count}")),
+                        )
+                        .child(filter),
                 )
                 .children(links)
         });
