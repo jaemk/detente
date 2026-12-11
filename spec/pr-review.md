@@ -105,7 +105,8 @@ Built: the panel lists the review threads (where, the first author and comment l
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
 count open), and Unresolved only leaves out resolved ones. Checks, reviewers, labels, threads,
 and the timeline are cards under bold headings on a tinted panel, and the description is a
-tinted block under the header, so the areas tell apart. Clicking one opens it in the list,
+tinted block under the header, so the areas tell apart. A user shows as `login (Display
+Name)` wherever GitHub gives a name different from the login (`timeline::handle`). Clicking one opens it in the list,
 with its comments as Markdown, Go to code, Reply, and Resolve (or Unresolve), without moving
 the diff; the reply box opens in the list, with REVIEW-4's Reply now and Add to review, and
 closes when the thread is closed. Go to code shows its file at its first line, expanding the

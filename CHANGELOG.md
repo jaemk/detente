@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Pull request authors, commenters, reviewers, and timeline actors show their display name in parentheses after their handle, e.g. `ann (Ann Lee)`, when they have one.
 - The side panel (activity, questions, findings, and the others) can be resized by dragging its left edge and hidden to a strip with Hide or `secondary-alt-b`; it shows again by itself when the agent waits on something in it.
 - A search for definitions or references says `searching for NAME...` in the status bar of the code view and the diff while it runs, and a definition search that finds nothing says so.
 

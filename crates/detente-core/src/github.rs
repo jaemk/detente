@@ -572,7 +572,7 @@ fn side(side: Side) -> &'static str {
     }
 }
 
-const COMMENT_FIELDS: &str = "id author { login } body createdAt url state";
+const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state";
 
 /// The fields of a review thread read into a [`ReviewThread`].
 fn thread_fields() -> String {
@@ -593,7 +593,7 @@ fn pull_query() -> String {
   repository(owner: $owner, name: $name) {{
     pullRequest(number: $number) {{
       id number title body url state isDraft
-      author {{ login }}
+      author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
       headRepository {{ nameWithOwner }}
       additions deletions
@@ -764,7 +764,7 @@ impl Client {
         let query = "query($requested: String!, $mine: String!) { \
              requested: search(type: ISSUE, query: $requested, first: 50) { nodes { ...pull } } \
              mine: search(type: ISSUE, query: $mine, first: 50) { nodes { ...pull } } } \
-             fragment pull on PullRequest { number title url isDraft updatedAt author { login } }";
+             fragment pull on PullRequest { number title url isDraft updatedAt author { login ... on User { name } } }";
         let search =
             |filter: &str| format!("repo:{repository} is:pr is:open {filter} sort:updated-desc");
         let data = self.graphql(
@@ -787,7 +787,7 @@ impl Client {
                             .as_u64()
                             .ok_or("a pull request has no number")?,
                         title: node["title"].as_str().unwrap_or_default().to_owned(),
-                        author: node["author"]["login"].as_str().map(str::to_owned),
+                        author: timeline::handle(&node["author"]),
                         draft: node["isDraft"].as_bool().unwrap_or(false),
                         updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
                         url: node["url"].as_str().unwrap_or_default().to_owned(),
@@ -908,7 +908,7 @@ impl Client {
     pub fn add_comment(&mut self, pull: &str, body: &str) -> Result<TimelineItem, String> {
         let query = "mutation($pull: ID!, $body: String!) { \
              addComment(input: {subjectId: $pull, body: $body}) { commentEdge { node { \
-             __typename id createdAt author { login } body url } } } }";
+             __typename id createdAt author { login ... on User { name } } body url } } } }";
         let data = self.graphql(query, json!({ "pull": pull, "body": body }))?;
         let node = &data["addComment"]["commentEdge"]["node"];
         timeline::item(node)?.ok_or_else(|| "GitHub sent no comment".to_owned())
@@ -1057,7 +1057,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         url: text(node, "url")?,
         state,
         draft: node["isDraft"].as_bool().unwrap_or(false),
-        author: node["author"]["login"].as_str().map(str::to_owned),
+        author: timeline::handle(&node["author"]),
         base_ref: text(node, "baseRefName")?,
         head_ref: text(node, "headRefName")?,
         base_oid: text(node, "baseRefOid")?,
@@ -1107,7 +1107,7 @@ fn review_thread(node: &Value) -> Result<ReviewThread, String> {
 fn review_comment(node: &Value) -> Result<ReviewComment, String> {
     Ok(ReviewComment {
         id: text(node, "id")?,
-        author: node["author"]["login"].as_str().map(str::to_owned),
+        author: timeline::handle(&node["author"]),
         body: text(node, "body").unwrap_or_default(),
         created_at: text(node, "createdAt")?,
         url: text(node, "url")?,
