@@ -157,8 +157,8 @@ impl TimelineItem {
 /// The overview fields read with the first page (labels, reviewers, checks).
 pub(super) const OVERVIEW_FIELDS: &str = "
       labels(first: 20) { nodes { name color } }
-      reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
-      latestReviews(first: 20) { nodes { author { login } state } }
+      reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login name } ... on Team { name } } } }
+      latestReviews(first: 20) { nodes { author { login ... on User { name } } state } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 50) { nodes {
         __typename
         ... on CheckRun { name conclusion status detailsUrl }
@@ -175,24 +175,24 @@ pub(super) const TIMELINE_FIELDS: &str = "
         nodes {
           __typename
           ... on PullRequestCommit { commit { oid messageHeadline committedDate
-            author { name user { login } } } }
-          ... on HeadRefForcePushedEvent { createdAt actor { login }
+            author { name user { login name } } } }
+          ... on HeadRefForcePushedEvent { createdAt actor { login ... on User { name } }
             beforeCommit { oid } afterCommit { oid } }
-          ... on PullRequestReview { id submittedAt createdAt author { login } state body url }
-          ... on IssueComment { id createdAt author { login } body url }
-          ... on ReviewRequestedEvent { createdAt actor { login }
-            requestedReviewer { ... on User { login } ... on Team { name } } }
-          ... on ReviewRequestRemovedEvent { createdAt actor { login }
-            requestedReviewer { ... on User { login } ... on Team { name } } }
-          ... on LabeledEvent { createdAt actor { login } label { name } }
-          ... on UnlabeledEvent { createdAt actor { login } label { name } }
-          ... on ClosedEvent { createdAt actor { login } }
-          ... on ReopenedEvent { createdAt actor { login } }
-          ... on MergedEvent { createdAt actor { login } commit { oid } }
-          ... on ReadyForReviewEvent { createdAt actor { login } }
-          ... on ConvertToDraftEvent { createdAt actor { login } }
-          ... on RenamedTitleEvent { createdAt actor { login } previousTitle currentTitle }
-          ... on ReviewDismissedEvent { createdAt actor { login } dismissalMessage }
+          ... on PullRequestReview { id submittedAt createdAt author { login ... on User { name } } state body url }
+          ... on IssueComment { id createdAt author { login ... on User { name } } body url }
+          ... on ReviewRequestedEvent { createdAt actor { login ... on User { name } }
+            requestedReviewer { ... on User { login name } ... on Team { name } } }
+          ... on ReviewRequestRemovedEvent { createdAt actor { login ... on User { name } }
+            requestedReviewer { ... on User { login name } ... on Team { name } } }
+          ... on LabeledEvent { createdAt actor { login ... on User { name } } label { name } }
+          ... on UnlabeledEvent { createdAt actor { login ... on User { name } } label { name } }
+          ... on ClosedEvent { createdAt actor { login ... on User { name } } }
+          ... on ReopenedEvent { createdAt actor { login ... on User { name } } }
+          ... on MergedEvent { createdAt actor { login ... on User { name } } commit { oid } }
+          ... on ReadyForReviewEvent { createdAt actor { login ... on User { name } } }
+          ... on ConvertToDraftEvent { createdAt actor { login ... on User { name } } }
+          ... on RenamedTitleEvent { createdAt actor { login ... on User { name } } previousTitle currentTitle }
+          ... on ReviewDismissedEvent { createdAt actor { login ... on User { name } } dismissalMessage }
         }
       }";
 
@@ -204,11 +204,17 @@ fn lower(value: &Value) -> Option<String> {
     value.as_str().map(str::to_lowercase)
 }
 
+/// A user as `login (Display Name)`, or the login alone when the name is missing or the same.
+pub(super) fn handle(user: &Value) -> Option<String> {
+    let login = user["login"].as_str()?;
+    match user["name"].as_str().map(str::trim) {
+        Some(name) if !name.is_empty() && name != login => Some(format!("{login} ({name})")),
+        _ => Some(login.to_owned()),
+    }
+}
+
 fn reviewer_name(value: &Value) -> Option<String> {
-    value["login"]
-        .as_str()
-        .or(value["name"].as_str())
-        .map(str::to_owned)
+    handle(value).or(value["name"].as_str().map(str::to_owned))
 }
 
 pub(super) fn labels(node: &Value) -> Vec<Label> {
@@ -226,7 +232,7 @@ pub(super) fn labels(node: &Value) -> Vec<Label> {
 pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
     let reviewed = nodes(&node["latestReviews"]).filter_map(|r| {
         Some(Reviewer {
-            name: r["author"]["login"].as_str()?.to_owned(),
+            name: handle(&r["author"])?,
             state: lower(&r["state"]),
         })
     });
@@ -280,16 +286,13 @@ pub(super) fn items(timeline: &Value) -> Result<Vec<TimelineItem>, String> {
 
 pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
     let kind = node["__typename"].as_str().unwrap_or_default();
-    let actor = node["actor"]["login"].as_str().map(str::to_owned);
+    let actor = handle(&node["actor"]);
     let at = || text(node, "createdAt");
     let (at, actor, event) = match kind {
         "PullRequestCommit" => {
             let commit = &node["commit"];
             let author = &commit["author"];
-            let actor = author["user"]["login"]
-                .as_str()
-                .or(author["name"].as_str())
-                .map(str::to_owned);
+            let actor = handle(&author["user"]).or(author["name"].as_str().map(str::to_owned));
             let event = Event::Commit {
                 oid: text(commit, "oid")?,
                 headline: text(commit, "messageHeadline").unwrap_or_default(),
@@ -315,11 +318,7 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
                 url: text(node, "url").unwrap_or_default(),
             };
             let at = text(node, "submittedAt").or_else(|_| at())?;
-            (
-                at,
-                node["author"]["login"].as_str().map(str::to_owned),
-                event,
-            )
+            (at, handle(&node["author"]), event)
         }
         "IssueComment" => {
             let event = Event::Comment {
@@ -327,11 +326,7 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
                 body: text(node, "body").unwrap_or_default(),
                 url: text(node, "url").unwrap_or_default(),
             };
-            (
-                at()?,
-                node["author"]["login"].as_str().map(str::to_owned),
-                event,
-            )
+            (at()?, handle(&node["author"]), event)
         }
         "ReviewRequestedEvent" | "ReviewRequestRemovedEvent" => {
             let reviewer = reviewer_name(&node["requestedReviewer"]);
@@ -378,6 +373,36 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_user_shows_as_the_login_and_the_display_name() {
+        let shown = |user: Value| handle(&user);
+        assert_eq!(
+            shown(json!({"login": "ann", "name": "Ann Lee"})),
+            Some("ann (Ann Lee)".into())
+        );
+        assert_eq!(
+            shown(json!({"login": "ann", "name": null})),
+            Some("ann".into())
+        );
+        assert_eq!(
+            shown(json!({"login": "ann", "name": " "})),
+            Some("ann".into())
+        );
+        assert_eq!(
+            shown(json!({"login": "ann", "name": "ann"})),
+            Some("ann".into())
+        );
+        assert_eq!(shown(json!({"login": "bot"})), Some("bot".into()));
+        assert_eq!(shown(json!(null)), None);
+        // A team has a name and no login.
+        assert_eq!(reviewer_name(&json!({"name": "core"})), Some("core".into()));
+        assert_eq!(
+            reviewer_name(&json!({"login": "bob", "name": "Bob"})),
+            Some("bob (Bob)".into())
+        );
+    }
 
     #[test]
     fn items_are_summarized_in_a_line() {
