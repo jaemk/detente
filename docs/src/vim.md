@@ -1,6 +1,6 @@
 # Vim mode
 
-Set `vim = true` in the [settings](settings.md). Code views are then modal: in normal mode keys move the cursor and type nothing, and the status line names the mode. Diff views take vim's keys too.
+Set `vim = true` in the [settings](settings.md). Code views are then modal: in normal mode keys move the cursor, drawn as a block, and type nothing, and the status line names the mode. Diff views take vim's keys too.
 
 ![A visual line selection in a code view, with VISUAL LINE in the status line](images/vim.png)
 

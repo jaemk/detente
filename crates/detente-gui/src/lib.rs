@@ -158,6 +158,8 @@ actions!(
         AcceptFinding,
         /// Dismiss the selected finding, or reopen it when dismissed.
         DismissFinding,
+        /// Hide the side panel, or show it again (WORKSP-10).
+        ToggleSidePanel,
         /// Go to the next entry of the activity list (WORKSP-10).
         NextActivity,
         /// Go to the previous entry of the activity list.
@@ -300,6 +302,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f10", PreviousFinding, w),
         KeyBinding::new(secondary("cmd-alt-a", "ctrl-alt-a"), AcceptFinding, w),
         KeyBinding::new(secondary("cmd-alt-d", "ctrl-alt-d"), DismissFinding, w),
+        KeyBinding::new(secondary("cmd-alt-b", "ctrl-alt-b"), ToggleSidePanel, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),

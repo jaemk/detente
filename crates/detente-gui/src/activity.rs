@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use detente_core::command::{Lines, Style};
 use detente_core::navigate::Location;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
 
 use crate::code::style_color;
@@ -285,6 +285,8 @@ impl Workspace {
                     .id("activity-toggle")
                     .flex_1()
                     .cursor_pointer()
+                    .font_semibold()
+                    .text_color(fg)
                     .child(format!(
                         "{} Activity ({})",
                         if collapsed { ">" } else { "v" },

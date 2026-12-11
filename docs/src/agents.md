@@ -76,7 +76,7 @@ With a pull request shown, "Add N accepted to the review" adds the accepted ones
 
 The agent's moves take effect at once by default. With `follow_agent = false` in [Settings](settings.md), while you are using the window its opens and scrolls wait behind a bar; `alt-g` goes there. `raise = false` stops the agent bringing the window forward and marks it as wanting attention instead.
 
-Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` step through the entries.
+Tabs an agent opened have a dot before their label. The activity panel lists what it did, and `alt-]` and `alt-[` step through the entries. Drag the side panel's left edge to resize it; Hide (or `secondary-alt-b`) folds it to a strip. It opens by itself when the agent asks something.
 
 ## Sending context to the agent
 

@@ -308,6 +308,20 @@ impl CodeView {
             })
     }
 
+    /// The byte of the block drawn over the cursor's character: in normal and the visual
+    /// modes, not while a search is typed. Insert mode keeps the editor's bar.
+    pub(crate) fn vim_block(&self, cx: &App) -> Option<usize> {
+        if !self.vim_normal(cx) || self.vim.typing.is_some() {
+            return None;
+        }
+        let editor = self.editor.read(cx);
+        Some(
+            self.vim
+                .visual
+                .map_or(editor.cursor(), |visual| visual.head),
+        )
+    }
+
     /// The editor's text and the byte the cursor is at: in a visual mode the selection's
     /// moving end.
     fn vim_at(&self, cx: &App) -> (String, usize) {

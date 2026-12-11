@@ -148,6 +148,73 @@ fn several_definitions_open_a_picker(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn clicking_a_choice_goes_there_and_keeps_the_picker_open(cx: &mut TestAppContext) {
+    let (_dir, repo) = two_definitions();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    let click = |cx: &mut VisualTestContext, ix| {
+        view.update_in(cx, |v, window, cx| v.open_choice(ix, window, cx));
+        cx.run_until_parked();
+    };
+    click(cx, 1);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices.len(), 2, "still open");
+        assert_eq!((v.chosen, v.location.clone()), (1, at("util.rs", 1, 3)));
+    });
+    click(cx, 0);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices.len(), 2, "still open");
+        assert_eq!((v.chosen, v.location.clone()), (0, at("lib.rs", 0, 7)));
+        assert_eq!(v.back, vec![at("main.rs", 1, 6), at("util.rs", 1, 3)]);
+    });
+    click(cx, 0);
+    view.read_with(cx, |v, _| assert_eq!(v.back.len(), 2, "no new history"));
+
+    // The picker keeps the keys: arrows move in it and escape closes it, staying put.
+    cx.simulate_keystrokes("down");
+    view.read_with(cx, |v, _| assert_eq!(v.chosen, 1));
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert!(v.choices.is_empty());
+        assert_eq!(v.location, at("lib.rs", 0, 7));
+    });
+}
+
+#[gpui::test]
+fn a_search_shows_while_it_runs(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 9));
+    view.update_in(cx, |v, window, cx| v.find_references(window, cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.searching.as_deref(), Some("helper"));
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.searching, None, "done");
+        assert_eq!(v.status, "2 references to helper");
+    });
+}
+
+#[gpui::test]
+fn a_name_without_a_definition_says_so(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(
+        dir.path().join("main.rs"),
+        "fn main() {\n    nowhere();\n}\n",
+    )
+    .unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.searching, None);
+        assert_eq!(v.status, "no definition of nowhere");
+        assert_eq!(v.location, at("main.rs", 1, 6));
+    });
+}
+
+#[gpui::test]
 fn escape_closes_the_picker(cx: &mut TestAppContext) {
     let (_dir, repo) = two_definitions();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));

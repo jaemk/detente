@@ -11,8 +11,13 @@ throughout the app (titles, tab labels, diff headers).
 
 Secondary-click (Cmd on macOS, Ctrl elsewhere) on an identifier, or F12, opens its definition.
 With several candidates, a picker above the code lists each as `path:line` and its line,
-those in the file shown first: up/down move, enter goes, escape closes, and clicking a row
-goes. From the conflict view, the code view opens at the first candidate with the picker shown.
+those in the file shown first: up/down move, enter goes and closes, escape or Close closes,
+and clicking a row goes and leaves the picker open, with the keys, to go on to the others
+(`CodeView::open_choice`; history takes the first visit to each place only). From the
+conflict view, the code view opens at the first candidate with the picker shown. While a
+search runs the status bar says `searching for NAME...` (the diff's too, REVIEW-8), and one
+that finds nothing says `no definition of NAME`
+(`crates/detente-gui/tests/code.rs`).
 
 Definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/navigate.rs`):
 `git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,

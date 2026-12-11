@@ -17,7 +17,7 @@ use gpui::component::checkbox::Checkbox;
 use gpui::component::highlighter::SyntaxHighlighter;
 use gpui::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveText, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
@@ -141,6 +141,8 @@ pub struct DiffView {
     pub label: Option<String>,
     /// What the last definition search found (REVIEW-8), shown in the status bar.
     pub status: Option<String>,
+    /// The name being searched for, while a definition or reference search runs.
+    pub searching: Option<String>,
     /// The files changed, by path.
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
@@ -349,6 +351,7 @@ impl DiffView {
             pull: None,
             label: None,
             status: None,
+            searching: None,
             description: false,
             sync_error: None,
             replying: None,
@@ -1931,13 +1934,17 @@ impl DiffView {
                     cx.notify();
                 }))
         });
+        let (tint, line) = (theme.sidebar, theme.border);
         let body = (has_body && self.description).then(|| {
             div()
                 .id("pull-body")
                 .max_h(px(280.))
                 .overflow_y_scroll()
                 .px_3()
-                .pb_2()
+                .py_2()
+                .bg(tint)
+                .border_t_1()
+                .border_color(line)
                 .child(TextView::markdown(
                     ("pull-description", pull.number as usize),
                     pull.body.clone(),
@@ -1958,6 +1965,7 @@ impl DiffView {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
+                            .font_semibold()
                             .child(format!("#{} {}", pull.number, pull.title)),
                     )
                     .children(toggle)
@@ -2969,6 +2977,7 @@ impl Render for DiffView {
         } else {
             body.into_any_element()
         };
+        let searching = cx.theme().info;
         let diff = v_flex()
             .flex_1()
             .min_w_0()
@@ -3003,11 +3012,20 @@ impl Render for DiffView {
                     .border_t_1()
                     .border_color(border)
                     .child(
-                        h_flex().gap_2().child(at).children(comment).children(
-                            self.status
-                                .clone()
-                                .map(|s| div().text_color(muted).child(s)),
-                        ),
+                        h_flex()
+                            .gap_2()
+                            .child(at)
+                            .children(comment)
+                            .children(
+                                self.status
+                                    .clone()
+                                    .map(|s| div().text_color(muted).child(s)),
+                            )
+                            .children(self.searching.as_ref().map(|name| {
+                                div()
+                                    .text_color(searching)
+                                    .child(format!("searching for {name}..."))
+                            })),
                     )
                     .child(div().text_color(muted).child(place)),
             );

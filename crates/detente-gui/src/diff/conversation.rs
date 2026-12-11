@@ -5,7 +5,7 @@ use detente_core::github::{Event, PullRequest};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use std::path::PathBuf;
 
 use gpui::{
@@ -340,12 +340,32 @@ impl DiffView {
             .filter_map(|i| self.panel_thread(i, cx))
             .collect();
         let theme = cx.theme();
-        let (muted, border, bg) = (theme.muted_foreground, theme.border, theme.background);
-        let heading = |text: &'static str| div().text_xs().text_color(muted).child(text);
+        let (muted, border, bg, sidebar) = (
+            theme.muted_foreground,
+            theme.border,
+            theme.background,
+            theme.sidebar,
+        );
+        let heading = |text: &'static str| {
+            div()
+                .text_sm()
+                .font_semibold()
+                .text_color(theme.foreground)
+                .child(text)
+        };
+        // Each section is a card on the panel's tinted ground.
+        let card = |section: gpui::Div| {
+            section
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .bg(bg)
+        };
 
         let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
             let state = pull.checks_state.clone().unwrap_or("none".into());
-            v_flex()
+            card(v_flex())
                 .gap_1()
                 .child(
                     h_flex().gap_2().child(heading("Checks")).child(
@@ -370,7 +390,7 @@ impl DiffView {
                 }))
         });
         let reviewers = (!pull.reviewers.is_empty()).then(|| {
-            v_flex()
+            card(v_flex())
                 .gap_1()
                 .child(heading("Reviewers"))
                 .children(pull.reviewers.iter().map(|reviewer| {
@@ -387,25 +407,24 @@ impl DiffView {
                         )
                 }))
         });
-        let labels =
-            (!pull.labels.is_empty()).then(|| {
-                v_flex().gap_1().child(heading("Labels")).child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(pull.labels.iter().map(|label| {
-                            let color = label_color(&label.color, cx);
-                            div()
-                                .px_2()
-                                .rounded_md()
-                                .text_xs()
-                                .border_1()
-                                .border_color(color)
-                                .bg(color.opacity(0.2))
-                                .child(label.name.clone())
-                        })),
-                )
-            });
+        let labels = (!pull.labels.is_empty()).then(|| {
+            card(v_flex()).gap_1().child(heading("Labels")).child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(pull.labels.iter().map(|label| {
+                        let color = label_color(&label.color, cx);
+                        div()
+                            .px_2()
+                            .rounded_md()
+                            .text_xs()
+                            .border_1()
+                            .border_color(color)
+                            .bg(color.opacity(0.2))
+                            .child(label.name.clone())
+                    })),
+            )
+        });
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
         let only = self.unresolved_only;
         let threads = (count > 0).then(|| {
@@ -414,7 +433,7 @@ impl DiffView {
                 .xsmall()
                 .label(if only { "Show all" } else { "Unresolved only" })
                 .on_click(cx.listener(move |this, _, _, cx| this.set_unresolved_only(!only, cx)));
-            v_flex()
+            card(v_flex())
                 .gap_1()
                 .child(
                     h_flex()
@@ -495,7 +514,11 @@ impl DiffView {
                         }))
                 })
                 .when(carded, |d| {
-                    d.p_2().border_1().rounded_md().border_color(border).bg(bg)
+                    d.p_2()
+                        .border_1()
+                        .rounded_md()
+                        .border_color(border)
+                        .bg(sidebar)
                 })
                 .child(
                     h_flex()
@@ -533,6 +556,7 @@ impl DiffView {
                 .w(px(400.))
                 .flex_none()
                 .h_full()
+                .bg(sidebar)
                 .border_l_1()
                 .border_color(border)
                 .child(
@@ -548,8 +572,12 @@ impl DiffView {
                         .children(reviewers)
                         .children(labels)
                         .children(threads)
-                        .child(heading("Timeline"))
-                        .children(items),
+                        .child(
+                            card(v_flex())
+                                .gap_2()
+                                .child(heading("Timeline"))
+                                .children(items),
+                        ),
                 )
                 .child(
                     v_flex()
