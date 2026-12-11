@@ -550,6 +550,58 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("b.rs", Side::Right, Some(1), "old"),
+    ];
+    pull.threads[1].resolved = true;
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.conversation, d.threads_open)
+        })
+    };
+    assert_eq!(shown(vcx), (false, false));
+
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(true, window, cx)));
+    assert_eq!(shown(vcx), (false, true));
+    // Opening a thread there is the conversation's list: it opens in place.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(0, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let open = vcx.update(|_, cx| diff.read(cx).panel_threads.len());
+    assert_eq!(open, 1);
+
+    // The conversation and the threads take turns in the same place.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    assert_eq!(shown(vcx), (true, false));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(true, window, cx)));
+    assert_eq!(shown(vcx), (false, true));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(false, window, cx)));
+    assert_eq!(shown(vcx), (false, false));
+}
+
+#[gpui::test]
 fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub answers replies with the comment sent; reading the pull request again fails.

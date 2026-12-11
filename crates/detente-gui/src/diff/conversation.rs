@@ -37,6 +37,18 @@ impl DiffView {
     /// Shows the conversation beside the diff, or hides it.
     pub fn show_conversation(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.conversation = open;
+        self.threads_open &= !open;
+        if !open {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the list of the pull request's threads beside the diff, or hides it. It takes the
+    /// conversation's place.
+    pub fn show_threads(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.threads_open = open;
+        self.conversation &= !open;
         if !open {
             window.focus(&self.focus, cx);
         }
@@ -329,6 +341,94 @@ impl DiffView {
         };
         Button::new("conversation").ghost().label(label).on_click(
             cx.listener(move |this, _, window, cx| this.show_conversation(!open, window, cx)),
+        )
+    }
+
+    /// The header's Threads button.
+    pub(super) fn threads_button(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Button {
+        let open = self.threads_open;
+        let label = if open {
+            "Hide threads".to_owned()
+        } else {
+            let unresolved = pull.threads.iter().filter(|t| !t.resolved).count();
+            format!("Threads ({unresolved}/{})", pull.threads.len())
+        };
+        Button::new("threads")
+            .ghost()
+            .label(label)
+            .on_click(cx.listener(move |this, _, window, cx| this.show_threads(!open, window, cx)))
+    }
+
+    /// The threads panel, when it is open on a pull request: every thread, with the filter.
+    pub(super) fn threads_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pull = self.pull.as_ref().filter(|_| self.threads_open)?;
+        let count = pull.threads.len();
+        let open = pull.threads.iter().filter(|t| !t.resolved).count();
+        let only = self.unresolved_only;
+        let rows: Vec<_> = (0..count)
+            .filter_map(|i| self.panel_thread(i, cx))
+            .collect();
+        let empty = rows.is_empty();
+        let theme = cx.theme();
+        let (muted, border, sidebar, fg) = (
+            theme.muted_foreground,
+            theme.border,
+            theme.sidebar,
+            theme.foreground,
+        );
+        let filter = Button::new("threads-unresolved-only")
+            .ghost()
+            .xsmall()
+            .label(if only { "Show all" } else { "Unresolved only" })
+            .on_click(cx.listener(move |this, _, _, cx| this.set_unresolved_only(!only, cx)));
+        Some(
+            v_flex()
+                .w(px(400.))
+                .flex_none()
+                .h_full()
+                .bg(sidebar)
+                .border_l_1()
+                .border_color(border)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .p_2()
+                        .border_b_1()
+                        .border_color(border)
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(fg)
+                                .child("Threads"),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!("{open} open of {count}")),
+                        )
+                        .child(filter),
+                )
+                .child(
+                    v_flex()
+                        .id("threads-list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p_2()
+                        .gap_2()
+                        .children(rows)
+                        .when(empty, |d| {
+                            d.child(div().text_sm().text_color(muted).child(if count == 0 {
+                                "no threads"
+                            } else {
+                                "no unresolved threads"
+                            }))
+                        }),
+                )
+                .into_any_element(),
         )
     }
 
