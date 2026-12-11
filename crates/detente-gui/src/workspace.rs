@@ -7,11 +7,12 @@ use detente_core::command::{self, Direction, Layout, Lines, Owner, Style, ViewIn
 use detente_core::git::Repo;
 use detente_core::github::PullRequest;
 use detente_core::navigate::Location;
+use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui::component::{ActiveTheme, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, Context, Entity, Focusable, MouseButton, NavigationDirection, Window, div,
-    prelude::*, px,
+    AnyElement, Context, DragMoveEvent, Entity, Focusable, MouseButton, NavigationDirection,
+    Window, div, prelude::*, px,
 };
 
 use crate::code::CodeView;
@@ -25,6 +26,22 @@ use crate::{
     PreviousFinding, PreviousPane, PreviousStep, SplitDown, SplitRight, WORKSPACE_CONTEXT,
 };
 use detente_core::command::Triage;
+
+/// The side panel's width until dragged.
+pub const SIDE_WIDTH: f32 = 360.;
+
+/// The narrowest the side panel is dragged to.
+pub const MIN_SIDE_WIDTH: f32 = 200.;
+
+/// The side panel's edge, being dragged to resize it.
+#[derive(Clone)]
+pub struct DraggedSide;
+
+impl Render for DraggedSide {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
 
 pub struct Tab {
     pub id: u64,
@@ -138,6 +155,11 @@ pub struct Workspace {
     pub activity_at: Option<usize>,
     /// Whether the activity panel shows only its header.
     pub activity_collapsed: bool,
+    /// The side panel's width in pixels, set by dragging its edge.
+    pub side_width: f32,
+    /// Whether the side panel is hidden to a strip. It shows regardless while the agent waits
+    /// on something in it: a question, a proposal, a tour, a finding, or a message.
+    pub side_hidden: bool,
     /// Views shown before, to go back to (NAVIGA-3), most recent last.
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
@@ -201,6 +223,8 @@ impl Workspace {
             activity: Vec::new(),
             activity_at: None,
             activity_collapsed: false,
+            side_width: SIDE_WIDTH,
+            side_hidden: false,
             visited: Vec::new(),
             revisit: Vec::new(),
             messages: Vec::new(),
@@ -799,6 +823,19 @@ impl Workspace {
         }
     }
 
+    /// Sets the side panel's width, kept between [`MIN_SIDE_WIDTH`] and most of the window.
+    pub fn set_side_width(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) {
+        let most = (f32::from(window.viewport_size().width) * 0.7).max(MIN_SIDE_WIDTH);
+        self.side_width = width.clamp(MIN_SIDE_WIDTH, most);
+        cx.notify();
+    }
+
+    /// Hides the side panel to a strip, or shows it again.
+    pub fn toggle_side_panel(&mut self, cx: &mut Context<Self>) {
+        self.side_hidden = !self.side_hidden;
+        cx.notify();
+    }
+
     /// Searches for the definitions a diff view asks for off the UI thread, then shows them in
     /// a code view tab of the focused pane, with the picker when there are several; the diff's
     /// status bar says what was found (REVIEW-8).
@@ -845,9 +882,18 @@ impl Workspace {
                 search.definitions(wanted.as_deref(), &query)
             }
         });
+        diff.update(cx, |diff, cx| {
+            diff.searching = Some(name.clone());
+            diff.status = None;
+            cx.notify();
+        });
         let diff = diff.downgrade();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
+            let _ = diff.update(cx, |diff, cx| {
+                diff.searching = None;
+                cx.notify();
+            });
             let _ = this.update_in(cx, |this, window, cx| {
                 let shown = rev
                     .as_deref()
@@ -879,6 +925,7 @@ impl Workspace {
                                         code.choose(found, window, cx);
                                         if references {
                                             code.status = format!("{count} references to {name}");
+                                            code.choices_title = code.status.clone();
                                         }
                                     });
                                 }
@@ -1800,26 +1847,64 @@ impl Render for Workspace {
             theme.border,
             theme.sidebar,
         );
-        let panels: Vec<AnyElement> = [
+        let waiting = [
             self.question_panel(cx),
             self.proposal_panel(cx),
             self.tour_panel(cx),
             self.finding_panel(cx),
             self.message_panel(cx),
-            self.pull_list_panel(cx),
-            self.activity_panel(cx),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        ];
+        let attention = waiting.iter().any(Option::is_some);
+        let panels: Vec<AnyElement> = waiting
+            .into_iter()
+            .chain([self.pull_list_panel(cx), self.activity_panel(cx)])
+            .flatten()
+            .collect();
+        let hidden = self.side_hidden && !attention;
+        let muted = cx.theme().muted_foreground;
         let side = (!panels.is_empty()).then(|| {
             let mut column = v_flex()
-                .w(px(360.))
+                .id("side")
+                .relative()
+                .w(px(if hidden { 28. } else { self.side_width }))
                 .h_full()
                 .flex_none()
                 .bg(sidebar)
                 .border_l_1()
                 .border_color(border);
+            if hidden {
+                return column.child(
+                    Button::new("show-side")
+                        .ghost()
+                        .xsmall()
+                        .label("<")
+                        .tooltip("Show the side panel")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
+                );
+            }
+            column = column
+                .child(
+                    div()
+                        .id("side-resize")
+                        .absolute()
+                        .top_0()
+                        .left(px(-3.))
+                        .h_full()
+                        .w(px(6.))
+                        .cursor_col_resize()
+                        .hover(|d| d.bg(muted.opacity(0.3)))
+                        .on_drag(DraggedSide, |side, _, _, cx| cx.new(|_| side.clone())),
+                )
+                .child(
+                    h_flex().justify_end().px_2().pt_1().child(
+                        Button::new("hide-side")
+                            .ghost()
+                            .xsmall()
+                            .label("Hide >")
+                            .tooltip("Hide the side panel")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
+                    ),
+                );
             for (i, panel) in panels.into_iter().enumerate() {
                 if i > 0 {
                     column = column.child(div().border_t_1().border_color(border));
@@ -1922,6 +2007,15 @@ impl Render for Workspace {
                 }
             }))
             .map(|root| self.question_keys(root, cx))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedSide>, window, cx| {
+                    let width = window.viewport_size().width - event.event.position.x;
+                    this.set_side_width(f32::from(width), window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleSidePanel, _, cx| this.toggle_side_panel(cx)),
+            )
             .on_action(cx.listener(|this, _: &NextActivity, window, cx| {
                 if let Err(error) = this.step_activity(true, window, cx) {
                     log::info!("{error}");

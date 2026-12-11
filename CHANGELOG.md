@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The side panel (activity, questions, findings, and the others) can be resized by dragging its left edge and hidden to a strip with Hide or `secondary-alt-b`; it shows again by itself when the agent waits on something in it.
+- A search for definitions or references says `searching for NAME...` in the status bar of the code view and the diff while it runs, and a definition search that finds nothing says so.
+
+### Changed
+
+- Clicking a row of the definition picker goes there and leaves the picker open, so the candidates can be tried in turn; it has a Close button, and escape still closes it.
+- In vim mode the cursor is a block in normal and visual modes.
+- The conversation panel's sections are cards under bold headings on a tinted background, the pull request description is a tinted block, and the pull request title and the activity heading are bold.
+
 ## [0.3.2] - 2026-12-11
 
 ### Added

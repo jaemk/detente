@@ -165,6 +165,12 @@ alt-`[` (and `]a` and `[a` in a code view in vim mode), and a collapsible header
 highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). Not
 yet: entries for the user's own actions.
 
+The side panel (this and the panels of questions, proposals, tours, findings, messages, and
+the pull request list) is as wide as its edge is dragged to, from 200 pixels to 70% of the
+window, 360 until then. Hide (or secondary-alt-b) folds it to a strip with a button to show it;
+it shows regardless while the agent waits on something in it, so a question is not missed
+(`Workspace::set_side_width`, `Workspace::toggle_side_panel`).
+
 ## WORKSP-8 Diff view
 
 A side-by-side or unified diff with syntax highlighting, expandable context, word-level changes,
@@ -195,6 +201,7 @@ Keys, in the `Diff` key context:
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
 | RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
+| ToggleSidePanel (hide the side panel to a strip, or show it, WORKSP-10) | secondary-alt-b |
 | OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |
 | FindReferences (the references to the caret's identifier) | shift-f12 |
 | CaretLeft / CaretRight | left / right |
@@ -274,7 +281,10 @@ A vim mode, off by default and turned on by a setting, makes code views modal:
 
 - Normal mode: movement (`h j k l`, `w b e`, `0 ^ $`, `gg G`, counts, `ctrl-d ctrl-u`,
   `{ }`, `%`), search (`/ ? n N * #`), marks, and jumps, with `ctrl-o ctrl-i` as back and
-  forward (WORKSP-6), and `gd` as go to definition (NAVIGA-1).
+  forward (WORKSP-6), and `gd` as go to definition (NAVIGA-1). The cursor is a block over
+  the character it is on (as wide as a space at a line's end), in the foreground color with
+  the character in the background color, while the view has the focus; insert mode has the
+  editor's bar.
 - Visual and visual line mode select ranges (the selection of WORKSP-5).
 - Insert mode edits work tree files (NAVIGA-9); other revisions stay read-only.
 

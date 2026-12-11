@@ -11,13 +11,14 @@ use std::str::FromStr;
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
+use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
     OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope,
 };
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Hsla, Task, WeakEntity, Window, div, prelude::*,
     px,
@@ -46,6 +47,8 @@ struct Definitions {
     path: Rc<RefCell<PathBuf>>,
     /// The candidates of the last request, ranked.
     found: Rc<RefCell<Vec<Location>>>,
+    /// The view, told while a search runs and when it finds nothing.
+    view: WeakEntity<CodeView>,
 }
 
 impl DefinitionProvider for Definitions {
@@ -66,10 +69,24 @@ impl DefinitionProvider for Definitions {
             self.rev.clone(),
             self.path.borrow().clone(),
         );
-        let search = cx.background_spawn(async move { repo.definitions(rev.as_deref(), &name) });
+        let query = name.clone();
+        let search = cx.background_spawn(async move { repo.definitions(rev.as_deref(), &query) });
         let shared = self.found.clone();
-        cx.spawn(async move |_| {
-            let mut found = search.await?;
+        let view = self.view.clone();
+        cx.spawn(async move |cx| {
+            let _ = view.update(cx, |view, cx| {
+                view.searching = Some(name.clone());
+                cx.notify();
+            });
+            let found = search.await;
+            let _ = view.update(cx, |view, cx| {
+                view.searching = None;
+                if found.as_ref().is_ok_and(|f| f.is_empty()) {
+                    view.status = format!("no definition of {name}");
+                }
+                cx.notify();
+            });
+            let mut found = found?;
             found.sort_by_key(|l| l.path != here);
             *shared.borrow_mut() = found.clone();
             Ok(links(found))
@@ -92,6 +109,21 @@ fn links(found: Vec<Location>) -> Vec<LocationLink> {
             })
         })
         .collect()
+}
+
+/// The character the block cursor covers at byte `at` of `text`: `Some(None)` over a line's
+/// end or an empty line, where it is as wide as a space, and `None` for a byte that is not on
+/// a character boundary or beyond the text.
+pub(crate) fn block_char(text: &str, at: usize) -> Option<Option<char>> {
+    if at > text.len() || !text.is_char_boundary(at) {
+        return None;
+    }
+    Some(
+        text[at..]
+            .chars()
+            .next()
+            .filter(|c| *c != '\n' && *c != '\r'),
+    )
 }
 
 /// Lines of a file marked in a style (WORKSP-4).
@@ -167,6 +199,10 @@ pub struct CodeView {
     pub chosen: usize,
     /// Each choice's line, trimmed.
     pub previews: Vec<String>,
+    /// What the choices are, shown over them.
+    pub choices_title: String,
+    /// The name being searched for, while a search runs.
+    pub searching: Option<String>,
     picker: FocusHandle,
     /// The shown file's text as last read or saved.
     saved: String,
@@ -195,13 +231,14 @@ impl CodeView {
     ) -> Self {
         let shown = Rc::new(RefCell::new(PathBuf::new()));
         let found = Rc::new(RefCell::new(Vec::new()));
+        let view = cx.entity().downgrade();
         let provider = Rc::new(Definitions {
             repo: repo.clone(),
             rev: rev.clone(),
             path: shown.clone(),
             found: found.clone(),
+            view: view.clone(),
         });
-        let view = cx.entity().downgrade();
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx);
             state.lsp_mut().definition_provider = Some(provider);
@@ -235,6 +272,8 @@ impl CodeView {
             choices: Vec::new(),
             chosen: 0,
             previews: Vec::new(),
+            choices_title: String::new(),
+            searching: None,
             picker: cx.focus_handle(),
             saved: String::new(),
             unsaved: HashMap::new(),
@@ -265,6 +304,7 @@ impl CodeView {
             })
             .collect();
         self.status = format!("{} definitions", choices.len());
+        self.choices_title = self.status.clone();
         self.choices = choices;
         self.chosen = 0;
         window.focus(&self.picker, cx);
@@ -292,9 +332,12 @@ impl CodeView {
         };
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
         let found = cx.background_spawn(async move { repo.references(rev.as_deref(), &query) });
+        self.searching = Some(name.clone());
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.searching = None;
                 match found {
                     Ok(found) if found.is_empty() => {
                         this.status = format!("no references to {name}");
@@ -303,6 +346,7 @@ impl CodeView {
                         let n = found.len();
                         this.choose(found, window, cx);
                         this.status = format!("{n} references to {name}");
+                        this.choices_title = this.status.clone();
                     }
                     Err(error) => this.status = error.to_string(),
                 }
@@ -327,6 +371,20 @@ impl CodeView {
         };
         self.choices.clear();
         self.navigate(to, window, cx);
+    }
+
+    /// Goes to choice `ix`, keeping the picker open to go on to the others, and the focus in
+    /// it.
+    pub fn open_choice(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(to) = self.choices.get(ix).cloned() else {
+            return;
+        };
+        self.chosen = ix;
+        // Going to the choice it is already at would only grow the history.
+        if self.location != to {
+            self.navigate(to, window, cx);
+        }
+        window.focus(&self.picker, cx);
     }
 
     /// Closes the picker without moving.
@@ -356,19 +414,40 @@ impl CodeView {
                         .text_color(muted)
                         .child(self.previews.get(i).cloned().unwrap_or_default()),
                 )
+                .cursor_pointer()
+                .hover(|d| d.bg(active))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick(i, window, cx);
+                    this.open_choice(i, window, cx);
                     cx.notify();
                 }))
         });
+        let header = h_flex()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .text_xs()
+            .text_color(muted)
+            .child(div().flex_1().child(self.choices_title.clone()))
+            .child("click to open, enter to open and close, esc to close")
+            .child(
+                Button::new("picker-close")
+                    .ghost()
+                    .xsmall()
+                    .label("Close")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.cancel_pick(window, cx);
+                        cx.notify();
+                    })),
+            );
         v_flex()
             .id("picker")
             .key_context(crate::PICKER_CONTEXT)
             .track_focus(&self.picker)
-            .max_h(px(240.0))
+            .max_h(px(260.0))
             .overflow_y_scroll()
             .border_b_1()
             .border_color(border)
+            .child(header)
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
                 this.move_choice(-1);
                 cx.notify();
@@ -614,6 +693,76 @@ impl CodeView {
                         cx,
                     );
                 }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// Paints vim's block over the cursor's character in the editor's foreground color, the
+    /// character drawn again in the background color (WORKSP-12). Nothing without focus, as
+    /// the editor's own bar.
+    fn paint_block_cursor(&self, at: Option<usize>, cx: &App) -> impl IntoElement {
+        let editor = self.editor.clone();
+        let (font, size, fg, bg) = (
+            cx.theme().mono_font_family.clone(),
+            cx.theme().mono_font_size,
+            cx.theme().foreground,
+            cx.theme().background,
+        );
+        gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, cx| {
+                let Some(at) = at else {
+                    return;
+                };
+                let state = editor.read(cx);
+                if !state.focus_handle(cx).is_focused(window) {
+                    return;
+                }
+                let Some(height) = state.line_height() else {
+                    return;
+                };
+                let text = state.value();
+                let Some(character) = block_char(&text, at) else {
+                    return;
+                };
+                let Some(start) = state.range_to_bounds(&(at..at)) else {
+                    return;
+                };
+                let viewport = state.input_bounds();
+                if start.origin.y < viewport.top() || start.origin.y + height > viewport.bottom() {
+                    return;
+                }
+                let run = |len: usize, color| gpui::TextRun {
+                    len,
+                    font: gpui::font(font.clone()),
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shown: gpui::SharedString = character.unwrap_or(' ').to_string().into();
+                let line = window.text_system().shape_line(
+                    shown.clone(),
+                    size,
+                    &[run(shown.len(), bg)],
+                    None,
+                );
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(start.origin, gpui::size(line.width, height)),
+                    fg,
+                ));
+                let _ = line.paint(
+                    start.origin,
+                    height,
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
             },
         )
         .absolute()
@@ -873,15 +1022,17 @@ fn follow(
 impl Render for CodeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (bg, fg, border, muted) = (
+        let (bg, fg, border, muted, info) = (
             theme.background,
             theme.foreground,
             theme.border,
             theme.muted_foreground,
+            theme.info,
         );
         let modified = self.modified(cx);
         self.vim_sync(cx);
         let normal = self.vim_normal(cx);
+        let block = self.vim_block(cx);
         let mode = self.vim_mode(cx);
         let contexts = self.key_contexts(cx);
         crate::vim::handlers(v_flex(), cx)
@@ -935,7 +1086,8 @@ impl Render for CodeView {
                             // In vim's normal mode keys are commands, not text.
                             .readonly(self.rev.is_some() || normal),
                     )
-                    .child(self.paint_badges(cx)),
+                    .child(self.paint_badges(cx))
+                    .child(self.paint_block_cursor(block, cx)),
             )
             .children(self.notes_strip(cx))
             .children(
@@ -943,7 +1095,7 @@ impl Render for CodeView {
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
             .child(
-                div()
+                h_flex()
                     .px_2()
                     .py_1()
                     .border_t_1()
@@ -951,7 +1103,13 @@ impl Render for CodeView {
                     .child(match mode {
                         Some(mode) => format!("{mode}  {}", self.status),
                         None => self.status.clone(),
-                    }),
+                    })
+                    .children(self.searching.as_ref().map(|name| {
+                        div()
+                            .ml_3()
+                            .text_color(info)
+                            .child(format!("searching for {name}..."))
+                    })),
             )
     }
 }
@@ -987,4 +1145,23 @@ pub fn open_choices(
         }
         code
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::block_char;
+
+    #[test]
+    fn the_block_covers_the_character_at_the_cursor() {
+        assert_eq!(block_char("héllo", 0), Some(Some('h')));
+        assert_eq!(block_char("héllo", 1), Some(Some('é')));
+        assert_eq!(block_char("héllo", 2), None, "inside a character");
+        assert_eq!(block_char("héllo", 3), Some(Some('l')));
+        // A line's end and an empty line get a block as wide as a space.
+        assert_eq!(block_char("ab\ncd", 2), Some(None));
+        assert_eq!(block_char("ab\r\ncd", 2), Some(None));
+        assert_eq!(block_char("ab", 2), Some(None));
+        assert_eq!(block_char("", 0), Some(None));
+        assert_eq!(block_char("ab", 3), None, "past the end");
+    }
 }

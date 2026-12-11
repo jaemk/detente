@@ -1659,6 +1659,50 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_side_panel_is_resized_and_hidden(cx: &mut TestAppContext) {
+    use detente_gui::workspace::{MIN_SIDE_WIDTH, SIDE_WIDTH};
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(
+        cx,
+        Target::Focused,
+        open(dir.path(), "a.rs", None, Some(lines(2, 3))),
+    )
+    .unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let state = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |ws, _| (ws.side_width, ws.side_hidden))
+    };
+    assert_eq!(state(vcx), (SIDE_WIDTH, false));
+
+    let size = |cx: &mut VisualTestContext, width: f32| {
+        cx.update(|window, cx| workspace.update(cx, |ws, cx| ws.set_side_width(width, window, cx)));
+        state(cx).0
+    };
+    assert_eq!(size(vcx, 500.), 500.);
+    assert_eq!(
+        size(vcx, 10.),
+        MIN_SIDE_WIDTH,
+        "not narrower than the minimum"
+    );
+    let window = vcx.update(|window, _| f32::from(window.viewport_size().width));
+    assert!(
+        size(vcx, 10_000.) <= window * 0.7,
+        "leaves most of the window"
+    );
+
+    vcx.simulate_keystrokes(&format!("{}-alt-b", detente_gui::SECONDARY));
+    assert!(state(vcx).1, "hidden by the key");
+    vcx.simulate_keystrokes(&format!("{}-alt-b", detente_gui::SECONDARY));
+    assert!(!state(vcx).1, "shown by it again");
+}
+
+#[gpui::test]
 fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppContext) {
     use detente_core::settings::Settings;
     use detente_gui::follow::Pending;
