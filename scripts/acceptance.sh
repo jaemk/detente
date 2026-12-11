@@ -237,6 +237,10 @@ scenario_pull() {
   gui click 970 764
   sleep 0.5
   shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
+  # The header's Threads button, left of Conversation (which is open and takes its place).
+  gui click 715 129
+  sleep 0.5
+  shot threads "the header's Threads button (now Hide threads) replaced the conversation with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Unresolved only, then the three threads (src/lib.rs:12 open, src/lib.rs:80 resolved and still open in a card from the earlier click, src/lib.rs:5 outdated); no checks, reviewers, or timeline"
 }
 
 scenario_question() {

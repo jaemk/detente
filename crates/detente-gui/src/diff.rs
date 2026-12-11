@@ -214,6 +214,9 @@ pub struct DiffView {
     pub committed: HashMap<String, Option<String>>,
     /// Whether the pull request's conversation shows beside the diff.
     pub conversation: bool,
+    /// Whether the pull request's list of threads shows beside the diff (instead of the
+    /// conversation).
+    pub threads_open: bool,
     comment: Entity<TextareaState>,
     timeline_scroll: ScrollHandle,
     /// Narrows the file list to paths containing its text (REVIEW-3).
@@ -387,6 +390,7 @@ impl DiffView {
             notice: None,
             committed: HashMap::new(),
             conversation: false,
+            threads_open: false,
             comment: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(3)
@@ -1844,6 +1848,7 @@ impl DiffView {
     fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
         let conversation = self.conversation_button(pull, cx);
+        let threads_button = self.threads_button(pull, cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let (state, color) = match (pull.state, pull.draft) {
@@ -1969,6 +1974,7 @@ impl DiffView {
                             .child(format!("#{} {}", pull.number, pull.title)),
                     )
                     .children(toggle)
+                    .child(threads_button)
                     .child(conversation)
                     .child(refresh)
                     .child(github)
@@ -3030,7 +3036,9 @@ impl Render for DiffView {
                     .child(div().text_color(muted).child(place)),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
-        let conversation = self.conversation_panel(cx);
+        let conversation = self
+            .conversation_panel(cx)
+            .or_else(|| self.threads_panel(cx));
         let summary = match self.progress() {
             Some(p) => format!(
                 "{} of {} files viewed, {} of {} lines",
