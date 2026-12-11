@@ -125,6 +125,8 @@ actions!(
         PreviousFile,
         /// Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3).
         ToggleViewed,
+        /// Read the shown pull request from GitHub again (REVIEW-1).
+        RefreshPull,
         /// Show the definitions of the identifier at a diff's caret, or without one the line
         /// its cursor is on in a code view, at its revision (REVIEW-8).
         OpenInCode,
@@ -280,6 +282,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("f8", NextFile, d),
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
+        KeyBinding::new("f5", RefreshPull, d),
+        KeyBinding::new(secondary("cmd-r", "ctrl-r"), RefreshPull, d),
         KeyBinding::new("f12", OpenInCode, d),
         KeyBinding::new("shift-f12", FindReferences, d),
         KeyBinding::new("left", CaretLeft, d),
