@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-11
+
 ### Changed
 
 - `detente config edit` starts a new settings file with every option commented out.
