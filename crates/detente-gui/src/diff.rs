@@ -25,6 +25,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
+use crate::activity::{Did, UserDid};
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, NewComment, NextChange,
     NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull, ToggleViewed,
@@ -133,6 +134,15 @@ pub struct OpenFile {
 }
 
 impl gpui::EventEmitter<OpenFile> for DiffView {}
+
+impl gpui::EventEmitter<UserDid> for DiffView {}
+
+/// The lines thread `thread` is on, in the version of its side.
+pub(crate) fn thread_lines(thread: &ReviewThread) -> Option<Lines> {
+    let end = thread.line.or(thread.original_line)? as usize;
+    let start = thread.start_line.map_or(end, |s| s as usize);
+    Some(Lines { start, end })
+}
 
 pub struct DiffView {
     repo: Repo,
@@ -1736,8 +1746,12 @@ impl DiffView {
         let (id, connect) = (pull.id.clone(), cx.default_global::<GitHub>().clone());
         let path = shown.clone();
         let sent = cx.background_spawn(async move { connect.0()?.set_viewed(&id, &path, viewed) });
+        let number = pull.number;
         cx.spawn(async move |this, cx| {
             let Err(error) = sent.await else {
+                let did = Did::Viewed { number, viewed };
+                let path = Some(PathBuf::from(&shown));
+                let _ = this.update(cx, |_, cx| cx.emit(UserDid { path, did }));
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -1806,11 +1820,21 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let id = self.thread_id(index)?;
-        let thread = &mut self.pull.as_mut().ok_or("not a pull request")?.threads[index];
+        let pull = self.pull.as_mut().ok_or("not a pull request")?;
+        let number = pull.number;
+        let thread = &mut pull.threads[index];
         if thread.resolved == resolved {
             return Ok(());
         }
         thread.resolved = resolved;
+        let done = UserDid {
+            path: Some(PathBuf::from(&thread.path)),
+            did: Did::Resolved {
+                number,
+                lines: thread_lines(thread),
+                resolved,
+            },
+        };
         // A thread resolved here collapses.
         self.expanded.remove(&id);
         self.lay_out();
@@ -1821,6 +1845,7 @@ impl DiffView {
         let sent = cx.background_spawn(async move { connect.0()?.set_resolved(&thread, resolved) });
         cx.spawn(async move |this, cx| {
             let Err(error) = sent.await else {
+                let _ = this.update(cx, |_, cx| cx.emit(done));
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -2054,12 +2079,20 @@ impl DiffView {
                 match result {
                     Ok(comment) => {
                         window.focus(&this.focus, cx);
+                        let number = this.pull.as_ref().map_or(0, |p| p.number);
                         let thread = this
                             .pull
                             .as_mut()
                             .and_then(|p| p.threads.iter_mut().find(|t| t.id == id));
                         if let Some(thread) = thread {
                             thread.comments.push(comment);
+                            cx.emit(UserDid {
+                                path: Some(PathBuf::from(&thread.path)),
+                                did: Did::Replied {
+                                    number,
+                                    lines: thread_lines(thread),
+                                },
+                            });
                         }
                         if this.replying == Some(index) {
                             this.replying = None;

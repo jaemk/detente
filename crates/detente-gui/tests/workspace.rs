@@ -488,6 +488,12 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
         ..listed(4, 2, "b.rs", lines(1, 1), Style::Info, None)
     };
     assert_eq!(highlights(cx).last(), Some(&mine));
+    // The activity list has it, as the user's.
+    let last = cx.update(|cx| {
+        let entry = workspace.read(cx).activity.last().unwrap().clone();
+        (entry.owner, entry.summary())
+    });
+    assert_eq!(last, (Owner::User, "highlight b.rs:1".into()));
     // The gutter labels the agent's with its id and the user's with a dot.
     let badges = cx.update(|cx| {
         let view = workspace.read(cx).view(2).unwrap().clone();

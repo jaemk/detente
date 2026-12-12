@@ -549,6 +549,15 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
             &json!({"thread": "T_bad", "body": "maybe", "review": null}),
         ]
     );
+
+    // What GitHub took is listed as the user's; what it refused is not.
+    let mine: Vec<String> = vcx.update(|_, cx| {
+        (w.workspace.read(cx).activity.iter())
+            .filter(|a| a.owner == detente_core::command::Owner::User)
+            .map(|a| a.summary())
+            .collect()
+    });
+    assert_eq!(mine, ["resolve #12 a.rs:1", "reply #12 a.rs:1"]);
 }
 
 #[gpui::test]

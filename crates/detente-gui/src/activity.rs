@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use detente_core::command::{Lines, Style};
+use detente_core::command::{Lines, Owner, Style};
 use detente_core::navigate::Location;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
@@ -46,15 +46,44 @@ pub enum Did {
         style: Style,
         note: Option<String>,
     },
+    /// Commented on pull request `number`: on `lines` of the file, or in its conversation
+    /// when `None`; in the pending review when `pending`, else at once.
+    Commented {
+        number: u64,
+        lines: Option<Lines>,
+        pending: bool,
+    },
+    /// Replied to a thread on `lines` of pull request `number`.
+    Replied { number: u64, lines: Option<Lines> },
+    /// Resolved a thread on `lines` of pull request `number`, or unresolved it.
+    Resolved {
+        number: u64,
+        lines: Option<Lines>,
+        resolved: bool,
+    },
+    /// Marked a file of pull request `number` viewed, or unviewed.
+    Viewed { number: u64, viewed: bool },
+    /// Discarded the pending review of pull request `number`.
+    Discarded { number: u64 },
 }
 
-/// One entry of the activity list: what was done, in which view, and when.
+/// What the user did in a view, to list in the activity list (WORKSP-10).
+#[derive(Debug, Clone)]
+pub struct UserDid {
+    /// The file, when it was in one.
+    pub path: Option<PathBuf>,
+    pub did: Did,
+}
+
+/// One entry of the activity list: what was done, in which view, by whom, and when.
 #[derive(Debug, Clone)]
 pub struct Activity {
     pub view: u64,
     /// The file, or the diff's scope.
     pub path: Option<PathBuf>,
     pub did: Did,
+    /// The agent, by a command, or the user, in the window.
+    pub owner: Owner,
     pub at: Instant,
 }
 
@@ -105,6 +134,36 @@ impl Activity {
                 at(Some(*lines)),
                 note.lines().next().unwrap_or_default()
             ),
+            Did::Commented {
+                number,
+                lines,
+                pending,
+            } => {
+                let verb = if *pending { "add to review" } else { "comment" };
+                match path {
+                    Some(path) => format!("{verb} #{number} {path}{}", at(*lines)),
+                    None => format!("{verb} #{number}"),
+                }
+            }
+            Did::Replied { number, lines } => {
+                format!("reply #{number} {}{}", path.unwrap_or_default(), at(*lines))
+            }
+            Did::Resolved {
+                number,
+                lines,
+                resolved,
+            } => format!(
+                "{} #{number} {}{}",
+                if *resolved { "resolve" } else { "unresolve" },
+                path.unwrap_or_default(),
+                at(*lines)
+            ),
+            Did::Viewed { number, viewed } => format!(
+                "{} #{number} {}",
+                if *viewed { "viewed" } else { "unviewed" },
+                path.unwrap_or_default()
+            ),
+            Did::Discarded { number } => format!("discard review #{number}"),
         }
     }
 }
@@ -122,14 +181,31 @@ pub fn age(elapsed: Duration) -> String {
 }
 
 impl Workspace {
-    /// Adds an entry to the activity list.
-    /// Past [`ACTIVITY_LIMIT`] entries the oldest goes. While the list has entries, it is drawn
-    /// again every [`AGE_EVERY`] so their ages move.
+    /// Adds an entry an agent's command made to the activity list.
     pub fn record(&mut self, view: u64, path: Option<PathBuf>, did: Did, cx: &mut Context<Self>) {
+        self.record_by(view, path, did, Owner::Agent, cx);
+    }
+
+    /// Adds an entry the user made in view `view` to the activity list.
+    pub fn record_user(&mut self, view: u64, done: UserDid, cx: &mut Context<Self>) {
+        self.record_by(view, done.path, done.did, Owner::User, cx);
+    }
+
+    /// Adds an entry by `owner`. Past [`ACTIVITY_LIMIT`] entries the oldest goes. While the
+    /// list has entries, it is drawn again every [`AGE_EVERY`] so their ages move.
+    fn record_by(
+        &mut self,
+        view: u64,
+        path: Option<PathBuf>,
+        did: Did,
+        owner: Owner,
+        cx: &mut Context<Self>,
+    ) {
         self.activity.push(Activity {
             view,
             path,
             did,
+            owner,
             at: Instant::now(),
         });
         if self.activity.len() > ACTIVITY_LIMIT {
@@ -306,6 +382,11 @@ impl Workspace {
                                 .when(this.activity_at == Some(i), |d| d.bg(active))
                                 .hover(|d| d.bg(active))
                                 .child(div().w(px(3.)).h_4().flex_none().bg(color))
+                                .when(entry.owner == Owner::User, |d| {
+                                    d.child(
+                                        div().flex_none().text_xs().text_color(muted).child("you"),
+                                    )
+                                })
                                 .child(div().min_w_0().flex_1().truncate().child(entry.summary()))
                                 .child(
                                     div()
@@ -404,6 +485,7 @@ mod tests {
             view: 1,
             path: path.map(PathBuf::from),
             did,
+            owner: Owner::Agent,
             at: Instant::now(),
         };
         let lines = |start, end| Lines { start, end };
@@ -499,6 +581,53 @@ mod tests {
                     },
                 ),
                 "annotate a.rs:7 Checks the cache",
+            ),
+            (
+                entry(
+                    Some("a.rs"),
+                    Did::Commented {
+                        number: 12,
+                        lines: Some(lines(2, 4)),
+                        pending: true,
+                    },
+                ),
+                "add to review #12 a.rs:2-4",
+            ),
+            (
+                entry(
+                    None,
+                    Did::Commented {
+                        number: 12,
+                        lines: None,
+                        pending: false,
+                    },
+                ),
+                "comment #12",
+            ),
+            (
+                entry(
+                    Some("a.rs"),
+                    Did::Resolved {
+                        number: 12,
+                        lines: Some(lines(3, 3)),
+                        resolved: false,
+                    },
+                ),
+                "unresolve #12 a.rs:3",
+            ),
+            (
+                entry(
+                    Some("a.rs"),
+                    Did::Viewed {
+                        number: 12,
+                        viewed: true,
+                    },
+                ),
+                "viewed #12 a.rs",
+            ),
+            (
+                entry(None, Did::Discarded { number: 12 }),
+                "discard review #12",
             ),
         ];
         for (entry, summary) in cases {
