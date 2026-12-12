@@ -18,6 +18,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Large files in a diff (over 5,000 changed lines, or over 1 MiB on a side) are folded like generated files until Show diff, and a folded file's diff is not computed until then; an agent going to one of its lines shows it.
+- A diff read again after a refresh or a proposal edit is computed off the UI thread, and an agent going to the shown file of a commit's diff does not diff it again.
 - The code view draws without copying the file's text: the unsaved check, the tab title's `*`, and vim's block cursor read the editor's text in place, where each frame copied the whole file before.
 - Vim motions step through the text from the cursor instead of listing every character of the file for each key.
 
