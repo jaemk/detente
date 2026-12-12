@@ -453,6 +453,37 @@ fn work_tree_edits_are_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_is_read_again_only_when_its_size_or_time_changed(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let file = dir.path().join("main.rs");
+    let now = std::time::SystemTime::now();
+    let write = |text: &str, ago: u64| {
+        std::fs::write(&file, text).unwrap();
+        let at = now - std::time::Duration::from_secs(ago);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    };
+    let check = |cx: &mut VisualTestContext| view.update_in(cx, |v, w, cx| v.check_disk(w, cx));
+
+    // A change settled long ago is read once.
+    write("fn one() {}\n", 3600);
+    assert!(check(cx));
+    // The same size and time: not read, so a change hidden that way is not seen.
+    write("fn two() {}\n", 3600);
+    assert!(!check(cx));
+    assert_eq!(text(&view, cx), "fn one() {}\n");
+    // A new time is.
+    write("fn two() {}\n", 0);
+    assert!(check(cx));
+    assert_eq!(text(&view, cx), "fn two() {}\n");
+}
+
+#[gpui::test]
 fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));

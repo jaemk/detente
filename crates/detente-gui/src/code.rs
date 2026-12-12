@@ -173,6 +173,10 @@ const FIND_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 /// How often a work tree file is checked for a change made on disk.
 const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// How long after a file last changed its size and time are trusted to show a new change: a
+/// second write in the same clock tick keeps both.
+const DISK_SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The color a highlight in `style` is drawn in.
 pub(crate) fn style_color(style: Style, theme: &gpui::component::Theme) -> Hsla {
     match style {
@@ -253,6 +257,8 @@ pub struct CodeView {
     overwrite: Option<Vec<u8>>,
     /// Contents on disk that differ from the edited text, already reported.
     stale: Option<String>,
+    /// The shown file's size and modification time when it was last read from disk.
+    disk_stamp: Option<(u64, std::time::SystemTime)>,
     /// Highlights of every file the view has shown; those of the shown file are drawn.
     pub highlights: Vec<Highlight>,
     decorations: Decorations,
@@ -326,6 +332,7 @@ impl CodeView {
             unsaved: HashMap::new(),
             overwrite: None,
             stale: None,
+            disk_stamp: None,
             highlights: Vec::new(),
             decorations,
             vim: Default::default(),
@@ -1223,6 +1230,15 @@ impl CodeView {
             return false;
         }
         let path = self.shown.borrow().clone();
+        // Not read again while its size and time stay, once they have settled.
+        let stamp = std::fs::metadata(self.repo.root().join(&path))
+            .ok()
+            .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let settled = stamp.is_some_and(|(_, at)| at.elapsed().is_ok_and(|age| age > DISK_SETTLED));
+        if settled && stamp == self.disk_stamp {
+            return false;
+        }
+        self.disk_stamp = stamp;
         let Ok(disk) = self.repo.read(None, &path) else {
             return false;
         };
@@ -1278,6 +1294,7 @@ impl CodeView {
                     }
                     self.unsaved.remove(&to.path);
                     self.overwrite = None;
+                    self.disk_stamp = None;
                     self.saved = saved;
                     let language = crate::language_for(&to.path).unwrap_or("text");
                     self.editor.update(cx, |state, cx| {
