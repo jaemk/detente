@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Added
 
 - Find everywhere (`ctrl-shift-f`, or `cmd-alt-f` on macOS) opens the definition picker with a box that lists, as you type, the files whose path matches and the lines that contain the text, grouped by file with a preview; case is ignored unless you type a capital, and from a diff it opens the line in a code view first.
