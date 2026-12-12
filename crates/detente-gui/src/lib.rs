@@ -25,6 +25,7 @@ pub mod proposals;
 pub mod pulls;
 pub mod questions;
 pub mod settings;
+pub mod start;
 pub mod tours;
 pub mod tree;
 pub mod vim;
@@ -615,6 +616,11 @@ pub fn serve() -> anyhow::Result<()> {
 /// Runs the app on the repository containing `dir` until its window is closed.
 pub fn run(dir: &Path) {
     let loaded = load(dir);
+    // Without conflicts, a repository opens as a workspace showing its current state.
+    let repository = match &loaded {
+        Err(_) => Repo::discover(dir).ok(),
+        Ok(_) => None,
+    };
     application().run(move |cx| {
         init(cx);
         watch_settings(cx);
@@ -623,6 +629,11 @@ pub fn run(dir: &Path) {
         }
         let opened = match loaded {
             Ok((session, repo)) => conflicts::open(session, Some(repo), cx).map(drop),
+            Err(_) if repository.is_some() => repository
+                .map(|repo| start::open_window(repo, cx))
+                .transpose()
+                .map(drop)
+                .map_err(anyhow::Error::msg),
             Err(message) => open_window("detente", cx, |_, _| Home {
                 message: message.into(),
             })

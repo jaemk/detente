@@ -1910,3 +1910,31 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
     vcx.simulate_keystrokes(&format!("{}-b", detente_gui::SECONDARY));
     assert!(!vcx.update(|_, cx| ws.read(cx).tree.hidden));
 }
+
+#[gpui::test]
+fn a_repository_opens_on_its_changes_else_a_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let shown = |cx: &mut TestAppContext| -> (bool, bool) {
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let w = cx.global::<Instance>().windows.last().unwrap().clone();
+            let ws = w.workspace.read(cx);
+            let view = ws.active_view().unwrap();
+            (view.diff().is_some(), view.code().is_some())
+        })
+    };
+
+    // The work tree has an edit: its diff is shown.
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    cx.update(|cx| detente_gui::start::open_window(repo.clone(), cx))
+        .unwrap();
+    assert_eq!(shown(cx), (true, false));
+
+    // Clean, the first file is shown (this repository has no README).
+    git(d, &["commit", "-qam", "two"]);
+    cx.update(|cx| detente_gui::start::open_window(repo, cx))
+        .unwrap();
+    assert_eq!(shown(cx), (false, true));
+}

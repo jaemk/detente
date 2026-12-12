@@ -20,10 +20,18 @@ use detente_core::conflict;
 
 /// GitHub PR review, git merge conflict resolution, and code navigation.
 ///
-/// With no command, opens the GUI.
+/// With no command, opens the GUI on the repository containing PATH (the current directory
+/// by default): its merge conflicts, else its changes or files and its GitHub pull requests.
 #[derive(Debug, Parser)]
-#[command(name = "detente", version, about)]
+#[command(
+    name = "detente",
+    version,
+    about,
+    args_conflicts_with_subcommands = true
+)]
 struct Cli {
+    /// A directory in the repository to open.
+    path: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -447,7 +455,7 @@ fn main() -> ExitCode {
         Some(Command::Config { action }) => config(action.unwrap_or(Config::Show)),
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
-        None => open_gui(),
+        None => open_gui(cli.path),
     }
 }
 
@@ -897,13 +905,30 @@ fn serve() -> ExitCode {
 }
 
 #[cfg(feature = "gui")]
-fn open_gui() -> ExitCode {
-    detente_gui::run(&std::env::current_dir().unwrap_or_default());
+fn open_gui(path: Option<PathBuf>) -> ExitCode {
+    let dir = path.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    detente_gui::run(&dir);
     ExitCode::SUCCESS
 }
 
 #[cfg(not(feature = "gui"))]
-fn open_gui() -> ExitCode {
+fn open_gui(_path: Option<PathBuf>) -> ExitCode {
     eprintln!("error: this build has no GUI; see `detente --help` for the CLI commands");
     ExitCode::from(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_opens_the_gui_and_commands_still_parse() {
+        let cli = Cli::try_parse_from(["detente", "."]).unwrap();
+        assert_eq!((cli.path, cli.command.is_none()), (Some(".".into()), true));
+        let cli = Cli::try_parse_from(["detente"]).unwrap();
+        assert_eq!((cli.path, cli.command.is_none()), (None, true));
+        let cli = Cli::try_parse_from(["detente", "conflicts", "a.rs"]).unwrap();
+        assert!(cli.path.is_none() && cli.command.is_some());
+        assert!(Cli::try_parse_from(["detente", ".", "conflicts", "a.rs"]).is_err());
+    }
 }
