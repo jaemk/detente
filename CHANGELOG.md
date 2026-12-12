@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Code views draw each note below its lines, as diff views do, with the lines after it moved down to make room; the strip listing notes below the editor is gone.
 - Peek definition: `alt-f12` (Go > Peek Definition) shows the definition at the cursor in a panel below its line; up and down step through several, enter goes there, escape closes it.
 - Vim mode: `/` and `?` take regular expressions; new operators `y` (over a motion), `>` and `<`, and `gu`, `gU`, and `g~`, with `~`; text objects `iw`, `aw`, quotes, and brackets after an operator or in a visual mode.
 - The activity panel lists your own actions, marked "you": highlights made with `alt-h`, and pull request comments, replies, resolved threads, viewed files, and submitted or discarded reviews once GitHub has them.
