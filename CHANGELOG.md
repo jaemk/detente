@@ -22,7 +22,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente PATH` with a file shows that file; with a repository that has no files it keeps the window open and says why, instead of quitting; and a merge whose state can't be read is reported instead of opening the workspace.
 - The list panel's Refresh searches the shown tab again, a search drops qualifiers that would leave the repository (`repo:`, `org:`), and an issue's row follows it after closing, reopening, labeling, or commenting.
 - A label on an issue is removed by its own id, so labels past the repository's first 100 can be removed; a slower earlier read of an issue no longer replaces a newer one.
-- The file tree lists files and reads git status off the UI thread, so switching tabs in a large repository no longer stalls the window, and its marks follow saves and staging within a few seconds.
+- The file tree lists files and reads git status off the UI thread, so switching tabs in a large repository no longer stalls the window, and its marks follow saves and staging within a few seconds. Its Refresh keeps the open directories open.
 - The app reads the GitHub token once and reuses its connections, instead of running `gh auth token` (or reading the keychain) and opening a new TLS connection for every request; a refused token is read again on the next request.
 - A rate-limited GitHub request says how long to wait.
 - Recently viewed pull requests list without GitHub (offline or without a token).

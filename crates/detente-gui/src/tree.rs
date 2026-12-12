@@ -60,6 +60,8 @@ pub struct FileTree {
     /// When the marks were last read, and whether a read is running.
     marks_read: Option<std::time::Instant>,
     reading_marks: bool,
+    /// Whether Refresh asked for the files again; the open directories are kept.
+    stale: bool,
 }
 
 /// How long the marks are kept before the work tree's status is read again, as the window is
@@ -99,6 +101,7 @@ impl Default for FileTree {
             listing: None,
             marks_read: None,
             reading_marks: false,
+            stale: false,
         }
     }
 }
@@ -161,7 +164,7 @@ impl Workspace {
 
     /// Lists the files again.
     pub fn refresh_file_tree(&mut self, cx: &mut Context<Self>) {
-        self.tree.shown = None;
+        self.tree.stale = true;
         cx.notify();
     }
 
@@ -186,7 +189,7 @@ impl Workspace {
             return;
         };
         let key = (root.clone(), rev);
-        if self.tree.shown.as_ref() != Some(&key) {
+        if self.tree.stale || self.tree.shown.as_ref() != Some(&key) {
             // Listed off the UI thread; the tree keeps its rows until the list arrives.
             if self.tree.listing.as_ref() != Some(&key) {
                 self.tree.listing = Some(key.clone());
@@ -242,6 +245,7 @@ impl Workspace {
             self.tree.expanded.clear();
             self.tree.revealed = None;
         }
+        self.tree.stale = false;
         self.tree.shown = Some(key);
         self.tree.marks_read = Some(cx.background_executor().now());
         self.tree.rebuild();
