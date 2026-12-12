@@ -176,6 +176,8 @@ actions!(
         MessageAgent,
         /// List the shown repository's pull requests, or close the list (REVIEW-1).
         ListPulls,
+        /// List the shown repository's issues, or close the list (REVIEW-1).
+        ListIssues,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
         MarkReviewed,
         /// Go where the agent moved while its moves were held (WORKSP-7).
@@ -322,6 +324,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
+        KeyBinding::new(secondary("cmd-alt-o", "ctrl-alt-o"), ListIssues, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new("alt-h", ToggleHighlight, w),
         KeyBinding::new("alt-g", GoToAgent, w),
@@ -457,6 +460,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Forward", GoForward),
                 MenuItem::separator(),
                 MenuItem::action("Pull Requests", ListPulls),
+                MenuItem::action("Issues", ListIssues),
                 MenuItem::action("Mark Reviewed", MarkReviewed),
                 MenuItem::action("Go to the Agent's Move", GoToAgent),
                 MenuItem::action("Next Tour Step", NextStep),

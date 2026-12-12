@@ -259,6 +259,30 @@ pub struct Item {
     pub url: String,
 }
 
+impl Item {
+    /// The item as a line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment
+    /// count, and `closed`, `merged`, or `draft` when so.
+    pub fn line(&self) -> String {
+        let mut line = format!("#{} {}", self.number, self.title);
+        if let Some(author) = &self.author {
+            line.push_str(&format!(" ({author})"));
+        }
+        for name in &self.labels {
+            line.push_str(&format!(" [{name}]"));
+        }
+        if self.comments > 0 {
+            line.push_str(&format!(" {} comments", self.comments));
+        }
+        if self.state != "open" {
+            line.push_str(&format!(" {}", self.state));
+        }
+        if self.draft {
+            line.push_str(" draft");
+        }
+        line
+    }
+}
+
 /// The `github.com` repository of the work tree at `dir`, and the open pull requests in it the
 /// viewer has to do with.
 pub fn list(dir: &std::path::Path, client: &mut Client) -> Result<(Repository, PullLists), String> {

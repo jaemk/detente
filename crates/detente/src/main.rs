@@ -98,6 +98,20 @@ enum Command {
         #[arg(long)]
         new_window: bool,
     },
+    /// List the issues of the current repository's github.com remote (CLI-10, REVIEW-1).
+    ///
+    /// Prints `#N TITLE (AUTHOR) [LABEL]...` lines, most recently updated first (up to 100).
+    /// Exits 2 when they can't be read.
+    Issues {
+        /// Words to search for, in GitHub's search syntax, e.g. `label:bug crash`.
+        query: Vec<String>,
+        /// List closed issues instead of open ones.
+        #[arg(long, conflicts_with = "all")]
+        closed: bool,
+        /// List open and closed issues.
+        #[arg(long)]
+        all: bool,
+    },
     /// Serve the agent API over MCP on stdin and stdout (CLI-6, AGENT-1).
     ///
     /// Each server is one agent session with its own window, opened on its first `open`.
@@ -432,6 +446,15 @@ fn main() -> ExitCode {
                 None => list_pulls(),
             }
         }
+        Some(Command::Issues { query, closed, all }) => {
+            use detente_core::github::Open;
+            let open = match (closed, all) {
+                (_, true) => Open::All,
+                (true, _) => Open::Closed,
+                _ => Open::Open,
+            };
+            list_issues(&query.join(" "), open)
+        }
         Some(Command::Send {
             command,
             window,
@@ -746,6 +769,30 @@ fn list_pulls() -> ExitCode {
     }
 }
 
+fn list_issues(query: &str, open: detente_core::github::Open) -> ExitCode {
+    use detente_core::github::{self, Kind};
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let listed = github::token()
+        .map(|token| github::Client::new(github::http(token)))
+        .and_then(|mut client| github::search(&cwd, Kind::Issues, open, query, 100, &mut client));
+    match listed {
+        Ok(items) => {
+            for item in &items {
+                println!("{}", item.line());
+            }
+            if items.is_empty() {
+                println!("no issues");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 #[cfg(unix)]
 fn send(json: &str, target: Target, session: Option<String>) -> ExitCode {
     let command: detente_core::command::Command = match serde_json::from_str(json) {
@@ -930,5 +977,11 @@ mod tests {
         let cli = Cli::try_parse_from(["detente", "conflicts", "a.rs"]).unwrap();
         assert!(cli.path.is_none() && cli.command.is_some());
         assert!(Cli::try_parse_from(["detente", ".", "conflicts", "a.rs"]).is_err());
+        let cli = Cli::try_parse_from(["detente", "issues", "label:bug", "crash", "--all"]);
+        assert!(matches!(
+            cli.unwrap().command,
+            Some(Command::Issues { query, closed: false, all: true }) if query == ["label:bug", "crash"]
+        ));
+        assert!(Cli::try_parse_from(["detente", "issues", "--closed", "--all"]).is_err());
     }
 }

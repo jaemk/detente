@@ -2026,10 +2026,16 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
-            .on_action(cx.listener(|this, _: &crate::ListPulls, _, cx| {
+            .on_action(cx.listener(|this, _: &crate::ListPulls, window, cx| {
                 if this.pull_list.is_some() {
-                    this.close_pull_list(cx);
-                } else if let Err(error) = this.list_pulls(cx) {
+                    this.close_pull_list(window, cx);
+                } else if let Err(error) = this.toggle_list(None, window, cx) {
+                    log::info!("{error}");
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::ListIssues, window, cx| {
+                let issues = Some(crate::pulls::ListTab::Issues);
+                if let Err(error) = this.toggle_list(issues, window, cx) {
                     log::info!("{error}");
                 }
             }))

@@ -44,6 +44,12 @@ pub enum ListTab {
     Issues,
 }
 
+/// The list panel's tab shown last, which a list opens on; an app global.
+#[derive(Clone, Copy, Default)]
+pub struct LastTab(pub ListTab);
+
+impl Global for LastTab {}
+
 /// A search of a repository's pull requests or issues, in the list panel.
 pub struct ItemSearch {
     /// The box the search is typed in.
@@ -156,15 +162,49 @@ impl Workspace {
         Ok(())
     }
 
-    /// Closes the pull request list.
-    pub fn close_pull_list(&mut self, cx: &mut Context<Self>) {
+    /// Closes the pull request list, focusing the shown view so keys reach the window when the
+    /// focus was in the list's boxes.
+    pub fn close_pull_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pull_list = None;
+        if let Some(view) = self.active_view() {
+            window.focus(&view.focus_handle(cx), cx);
+        }
         cx.notify();
     }
 
+    /// Opens the list panel on `tab`, else on the tab shown last; closes it when it is open
+    /// on that tab already.
+    pub fn toggle_list(
+        &mut self,
+        tab: Option<ListTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let tab = tab.unwrap_or(cx.default_global::<LastTab>().0);
+        match &self.pull_list {
+            Some(list) if list.tab == tab && list.issue.is_none() => {
+                self.close_pull_list(window, cx);
+                Ok(())
+            }
+            Some(_) => {
+                if let Some(list) = self.pull_list.as_mut() {
+                    list.issue = None;
+                }
+                self.set_list_tab(tab, window, cx);
+                Ok(())
+            }
+            None => {
+                self.list_pulls(cx)?;
+                self.set_list_tab(tab, window, cx);
+                Ok(())
+            }
+        }
+    }
+
     /// Shows `tab` of the list panel; the searched tabs search at once, for what is typed in
-    /// their box (kept between them).
+    /// their box (kept between them). Lists open on it next.
     pub fn set_list_tab(&mut self, tab: ListTab, window: &mut Window, cx: &mut Context<Self>) {
+        cx.set_global(LastTab(tab));
         let Some(list) = self.pull_list.as_mut() else {
             return;
         };
@@ -340,7 +380,9 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .label("Close")
-                            .on_click(cx.listener(|this, _, _, cx| this.close_pull_list(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.close_pull_list(window, cx)),
+                            ),
                     ),
             );
         let opening = list.opening;
@@ -486,22 +528,7 @@ impl Workspace {
 /// A search result's line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment
 /// count, and `closed`, `merged`, `draft`, or `opening` when so.
 pub fn item_label(item: &Item, opening: bool) -> String {
-    let mut label = format!("#{} {}", item.number, item.title);
-    if let Some(author) = &item.author {
-        label.push_str(&format!(" ({author})"));
-    }
-    for name in &item.labels {
-        label.push_str(&format!(" [{name}]"));
-    }
-    if item.comments > 0 {
-        label.push_str(&format!(" {} comments", item.comments));
-    }
-    if item.state != "open" {
-        label.push_str(&format!(" {}", item.state));
-    }
-    if item.draft {
-        label.push_str(" draft");
-    }
+    let mut label = item.line();
     if opening {
         label.push_str(" (opening)");
     }
