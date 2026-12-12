@@ -480,4 +480,19 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         (ListTab::Issues, vec![7], false),
         "back to the list"
     );
+
+    // The issues key closes the list open on issues, and the list opens on the tab shown last.
+    vcx.dispatch_action(detente_gui::ListIssues);
+    assert!(vcx.update(|_, cx| ws.read(cx).pull_list.is_none()));
+    vcx.dispatch_action(detente_gui::ListPulls);
+    settle(vcx);
+    assert_eq!(shown(vcx), (ListTab::Issues, vec![7], false));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Yours, window, cx)));
+    vcx.dispatch_action(detente_gui::ListIssues);
+    settle(vcx);
+    assert_eq!(
+        shown(vcx),
+        (ListTab::Issues, vec![7], false),
+        "the key shows issues"
+    );
 }

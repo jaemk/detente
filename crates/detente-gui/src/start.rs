@@ -27,7 +27,7 @@ impl Workspace {
             self.open(repo.clone(), None, path, None, None, window, cx)?;
         }
         if repo.github().is_ok() {
-            self.list_pulls(cx)?;
+            self.toggle_list(None, window, cx)?;
         }
         Ok(())
     }

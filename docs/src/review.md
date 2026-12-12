@@ -9,7 +9,7 @@ detente review                 # list the pull requests asking for your review, 
 
 The pull request is read with your [GitHub token](github-token.md), and its commits are fetched into the current repository when missing, so nothing is checked out. It opens as a diff from the merge base to the head, under a header with its state, number, title, author, branches, and description.
 
-`secondary-alt-p` lists pull requests in the side panel: review requested from you, yours, and recently viewed (Yours). The All pull requests and Issues tabs search every pull request or issue of the repository on GitHub as you type, filtered to Open, Closed, or All; the box takes GitHub's search syntax, e.g. `label:bug author:ann`. A pull request opens in the window. An issue opens in the panel with its description and comments, and a box to comment (`secondary-enter` posts).
+`secondary-alt-p` lists pull requests in the side panel: review requested from you, yours, and recently viewed (Yours). It opens on the tab shown last; `secondary-alt-o` opens it on Issues. The All pull requests and Issues tabs search every pull request or issue of the repository on GitHub as you type, filtered to Open, Closed, or All; the box takes GitHub's search syntax, e.g. `label:bug author:ann`. A pull request opens in the window. An issue opens in the panel with its description and comments, and a box to comment (`secondary-enter` posts).
 
 `detente PATH` opens a repository on its uncommitted changes (or its README) and lists its pull requests when it has a `github.com` remote.
 

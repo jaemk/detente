@@ -31,7 +31,9 @@ above. An issue opens in the panel in place of the lists (`Client::issue`, read 
 thread): its state, title, author, date, labels, and assignees, its description and every
 comment as Markdown, and a box whose Comment (or secondary-enter) posts a comment and adds it
 below once GitHub has it; `< Issues` goes back to the list, Refresh reads it again, and GitHub
-opens it in the browser (`crates/detente-gui/src/issue.rs`). The
+opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
+last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Go > Issues) opens it on
+Issues, or closes it when it shows them, and closing the list focuses the shown view. The
 header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
 shown file, the description's toggle, the reply box when its thread remains, and the threads

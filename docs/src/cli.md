@@ -12,6 +12,10 @@ Opens files at a revision in the running app, starting it when none runs: in the
 
 Opens a pull request in the running app. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
 
+## `detente issues [--closed | --all] [QUERY...]`
+
+Lists the current repository's open issues (closed ones with `--closed`, both with `--all`), most recently updated first, e.g. `detente issues label:bug crash`. QUERY is GitHub's search syntax. Needs a [GitHub token](github-token.md).
+
 ## `detente conflicts FILE...`
 
 Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS`. Exits 0 when there are none, 1 when there are, 2 on an unreadable file or malformed markers.

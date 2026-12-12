@@ -79,3 +79,10 @@ the file exists. `edit` creates the file's directory and runs the editor `$VISUA
 `$EDITOR`, else `vi` (it may carry arguments, as in `code --wait`) on the file, and exits with
 the editor's status. All exit 2 when no settings directory is known or the editor can't run
 (`crates/detente/tests/config.rs`).
+
+## CLI-10 `detente issues [--closed | --all] [QUERY...]`
+
+Prints the issues of the current repository's `github.com` remote that are open (closed with
+`--closed`, either with `--all`) and match QUERY, in GitHub's search syntax, as
+`#N TITLE (AUTHOR) [LABEL]... N comments` lines, most recently updated first, up to 100
+(`Client::items`, `Item::line`); `no issues` when none match. Exits 2 when they can't be read.
