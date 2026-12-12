@@ -11,7 +11,7 @@ use detente_core::github::{
     ReviewEvent, ReviewThread, Side, TimelineItem, Viewed,
 };
 use detente_gui::diff::{GitHub, Item, new_thread, shown_body};
-use detente_gui::instance::{Instance, execute};
+use detente_gui::instance::Instance;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -35,7 +35,9 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
         session: None,
         command,
     };
-    let result = cx.update(|cx| execute(request, cx));
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
     cx.run_until_parked();
     result
 }

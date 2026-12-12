@@ -391,11 +391,25 @@ impl ConflictView {
         .detach();
     }
 
-    fn show_code(&mut self, repo: Repo, rev: Option<String>, found: Vec<Location>, cx: &mut App) {
-        match crate::code::open_choices(repo, rev, found, cx) {
-            Ok((_, code)) => self.code = Some(code),
-            Err(error) => self.status = format!("could not open a window: {error:#}"),
-        }
+    fn show_code(
+        &mut self,
+        repo: Repo,
+        rev: Option<String>,
+        found: Vec<Location>,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = crate::code::open_choices(repo, rev, found, cx);
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |this, cx| {
+                match opened {
+                    Ok((_, code)) => this.code = Some(code),
+                    Err(error) => this.status = format!("could not open a window: {error:#}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
@@ -945,7 +959,7 @@ pub fn open(
     session: Session,
     repo: Option<Repo>,
     cx: &mut App,
-) -> anyhow::Result<(gpui::AnyWindowHandle, gpui::Entity<ConflictView>)> {
+) -> gpui::Task<anyhow::Result<(gpui::AnyWindowHandle, gpui::Entity<ConflictView>)>> {
     crate::open_window("detente: conflicts", cx, move |window, cx| {
         ConflictView::new(session, repo, window, cx)
     })

@@ -1869,7 +1869,7 @@ pub fn open(
     rev: Option<String>,
     location: Location,
     cx: &mut App,
-) -> anyhow::Result<(gpui::AnyWindowHandle, Entity<CodeView>)> {
+) -> Task<anyhow::Result<(gpui::AnyWindowHandle, Entity<CodeView>)>> {
     open_choices(repo, rev, vec![location], cx)
 }
 
@@ -1879,11 +1879,10 @@ pub fn open_choices(
     rev: Option<String>,
     mut choices: Vec<Location>,
     cx: &mut App,
-) -> anyhow::Result<(gpui::AnyWindowHandle, Entity<CodeView>)> {
-    let first = choices
-        .first()
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("no location to show"))?;
+) -> Task<anyhow::Result<(gpui::AnyWindowHandle, Entity<CodeView>)>> {
+    let Some(first) = choices.first().cloned() else {
+        return Task::ready(Err(anyhow::anyhow!("no location to show")));
+    };
     if choices.len() < 2 {
         choices.clear();
     }

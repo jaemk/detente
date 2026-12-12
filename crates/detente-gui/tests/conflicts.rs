@@ -19,8 +19,10 @@ fn open(
     repo: Option<Repo>,
 ) -> (Entity<ConflictView>, &'static mut VisualTestContext) {
     cx.update(detente_gui::init);
+    let opening = cx.update(|cx| conflicts::open(session, repo, cx));
     let (handle, view) = cx
-        .update(|cx| conflicts::open(session, repo, cx))
+        .foreground_executor()
+        .block_test(opening)
         .expect("open a window");
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
     vcx.run_until_parked();

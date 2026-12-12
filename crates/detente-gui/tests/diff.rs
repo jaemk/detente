@@ -9,7 +9,7 @@ use std::process::Command as Std;
 use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
 use detente_core::diff::{Change, Row, Status};
 use detente_gui::diff::Item;
-use detente_gui::instance::{Instance, WorkspaceWindow, execute};
+use detente_gui::instance::{Instance, WorkspaceWindow};
 use gpui::{TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -46,7 +46,9 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
         session: None,
         command,
     };
-    let result = cx.update(|cx| execute(request, cx));
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
     cx.run_until_parked();
     result
 }

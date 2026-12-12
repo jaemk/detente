@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::{Client, Event, Item, Open, PullSummary};
 use detente_gui::diff::GitHub;
-use detente_gui::instance::{Instance, execute};
+use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Recent, item_label, row_label};
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -32,7 +32,9 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
         session: None,
         command,
     };
-    let result = cx.update(|cx| execute(request, cx));
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
     cx.run_until_parked();
     result
 }

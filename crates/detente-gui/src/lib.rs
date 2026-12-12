@@ -40,8 +40,8 @@ use detente_core::git::Repo;
 use detente_core::resolution::Session;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Menu, MenuItem, QuitMode,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*,
-    px, size,
+    SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
+    prelude::*, px, size,
 };
 
 actions!(
@@ -510,9 +510,12 @@ pub fn init(cx: &mut App) {
     cx.set_menus(menus());
     cx.on_action(|_: &Quit, cx| guard::quit(cx));
     cx.on_action(|_: &NewWindow, cx| {
-        if let Err(error) = instance::new_window(cx) {
-            log::error!("{error}");
-        }
+        cx.spawn(async move |cx| {
+            if let Err(error) = instance::new_window(cx).await {
+                log::error!("{error}");
+            }
+        })
+        .detach();
     });
     // A key press in a workspace window is the user using it (WORKSP-7).
     cx.observe_keystrokes(|_, window, cx| {
@@ -528,12 +531,13 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// Opens a window titled `title` with the view `build` makes.
+/// Opens a window titled `title` with the view `build` makes. The window opens on a later
+/// turn of the app's loop: the task gives it once it has.
 pub fn open_window<V: Render>(
     title: &str,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
-) -> anyhow::Result<(AnyWindowHandle, Entity<V>)> {
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<V>)>> {
     let size = size(px(1400.0), px(860.0));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
@@ -685,21 +689,33 @@ pub fn run(path: &Path) {
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");
         }
-        let opened = match start {
-            Start::Conflicts(session, repo) => conflicts::open(session, Some(repo), cx).map(drop),
-            Start::Workspace(repo, file) => {
-                start::open_window(repo, file, cx).map_err(anyhow::Error::msg)
+        let opening: Task<anyhow::Result<()>> = match start {
+            Start::Conflicts(session, repo) => {
+                let opening = conflicts::open(session, Some(repo), cx);
+                cx.spawn(async move |_| opening.await.map(drop))
             }
-            Start::Message(message) => open_window("detente", cx, |_, _| Home {
-                message: message.into(),
-            })
-            .map(drop),
+            Start::Workspace(repo, file) => {
+                let opening = start::open_window(repo, file, cx);
+                cx.spawn(async move |_| opening.await.map_err(anyhow::Error::msg))
+            }
+            Start::Message(message) => {
+                let opening = open_window("detente", cx, |_, _| Home {
+                    message: message.into(),
+                });
+                cx.spawn(async move |_| opening.await.map(drop))
+            }
         };
-        if let Err(error) = opened {
-            log::error!("could not open a window: {error:#}");
-            cx.quit();
-        }
-        cx.activate(true);
+        cx.spawn(async move |cx| {
+            let opened = opening.await;
+            cx.update(|cx| match opened {
+                Ok(()) => cx.activate(true),
+                Err(error) => {
+                    log::error!("could not open a window: {error:#}");
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
     });
 }
 
