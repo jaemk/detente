@@ -771,10 +771,27 @@ fn visible(target: &WorkspaceWindow, cx: &App) -> Outcome {
     }
 }
 
-/// `path` relative to the root of `repo`: as given when relative, else with the root removed.
+/// `path` relative to the root of `repo`: from the root when relative, else with the root
+/// removed. `.` and `..` are resolved; a path that leaves the root is refused.
 pub(crate) fn within(repo: &Repo, path: &Path) -> Result<PathBuf, String> {
     if path.is_relative() {
-        return Ok(path.to_path_buf());
+        use std::path::Component;
+        let mut inside = PathBuf::new();
+        for part in path.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir if inside.pop() => {}
+                Component::Normal(name) => inside.push(name),
+                _ => {
+                    return Err(format!(
+                        "{} is not in {}",
+                        path.display(),
+                        repo.root().display()
+                    ));
+                }
+            }
+        }
+        return Ok(inside);
     }
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let root = canonical(repo.root());
