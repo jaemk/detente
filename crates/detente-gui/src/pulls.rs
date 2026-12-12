@@ -62,6 +62,8 @@ pub struct PullList {
     pub tab: ListTab,
     /// The search of the `Pulls` and `Issues` tabs, once either was shown.
     pub search: Option<ItemSearch>,
+    /// The issue read in the panel in place of the lists.
+    pub issue: Option<crate::issue::ShownIssue>,
     /// The work tree whose `github.com` repository is listed.
     pub repo: Repo,
     /// That repository, once read.
@@ -100,13 +102,22 @@ impl Workspace {
             .pull_list
             .take()
             .filter(|list| list.repo.root() == repo.root());
-        let (tab, search, repository, lists) = kept
-            .map_or((ListTab::Yours, None, None, PullLists::default()), |list| {
-                (list.tab, list.search, list.repository, list.lists)
-            });
+        let (tab, search, issue, repository, lists) = kept.map_or(
+            (ListTab::Yours, None, None, None, PullLists::default()),
+            |list| {
+                (
+                    list.tab,
+                    list.search,
+                    list.issue,
+                    list.repository,
+                    list.lists,
+                )
+            },
+        );
         self.pull_list = Some(PullList {
             tab,
             search,
+            issue,
             repo: repo.clone(),
             repository,
             lists,
@@ -385,7 +396,7 @@ impl Workspace {
                 }),
             );
             let rows = search.items.iter().map(|item| {
-                let (number, url) = (item.number, item.url.clone());
+                let number = item.number;
                 Button::new((if issues { "issue" } else { "item" }, number as usize))
                     .ghost()
                     .small()
@@ -393,9 +404,9 @@ impl Workspace {
                     .justify_start()
                     .label(item_label(item, opening == Some(number)))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        // Pull requests open here; an issue opens on GitHub.
+                        // A pull request opens in a pane; an issue in this panel.
                         if issues {
-                            cx.open_url(&url);
+                            this.open_issue(number, window, cx);
                         } else if let Err(error) = this.open_listed(number, window, cx) {
                             log::info!("{error}");
                         }
@@ -447,14 +458,18 @@ impl Workspace {
                     }),
             );
         }
+        let panel = v_flex()
+            .id("pull-list")
+            .flex_shrink(1.)
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_2()
+            .p_3();
+        if let Some(shown) = &list.issue {
+            return Some(panel.child(self.issue_panel(shown, cx)).into_any_element());
+        }
         Some(
-            v_flex()
-                .id("pull-list")
-                .flex_shrink(1.)
-                .min_h_0()
-                .overflow_y_scroll()
-                .gap_2()
-                .p_3()
+            panel
                 .child(header)
                 .child(tabs)
                 .children(

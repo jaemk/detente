@@ -27,7 +27,11 @@ panel's other tabs, All pull requests and Issues, search every pull request or i
 repository on GitHub (`Client::items`, up to 50, most recently updated first) as the box is
 typed in, once typing pauses for 300 ms, with Open, Closed, and All filters; the box takes
 GitHub's search syntax (`label:bug`, `author:ann`). A pull request opens in the window as
-above, an issue in the browser. The
+above. An issue opens in the panel in place of the lists (`Client::issue`, read off the UI
+thread): its state, title, author, date, labels, and assignees, its description and every
+comment as Markdown, and a box whose Comment (or secondary-enter) posts a comment and adds it
+below once GitHub has it; `< Issues` goes back to the list, Refresh reads it again, and GitHub
+opens it in the browser (`crates/detente-gui/src/issue.rs`). The
 header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
 shown file, the description's toggle, the reply box when its thread remains, and the threads

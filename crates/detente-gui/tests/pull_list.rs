@@ -5,7 +5,7 @@ use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::{Client, Item, Open, PullSummary};
+use detente_core::github::{Client, Event, Item, Open, PullSummary};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::{Instance, execute};
 use detente_gui::pulls::{ListTab, Recent, item_label, row_label};
@@ -276,6 +276,26 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         cx.set_global(GitHub(Arc::new(move || {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.contains("issue(number") {
+                    return Ok(json!({"data": {"repository": {"issue": {
+                        "id": "I_7", "number": 7, "title": "Crash", "body": "It **crashes**",
+                        "url": "u7", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z",
+                        "author": {"login": "ann"}, "labels": {"nodes": [{"name": "bug"}]},
+                        "assignees": {"nodes": []},
+                        "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                            {"__typename": "IssueComment", "id": "IC_1",
+                             "createdAt": "2026-12-02T00:00:00Z", "author": {"login": "bob"},
+                             "body": "Same here", "url": "c1"}]},
+                    }}}}));
+                }
+                if query.contains("addComment") {
+                    assert_eq!(body["variables"]["pull"], "I_7");
+                    return Ok(json!({"data": {"addComment": {"commentEdge": {"node": {
+                        "__typename": "IssueComment", "id": "IC_2",
+                        "createdAt": "2026-12-03T00:00:00Z", "author": {"login": "me"},
+                        "body": body["variables"]["body"], "url": "c2"}}}}}));
+                }
                 let Some(q) = body["variables"]["q"].as_str() else {
                     return Ok(
                         json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
@@ -385,5 +405,79 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
             "repo:o/n is:pr is:closed label:bug sort:updated-desc",
             "repo:o/n is:issue is:closed label:bug sort:updated-desc",
         ]
+    );
+
+    // An issue is read in the panel, with its comments, and commented on there.
+    let issue = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let shown = ws.read(cx).pull_list.as_ref().unwrap().issue.as_ref()?;
+            let issue = shown.issue.as_ref()?;
+            let comments: Vec<String> = issue
+                .comments
+                .iter()
+                .filter_map(|c| match &c.event {
+                    Event::Comment { body, .. } => Some(body.clone()),
+                    _ => None,
+                })
+                .collect();
+            Some((issue.title.clone(), comments, shown.error.clone()))
+        })
+    };
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    assert!(vcx.update(|_, cx| {
+        ws.read(cx)
+            .pull_list
+            .as_ref()
+            .unwrap()
+            .issue
+            .as_ref()
+            .unwrap()
+            .loading
+    }));
+    vcx.run_until_parked();
+    assert_eq!(
+        issue(vcx),
+        Some(("Crash".into(), vec!["Same here".into()], None))
+    );
+    vcx.update(|window, cx| {
+        let reply = ws
+            .read(cx)
+            .pull_list
+            .as_ref()
+            .unwrap()
+            .issue
+            .as_ref()
+            .unwrap()
+            .reply
+            .clone();
+        reply.update(cx, |state, cx| state.set_value("Fixed in #8", window, cx));
+        ws.update(cx, |ws, cx| ws.post_issue_comment(window, cx));
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        issue(vcx),
+        Some((
+            "Crash".into(),
+            vec!["Same here".into(), "Fixed in #8".into()],
+            None
+        ))
+    );
+    let emptied = vcx.update(|_, cx| {
+        let shown = ws
+            .read(cx)
+            .pull_list
+            .as_ref()
+            .unwrap()
+            .issue
+            .as_ref()
+            .unwrap();
+        shown.reply.read(cx).value().is_empty()
+    });
+    assert!(emptied, "the box is emptied once posted");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.close_issue(cx)));
+    assert_eq!(
+        shown(vcx),
+        (ListTab::Issues, vec![7], false),
+        "back to the list"
     );
 }

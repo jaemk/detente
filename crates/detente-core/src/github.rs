@@ -283,6 +283,13 @@ pub fn search(
     client.items(&repository, kind, open, text, limit)
 }
 
+/// Issue `number` of the `github.com` repository of the work tree at `dir`.
+pub fn issue(dir: &std::path::Path, number: u64, client: &mut Client) -> Result<Issue, String> {
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let (_, repository) = repo.github()?;
+    client.issue(&repository, number)
+}
+
 /// A pull request ready to show: the work tree it is shown from, the pull request, and the
 /// merge base its diff starts from.
 #[derive(Debug, Clone)]
@@ -479,6 +486,26 @@ pub struct PullFile {
     pub additions: u64,
     pub deletions: u64,
     pub viewed: Viewed,
+}
+
+/// An issue and its comments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Issue {
+    /// The node id, which comments are posted to.
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    /// `open` or `closed`.
+    pub state: String,
+    pub author: Option<String>,
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    /// When it was opened (RFC 3339).
+    pub created_at: String,
+    /// Its comments, oldest first, as `Event::Comment` timeline items.
+    pub comments: Vec<TimelineItem>,
 }
 
 /// A pull request's overview and its changed files.
@@ -912,6 +939,62 @@ impl Client {
             .collect()
     }
 
+    /// Issue `number` of `repository` with all its comments.
+    pub fn issue(&mut self, repository: &Repository, number: u64) -> Result<Issue, String> {
+        let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
+             repository(owner: $owner, name: $name) { issue(number: $number) { \
+             id number title body url state createdAt author { login ... on User { name } } \
+             labels(first: 20) { nodes { name } } assignees(first: 20) { nodes { login } } \
+             comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
+               __typename id createdAt author { login ... on User { name } } body url } } } } }";
+        let variables = |after: &Value| {
+            json!({ "owner": repository.owner, "name": repository.name, "number": number,
+                    "after": after })
+        };
+        let data = self.graphql(query, variables(&Value::Null))?;
+        let node = &data["repository"]["issue"];
+        if node.is_null() {
+            return Err(format!("no issue {repository}#{number}"));
+        }
+        let names = |list: &Value, key: &str| -> Vec<String> {
+            list["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n[key].as_str().map(str::to_owned))
+                .collect()
+        };
+        let mut issue = Issue {
+            id: node["id"].as_str().unwrap_or_default().to_owned(),
+            number,
+            title: node["title"].as_str().unwrap_or_default().to_owned(),
+            body: node["body"].as_str().unwrap_or_default().to_owned(),
+            url: node["url"].as_str().unwrap_or_default().to_owned(),
+            state: node["state"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            author: timeline::handle(&node["author"]),
+            labels: names(&node["labels"], "name"),
+            assignees: names(&node["assignees"], "login"),
+            created_at: node["createdAt"].as_str().unwrap_or_default().to_owned(),
+            comments: Vec::new(),
+        };
+        let mut comments = node["comments"].clone();
+        loop {
+            for comment in comments["nodes"].as_array().into_iter().flatten() {
+                issue.comments.extend(timeline::item(comment)?);
+            }
+            let info = &comments["pageInfo"];
+            if info["hasNextPage"].as_bool() != Some(true) {
+                break;
+            }
+            let data = self.graphql(query, variables(&info["endCursor"]))?;
+            comments = data["repository"]["issue"]["comments"].clone();
+        }
+        Ok(issue)
+    }
+
     /// When the pull request with node id `pull` last changed (RFC 3339): a new comment,
     /// review, push, or label moves it. A small query, to tell whether to read the pull
     /// request again.
@@ -1027,8 +1110,8 @@ impl Client {
         Ok(thread)
     }
 
-    /// Posts top-level comment `body` on the pull request with node id `pull`, returning it as
-    /// a timeline item.
+    /// Posts top-level comment `body` on the pull request or issue with node id `pull`,
+    /// returning it as a timeline item.
     pub fn add_comment(&mut self, pull: &str, body: &str) -> Result<TimelineItem, String> {
         let query = "mutation($pull: ID!, $body: String!) { \
              addComment(input: {subjectId: $pull, body: $body}) { commentEdge { node { \
@@ -2015,6 +2098,74 @@ mod tests {
             sent[1]["variables"],
             json!({"q": "repo:o/n is:pr sort:updated-desc", "limit": 100})
         );
+    }
+
+    #[test]
+    fn issues_are_read_with_every_page_of_comments() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let comment = |id: &str| {
+            json!({"__typename": "IssueComment", "id": id, "createdAt": "t",
+                "author": {"login": "bob"}, "body": format!("says {id}"), "url": "c"})
+        };
+        let pages = vec![
+            json!({"data": {"repository": {"issue": {
+                "id": "I_1", "number": 7, "title": "Crash", "body": "It crashes", "url": "u",
+                "state": "CLOSED", "createdAt": "s", "author": {"login": "ann", "name": "Ann"},
+                "labels": {"nodes": [{"name": "bug"}]}, "assignees": {"nodes": [{"login": "cy"}]},
+                "comments": {"pageInfo": {"hasNextPage": true, "endCursor": "c1"},
+                    "nodes": [comment("IC_1")]},
+            }}}}),
+            json!({"data": {"repository": {"issue": {
+                "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [comment("IC_2")]},
+            }}}}),
+            json!({"data": {"repository": {"issue": null}}}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let repository = Repository {
+            owner: "o".into(),
+            name: "n".into(),
+        };
+        let issue = client.issue(&repository, 7).unwrap();
+        assert_eq!(
+            (
+                issue.id.as_str(),
+                issue.title.as_str(),
+                issue.state.as_str(),
+                issue.author.as_deref(),
+                issue.labels.clone(),
+                issue.assignees.clone(),
+            ),
+            (
+                "I_1",
+                "Crash",
+                "closed",
+                Some("ann (Ann)"),
+                vec!["bug".to_string()],
+                vec!["cy".to_string()]
+            )
+        );
+        let bodies: Vec<_> = issue
+            .comments
+            .iter()
+            .map(|c| match &c.event {
+                Event::Comment { body, .. } => (c.actor.clone(), body.clone()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            bodies,
+            [
+                (Some("bob".into()), "says IC_1".into()),
+                (Some("bob".into()), "says IC_2".into())
+            ]
+        );
+        assert_eq!(
+            client.issue(&repository, 8),
+            Err("no issue o/n#8".to_string())
+        );
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent[1]["variables"]["after"], "c1");
+        assert_eq!(sent[2]["variables"]["number"], 8);
     }
 
     #[test]
