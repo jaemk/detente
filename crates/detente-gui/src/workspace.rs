@@ -329,7 +329,6 @@ impl Workspace {
         )
     }
 
-    /// The panes, depth first.
     /// Whether any tab has unsaved edits.
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
         self.panes()
@@ -337,6 +336,7 @@ impl Workspace {
             .any(|p| p.tabs.iter().any(|t| t.view.modified(cx)))
     }
 
+    /// The panes, depth first.
     pub fn panes(&self) -> Vec<&Pane> {
         fn walk<'a>(node: &'a Node, out: &mut Vec<&'a Pane>) {
             match node {
