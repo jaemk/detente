@@ -13,6 +13,8 @@ brew install --cask detente   # or, on macOS, Detente.app with `detente` on the 
 
 ## cargo
 
+Needs Rust 1.100 or later.
+
 ```sh
 cargo install detente
 ```
