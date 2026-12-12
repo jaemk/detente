@@ -221,6 +221,8 @@ impl Repo {
                         .args(algorithm)
                         .args(["ours", "base", "theirs"])
                         .current_dir(&dir)
+                        .envs(QUIET)
+                        .stdin(std::process::Stdio::null())
                         .output()
                         .map_err(failed)?;
                     // The status counts the conflicts; 128 and up is a failure, such as an
@@ -325,7 +327,7 @@ impl Repo {
         let mut child = Command::new("git")
             .args(args)
             .current_dir(&self.root)
-            .env("GIT_EDITOR", "true")
+            .envs(QUIET)
             .envs(env.iter().copied())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -342,6 +344,16 @@ impl Repo {
     }
 }
 
+/// The environment git runs in: commands that would open an editor (a merge or rebase
+/// continuing) keep the message git prepared; nothing prompts on the terminal (a fetch that
+/// needs credentials fails instead of waiting); and reads such as `status` take no optional
+/// locks, so polling them never holds `index.lock` against the user's own git commands.
+const QUIET: [(&str, &str); 3] = [
+    ("GIT_EDITOR", "true"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_OPTIONAL_LOCKS", "0"),
+];
+
 /// Runs `git` in `dir`. Commands that would open an editor (a merge or rebase continuing)
 /// keep the message git prepared instead.
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
@@ -349,7 +361,8 @@ fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
-        .env("GIT_EDITOR", "true")
+        .envs(QUIET)
+        .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| Error {
             command: command.clone(),
@@ -426,6 +439,47 @@ mod tests {
             want.map(|(p, m)| (p.to_string(), m)),
             "untracked directories are listed by file, renames by their new path"
         );
+    }
+
+    #[test]
+    fn git_runs_without_prompts_stdin_or_optional_locks() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(d.join("a"), "a\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        let repo = Repo::discover(d).unwrap();
+        let env = repo.git(&["-c", "alias.e=!env", "e"]).unwrap();
+        let env = String::from_utf8(env).unwrap();
+        for var in ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"] {
+            assert!(env.lines().any(|l| l == var), "{var}");
+        }
+        // Nothing is read from this process's standard input (an MCP client's messages).
+        let hashed = repo.git(&["hash-object", "--stdin"]).unwrap();
+        assert_eq!(
+            String::from_utf8(hashed).unwrap().trim(),
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        );
+        // Reading the status leaves the index alone, so it never holds `index.lock` against
+        // the user's own git commands.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(d.join("a"), "a\n").unwrap();
+        let index = std::fs::read(d.join(".git/index")).unwrap();
+        repo.status().unwrap();
+        assert_eq!(std::fs::read(d.join(".git/index")).unwrap(), index);
     }
 
     #[test]

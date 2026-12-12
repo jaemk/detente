@@ -19,8 +19,9 @@ malformed.
 
 Applies the magic wand (CONFLI-3) to the repository's unmerged files, or the given ones, from
 their index stages (a conflicted symbolic link or submodule is an error and is left as it is). A file with no conflicts left is written and staged and prints
-`PATH: resolved`; any other is rewritten with its remaining conflicts as diff3-style markers and
-prints `PATH: N conflicts left`. `--dry-run` writes and stages nothing. Exits 0 when everything
+`PATH: resolved`; any other prints `PATH: N conflicts left` and, when the wand settled any of
+its conflicts, is rewritten with the rest as diff3-style markers (one it settled nothing in keeps
+git's markers, labels, and style). `--dry-run` writes and stages nothing. Exits 0 when everything
 resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unmerged).
 
 A work tree file that is neither what git's merge wrote (in any conflict style) nor what the magic

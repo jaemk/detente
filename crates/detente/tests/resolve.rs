@@ -77,7 +77,12 @@ fn resolves_word_level_changes_and_stages() {
 
 #[test]
 fn leaves_real_conflicts_as_diff3_markers() {
-    let dir = conflicted("x = 1\n", "x = 2\n", "x = 3\n");
+    // One conflict the wand settles and one it can't: the file is rewritten with the rest.
+    let dir = conflicted(
+        "a b c\nkeep\nx = 1\n",
+        "A b c\nkeep\nx = 2\n",
+        "a b C\nkeep\nx = 3\n",
+    );
     let d = dir.path();
     detente(d)
         .args(["resolve", "file"])
@@ -86,8 +91,26 @@ fn leaves_real_conflicts_as_diff3_markers() {
         .stdout("file: 1 conflicts left\n");
     assert_eq!(
         std::fs::read_to_string(d.join("file")).unwrap(),
-        "<<<<<<< ours\nx = 2\n||||||| base\nx = 1\n=======\nx = 3\n>>>>>>> theirs\n"
+        "A b C\nkeep\n<<<<<<< ours\nx = 2\n||||||| base\nx = 1\n=======\nx = 3\n>>>>>>> theirs\n"
     );
+    assert_eq!(
+        git(d, &["diff", "--name-only", "--diff-filter=U"]),
+        "file\n"
+    );
+}
+
+#[test]
+fn a_file_with_nothing_resolved_keeps_gits_markers() {
+    let dir = conflicted("x = 1\n", "x = 2\n", "x = 3\n");
+    let d = dir.path();
+    let before = std::fs::read_to_string(d.join("file")).unwrap();
+    assert!(before.contains("<<<<<<< HEAD"), "{before}");
+    detente(d)
+        .args(["resolve", "file"])
+        .assert()
+        .code(1)
+        .stdout("file: 1 conflicts left\n");
+    assert_eq!(std::fs::read_to_string(d.join("file")).unwrap(), before);
     assert_eq!(
         git(d, &["diff", "--name-only", "--diff-filter=U"]),
         "file\n"
