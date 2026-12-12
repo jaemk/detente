@@ -174,6 +174,8 @@ pub struct Workspace {
     pub composing: Option<crate::messages::Composing>,
     /// The pull requests listed in the side panel (REVIEW-1), while they are.
     pub pull_list: Option<crate::pulls::PullList>,
+    /// Why the window shows nothing, said in its empty pane (e.g. a repository without files).
+    pub notice: Option<String>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
     pub(crate) next_proposal: u64,
@@ -236,6 +238,7 @@ impl Workspace {
             messages: Vec::new(),
             composing: None,
             pull_list: None,
+            notice: None,
             proposals: Vec::new(),
             next_proposal: 1,
             focus: None,
@@ -1642,16 +1645,19 @@ impl Workspace {
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(id, i, window, cx)))
         });
-        let body = match pane.tabs.get(pane.active) {
-            Some(tab) => div().flex_1().min_h_0().child(tab.view.element()),
-            None => div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .text_color(muted)
-                .child("nothing open; open files with `detente open PATH`"),
-        };
+        let body =
+            match pane.tabs.get(pane.active) {
+                Some(tab) => div().flex_1().min_h_0().child(tab.view.element()),
+                None => div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .text_color(muted)
+                    .child(self.notice.clone().unwrap_or_else(|| {
+                        "nothing open; open files with `detente open PATH`".into()
+                    })),
+            };
         v_flex()
             .id(("pane", id))
             .size_full()
