@@ -53,8 +53,10 @@ fn open(
 ) -> (Entity<CodeView>, &'static mut VisualTestContext) {
     cx.update(detente_gui::init);
     let rev = rev.map(str::to_owned);
+    let opening = cx.update(|cx| code::open(repo, rev, location, cx));
     let (handle, view) = cx
-        .update(|cx| code::open(repo, rev, location, cx))
+        .foreground_executor()
+        .block_test(opening)
         .expect("open a window");
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
     vcx.run_until_parked();
@@ -411,9 +413,8 @@ fn open_choices_starts_with_the_picker(cx: &mut TestAppContext) {
     let (_dir, repo) = two_definitions();
     cx.update(detente_gui::init);
     let choices = vec![at("lib.rs", 0, 7), at("util.rs", 1, 3)];
-    let (handle, view) = cx
-        .update(|cx| code::open_choices(repo, None, choices.clone(), cx))
-        .unwrap();
+    let opening = cx.update(|cx| code::open_choices(repo, None, choices.clone(), cx));
+    let (handle, view) = cx.foreground_executor().block_test(opening).unwrap();
     let cx = VisualTestContext::from_window(handle, cx).into_mut();
     cx.run_until_parked();
     view.read_with(cx, |v, _| {

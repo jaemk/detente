@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use detente_core::git::Repo;
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Task, Window};
 
 use crate::workspace::Workspace;
 
@@ -63,21 +63,23 @@ fn readme(files: &[PathBuf]) -> Option<&PathBuf> {
 
 /// Opens a workspace window showing `repo`'s current state, or `file` of it. When nothing can
 /// be shown (e.g. a repository without files) the window stays open and says why.
-pub fn open_window(repo: Repo, file: Option<PathBuf>, cx: &mut App) -> Result<(), String> {
-    let target = crate::instance::new_window(cx)?;
-    let workspace = target.workspace.clone();
-    target
-        .handle
-        .update(cx, |_, window, cx| {
-            workspace.update(cx, |ws, cx| {
-                if let Err(error) = ws.open_repository(repo, file, window, cx) {
-                    log::info!("{error}");
-                    ws.notice = Some(error);
-                    cx.notify();
-                }
+pub fn open_window(repo: Repo, file: Option<PathBuf>, cx: &mut App) -> Task<Result<(), String>> {
+    cx.spawn(async move |cx| {
+        let target = crate::instance::new_window(cx).await?;
+        let workspace = target.workspace.clone();
+        cx.update(|cx| {
+            target.handle.update(cx, |_, window, cx| {
+                workspace.update(cx, |ws, cx| {
+                    if let Err(error) = ws.open_repository(repo, file, window, cx) {
+                        log::info!("{error}");
+                        ws.notice = Some(error);
+                        cx.notify();
+                    }
+                })
             })
         })
         .map_err(|e| e.to_string())
+    })
 }
 
 #[cfg(test)]

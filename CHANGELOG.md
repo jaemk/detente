@@ -25,7 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Building needs Rust 1.100 (was 1.92), for gpui-kit 0.12.
+- Building needs Rust 1.100 (was 1.92), for gpui-kit 0.13.
 - A pull request's file list finds each file's viewed state by path in constant time; the progress over the list and the Unviewed filter searched all the files for each one on every frame.
 - A file's diff is parsed for highlighting and its changed words found off the UI thread with the diff itself, where showing a large file paused the window.
 - The activity panel builds only the entries in view, keeps the latest 1,000, and redraws every 30 seconds so their ages move.

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::settings::{Settings, ThemeChoice};
-use detente_gui::{instance, settings};
+use detente_gui::settings;
 use gpui::TestAppContext;
 use gpui::component::theme::{Theme, ThemeMode};
 
@@ -17,7 +17,9 @@ fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outc
         session: None,
         command,
     };
-    let result = cx.update(|cx| instance::execute(request, cx));
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
     cx.run_until_parked();
     result
 }

@@ -58,7 +58,9 @@ fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outc
         session: None,
         command,
     };
-    let result = cx.update(|cx| instance::execute(request, cx));
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
     cx.run_until_parked();
     result
 }
@@ -179,6 +181,27 @@ fn new_windows_and_window_ids(cx: &mut TestAppContext) {
         Err("no window 9".into())
     );
     assert_eq!(tabs(cx).len(), 2);
+
+    // A command refused in a new window leaves none behind, and its id to the next.
+    let missing = run(cx, Target::New, open(d, "nope.rs", None, None));
+    assert!(missing.is_err());
+    let open_windows = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let alive = cx.windows();
+            let instance = cx.global::<Instance>();
+            instance
+                .windows
+                .iter()
+                .filter(|w| alive.contains(&w.handle))
+                .count()
+        })
+    };
+    assert_eq!(open_windows(cx), 2);
+    assert_eq!(
+        run(cx, Target::New, open(d, "a.rs", None, None)),
+        opened(3, 1)
+    );
+    assert_eq!(open_windows(cx), 3);
 }
 
 #[gpui::test]
@@ -1310,7 +1333,12 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
             session: session.map(str::to_owned),
             command,
         };
-        let result = cx.update(|cx| instance::execute_on(connection, request, cx));
+        let running = cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                detente_gui::instance::run(Some(connection), request, cx).await
+            })
+        });
+        let result = cx.foreground_executor().block_test(running);
         cx.run_until_parked();
         result
     };
@@ -2139,30 +2167,30 @@ fn a_repository_opens_on_its_changes_else_a_file(cx: &mut TestAppContext) {
 
     // The work tree has an edit: its diff is shown.
     let repo = detente_core::git::Repo::discover(d).unwrap();
-    cx.update(|cx| detente_gui::start::open_window(repo.clone(), None, cx))
-        .unwrap();
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo.clone(), None, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
     assert_eq!(shown(cx), (true, false));
 
     // A file given is shown instead, found from a path outside the root's spelling.
     let file = detente_gui::start::within(&repo, &d.join("./b.rs"));
     assert_eq!(file, Some(PathBuf::from("b.rs")));
     assert_eq!(detente_gui::start::within(&repo, Path::new("/")), None);
-    cx.update(|cx| detente_gui::start::open_window(repo.clone(), file, cx))
-        .unwrap();
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo.clone(), file, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
     assert_eq!(shown(cx), (false, true));
 
     // Clean, the first file is shown (this repository has no README).
     git(d, &["commit", "-qam", "two"]);
-    cx.update(|cx| detente_gui::start::open_window(repo, None, cx))
-        .unwrap();
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo, None, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
     assert_eq!(shown(cx), (false, true));
 
     // A repository without files keeps its window open and says why.
     let empty = tempfile::tempdir().unwrap();
     git(empty.path(), &["init", "-q"]);
     let repo = detente_core::git::Repo::discover(empty.path()).unwrap();
-    cx.update(|cx| detente_gui::start::open_window(repo, None, cx))
-        .unwrap();
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo, None, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
     cx.run_until_parked();
     let notice = cx.update(|cx| {
         let w = cx.global::<Instance>().windows.last().unwrap().clone();

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use detente_core::command::{Command, Outcome, Place, ProposalStatus, Request, Style, Target};
 use detente_core::git::Repo;
-use gpui::{AnyWindowHandle, App, Entity, Global, Window};
+use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
 
 use crate::activity::Did;
 use crate::workspace::Workspace;
@@ -25,6 +25,66 @@ pub struct Instance {
 }
 
 impl Global for Instance {}
+
+/// Runs `request` as [`execute_on`] does (as [`execute`] without a connection), first opening
+/// the window it runs in when it needs a new one: windows open on a later turn of the app's
+/// loop. A refused command closes the window opened for it.
+pub async fn run(
+    connection: Option<u64>,
+    mut request: Request,
+    cx: &mut AsyncApp,
+) -> Result<Outcome, String> {
+    let mut opened = None;
+    if cx.update(|cx| opens_window(&request, cx)) {
+        let window = new_window(cx).await?;
+        request.target = Target::Window(cx.update(|cx| window.workspace.read(cx).id));
+        opened = Some(window);
+    }
+    let result = cx.update(|cx| match connection {
+        Some(connection) => execute_on(connection, request, cx),
+        None => execute(request, cx),
+    });
+    if let (Err(_), Some(window)) = (&result, opened) {
+        cx.update(|cx| {
+            // Its id goes to the next window, as no outcome named it.
+            let id = window.workspace.read(cx).id;
+            let instance = cx.default_global::<Instance>();
+            instance.windows.retain(|w| w.handle != window.handle);
+            if instance.next_window == id {
+                instance.next_window -= 1;
+            }
+            let _ = window
+                .handle
+                .update(cx, |_, window, _| window.remove_window());
+        });
+    }
+    result
+}
+
+/// Whether `request` makes views in a window that is not open yet: one sent to a new window,
+/// or to the focused one while none is open.
+fn opens_window(request: &Request, cx: &mut App) -> bool {
+    let makes_views = matches!(
+        request.command,
+        Command::Open { .. }
+            | Command::OpenDiff { .. }
+            | Command::OpenPr { .. }
+            | Command::Ask { .. }
+            | Command::Tour { .. }
+            | Command::AddFindings { .. }
+            | Command::ProposePatch { .. }
+    );
+    makes_views
+        && match request.target {
+            Target::New => true,
+            Target::Window(_) => false,
+            Target::Focused => {
+                let alive = cx.windows();
+                !cx.try_global::<Instance>()
+                    .is_some_and(|i| i.windows.iter().any(|w| alive.contains(&w.handle)))
+            }
+        }
+}
 
 /// Runs `request`, which came on app connection `connection`, and when it is an agent
 /// session's, gives the window it ran in to the session (AGENT-1).
@@ -804,15 +864,15 @@ pub(crate) fn within(repo: &Repo, path: &Path) -> Result<PathBuf, String> {
         .map_err(|_| format!("{} is not in {}", path.display(), root.display()))
 }
 
-/// The window `target` names, opening one for [`Target::New`], or for [`Target::Focused`] when
-/// there is none and `create` is set.
+/// The window `target` names. A command that makes views (`create`) has its window opened
+/// by [`run`] before it runs.
 fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow, String> {
     let alive = cx.windows();
     let instance = cx.default_global::<Instance>();
     instance.windows.retain(|w| alive.contains(&w.handle));
     let open = instance.windows.clone();
     match target {
-        Target::New if create => new_window(cx),
+        Target::New if create => Err("no window was opened for the command".into()),
         Target::New => Err("a new window has nothing to change".into()),
         Target::Window(id) => open
             .into_iter()
@@ -827,7 +887,6 @@ fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow,
                 .cloned();
             match focused {
                 Some(window) => Ok(window),
-                None if create => new_window(cx),
                 None => Err("no window is open".into()),
             }
         }
@@ -835,26 +894,32 @@ fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow,
 }
 
 /// Opens an empty workspace window.
-pub fn new_window(cx: &mut App) -> Result<WorkspaceWindow, String> {
-    let instance = cx.default_global::<Instance>();
-    instance.next_window += 1;
-    let id = instance.next_window;
-    let (handle, workspace) = crate::open_window(
-        "detente",
-        cx,
-        move |window, cx: &mut gpui::Context<Workspace>| {
-            let workspace = Workspace::new(id);
-            let this = cx.entity().downgrade();
-            crate::guard::watch(window, cx, move |cx| {
-                this.read_with(cx, |ws, cx| ws.has_unsaved(cx))
-                    .unwrap_or(false)
-            });
-            workspace
-        },
-    )
-    .map_err(|e| format!("could not open a window: {e:#}"))?;
+pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
+    let opening = cx.update(|cx| {
+        let instance = cx.default_global::<Instance>();
+        instance.next_window += 1;
+        let id = instance.next_window;
+        crate::open_window(
+            "detente",
+            cx,
+            move |window, cx: &mut gpui::Context<Workspace>| {
+                let workspace = Workspace::new(id);
+                let this = cx.entity().downgrade();
+                crate::guard::watch(window, cx, move |cx| {
+                    this.read_with(cx, |ws, cx| ws.has_unsaved(cx))
+                        .unwrap_or(false)
+                });
+                workspace
+            },
+        )
+    });
+    let (handle, workspace) = opening
+        .await
+        .map_err(|e| format!("could not open a window: {e:#}"))?;
     let window = WorkspaceWindow { handle, workspace };
-    cx.global_mut::<Instance>().windows.push(window.clone());
+    cx.update(|cx| {
+        cx.default_global::<Instance>().windows.push(window.clone());
+    });
     Ok(window)
 }
 
@@ -874,7 +939,7 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
         while let Ok(message) = receive.recv().await {
             match message {
                 Message::Request(connection, request, reply) => {
-                    let result = cx.update(|cx| execute_on(connection, request, cx));
+                    let result = run(Some(connection), request, cx).await;
                     let _ = reply.send(result);
                 }
                 Message::Closed(connection) => cx.update(|cx| connection_closed(connection, cx)),
