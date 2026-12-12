@@ -90,6 +90,9 @@ actions!(
         /// Show the definition of the identifier at the cursor below its line, without leaving the
         /// view (NAVIGA-4).
         PeekDefinition,
+        /// Draw the shown file as rows with its notes inline, or go back to the editor to edit it
+        /// (WORKSP-4).
+        ReadNotes,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
         FindEverywhere,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
@@ -293,6 +296,18 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         ),
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-f12", PeekDefinition, Some(CODE_CONTEXT)),
+        KeyBinding::new("alt-n", ReadNotes, Some(CODE_CONTEXT)),
+        KeyBinding::new("down", LineDown, Some(code::READING_CONTEXT)),
+        KeyBinding::new("up", LineUp, Some(code::READING_CONTEXT)),
+        KeyBinding::new("j", LineDown, Some(code::READING_CONTEXT)),
+        KeyBinding::new("k", LineUp, Some(code::READING_CONTEXT)),
+        KeyBinding::new("pagedown", PageDown, Some(code::READING_CONTEXT)),
+        KeyBinding::new("pageup", PageUp, Some(code::READING_CONTEXT)),
+        KeyBinding::new("space", PageDown, Some(code::READING_CONTEXT)),
+        KeyBinding::new("ctrl-d", PageDown, Some(code::READING_CONTEXT)),
+        KeyBinding::new("ctrl-u", PageUp, Some(code::READING_CONTEXT)),
+        KeyBinding::new("enter", ReadNotes, Some(code::READING_CONTEXT)),
+        KeyBinding::new("i", ReadNotes, Some(code::READING_CONTEXT)),
         KeyBinding::new(
             secondary("cmd-alt-f", "ctrl-shift-f"),
             FindEverywhere,
@@ -488,6 +503,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Forward", GoForward),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Peek Definition", PeekDefinition),
+                MenuItem::action("Notes Inline", ReadNotes),
                 MenuItem::separator(),
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Issues", ListIssues),

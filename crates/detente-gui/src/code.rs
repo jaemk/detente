@@ -26,6 +26,10 @@ use gpui::{
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
+mod reading;
+
+pub use reading::{READING_CONTEXT, ReadRow};
+
 use crate::{
     Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, Save, SelectNext,
     SelectPrevious,
@@ -297,6 +301,14 @@ pub struct CodeView {
     /// The definition being peeked at, while one is.
     pub peek: Option<Peek>,
     peek_focus: FocusHandle,
+    /// Whether the shown file is drawn as rows with its notes inline while it has notes; off
+    /// once the user goes to the editor, on again with the next note.
+    pub read_notes: bool,
+    reading: Option<reading::Reading>,
+    reading_list: gpui::ListState,
+    /// The line the rows go to when next drawn.
+    reading_goto: Option<usize>,
+    reading_focus: FocusHandle,
 }
 
 impl CodeView {
@@ -372,6 +384,11 @@ impl CodeView {
             vim_search: crate::vim::search_box(window, cx),
             peek: None,
             peek_focus: cx.focus_handle(),
+            read_notes: true,
+            reading: None,
+            reading_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(400.)),
+            reading_goto: None,
+            reading_focus: cx.focus_handle(),
         };
         // A file that cannot be read says so in the status.
         let _ = code.show(location, window, cx);
@@ -1157,7 +1174,7 @@ impl CodeView {
             )
     }
 
-    /// Highlights `lines` of the shown file, with `note` shown below the editor.
+    /// Highlights `lines` of the shown file, with `note` shown below them.
     pub fn highlight(
         &mut self,
         id: u64,
@@ -1167,6 +1184,10 @@ impl CodeView {
         note: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        // A new note is read inline, where it is.
+        if note.is_some() {
+            self.read_notes = true;
+        }
         self.highlights.push(Highlight {
             id,
             path: self.location.path.clone(),
@@ -1631,6 +1652,7 @@ impl CodeView {
     fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // A peek belongs to the place it was opened at.
         self.peek = None;
+        self.reading_go(to.line);
         let same_file = *self.shown.borrow() == to.path;
         if !same_file {
             // Unsaved edits are restored with the text they were made to, so saving them
@@ -1792,7 +1814,18 @@ fn find_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputStat
 }
 
 impl Render for CodeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let reading = self.reading();
+        if reading {
+            self.sync_reading(cx);
+            // The editor is not drawn: its keys go to the rows.
+            if self.editor.focus_handle(cx).is_focused(window) {
+                window.focus(&self.reading_focus, cx);
+            }
+        } else if self.reading_focus.is_focused(window) {
+            let editor = self.editor.focus_handle(cx);
+            window.focus(&editor, cx);
+        }
         let theme = cx.theme();
         let (bg, fg, border, muted, info) = (
             theme.background,
@@ -1801,6 +1834,7 @@ impl Render for CodeView {
             theme.muted_foreground,
             theme.info,
         );
+        let has_notes = !self.notes().is_empty();
         let modified = self.modified(cx);
         self.vim_sync(cx);
         let normal = self.vim_normal(cx);
@@ -1828,6 +1862,9 @@ impl Render for CodeView {
             .on_action(cx.listener(|this, _: &crate::PeekDefinition, window, cx| {
                 this.peek_definition(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::ReadNotes, window, cx| {
+                this.toggle_reading(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
                 this.find_start(window, cx);
             }))
@@ -1852,28 +1889,43 @@ impl Render for CodeView {
                     .border_b_1()
                     .border_color(border)
                     .text_color(muted)
-                    .child(self.title())
-                    .when(modified, |d| d.child(" (modified)")),
+                    .child(div().flex_1().child(self.title()))
+                    .when(modified, |d| d.child(" (modified)"))
+                    .when(has_notes, |d| {
+                        d.child(
+                            Button::new("read-notes")
+                                .ghost()
+                                .xsmall()
+                                .label(if reading { "Edit" } else { "Notes inline" })
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_reading(window, cx);
+                                })),
+                        )
+                    }),
             )
             .when(!self.choices.is_empty() || self.finding, |d| {
                 d.child(self.picker(cx))
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
+            .map(|d| match reading {
+                true => d.child(self.reading_view(cx)),
+                false => d
                     .child(
-                        Editor::new(&self.editor)
-                            .h(gpui::relative(1.0))
-                            // In vim's normal mode keys are commands, not text.
-                            .readonly(self.rev.is_some() || normal),
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                Editor::new(&self.editor)
+                                    .h(gpui::relative(1.0))
+                                    // In vim's normal mode keys are commands, not text.
+                                    .readonly(self.rev.is_some() || normal),
+                            )
+                            .child(self.paint_badges(cx))
+                            .child(self.paint_block_cursor(block, cx))
+                            .children(self.peek_panel(cx)),
                     )
-                    .child(self.paint_badges(cx))
-                    .child(self.paint_block_cursor(block, cx))
-                    .children(self.peek_panel(cx)),
-            )
-            .children(self.notes_strip(cx))
+                    .children(self.notes_strip(cx)),
+            })
             .children(
                 self.vim_search_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),

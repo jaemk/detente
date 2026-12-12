@@ -199,6 +199,78 @@ fn peek_shows_definitions_without_leaving(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn notes_are_read_inline_until_the_editor_is_wanted(cx: &mut TestAppContext) {
+    use code::ReadRow::{Line, Notes};
+    use detente_core::command::{Lines, Owner, Style};
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let note = |cx: &mut VisualTestContext, id, start, end, note: Option<&str>| {
+        view.update(cx, |v, cx| {
+            let lines = Lines { start, end };
+            let note = note.map(str::to_owned);
+            v.highlight(id, lines, Style::Warning, Owner::Agent, note, cx);
+        });
+        cx.run_until_parked();
+    };
+    let state =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.reading(), v.reading_rows()));
+
+    // A highlight alone leaves the editor; a note draws the rows, it below its last line.
+    note(cx, 1, 3, 3, None);
+    assert!(!state(cx).0);
+    note(cx, 2, 1, 2, Some("Calls *helper*"));
+    assert_eq!(
+        state(cx),
+        (true, vec![Line(0), Line(1), Notes(vec![2]), Line(2)])
+    );
+
+    // Enter edits at the first line in view; alt-n reads again.
+    cx.simulate_keystrokes("enter");
+    assert!(!state(cx).0);
+    assert_eq!(cursor(&view, cx), (0, 0));
+    cx.simulate_input("// x\n");
+    assert_eq!(text(&view, cx), "// x\nfn main() {\n    helper();\n}\n");
+    cx.simulate_keystrokes("alt-n");
+    assert_eq!(
+        state(cx),
+        (
+            true,
+            vec![Line(0), Line(1), Notes(vec![2]), Line(2), Line(3)]
+        ),
+        "made again from the edited text"
+    );
+
+    // Notes ending on one line are together; a new note shows the rows again.
+    cx.simulate_keystrokes("i");
+    assert!(!state(cx).0);
+    note(cx, 3, 2, 2, Some("Also"));
+    note(cx, 4, 4, 4, Some("End"));
+    assert_eq!(
+        state(cx),
+        (
+            true,
+            vec![
+                Line(0),
+                Line(1),
+                Notes(vec![2, 3]),
+                Line(2),
+                Line(3),
+                Notes(vec![4])
+            ]
+        )
+    );
+
+    // Without notes there is nothing to read.
+    view.update(cx, |v, cx| {
+        v.clear_highlights(|h| h.note.is_some(), cx);
+    });
+    cx.run_until_parked();
+    assert!(!state(cx).0);
+    cx.simulate_keystrokes("alt-n");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "the file has no notes"));
+}
+
 /// `repo()` with a second definition of `helper`, in `util.rs`.
 fn two_definitions() -> (tempfile::TempDir, Repo) {
     let (dir, repo) = repo();

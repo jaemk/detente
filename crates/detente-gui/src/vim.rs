@@ -406,6 +406,10 @@ impl CodeView {
 
     /// The view's key contexts.
     pub(crate) fn key_contexts(&self, cx: &App) -> String {
+        // Drawn as rows, the view has no text to take vim's keys.
+        if self.reading() {
+            return crate::CODE_CONTEXT.to_owned();
+        }
         if self.vim_on(cx) && self.vim.pending.is_some() {
             return format!("{} {PENDING_CONTEXT}", crate::CODE_CONTEXT);
         }
