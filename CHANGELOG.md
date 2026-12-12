@@ -27,6 +27,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Closing a window or quitting while a file has unsaved edits asks whether to discard them; before, the edits were dropped silently.
 - A work tree file open in a code view reloads when it changes on disk, within a second, keeping the cursor; with unsaved edits it keeps them and says the file changed.
 - `detente resolve` and marking a file resolved in the GUI write the file with CRLF line endings when its work tree copy has them (e.g. `core.autocrlf=true`), instead of rewriting the whole file with LF.
+- Vim `n`, `N`, `*`, and `#` find matches that overlap (`aa` at both ends of `aaa`) instead of skipping them.
+- Vim `2dw` on an empty line deletes the line break and the next word, as vim does, instead of only the line.
 
 ## [0.3.2] - 2026-12-11
 
