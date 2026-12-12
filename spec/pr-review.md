@@ -110,7 +110,8 @@ count open), and Unresolved only leaves out resolved ones. Checks, reviewers, la
 and the timeline are cards under bold headings on a tinted panel, and the description is a
 tinted block under the header, so the areas tell apart. A user shows as `login (Display
 Name)` wherever GitHub gives a name different from the login (`timeline::handle`). The header's
-Threads button (`DiffView::show_threads`) opens a panel of only the threads, with the same rows
+Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under
+its path, then by line (`DiffView::threads_order`), with the same rows
 and filter, in the conversation's place; the two take turns
 (`crates/detente-gui/tests/pulls.rs`). Clicking one opens it in the list,
 with its comments as Markdown, Go to code, Reply, and Resolve (or Unresolve), without moving
