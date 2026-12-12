@@ -1,0 +1,46 @@
+name: rerun-cancelled
+
+# A macOS job is sometimes cancelled before any step runs, when GitHub has no runner for it.
+# This runs the failed jobs of such a ci run again, once.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: >
+      github.event.workflow_run.conclusion == 'cancelled' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Rerun when a job was cancelled without running a step and the commit is still the branch's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          head=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha || true)
+          if [ "$head" != "$SHA" ]; then
+            echo "a newer commit superseded this run"
+            exit 0
+          fi
+          idle=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq '
+            [.jobs[]
+              | select(.conclusion == "cancelled")
+              | select(([.steps[]? | select(.conclusion == "success")] | length) <= 1)]
+            | length')
+          if [ "$idle" -eq 0 ]; then
+            echo "no job was cancelled before running"
+            exit 0
+          fi
+          gh run rerun "$RUN" --repo "$REPO" --failed
