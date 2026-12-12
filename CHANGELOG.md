@@ -26,6 +26,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A pull request tab with text written and not sent (a reply, new comment, review summary, or conversation comment) is marked `*`, is not closed by `close`, and the window asks before closing or quitting; before, the text was lost.
+- A review submitted from an agent's command is listed in the activity list once GitHub has it, not before: a refused one is not listed.
 - git runs with `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, and no standard input: reading the status for the file tree no longer takes `index.lock` from the user's own git commands, a fetch that needs credentials fails instead of waiting on the terminal, and git never reads the MCP server's input.
 - A revision starting with `-` (from an agent, a command, or the CLI) is refused before it reaches git, which would have read it as an option, e.g. `--output=FILE` writing a file or `git grep`'s `--open-files-in-pager=CMD` running a command.
 - A relative path given to `open`, a finding, a tour step, or a question's option resolves `.` and `..` and is refused when it climbs out of the repository; before, `../x` opened (and could save) a file outside it.

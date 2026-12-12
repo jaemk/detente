@@ -135,8 +135,8 @@ impl Workspace {
 
     /// Submits the pending review of pull request `pull`, which the window shows (the one
     /// [`Self::pull_view`] picks when `None`), as `event`, with `body` as its summary when
-    /// given (AGENT-8), and records it in the activity list. The view reports what GitHub
-    /// refuses.
+    /// given (AGENT-8), and records it in the activity list once GitHub has it. The view
+    /// reports what GitHub refuses.
     pub fn submit_review(
         &mut self,
         pull: Option<u64>,
@@ -158,7 +158,7 @@ impl Workspace {
                  sending is false"
             ));
         }
-        diff.update(cx, |diff, cx| {
+        let sent = diff.update(cx, |diff, cx| {
             if let Some(body) = body {
                 diff.set_summary_text(&body, window, cx);
             }
@@ -168,10 +168,17 @@ impl Workspace {
             .tabs()
             .find(|tab| tab.view.diff() == Some(&diff))
             .map(|tab| tab.id);
-        if let Some(view) = view {
-            let did = crate::activity::Did::Submitted { number, event };
-            self.record(view, None, did, cx);
-        }
+        cx.spawn(async move |this, cx| {
+            if sent.await
+                && let Some(view) = view
+            {
+                let _ = this.update(cx, |this, cx| {
+                    let did = crate::activity::Did::Submitted { number, event };
+                    this.record(view, None, did, cx);
+                });
+            }
+        })
+        .detach();
         Ok(())
     }
 

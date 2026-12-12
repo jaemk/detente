@@ -341,7 +341,7 @@ impl DiffView {
         event: ReviewEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<Task<bool>, String> {
         let (pull, review) = self.review_target()?;
         let body = self.summary_text(cx).trim().to_owned();
         self.sending = true;
@@ -354,11 +354,12 @@ impl DiffView {
                 client.submit_review(review, event, &body)
             })
         });
-        cx.spawn_in(window, async move |this, cx| {
+        Ok(cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
+                let taken = result.is_ok();
                 match result {
                     Ok(()) => {
                         window.focus(&this.focus, cx);
@@ -377,10 +378,10 @@ impl DiffView {
                     }
                 }
                 cx.notify();
-            });
-        })
-        .detach();
-        Ok(())
+                taken
+            })
+            .unwrap_or(false)
+        }))
     }
 
     /// Deletes the pending review and its comments. Once GitHub has, they go from the threads
@@ -553,7 +554,7 @@ impl DiffView {
                 .label(label)
                 .disabled(sending)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let result = this.submit_review(event, window, cx);
+                    let result = this.submit_review(event, window, cx).map(Task::detach);
                     this.report(result, cx);
                 }))
         };
