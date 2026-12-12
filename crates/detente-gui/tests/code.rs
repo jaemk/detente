@@ -925,6 +925,127 @@ fn vim_searches(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (5, 0));
 }
 
+#[gpui::test]
+fn vim_searches_take_regular_expressions(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "fn main() {\n    helper(1);\n    help(22);\n}\n";
+    std::fs::write(dir.path().join("main.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+    let search = |cx: &mut VisualTestContext, keys: &str, typed: &str| {
+        cx.simulate_keystrokes(keys);
+        cx.simulate_input(typed);
+        cx.simulate_keystrokes("enter");
+    };
+
+    search(cx, "/", r"\d\d");
+    assert_eq!(cursor(&view, cx), (2, 9));
+    search(cx, "?", r"^\s+h\w+\(");
+    assert_eq!(cursor(&view, cx), (2, 0));
+    cx.simulate_keystrokes("n");
+    assert_eq!(cursor(&view, cx), (1, 0));
+    search(cx, "/", "help(er)?");
+    assert_eq!(cursor(&view, cx), (1, 4));
+    cx.simulate_keystrokes("n");
+    assert_eq!(cursor(&view, cx), (2, 4));
+
+    // A pattern that is not one says why, and the cursor stays.
+    search(cx, "/", "help(");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "bad pattern help(: unclosed group");
+    });
+    assert_eq!(cursor(&view, cx), (2, 4));
+}
+
+#[gpui::test]
+fn vim_operators_yank_indent_and_change_case(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 3));
+    vim(cx);
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+
+    // y over a motion copies, and leaves the text and the cursor.
+    cx.simulate_keystrokes("y e");
+    assert_eq!(clipboard(cx).as_deref(), Some("main"));
+    assert_eq!(cursor(&view, cx), (0, 3));
+    cx.simulate_keystrokes("y b");
+    assert_eq!(clipboard(cx).as_deref(), Some("fn "));
+    assert_eq!(cursor(&view, cx), (0, 0), "to the start of what was copied");
+    cx.simulate_keystrokes("2 y y");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("fn main() {\n    helper();\n")
+    );
+    assert_eq!(cursor(&view, cx), (0, 0));
+
+    // Case over a motion, the lines, or the cursor's characters.
+    cx.simulate_keystrokes("g shift-u e");
+    assert_eq!(text(&view, cx), "FN main() {\n    helper();\n}\n");
+    cx.simulate_keystrokes("w g ~ e");
+    assert_eq!(text(&view, cx), "FN MAIN() {\n    helper();\n}\n");
+    cx.simulate_keystrokes("g u u");
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+    cx.simulate_keystrokes("0 2 ~");
+    assert_eq!(text(&view, cx), "FN main() {\n    helper();\n}\n");
+    assert_eq!(cursor(&view, cx), (0, 2), "past them");
+
+    // Indenting by the file's level, the lines a motion covers; empty lines stay empty.
+    cx.simulate_keystrokes("> j");
+    assert_eq!(text(&view, cx), "    FN main() {\n        helper();\n}\n");
+    assert_eq!(cursor(&view, cx), (0, 4));
+    cx.simulate_keystrokes("j < <");
+    assert_eq!(text(&view, cx), "    FN main() {\n    helper();\n}\n");
+    cx.simulate_keystrokes("k shift-v j <");
+    assert_eq!(text(&view, cx), "FN main() {\nhelper();\n}\n");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+
+    // In a visual mode, u, U, and ~ change the selection's case.
+    cx.simulate_keystrokes("v e u");
+    assert_eq!(text(&view, cx), "fn main() {\nhelper();\n}\n");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+}
+
+#[gpui::test]
+fn vim_text_objects(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "let a = f(x, (y + z), \"s t\");\n";
+    std::fs::write(dir.path().join("main.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 15));
+    vim(cx);
+
+    cx.simulate_keystrokes("c i (");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    cx.simulate_input("w");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "let a = f(x, (w), \"s t\");\n");
+    cx.simulate_keystrokes("d a b");
+    assert_eq!(text(&view, cx), "let a = f(x, , \"s t\");\n");
+    cx.simulate_keystrokes("d i \"");
+    assert_eq!(
+        text(&view, cx),
+        "let a = f(x, , \"\");\n",
+        "the next string in the line"
+    );
+    cx.simulate_keystrokes("0 d a w");
+    assert_eq!(text(&view, cx), "a = f(x, , \"\");\n");
+    cx.simulate_keystrokes("y i w");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("a".into())
+    );
+
+    // In a visual mode, a text object is selected; i and a do not insert there.
+    cx.simulate_keystrokes("0 6 l v i (");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("VISUAL")));
+    assert_eq!(selected(&view, cx), "x, , \"\"");
+    cx.simulate_keystrokes("a (");
+    assert_eq!(selected(&view, cx), "(x, , \"\")");
+    cx.simulate_keystrokes("d");
+    assert_eq!(text(&view, cx), "a = f;\n");
+}
+
 /// The editor's selected text.
 fn selected(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |v, cx| v.editor.read(cx).selected_value().to_string())
@@ -1161,7 +1282,20 @@ fn vim_operators_are_for_the_work_tree(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));
     vim(cx);
-    for keys in ["d d", "c w", "shift-d", "v d", "p", "shift-p", "v p"] {
+    for keys in [
+        "d d",
+        "c w",
+        "shift-d",
+        "v d",
+        "p",
+        "shift-p",
+        "v p",
+        "> >",
+        "g u u",
+        "~",
+        "v shift-u",
+        "c i w",
+    ] {
         cx.simulate_keystrokes(keys);
         assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n", "{keys}");
         view.read_with(cx, |v, cx| {
@@ -1169,6 +1303,10 @@ fn vim_operators_are_for_the_work_tree(cx: &mut TestAppContext) {
             assert_eq!(v.status, "a revision's file is read-only");
         });
     }
+    // Copying changes nothing, so it works there.
+    cx.simulate_keystrokes("0 y e");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("fn"));
 }
 
 #[gpui::test]

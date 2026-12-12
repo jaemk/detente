@@ -1642,6 +1642,7 @@ version = "0.4.1-dev"
 dependencies = [
  "keyring",
  "rcgen",
+ "regex",
  "rustls",
  "serde",
  "serde_json",
