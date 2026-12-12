@@ -2,7 +2,7 @@
 
 With no command, `detente [PATH]` opens the GUI on the repository containing PATH (the current
 directory by default): its merge conflicts if it has any, else its uncommitted changes (or its
-README) and, with a `github.com` remote, its pull requests.
+README) and, with a `github.com` remote, its pull requests. PATH may be a file, which is shown. A directory named like a command (`issues`, `open`) is given as `./issues`.
 
 ## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 

@@ -1911,6 +1911,17 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
     run(vcx, Target::Focused, open(d, "src/lib.rs", None, None)).unwrap();
     assert_eq!(rows(vcx), ["src", "  lib.rs", "a.rs", "b.rs", "new.rs"]);
 
+    // Refresh lists a new file and keeps the open directories.
+    std::fs::write(d.join("src/more.rs"), "more\n").unwrap();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.refresh_file_tree(cx)));
+    assert_eq!(
+        rows(vcx),
+        ["src", "  lib.rs", "  more.rs", "a.rs", "b.rs", "new.rs"]
+    );
+    std::fs::remove_file(d.join("src/more.rs")).unwrap();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.refresh_file_tree(cx)));
+    assert_eq!(rows(vcx), ["src", "  lib.rs", "a.rs", "b.rs", "new.rs"]);
+
     // A directory the user closed stays closed while its file is shown.
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_tree_dir(Path::new("src"), cx)));
     assert_eq!(rows(vcx), ["src", "a.rs", "b.rs", "new.rs"]);

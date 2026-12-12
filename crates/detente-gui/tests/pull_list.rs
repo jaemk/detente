@@ -9,7 +9,7 @@ use detente_core::github::{Client, Event, Item, Open, PullSummary};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::{Instance, execute};
 use detente_gui::pulls::{ListTab, Recent, item_label, row_label};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -569,6 +569,11 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         shown.reply.read(cx).value().is_empty()
     });
     assert!(emptied, "the box is emptied once posted");
+    let comments = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        list.search.as_ref().unwrap().items[0].comments
+    });
+    assert_eq!(comments, 2, "the row counts the posted comment");
 
     // Closing, reopening, and labeling change it on GitHub and read it again.
     let state = |vcx: &mut VisualTestContext| {
@@ -623,12 +628,18 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     });
     assert_eq!(error.as_deref(), Some("no label nope in the repository"));
 
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.close_issue(cx)));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_issue(window, cx)));
     assert_eq!(
         shown(vcx),
         (ListTab::Issues, vec![7], false),
         "back to the list"
     );
+    let focused = vcx.update(|window, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let input = list.search.as_ref().unwrap().input.clone();
+        input.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(focused, "the search box takes the focus");
 
     // The issues key closes the list open on issues, and the list opens on the tab shown last.
     vcx.dispatch_action(detente_gui::ListIssues);
