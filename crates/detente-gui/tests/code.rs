@@ -139,6 +139,66 @@ fn go_to_definition_then_back_and_forward(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "pub fn helper() {}\n", "not indented");
 }
 
+#[gpui::test]
+fn peek_shows_definitions_without_leaving(cx: &mut TestAppContext) {
+    let (_dir, repo) = two_definitions();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    let peeked = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let peek = v.peek.as_ref()?;
+            Some((peek.choices[peek.chosen].clone(), peek.lines.clone()))
+        })
+    };
+    let numbered =
+        |lines: &[(usize, &str)]| lines.iter().map(|(n, t)| (*n, t.to_string())).collect();
+
+    let lib = (at("lib.rs", 0, 7), numbered(&[(1, "pub fn helper() {}")]));
+    let util = (
+        at("util.rs", 1, 3),
+        numbered(&[(1, "// x"), (2, "fn helper(n: u8) {}")]),
+    );
+    cx.simulate_keystrokes("alt-f12");
+    cx.run_until_parked();
+    assert_eq!(peeked(cx), Some(lib.clone()));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("main.rs", 1, 6), "the view stays");
+        assert_eq!(v.status, "2 definitions of helper");
+    });
+
+    // Up and down step through them; escape closes it where the view was.
+    cx.simulate_keystrokes("down");
+    assert_eq!(peeked(cx), Some(util));
+    cx.simulate_keystrokes("down");
+    assert_eq!(peeked(cx), Some(lib));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(peeked(cx), None);
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 6)));
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+
+    // Enter goes to the one shown.
+    cx.simulate_keystrokes("alt-f12");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("up enter");
+    assert_eq!(peeked(cx), None);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("util.rs", 1, 3));
+        assert_eq!(v.back, vec![at("main.rs", 1, 6)]);
+    });
+
+    // Nothing to peek at.
+    view.update_in(cx, |v, window, cx| {
+        v.editor.update(cx, |state, cx| {
+            state.set_cursor_position(gpui::component::input::Position::new(0, 0), window, cx);
+        });
+    });
+    cx.simulate_keystrokes("alt-f12");
+    cx.run_until_parked();
+    assert_eq!(peeked(cx), None);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "no identifier at the cursor")
+    });
+}
+
 /// `repo()` with a second definition of `helper`, in `util.rs`.
 fn two_definitions() -> (tempfile::TempDir, Repo) {
     let (dir, repo) = repo();
