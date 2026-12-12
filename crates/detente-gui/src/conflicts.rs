@@ -170,6 +170,11 @@ impl ConflictView {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         window.set_window_title("detente: conflicts");
+        let this = cx.entity().downgrade();
+        crate::guard::watch(window, cx, move |cx| {
+            this.read_with(cx, |view, _| view.has_unwritten())
+                .unwrap_or(false)
+        });
         let cursor = session.next_open(None);
         let file = cursor.map_or(0, |c| c.file);
         let count = session.files.get(file).map_or(0, |f| f.regions.len());
@@ -211,6 +216,18 @@ impl ConflictView {
         }
     }
 
+    /// Whether closing would lose work: a conflict settled in a file that is not written and
+    /// staged since, or the result editor open.
+    pub fn has_unwritten(&self) -> bool {
+        self.editing.is_some()
+            || self.session.files.iter().enumerate().any(|(i, f)| {
+                !self.staged.contains(&i)
+                    && f.regions.iter().any(
+                        |r| matches!(r, Region::Conflict { state, .. } if *state != State::Open),
+                    )
+            })
+    }
+
     /// Open conflicts left, across files.
     pub fn summary(&self) -> String {
         match self.session.open_count() {
@@ -222,6 +239,8 @@ impl ConflictView {
 
     /// Makes `to` current, showing its file and scrolling its row into view.
     fn go(&mut self, to: Option<Cursor>) {
+        // Anything done in between drops a pending abort question: aborting asks again.
+        self.confirm_abort = false;
         if let Some(c) = to {
             self.show(c.file);
             self.reveal(c.region);
@@ -261,6 +280,7 @@ impl ConflictView {
 
     /// Makes conflict `region` of the shown file the current one.
     pub fn select_region(&mut self, region: usize) {
+        self.confirm_abort = false;
         self.cursor = Some(Cursor {
             file: self.file,
             region,
@@ -278,6 +298,7 @@ impl ConflictView {
     }
 
     pub fn magic_wand(&mut self) {
+        self.confirm_abort = false;
         let settled = self.session.magic_wand();
         self.rows.remeasure();
         self.status = format!("magic wand settled {settled}; {}", self.summary());
@@ -379,6 +400,7 @@ impl ConflictView {
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
     pub fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_abort = false;
         let Some(c) = self.cursor else { return };
         let Some(file) = self.session.files.get(c.file) else {
             return;
@@ -452,6 +474,7 @@ impl ConflictView {
     /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5). A file
     /// edited by hand is overwritten only when marked resolved a second time.
     pub fn mark_resolved(&mut self) {
+        self.confirm_abort = false;
         let Some(f) = self.session.files.get(self.file) else {
             return;
         };
@@ -516,6 +539,9 @@ impl ConflictView {
             self.status = "no merge, rebase, cherry-pick, or revert in progress".into();
             return;
         };
+        if step != Step::Abort {
+            self.confirm_abort = false;
+        }
         match step {
             Step::Continue => {
                 if self.session.open_count() > 0 {
