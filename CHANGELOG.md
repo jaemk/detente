@@ -19,6 +19,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - git runs with `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, and no standard input: reading the status for the file tree no longer takes `index.lock` from the user's own git commands, a fetch that needs credentials fails instead of waiting on the terminal, and git never reads the MCP server's input.
+- A revision starting with `-` (from an agent, a command, or the CLI) is refused before it reaches git, which would have read it as an option, e.g. `--output=FILE` writing a file or `git grep`'s `--open-files-in-pager=CMD` running a command.
+- A relative path given to `open`, a finding, a tour step, or a question's option resolves `.` and `..` and is refused when it climbs out of the repository; before, `../x` opened (and could save) a file outside it.
+- A settings file that can't be read is reported when a GitHub token is needed, instead of the token being read from the default sources, which may not be the one it names.
+- Repository names from GitHub are compared ignoring case: a pull request named `Owner/Name#5` for the work tree's own repository is fetched from its remote, and recently viewed pull requests list whatever case the remote URL uses.
 - `detente resolve` leaves a file it resolved nothing in as git wrote it, keeping git's marker labels and conflict style, instead of rewriting its markers.
 - Closing the pull request list while typing in its search box focuses the shown view, so keys work without a click.
 - `detente PATH` with a file shows that file; with a repository that has no files it keeps the window open and says why, instead of quitting; and a merge whose state can't be read is reported instead of opening the workspace.

@@ -46,6 +46,8 @@ impl Repo {
         rev: Option<&str>,
         scope: Option<&Path>,
     ) -> Result<Vec<Changed>, Error> {
+        let base = self.revision("diff", base)?;
+        let rev = rev.map(|rev| self.revision("diff", rev)).transpose()?;
         let scope = scope.map(|s| s.to_string_lossy().into_owned());
         let mut args = vec!["diff", "--name-status", "-z", "-M", base];
         args.extend(rev);

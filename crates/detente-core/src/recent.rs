@@ -42,12 +42,13 @@ pub fn load(path: &Path) -> Vec<Viewed> {
         .unwrap_or_default()
 }
 
-/// Those of `repository` in the file at `path`, most recently viewed first.
+/// Those of `repository` in the file at `path` (its name in any case, as GitHub takes it),
+/// most recently viewed first.
 pub fn of(path: &Path, repository: &Repository) -> Vec<PullSummary> {
     let repository = repository.to_string();
     load(path)
         .into_iter()
-        .filter(|v| v.repository == repository)
+        .filter(|v| v.repository.eq_ignore_ascii_case(&repository))
         .map(|v| v.pull)
         .collect()
 }
@@ -86,7 +87,9 @@ fn put(path: &Path, new: Viewed) -> Result<(), String> {
     // Released when the file closes, on return.
     lock.lock().map_err(failed)?;
     let mut viewed = load(path);
-    viewed.retain(|v| !(v.repository == new.repository && v.pull.number == new.pull.number));
+    viewed.retain(|v| {
+        !(v.repository.eq_ignore_ascii_case(&new.repository) && v.pull.number == new.pull.number)
+    });
     viewed.insert(0, new);
     viewed.truncate(KEPT);
     let text = serde_json::to_string_pretty(&viewed).map_err(|e| e.to_string())?;
@@ -150,6 +153,19 @@ mod tests {
         };
         assert_eq!(numbers("o/n"), [1, 2], "viewed again moves it first");
         assert_eq!(numbers("o/other"), [1]);
+        // GitHub's names ignore case: a remote may spell them otherwise.
+        put(&path, viewed("O/N", 2)).unwrap();
+        assert_eq!(numbers("O/n"), [2, 1]);
+        assert!(
+            Repository {
+                owner: "Ann".into(),
+                name: "Tool".into()
+            }
+            .same(&Repository {
+                owner: "ann".into(),
+                name: "TOOL".into()
+            })
+        );
 
         for number in 10..70 {
             put(&path, viewed("o/n", number)).unwrap();

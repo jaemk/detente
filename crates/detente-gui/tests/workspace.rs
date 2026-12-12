@@ -195,7 +195,21 @@ fn bad_paths_are_refused(cx: &mut TestAppContext) {
         open(d, elsewhere.path().join("x"), None, None),
     );
     assert!(outside.unwrap_err().contains("is not in"));
+    // A relative path is from the root, and may not climb out of it.
+    std::fs::write(elsewhere.path().join("x"), "secret\n").unwrap();
+    let name = elsewhere.path().file_name().unwrap().to_string_lossy();
+    let climbing = format!("src/../../{name}/x");
+    let climbed = run(cx, Target::Focused, open(d, climbing.as_str(), None, None));
+    assert!(climbed.unwrap_err().contains("is not in"));
     assert!(tabs(cx).is_empty(), "no window opens for a refused command");
+    // Within the root, `.` and `..` are allowed.
+    run(cx, Target::Focused, open(d, "./src/../a.rs", None, None)).unwrap();
+    let shown = cx.update(|cx| {
+        let w = cx.global::<Instance>().windows[0].clone();
+        let ws = w.workspace.read(cx);
+        ws.views(cx)[0].path.clone()
+    });
+    assert_eq!(shown, PathBuf::from("a.rs"));
 }
 
 #[gpui::test]

@@ -213,6 +213,7 @@ impl Repo {
         columns: impl Fn(&str) -> Vec<usize>,
     ) -> Result<Vec<Location>, Error> {
         // The output is parsed, so the user's `color.grep` and `grep.column` must not shape it.
+        let rev = rev.map(|rev| self.revision("grep", rev)).transpose()?;
         let mut args = vec!["grep", "-n", "-I", "-z", "--no-color", "--no-column"];
         args.extend(pattern_args);
         args.extend(rev);
@@ -264,7 +265,10 @@ impl Repo {
     pub fn read(&self, rev: Option<&str>, path: &std::path::Path) -> Result<String, Error> {
         let shown = path.to_string_lossy();
         let bytes = match rev {
-            Some(rev) => self.git(&["show", &format!("{rev}:{shown}")])?,
+            Some(rev) => {
+                let rev = self.revision("show", rev)?;
+                self.git(&["show", &format!("{rev}:{shown}")])?
+            }
             None => std::fs::read(self.root().join(path)).map_err(|e| Error {
                 command: format!("read {shown}"),
                 message: e.to_string(),
