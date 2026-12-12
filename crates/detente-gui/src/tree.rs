@@ -10,8 +10,8 @@ use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
-    AnyElement, Context, ScrollStrategy, SharedString, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, Context, FocusHandle, ScrollStrategy, SharedString, UniformListScrollHandle,
+    Window, div, prelude::*, px, uniform_list,
 };
 
 use crate::workspace::Workspace;
@@ -62,6 +62,10 @@ pub struct FileTree {
     reading_marks: bool,
     /// Whether Refresh asked for the files again; the open directories are kept.
     stale: bool,
+    /// The tree's focus, made the first time it is drawn.
+    focus: Option<FocusHandle>,
+    /// The row the keys move, by path.
+    pub cursor: Option<PathBuf>,
 }
 
 /// How long the marks are kept before the work tree's status is read again, as the window is
@@ -75,12 +79,22 @@ fn list(
     rev: Option<&str>,
 ) -> Result<(Vec<PathBuf>, BTreeMap<PathBuf, char>), detente_core::git::Error> {
     let repo = Repo::discover(root)?;
-    let files = repo.files(rev)?;
+    let mut files = repo.files(rev)?;
     // A revision has no changes to mark.
     let marks = match rev {
         None => repo.status()?,
         Some(_) => BTreeMap::new(),
     };
+    // Deleted files are listed too, with their mark, though the work tree has them no more.
+    let listed: HashSet<&PathBuf> = files.iter().collect();
+    let deleted: Vec<PathBuf> = (marks.iter())
+        .filter(|(path, mark)| **mark == 'D' && !listed.contains(path))
+        .map(|(path, _)| path.clone())
+        .collect();
+    if !deleted.is_empty() {
+        files.extend(deleted);
+        files.sort();
+    }
     Ok((files, marks))
 }
 
@@ -102,6 +116,8 @@ impl Default for FileTree {
             marks_read: None,
             reading_marks: false,
             stale: false,
+            focus: None,
+            cursor: None,
         }
     }
 }
@@ -290,22 +306,137 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows the file `path` of the tree, from the repository root, in the focused pane.
+    /// The tree's focus handle.
+    pub fn tree_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.tree
+            .focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// Shows the tree and gives it the keys, with its cursor on the shown file (else where it
+    /// was, else the first row).
+    pub fn focus_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tree.hidden = false;
+        let shown = self.tree_subject(cx).map(|(_, _, path)| path);
+        let on = |path: &Option<PathBuf>| {
+            path.as_ref()
+                .filter(|p| self.tree.rows.iter().any(|r| &r.path == *p))
+                .cloned()
+        };
+        self.tree.cursor = on(&shown)
+            .or_else(|| on(&self.tree.cursor))
+            .or_else(|| self.tree.rows.first().map(|r| r.path.clone()));
+        self.scroll_tree_to_cursor();
+        window.focus(&self.tree_focus(cx), cx);
+        cx.notify();
+    }
+
+    /// Where the cursor's row is in the tree.
+    fn tree_cursor_at(&self) -> Option<usize> {
+        let cursor = self.tree.cursor.as_ref()?;
+        self.tree.rows.iter().position(|r| &r.path == cursor)
+    }
+
+    fn scroll_tree_to_cursor(&self) {
+        if let Some(at) = self.tree_cursor_at() {
+            self.tree.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
+    }
+
+    /// Moves the tree's cursor `by` rows, stopping at the ends.
+    pub fn tree_move(&mut self, by: isize, cx: &mut Context<Self>) {
+        let last = self.tree.rows.len().saturating_sub(1) as isize;
+        let at = match self.tree_cursor_at() {
+            Some(at) => (at as isize + by).clamp(0, last) as usize,
+            None => 0,
+        };
+        self.tree.cursor = self.tree.rows.get(at).map(|r| r.path.clone());
+        self.scroll_tree_to_cursor();
+        cx.notify();
+    }
+
+    /// At a closed directory opens it; at an open one goes to its first entry.
+    pub fn tree_right(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.tree_cursor_at() else {
+            return self.tree_move(0, cx);
+        };
+        let row = &self.tree.rows[at];
+        if !row.dir {
+            return;
+        }
+        if row.open {
+            self.tree_move(1, cx);
+        } else {
+            let dir = row.path.clone();
+            self.toggle_tree_dir(&dir, cx);
+        }
+    }
+
+    /// At an open directory closes it; elsewhere goes to the directory holding the row.
+    pub fn tree_left(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.tree_cursor_at() else {
+            return self.tree_move(0, cx);
+        };
+        let row = &self.tree.rows[at];
+        if row.dir && row.open {
+            let dir = row.path.clone();
+            self.toggle_tree_dir(&dir, cx);
+            return;
+        }
+        let parent = row.path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Some(parent) = parent.map(Path::to_path_buf) {
+            self.tree.cursor = Some(parent);
+            self.scroll_tree_to_cursor();
+            cx.notify();
+        }
+    }
+
+    /// Opens or closes the directory at the cursor, or shows its file in the focused pane.
+    pub fn tree_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.tree_cursor_at().map(|at| self.tree.rows[at].clone()) else {
+            return;
+        };
+        if row.dir {
+            self.toggle_tree_dir(&row.path, cx);
+        } else {
+            self.open_from_tree(row.path, window, cx);
+        }
+    }
+
+    /// Shows the file `path` of the tree, from the repository root, in the focused pane. A
+    /// deleted file shows as its diff from `HEAD`, all removed.
     pub fn open_from_tree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some((root, rev, _)) = self.tree_subject(cx) else {
             return;
         };
-        let result = Repo::discover(&root)
-            .map_err(|e| e.to_string())
-            .and_then(|repo| self.open(repo, rev, path, None, None, window, cx));
+        self.tree.cursor = Some(path.clone());
+        let deleted = rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
+        let result =
+            Repo::discover(&root)
+                .map_err(|e| e.to_string())
+                .and_then(|repo| match deleted {
+                    true => self
+                        .open_diff(repo, Some(path), "HEAD".into(), None, None, window, cx)
+                        .map(|_| ()),
+                    false => self
+                        .open(repo, rev, path, None, None, window, cx)
+                        .map(|_| ()),
+                });
         if let Err(error) = result {
             log::warn!("{error}");
         }
     }
 
     /// The tree, or the strip it is collapsed to; `None` before any view is shown.
-    pub(crate) fn file_tree_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn file_tree_panel(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.tree_subject(cx)?;
+        let focus = self.tree_focus(cx);
+        let focused = focus.is_focused(window);
         let theme = cx.theme();
         let (border, sidebar, muted) = (theme.border, theme.sidebar, theme.muted_foreground);
         let column = v_flex()
@@ -347,7 +478,7 @@ impl Workspace {
                 cx.processor(move |this, range: Range<usize>, _window, cx| {
                     range
                         .filter_map(|at| rows.get(at))
-                        .map(|row| this.tree_row(row, shown.as_deref(), cx))
+                        .map(|row| this.tree_row(row, shown.as_deref(), focused, cx))
                         .collect::<Vec<_>>()
                 }),
             )
@@ -358,6 +489,24 @@ impl Workspace {
         };
         Some(
             column
+                .track_focus(&focus)
+                .key_context(crate::TREE_CONTEXT)
+                .on_action(cx.listener(|this, _: &crate::SelectNext, _, cx| this.tree_move(1, cx)))
+                .on_action(
+                    cx.listener(|this, _: &crate::SelectPrevious, _, cx| this.tree_move(-1, cx)),
+                )
+                .on_action(cx.listener(|this, _: &crate::OpenDirectory, _, cx| this.tree_right(cx)))
+                .on_action(cx.listener(|this, _: &crate::CloseDirectory, _, cx| this.tree_left(cx)))
+                .on_action(
+                    cx.listener(|this, _: &crate::Confirm, window, cx| {
+                        this.tree_confirm(window, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::Cancel, window, cx| {
+                        this.focus_pane(0, window, cx)
+                    }),
+                )
                 .w(px(self.tree.width))
                 .child(
                     div()
@@ -431,9 +580,16 @@ impl Workspace {
         )
     }
 
-    fn tree_row(&self, row: &Row, shown: Option<&Path>, cx: &mut Context<Self>) -> AnyElement {
+    fn tree_row(
+        &self,
+        row: &Row,
+        shown: Option<&Path>,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
-        let (muted, active) = (theme.muted_foreground, theme.list_active);
+        let (muted, active, ring) = (theme.muted_foreground, theme.list_active, theme.ring);
+        let at_cursor = focused && self.tree.cursor.as_deref() == Some(row.path.as_path());
         // Changed files are colored by their mark, and directories holding one like a change.
         let mark = self.tree.marks.get(&row.path).copied();
         let color = |mark: char| match mark {
@@ -462,7 +618,10 @@ impl Workspace {
             .px_2()
             .pl(px(8. + 12. * row.depth as f32))
             .cursor_pointer()
-            .when(current, |d| d.bg(active));
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(current, |d| d.bg(active))
+            .when(at_cursor, |d| d.border_color(ring));
         let name = div()
             .min_w_0()
             .overflow_hidden()
@@ -483,7 +642,11 @@ impl Workspace {
                         .child(if row.open { "v" } else { ">" }),
                 )
                 .child(name)
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_tree_dir(&path, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.tree.cursor = Some(path.clone());
+                    window.focus(&this.tree_focus(cx), cx);
+                    this.toggle_tree_dir(&path, cx)
+                }))
                 .into_any_element()
         } else {
             base.child(div().flex_none().w(px(10.)))

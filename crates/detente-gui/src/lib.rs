@@ -168,6 +168,12 @@ actions!(
         ToggleSidePanel,
         /// Collapse the file tree to a strip, or show it again (WORKSP-13).
         ToggleFileTree,
+        /// Give the file tree the keys, at the shown file.
+        FocusFileTree,
+        /// Open the file tree's directory at the cursor, or go into it when open.
+        OpenDirectory,
+        /// Close the file tree's directory at the cursor, or go to the one holding the row.
+        CloseDirectory,
         /// Go to the next entry of the activity list (WORKSP-10).
         NextActivity,
         /// Go to the previous entry of the activity list.
@@ -212,6 +218,9 @@ pub const DIFF_CONTEXT: &str = "Diff";
 
 /// Key context of a workspace window.
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
+
+/// Key context of the file tree.
+pub const TREE_CONTEXT: &str = "FileTree";
 
 /// Key context of the definition picker.
 pub const PICKER_CONTEXT: &str = "Picker";
@@ -319,6 +328,13 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-d", "ctrl-alt-d"), DismissFinding, w),
         KeyBinding::new(secondary("cmd-alt-b", "ctrl-alt-b"), ToggleSidePanel, w),
         KeyBinding::new(secondary("cmd-b", "ctrl-b"), ToggleFileTree, w),
+        KeyBinding::new(secondary("cmd-shift-e", "ctrl-shift-e"), FocusFileTree, w),
+        KeyBinding::new("up", SelectPrevious, Some(TREE_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(TREE_CONTEXT)),
+        KeyBinding::new("right", OpenDirectory, Some(TREE_CONTEXT)),
+        KeyBinding::new("left", CloseDirectory, Some(TREE_CONTEXT)),
+        KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
         KeyBinding::new(secondary("cmd-alt-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
@@ -449,6 +465,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Split Right", SplitRight),
                 MenuItem::action("Split Down", SplitDown),
                 MenuItem::action("Toggle File Tree", ToggleFileTree),
+                MenuItem::action("Focus File Tree", FocusFileTree),
                 MenuItem::action("Next Pane", NextPane),
                 MenuItem::action("Previous Pane", PreviousPane),
             ],

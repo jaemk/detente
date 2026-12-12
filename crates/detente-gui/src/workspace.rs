@@ -1897,7 +1897,7 @@ impl Render for Workspace {
             .flatten()
             .collect();
         self.sync_file_tree(cx);
-        let tree = self.file_tree_panel(cx);
+        let tree = self.file_tree_panel(window, cx);
         let hidden = self.side_hidden && !attention;
         let muted = cx.theme().muted_foreground;
         let side = (!panels.is_empty()).then(|| {
@@ -1990,6 +1990,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::ToggleFileTree, _, cx| this.toggle_file_tree(cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::FocusFileTree, window, cx| {
+                this.focus_file_tree(window, cx)
+            }))
             // A code view handles this itself; a diff opens its line in one first.
             .on_action(cx.listener(|this, _: &crate::FindEverywhere, _, cx| {
                 if let Some(View::Diff(diff)) = this.active_view().cloned() {
