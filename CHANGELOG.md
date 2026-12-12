@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Find everywhere matches paths holding each word's characters in order but apart (`lxr` finds `lexer.rs`), after those holding the words as typed, and starts with the selected text, else the last search, else the word at the cursor.
 - The file tree marks and colors the work tree's changed files (`M`, `A`, `?`, `R`, `D`, `U`) and colors the directories holding them.
 - `detente [PATH]` opens a repository without conflicts as a workspace showing its uncommitted changes (else its README or first file), with its pull requests listed when it has a `github.com` remote; before, it only showed a message.
 - The pull request list panel has All pull requests and Issues tabs that search the repository's pull requests or issues on GitHub as you type, with Open, Closed, and All filters and GitHub's search syntax (`label:bug`); a pull request opens in the window.

@@ -49,9 +49,12 @@ Alt-F12 shows a definition inline below the current line without leaving the vie
 ## NAVIGA-5 Find
 
 Search everywhere (ctrl-shift-f, or cmd-alt-f on macOS where the editor binds cmd-shift-f to replace; `FindEverywhere`) opens the definition picker with a box
-to type in, starting with the word at the cursor, and lists as it is typed: the files whose
-path holds every word typed (those whose name does first, then shorter paths), under a Files
-heading, then the lines holding what was typed, grouped by file with the preview of NAVIGA-2.
+to type in, starting with the selected text (within a line), else the last search in any view,
+else the word at the cursor, and lists as it is typed: the files whose path holds every word
+typed (those whose name does first, then shorter paths), then those holding each word's
+characters in order but apart (in the name first, then by how far they spread; `lxr` finds
+`lexer.rs`), under a Files heading, then the lines holding what was typed, grouped by file with
+the preview of NAVIGA-2.
 Matching ignores case unless the query has an uppercase letter; one character matches paths
 only. It searches the view's revision, or the work tree's tracked files for lines and its
 tracked and untracked (not ignored) files for paths, with 100 results of each kind at most
@@ -61,8 +64,7 @@ picker, clicking a row goes there and keeps it open, escape or Close closes it. 
 the key first shows the cursor's line in a code view of the focused pane.
 
 Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. Not yet:
-symbol search (secondary-t), fuzzy (non-substring) matching of paths, regular expressions,
-and keeping the search when it is opened again.
+symbol search (secondary-t) and regular expressions.
 
 ## NAVIGA-6 File tree and outline *(planned)*
 

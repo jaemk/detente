@@ -381,8 +381,12 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
         assert_eq!(v.location, at("main.rs", 0, 3));
     });
 
-    // Nothing typed lists nothing; escape closes it without moving.
+    // Opened again, it starts with the last search; nothing typed lists nothing; escape closes
+    // it without moving.
     cx.simulate_keystrokes(key);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.find_box.read(cx).value().as_ref(), "main")
+    });
     cx.simulate_keystrokes("backspace");
     settle(cx);
     view.read_with(cx, |v, _| {
@@ -392,6 +396,13 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert!(!v.finding);
         assert_eq!(v.location, at("main.rs", 0, 3));
+    });
+
+    // Selected text comes first.
+    cx.simulate_keystrokes("shift-end");
+    cx.simulate_keystrokes(key);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.find_box.read(cx).value().as_ref(), "main() {")
     });
 }
 

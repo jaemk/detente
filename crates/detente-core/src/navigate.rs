@@ -167,17 +167,14 @@ impl Repo {
             }
         };
         let words: Vec<String> = query.split_whitespace().map(fold).collect();
-        let mut files: Vec<(bool, usize, PathBuf)> = self
+        let mut files: Vec<(u8, usize, usize, PathBuf)> = self
             .files(rev)?
             .into_iter()
             .filter_map(|path| {
                 let full = fold(&path.to_string_lossy());
-                if !words.iter().all(|w| full.contains(w.as_str())) {
-                    return None;
-                }
                 let name = fold(&path.file_name()?.to_string_lossy());
-                let in_name = words.iter().all(|w| name.contains(w.as_str()));
-                Some((!in_name, full.len(), path))
+                let (tier, spread) = path_match(&words, &full, &name)?;
+                Some((tier, spread, full.len(), path))
             })
             .collect();
         files.sort();
@@ -199,7 +196,7 @@ impl Repo {
             text.truncate(limit);
         }
         Ok(Found {
-            files: files.into_iter().map(|(_, _, path)| path).collect(),
+            files: files.into_iter().map(|(_, _, _, path)| path).collect(),
             text,
         })
     }
@@ -279,6 +276,54 @@ impl Repo {
             message: NOT_TEXT.into(),
         })
     }
+}
+
+/// How a path matches every one of `words` (already case-folded as `full` and `name`), best
+/// first: the tier (0 all in the file's name, 1 all in the path, each as written; 2 and 3 the
+/// same with each word's characters in order but apart), then how far the characters spread.
+/// `None` when a word is not in the path even apart.
+fn path_match(words: &[String], full: &str, name: &str) -> Option<(u8, usize)> {
+    if words.iter().all(|w| name.contains(w.as_str())) {
+        return Some((0, 0));
+    }
+    if words.iter().all(|w| full.contains(w.as_str())) {
+        return Some((1, 0));
+    }
+    let spread =
+        |hay: &str| -> Option<usize> { words.iter().map(|w| subsequence_spread(hay, w)).sum() };
+    if let Some(spread) = spread(name) {
+        return Some((2, spread));
+    }
+    spread(full).map(|spread| (3, spread))
+}
+
+/// How many characters of `hay` the characters of `needle`, in order, spread over at the
+/// tightest of the greedy match's end: `None` when they are not all in `hay` in order.
+fn subsequence_spread(hay: &str, needle: &str) -> Option<usize> {
+    let hay: Vec<char> = hay.chars().collect();
+    let needle: Vec<char> = needle.chars().collect();
+    let mut at = 0;
+    let mut end = None;
+    for (i, c) in hay.iter().enumerate() {
+        if needle.get(at) == Some(c) {
+            at += 1;
+            if at == needle.len() {
+                end = Some(i);
+                break;
+            }
+        }
+    }
+    let end = end?;
+    // Back from the end, the latest start that still holds every character.
+    let mut left = needle.len();
+    let mut start = end;
+    for i in (0..=end).rev() {
+        if left > 0 && hay[i] == needle[left - 1] {
+            left -= 1;
+            start = i;
+        }
+    }
+    Some(end + 1 - start)
 }
 
 #[cfg(test)]
@@ -442,6 +487,33 @@ mod tests {
             ["src/token.rs"]
         );
         assert_eq!(repo.find(None, "  ", 50).unwrap(), Found::default());
+
+        // A word's characters in order but apart match too, after those as written: in the
+        // name before in the path, tighter first.
+        assert_eq!(
+            paths(&repo.find(None, "lxr", 50).unwrap()),
+            ["src/parse/lexer.rs"]
+        );
+        assert_eq!(
+            paths(&repo.find(None, "srctok", 50).unwrap()),
+            ["src/token.rs"]
+        );
+        assert_eq!(
+            paths(&repo.find(None, "tkn", 50).unwrap()),
+            ["src/token.rs", "a_new_token.rs"]
+        );
+        assert_eq!(
+            paths(&repo.find(None, "rs", 50).unwrap()),
+            ["src/token.rs", "a_new_token.rs", "src/parse/lexer.rs"]
+        );
+    }
+
+    #[test]
+    fn subsequences_spread_over_the_tightest_end() {
+        assert_eq!(subsequence_spread("lexer.rs", "lxr"), Some(5));
+        assert_eq!(subsequence_spread("aabc", "abc"), Some(3));
+        assert_eq!(subsequence_spread("abc", "acb"), None);
+        assert_eq!(subsequence_spread("héllo", "hl"), Some(3));
     }
 
     #[test]
