@@ -49,6 +49,6 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 | Edit the result | `enter` |
 | Apply the edit | `alt-enter` (escape closes the editor without a change) |
 
-`secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree.
+`secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) in the conflicts window goes to that code view again.
 
 Not built yet: non-text conflicts (delete/modify, rename/rename, binary), and continuing or aborting the operation from the window.

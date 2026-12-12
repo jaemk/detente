@@ -159,6 +159,9 @@ pub struct Highlight {
     pub note: Option<String>,
 }
 
+/// Shows the view a code window was opened from, given the code window.
+pub type CameFrom = Rc<dyn Fn(gpui::AnyWindowHandle, &mut App)>;
+
 /// Lines kept in view below a location the view goes to.
 const CONTEXT_BELOW: usize = 10;
 
@@ -252,6 +255,9 @@ pub struct CodeView {
     pub back: Vec<Location>,
     /// Locations to go forward to, most recent last.
     pub forward: Vec<Location>,
+    /// Where back goes past the first location, for a window opened from another (NAVIGA-3):
+    /// it shows that view again, given this view's window to come forward to.
+    pub came_from: Option<CameFrom>,
     pub status: String,
     /// Definitions to pick from, when a name has several (NAVIGA-1).
     pub choices: Vec<Location>,
@@ -363,6 +369,7 @@ impl CodeView {
             shown,
             back: Vec::new(),
             forward: Vec::new(),
+            came_from: None,
             status: String::new(),
             choices: Vec::new(),
             chosen: 0,
@@ -1836,11 +1843,28 @@ impl Render for CodeView {
             // shown before (NAVIGA-3).
             .on_action(cx.listener(|this, _: &GoBack, window, cx| {
                 if this.back.is_empty() {
+                    if let Some(back) = this.came_from.clone() {
+                        let here = window.window_handle();
+                        cx.defer(move |cx| back(here, cx));
+                        return;
+                    }
                     cx.propagate();
                 }
                 this.go_back(window, cx);
                 cx.notify();
             }))
+            // Opened from another window, mouse button 4 goes back to it as the keys do; in a
+            // workspace the workspace sends the buttons.
+            .when(self.came_from.is_some(), |d| {
+                d.on_mouse_down(
+                    gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+                    |_, window, cx| window.dispatch_action(Box::new(GoBack), cx),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                    |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
+                )
+            })
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| {
                 this.find_references(window, cx);
                 cx.notify();

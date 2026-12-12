@@ -264,6 +264,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-b", AcceptBase, c),
         KeyBinding::new("alt-backspace", Reopen, c),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), MarkResolved, c),
+        KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, c),
+        KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, c),
         KeyBinding::new("enter", EditResult, c),
         KeyBinding::new("alt-enter", ApplyEdit, Some(RESULT_EDITOR_CONTEXT)),
         KeyBinding::new("f12", GoToDefinition, Some(CODE_CONTEXT)),
