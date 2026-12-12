@@ -228,6 +228,37 @@ impl PullLists {
     }
 }
 
+/// What a search of a repository lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Pulls,
+    Issues,
+}
+
+/// Which of a kind a search lists, by whether they are still open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Open {
+    Open,
+    Closed,
+    All,
+}
+
+/// A pull request or issue in a search result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    /// `open`, `closed`, or `merged`.
+    pub state: String,
+    pub draft: bool,
+    pub labels: Vec<String>,
+    pub comments: u64,
+    /// When it last changed (RFC 3339).
+    pub updated_at: String,
+    pub url: String,
+}
+
 /// The `github.com` repository of the work tree at `dir`, and the open pull requests in it the
 /// viewer has to do with.
 pub fn list(dir: &std::path::Path, client: &mut Client) -> Result<(Repository, PullLists), String> {
@@ -235,6 +266,21 @@ pub fn list(dir: &std::path::Path, client: &mut Client) -> Result<(Repository, P
     let (_, repository) = repo.github()?;
     let lists = client.pulls(&repository)?;
     Ok((repository, lists))
+}
+
+/// The pull requests or issues of the `github.com` repository of the work tree at `dir` that
+/// match `text` (see [`Client::items`]).
+pub fn search(
+    dir: &std::path::Path,
+    kind: Kind,
+    open: Open,
+    text: &str,
+    limit: usize,
+    client: &mut Client,
+) -> Result<Vec<Item>, String> {
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let (_, repository) = repo.github()?;
+    client.items(&repository, kind, open, text, limit)
 }
 
 /// A pull request ready to show: the work tree it is shown from, the pull request, and the
@@ -800,6 +846,70 @@ impl Client {
             mine: list("mine")?,
             recent: Vec::new(),
         })
+    }
+
+    /// The pull requests or issues of `repository` that are `open` and match `text`, most
+    /// recently updated first (up to `limit`, at most 100). `text` is GitHub's search syntax, so
+    /// words match titles and bodies and `label:bug` or `author:ann` narrow the list.
+    pub fn items(
+        &mut self,
+        repository: &Repository,
+        kind: Kind,
+        open: Open,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<Item>, String> {
+        let query = "query($q: String!, $limit: Int!) { \
+             search(type: ISSUE, query: $q, first: $limit) { nodes { \
+             ... on PullRequest { number title url isDraft state updatedAt \
+               author { login ... on User { name } } labels(first: 5) { nodes { name } } \
+               comments { totalCount } } \
+             ... on Issue { number title url state updatedAt \
+               author { login ... on User { name } } labels(first: 5) { nodes { name } } \
+               comments { totalCount } } } } }";
+        let kind = match kind {
+            Kind::Pulls => "is:pr",
+            Kind::Issues => "is:issue",
+        };
+        let open = match open {
+            Open::Open => "is:open",
+            Open::Closed => "is:closed",
+            Open::All => "",
+        };
+        let repo = format!("repo:{repository}");
+        let q = [repo.as_str(), kind, open, text.trim(), "sort:updated-desc"]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let data = self.graphql(query, json!({ "q": q, "limit": limit.clamp(1, 100) }))?;
+        data["search"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|node| node.get("number").is_some())
+            .map(|node| {
+                Ok(Item {
+                    number: node["number"].as_u64().ok_or("an item has no number")?,
+                    title: node["title"].as_str().unwrap_or_default().to_owned(),
+                    author: timeline::handle(&node["author"]),
+                    state: node["state"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase(),
+                    draft: node["isDraft"].as_bool().unwrap_or(false),
+                    labels: node["labels"]["nodes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|l| l["name"].as_str().map(str::to_owned))
+                        .collect(),
+                    comments: node["comments"]["totalCount"].as_u64().unwrap_or(0),
+                    updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
+                    url: node["url"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect()
     }
 
     /// When the pull request with node id `pull` last changed (RFC 3339): a new comment,
@@ -1848,6 +1958,62 @@ mod tests {
         assert_eq!(
             PullLists::default().text(),
             "Review requested:\n  none\n\nMine:\n  none\n\nRecently viewed:\n  none\n"
+        );
+    }
+
+    #[test]
+    fn pull_requests_and_issues_are_searched_by_state_and_text() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let page = json!({"data": {"search": {"nodes": [
+            {"number": 7, "title": "Crash", "url": "u7", "state": "OPEN", "updatedAt": "t",
+             "author": {"login": "ann"}, "labels": {"nodes": [{"name": "bug"}]},
+             "comments": {"totalCount": 3}},
+            {},
+            {"number": 6, "title": "Add", "url": "u6", "state": "MERGED", "isDraft": false,
+             "updatedAt": "s", "author": null, "labels": {"nodes": []},
+             "comments": {"totalCount": 0}},
+        ]}}});
+        let mut client = Client::new(transport(vec![page.clone(), page], sent.clone()));
+        let repository = Repository {
+            owner: "o".into(),
+            name: "n".into(),
+        };
+        let found = client
+            .items(
+                &repository,
+                Kind::Issues,
+                Open::Open,
+                " label:bug crash ",
+                30,
+            )
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            found[0],
+            Item {
+                number: 7,
+                title: "Crash".into(),
+                author: Some("ann".into()),
+                state: "open".into(),
+                draft: false,
+                labels: vec!["bug".into()],
+                comments: 3,
+                updated_at: "t".into(),
+                url: "u7".into(),
+            }
+        );
+        assert_eq!(found[1].state, "merged");
+        client
+            .items(&repository, Kind::Pulls, Open::All, "", 500)
+            .unwrap();
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            sent[0]["variables"],
+            json!({"q": "repo:o/n is:issue is:open label:bug crash sort:updated-desc", "limit": 30})
+        );
+        assert_eq!(
+            sent[1]["variables"],
+            json!({"q": "repo:o/n is:pr sort:updated-desc", "limit": 100})
         );
     }
 

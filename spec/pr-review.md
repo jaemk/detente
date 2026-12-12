@@ -23,6 +23,11 @@ three groups in the side panel for the repository of the focused pane's view (el
 view's), read off the UI thread, with Refresh and Close; choosing one reads it, fetches its
 commits, records it as viewed, and shows it in the focused pane, and a failure shows in the
 panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`). The
+panel's other tabs, All pull requests and Issues, search every pull request or issue of the
+repository on GitHub (`Client::items`, up to 50, most recently updated first) as the box is
+typed in, once typing pauses for 300 ms, with Open, Closed, and All filters; the box takes
+GitHub's search syntax (`label:bug`, `author:ann`). A pull request opens in the window as
+above, an issue in the browser. The
 header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
 shown file, the description's toggle, the reply box when its thread remains, and the threads
