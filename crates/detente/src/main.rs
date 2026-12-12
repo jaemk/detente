@@ -920,10 +920,14 @@ fn connect() -> std::io::Result<detente_core::ipc::Client> {
 
 #[cfg(all(unix, feature = "gui"))]
 fn start_app() -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     std::process::Command::new(std::env::current_exe()?)
         .arg("serve")
+        // Its own process group: a ctrl-c in the terminal, or a signal to the agent's process
+        // group, ends the command that started the app, not the app and its windows.
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

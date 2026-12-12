@@ -24,6 +24,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A settings file that can't be read is reported when a GitHub token is needed, instead of the token being read from the default sources, which may not be the one it names.
 - Repository names from GitHub are compared ignoring case: a pull request named `Owner/Name#5` for the work tree's own repository is fetched from its remote, and recently viewed pull requests list whatever case the remote URL uses.
 - A jump in the code view to a file that can't be read leaves the back and forward history as it was; before, it added an entry, and a failed go back dropped one.
+- An app a command starts runs in its own process group: ctrl-c on `detente open` while the app starts, or a signal to an agent's process group, no longer ends the app and its windows.
 - The activity panel reads the window's highlights once per draw, not once per entry, which slowed every frame of a long agent session.
 - A vim search repeated with a large count (`9999n`) reads the text once instead of once per repeat.
 - A pull request that changed on GitHub is not read again while a new comment box is open, which closed the box and lost its text on reopening; the header says it changed instead. Nor while a comment is being sent, which could show the comment twice.
