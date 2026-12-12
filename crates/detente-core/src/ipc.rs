@@ -2,7 +2,7 @@
 //! can reach, and clients send it newline-delimited JSON [`Request`]s, one [`Response`] each.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -286,6 +286,18 @@ impl Client {
         Ok(id)
     }
 
+    /// Whether the app has not closed the connection, nor sent anything unasked. A write to a
+    /// connection the app closed can still succeed on some systems (macOS), and only the read
+    /// of its response then fails, too late to tell the app never got it.
+    fn open(&mut self) -> bool {
+        if !self.reader.buffer().is_empty() || self.writer.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let read = self.reader.get_mut().read(&mut [0]);
+        let restored = self.writer.set_nonblocking(false).is_ok();
+        restored && matches!(read, Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+    }
+
     /// Waits for the response to request `id`.
     fn response(&mut self, id: u64) -> io::Result<Result<Outcome, String>> {
         let mut line = String::new();
@@ -328,7 +340,9 @@ impl<F: FnMut() -> io::Result<Client>> Reconnecting<F> {
         target: Target,
         command: Command,
     ) -> io::Result<Result<Outcome, String>> {
-        if let Some(mut client) = self.client.take() {
+        // A connection the app closed is not written to: the request goes on a new one.
+        let kept = self.client.take().and_then(|mut c| c.open().then_some(c));
+        if let Some(mut client) = kept {
             client.set_session(session);
             if let Ok(id) = client.request(target, command.clone()) {
                 let result = client.response(id)?;
