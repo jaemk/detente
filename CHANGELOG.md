@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The activity panel lists your own actions, marked "you": highlights made with `alt-h`, and pull request comments, replies, resolved threads, viewed files, and submitted or discarded reviews once GitHub has them.
 - The code view has an outline: `secondary-shift-o` (Go > Outline) lists the shown file's declarations nested by indentation, filtered as you type, starting at the one the cursor is in.
 - The file tree is walked with keys: `secondary-shift-e` (Window > Focus File Tree) gives it the keys at the shown file; up, down, left, right, enter, and escape move, open, close, show, and go back. Deleted files are listed with their `D` mark, and show as their diff from `HEAD`.
 - Find everywhere matches paths holding each word's characters in order but apart (`lxr` finds `lexer.rs`), after those holding the words as typed, and starts with the selected text, else the last search, else the word at the cursor.
