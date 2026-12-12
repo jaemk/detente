@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The code view has an outline: `secondary-shift-o` (Go > Outline) lists the shown file's declarations nested by indentation, filtered as you type, starting at the one the cursor is in.
 - The file tree is walked with keys: `secondary-shift-e` (Window > Focus File Tree) gives it the keys at the shown file; up, down, left, right, enter, and escape move, open, close, show, and go back. Deleted files are listed with their `D` mark, and show as their diff from `HEAD`.
 - Find everywhere matches paths holding each word's characters in order but apart (`lxr` finds `lexer.rs`), after those holding the words as typed, and starts with the selected text, else the last search, else the word at the cursor.
 - The file tree marks and colors the work tree's changed files (`M`, `A`, `?`, `R`, `D`, `U`) and colors the directories holding them.
