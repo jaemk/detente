@@ -42,9 +42,19 @@ showed: past the first location a code view visited, back shows the tab shown be
 any pane, skipping closed ones (`crates/detente-gui/tests/workspace.rs`). Showing a tab drops
 the views gone back from. In and out of conflict views *(planned)*.
 
-## NAVIGA-4 Peek *(planned)*
+## NAVIGA-4 Peek
 
 Alt-F12 shows a definition inline below the current line without leaving the view.
+
+Built: alt-F12 (`PeekDefinition`, and Go > Peek Definition) looks up the identifier at the
+cursor as go to definition does (NAVIGA-1), off the UI thread, and shows the first definition
+(the shown file's first) in a panel anchored below the cursor's line, or above it when the line
+is in the lower half of the editor: its file and line, which of how many, and 12 of its lines
+from 2 before it, the definition's highlighted. The panel takes the keys: up and down show the
+other definitions, enter goes to the one shown (a step in the history) and escape, a click
+outside, or Close closes it where the view was. The status names what was found, or that there
+is no definition or no identifier (`crates/detente-gui/tests/code.rs`). The panel is drawn
+over the lines below the cursor's: the editor cannot make room between lines.
 
 ## NAVIGA-5 Find
 
