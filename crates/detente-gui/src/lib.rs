@@ -20,6 +20,7 @@ pub mod follow;
 pub mod guard;
 pub mod highlights;
 pub mod instance;
+pub mod issue;
 pub mod messages;
 pub mod proposals;
 pub mod pulls;
