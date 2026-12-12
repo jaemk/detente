@@ -455,7 +455,7 @@ impl Workspace {
             return self.mark_diff(view, mark, cx);
         }
         let code = self.code_view(view)?;
-        let text = code.read(cx).editor.read(cx).value().to_string();
+        let text = code.read(cx).editor.read(cx).text().to_string();
         if lines.byte_range(&text).is_some() && columns.byte_range(lines, &text).is_none() {
             return Err(not_a_range);
         }
@@ -511,7 +511,7 @@ impl Workspace {
             return self.mark_diff(view, mark, cx);
         }
         let entity = self.code_view(view)?;
-        let text = entity.read(cx).editor.read(cx).value().to_string();
+        let text = entity.read(cx).editor.read(cx).text().to_string();
         if lines.byte_range(&text).is_none() {
             return Err(format!(
                 "lines {}-{} are not in the file",
@@ -738,7 +738,7 @@ impl Workspace {
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
             (shown, lines, path) if self.holding => {
                 if let (View::Code(code), Some(lines)) = (&shown, lines) {
-                    let text = code.read(cx).editor.read(cx).value().to_string();
+                    let text = code.read(cx).editor.read(cx).text().to_string();
                     if lines.byte_range(&text).is_none() {
                         return Err(format!(
                             "lines {}-{} are not in the file",

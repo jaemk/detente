@@ -16,6 +16,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente issues [--closed | --all] [QUERY...]` prints the repository's issues.
 - An issue in the list panel can be closed, reopened, and labeled there: each label is a button that removes it, and `+ Label` lists the repository's labels to add.
 
+### Changed
+
+- The code view draws without copying the file's text: the unsaved check, the tab title's `*`, and vim's block cursor read the editor's text in place, where each frame copied the whole file before.
+- Vim motions step through the text from the cursor instead of listing every character of the file for each key.
+
 ### Fixed
 
 - git runs with `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, and no standard input: reading the status for the file tree no longer takes `index.lock` from the user's own git commands, a fetch that needs credentials fails instead of waiting on the terminal, and git never reads the MCP server's input.

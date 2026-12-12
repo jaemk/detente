@@ -355,7 +355,7 @@ impl CodeView {
             .vim
             .visual
             .map_or(editor.cursor(), |visual| visual.head);
-        (editor.value().to_string(), at)
+        (editor.text().to_string(), at)
     }
 
     /// Leaves the visual mode when the editor's selection is no longer its own: a click or
@@ -365,7 +365,12 @@ impl CodeView {
             return;
         };
         let editor = self.editor.read(cx);
-        let range = vim::visual_range(&editor.value(), visual.anchor, visual.head, visual.line);
+        let range = vim::visual_range(
+            &editor.text().to_string(),
+            visual.anchor,
+            visual.head,
+            visual.line,
+        );
         if editor.selected_range() != range {
             self.vim.visual = None;
         }
@@ -720,7 +725,7 @@ impl CodeView {
             state.set_selected_range_with_direction(range, false, cx);
             state.replace("", window, cx);
         });
-        let text = self.editor.read(cx).value().to_string();
+        let text = self.editor.read(cx).text().to_string();
         let to = match operator {
             Operator::Delete => vim::after_delete(&text, start, line),
             Operator::Change => {
@@ -827,7 +832,7 @@ impl CodeView {
                 state.set_selected_range_with_direction(range, false, cx);
                 state.replace("", window, cx);
             });
-            text = self.editor.read(cx).value().to_string();
+            text = self.editor.read(cx).text().to_string();
             // Where the selection was: before what follows it, or after the last line.
             (at, before) = match start >= text.len() && start > 0 {
                 true => (
@@ -842,7 +847,7 @@ impl CodeView {
             state.set_selected_range_with_direction(put.at..put.at, false, cx);
             state.replace(&put.text, window, cx);
         });
-        let text = self.editor.read(cx).value().to_string();
+        let text = self.editor.read(cx).text().to_string();
         self.vim_go(&text, put.cursor, window, cx);
     }
 
@@ -959,7 +964,7 @@ impl CodeView {
         }
         self.vim_sync(cx);
         if let Some(visual) = self.vim.visual.take() {
-            let text = self.editor.read(cx).value().to_string();
+            let text = self.editor.read(cx).text().to_string();
             self.vim_go(&text, visual.head, window, cx);
             return;
         }
