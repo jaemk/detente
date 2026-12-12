@@ -1844,3 +1844,69 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
     run(vcx, Target::Focused, focus(3)).unwrap();
     assert_eq!(state(vcx), (Some(3), 3, None));
 }
+
+#[gpui::test]
+fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/lib.rs"), "lib\n").unwrap();
+    std::fs::write(d.join("new.rs"), "new\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let rows = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            ws.read(cx)
+                .tree
+                .rows()
+                .iter()
+                .map(|r| format!("{}{}", "  ".repeat(r.depth), r.name))
+                .collect()
+        })
+    };
+
+    // Directories are closed until a file inside is shown; untracked files are listed.
+    assert_eq!(rows(vcx), ["src", "a.rs", "b.rs", "new.rs"]);
+
+    // Showing a file opens its directories.
+    run(vcx, Target::Focused, open(d, "src/lib.rs", None, None)).unwrap();
+    assert_eq!(rows(vcx), ["src", "  lib.rs", "a.rs", "b.rs", "new.rs"]);
+
+    // A directory the user closed stays closed while its file is shown.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_tree_dir(Path::new("src"), cx)));
+    assert_eq!(rows(vcx), ["src", "a.rs", "b.rs", "new.rs"]);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.expand_file_tree(cx)));
+    assert_eq!(rows(vcx), ["src", "  lib.rs", "a.rs", "b.rs", "new.rs"]);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.collapse_file_tree(cx)));
+    assert_eq!(rows(vcx), ["src", "a.rs", "b.rs", "new.rs"]);
+
+    // Opening a file from the tree shows it.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_from_tree("b.rs".into(), window, cx)));
+    vcx.run_until_parked();
+    let shown = vcx.update(|_, cx| ws.read(cx).shown());
+    let path = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        ws.view(shown.unwrap())
+            .unwrap()
+            .read(cx)
+            .location
+            .path
+            .clone()
+    });
+    assert_eq!(path, PathBuf::from("b.rs"));
+
+    // A revision lists its own files.
+    run(vcx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
+
+    // The key collapses the tree to a strip and shows it again.
+    assert!(!vcx.update(|_, cx| ws.read(cx).tree.hidden));
+    vcx.simulate_keystrokes(&format!("{}-b", detente_gui::SECONDARY));
+    assert!(vcx.update(|_, cx| ws.read(cx).tree.hidden));
+    vcx.simulate_keystrokes(&format!("{}-b", detente_gui::SECONDARY));
+    assert!(!vcx.update(|_, cx| ws.read(cx).tree.hidden));
+}

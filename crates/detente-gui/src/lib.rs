@@ -26,6 +26,7 @@ pub mod pulls;
 pub mod questions;
 pub mod settings;
 pub mod tours;
+pub mod tree;
 pub mod vim;
 pub mod workspace;
 
@@ -161,6 +162,8 @@ actions!(
         DismissFinding,
         /// Hide the side panel, or show it again (WORKSP-10).
         ToggleSidePanel,
+        /// Collapse the file tree to a strip, or show it again (WORKSP-13).
+        ToggleFileTree,
         /// Go to the next entry of the activity list (WORKSP-10).
         NextActivity,
         /// Go to the previous entry of the activity list.
@@ -304,6 +307,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-a", "ctrl-alt-a"), AcceptFinding, w),
         KeyBinding::new(secondary("cmd-alt-d", "ctrl-alt-d"), DismissFinding, w),
         KeyBinding::new(secondary("cmd-alt-b", "ctrl-alt-b"), ToggleSidePanel, w),
+        KeyBinding::new(secondary("cmd-b", "ctrl-b"), ToggleFileTree, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
@@ -431,6 +435,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Close Tab", CloseTab),
                 MenuItem::action("Split Right", SplitRight),
                 MenuItem::action("Split Down", SplitDown),
+                MenuItem::action("Toggle File Tree", ToggleFileTree),
                 MenuItem::action("Next Pane", NextPane),
                 MenuItem::action("Previous Pane", PreviousPane),
             ],

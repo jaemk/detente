@@ -52,3 +52,7 @@ Mark Reviewed (`secondary-alt-r`, or the Go menu) records the work tree as revie
 | New window | `secondary-shift-n` |
 
 Drag a tab onto another tab to put it before that one, or onto a pane to put it last.
+
+## File tree
+
+The left of a window is a tree of the files of the shown view's repository: its tracked and untracked files (not ignored ones), or the files of the revision when a code view shows one. Click a directory to open or close it, and a file to show it in the focused pane. The shown file is filled, and its directories open when it changes. Expand and Collapse open or close every directory, and Refresh lists the files again. Drag the tree's right edge to resize it. `<` (or `secondary-b`, or Window > Toggle File Tree) folds it to a strip, and `>` shows it again.

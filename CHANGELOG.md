@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A file tree on the left of a window lists the shown repository's files (the work tree's, or a code view's revision) as directories that open and close, opens a file on click, and folds to a strip with `<` or `secondary-b`; it can be resized, and Expand, Collapse, and Refresh buttons open or close every directory or list the files again.
 - `secondary-enter` in the Message the agent note box sends the message.
 - A pull request in a window you are using is checked on GitHub every minute and read again when it changed, so new comments and pushes show without Refresh; with a diff limited to some commits or a reply box open, the header says it changed instead.
 - Pull request authors, commenters, reviewers, and timeline actors show their display name in parentheses after their handle, e.g. `ann (Ann Lee)`, when they have one.
