@@ -171,6 +171,25 @@ window, 360 until then. Hide (or secondary-alt-b) folds it to a strip with a but
 it shows regardless while the agent waits on something in it, so a question is not missed
 (`Workspace::set_side_width`, `Workspace::toggle_side_panel`).
 
+## WORKSP-13 File tree
+
+A tree of the files of the shown view's repository on the window's left, collapsible to a strip.
+It lists the work tree's tracked and untracked (not ignored) files, minus tracked files removed
+from the work tree, or the files of the revision when the shown view is a code view of one; a
+diff or pull request view lists the work tree. Directories sort before files, each by name, and
+are closed until opened, except those holding the shown file, which open once when the shown
+file changes (a directory the user closed stays closed while that file stays shown). Clicking a
+directory opens or closes it; clicking a file shows it in a code view of the focused pane, in the
+tree's revision. Expand and Collapse open or close every directory, Refresh lists the files again
+(they are listed when the repository or revision shown changes), and the tree's width is as its
+right edge is dragged to, from 140 pixels to half the window, 240 until then. `<` or
+secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it.
+
+Built: `Repo::files` and `detente_core::filetree` (rows from paths and the open directories),
+`Workspace::sync_file_tree`, `Workspace::toggle_file_tree`, and the panel in
+`crates/detente-gui/src/tree.rs`, a virtualized list (`crates/detente-gui/tests/workspace.rs`).
+Not yet: keyboard navigation of the tree, and file status marks.
+
 ## WORKSP-8 Diff view
 
 A side-by-side or unified diff with syntax highlighting, expandable context, word-level changes,

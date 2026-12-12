@@ -126,6 +126,12 @@ scenario_open() {
   sleep 1
   shot references "above the editor, a picker titled '... references to u32' with src/lib.rs and src/new.rs each as a bold heading with its count, the lines of each under it indented with their numbers, the first row highlighted; to its right a numbered preview of the lines around the highlighted row, the row's own line filled"
   key Escape
+  # The file tree on the left: src open (it holds the shown file), collapsed to a strip by the key.
+  shot file-tree "on the left, a 'Files' panel with Expand, Collapse, Refresh and '<': 'v src/' with lib.rs (filled, the shown file) and new.rs indented under it, then the repository's other files; the code view takes the rest"
+  key ctrl+b
+  sleep 0.3
+  shot file-tree-collapsed "the file tree is only a narrow strip with a '>' button on the left; the code view is wider"
+  key ctrl+b
 }
 
 scenario_diff() {

@@ -71,6 +71,43 @@ impl Repo {
             .is_ok()
     }
 
+    /// The files of the work tree (tracked, and untracked but not ignored), or of the commit
+    /// `rev`, sorted, relative to the root.
+    pub fn files(&self, rev: Option<&str>) -> Result<Vec<PathBuf>, Error> {
+        let paths = |out: Vec<u8>| -> std::collections::BTreeSet<PathBuf> {
+            out.split(|b| *b == 0)
+                .filter(|p| !p.is_empty())
+                .map(|p| PathBuf::from(String::from_utf8_lossy(p).into_owned()))
+                .collect()
+        };
+        match rev {
+            None => {
+                let mut files = paths(self.git(&[
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                ])?);
+                // Tracked files removed from the work tree are not there to open.
+                for gone in paths(self.git(&["ls-files", "-z", "--deleted"])?) {
+                    files.remove(&gone);
+                }
+                Ok(files.into_iter().collect())
+            }
+            Some(rev) => {
+                if rev.starts_with('-') {
+                    return Err(Error {
+                        command: format!("ls-tree {rev}"),
+                        message: "not a revision".into(),
+                    });
+                }
+                let args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev];
+                Ok(paths(self.git(&args)?).into_iter().collect())
+            }
+        }
+    }
+
     /// Paths with unmerged index entries, relative to the root.
     pub fn unmerged(&self) -> Result<Vec<PathBuf>, Error> {
         let out = self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?;
@@ -303,6 +340,49 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_are_the_work_trees_or_a_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.com"]);
+        std::fs::create_dir(d.join("src")).unwrap();
+        std::fs::write(d.join("src/lib.rs"), "one\n").unwrap();
+        std::fs::write(d.join("gone.rs"), "one\n").unwrap();
+        std::fs::write(d.join(".gitignore"), "ignored.log\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        std::fs::remove_file(d.join("gone.rs")).unwrap();
+        std::fs::write(d.join("new.rs"), "two\n").unwrap();
+        std::fs::write(d.join("ignored.log"), "x\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let names = |files: Vec<PathBuf>| -> Vec<String> {
+            files.iter().map(|f| f.display().to_string()).collect()
+        };
+        assert_eq!(
+            names(repo.files(None).unwrap()),
+            [".gitignore", "new.rs", "src/lib.rs"],
+            "tracked and untracked, without ignored or removed files"
+        );
+        assert_eq!(
+            names(repo.files(Some("HEAD")).unwrap()),
+            [".gitignore", "gone.rs", "src/lib.rs"]
+        );
+        assert!(repo.files(Some("--all")).is_err());
+    }
 
     #[test]
     fn review_snapshots_hold_the_work_tree_and_change_nothing() {

@@ -14,6 +14,7 @@
 pub mod command;
 pub mod conflict;
 pub mod diff;
+pub mod filetree;
 pub mod git;
 pub mod github;
 #[cfg(unix)]

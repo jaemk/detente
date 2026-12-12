@@ -160,6 +160,8 @@ pub struct Workspace {
     /// Whether the side panel is hidden to a strip. It shows regardless while the agent waits
     /// on something in it: a question, a proposal, a tour, a finding, or a message.
     pub side_hidden: bool,
+    /// The file tree on the window's left (WORKSP-13).
+    pub tree: crate::tree::FileTree,
     /// Views shown before, to go back to (NAVIGA-3), most recent last.
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
@@ -225,6 +227,7 @@ impl Workspace {
             activity_collapsed: false,
             side_width: SIDE_WIDTH,
             side_hidden: false,
+            tree: Default::default(),
             visited: Vec::new(),
             revisit: Vec::new(),
             messages: Vec::new(),
@@ -1764,7 +1767,7 @@ impl Workspace {
         self.agent_views.contains(&view)
     }
 
-    fn info(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
+    pub(crate) fn info(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
         let agent = self.agent_views.contains(&tab.id);
         match &tab.view {
             View::Code(view) => {
@@ -1867,6 +1870,8 @@ impl Render for Workspace {
             .chain([self.pull_list_panel(cx), self.activity_panel(cx)])
             .flatten()
             .collect();
+        self.sync_file_tree(cx);
+        let tree = self.file_tree_panel(cx);
         let hidden = self.side_hidden && !attention;
         let muted = cx.theme().muted_foreground;
         let side = (!panels.is_empty()).then(|| {
@@ -1956,6 +1961,14 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousPane, window, cx| this.focus_pane(-1, window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleFileTree, _, cx| this.toggle_file_tree(cx)),
+            )
+            .on_drag_move(cx.listener(
+                |this, event: &DragMoveEvent<crate::tree::DraggedTree>, window, cx| {
+                    this.set_tree_width(f32::from(event.event.position.x), window, cx);
+                },
+            ))
             .on_action(cx.listener(|this, _: &MoveTabToNextPane, window, cx| {
                 this.move_tab_by(1, window, cx)
             }))
@@ -2034,14 +2047,15 @@ impl Render for Workspace {
                 }
             }))
             .child(
-                body.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(self.render_node(&self.root, cx)),
-                )
-                .children(side),
+                body.children(tree)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_node(&self.root, cx)),
+                    )
+                    .children(side),
             )
     }
 }
