@@ -334,6 +334,42 @@ pub fn compute(
     }
 }
 
+/// A file's diff ready to show: with its text parsed for highlighting and its changed words
+/// found, which take long enough on a large file to do where the diff is computed.
+pub struct Prepared {
+    diff: Diff,
+    highlighter: SyntaxHighlighter,
+    words: Vec<Vec<Range<usize>>>,
+}
+
+impl Prepared {
+    /// Prepares `diff`, of file `path`.
+    pub fn new(path: &Path, diff: Diff) -> Self {
+        let language = crate::language_for(path).unwrap_or("text");
+        let mut highlighter = SyntaxHighlighter::new(language);
+        highlighter.update(None, &ropey::Rope::from_str(&diff.text), None);
+        let words = diff.words();
+        Prepared {
+            diff,
+            highlighter,
+            words,
+        }
+    }
+}
+
+/// [`compute`], prepared to show.
+fn compute_prepared(
+    repo: &Repo,
+    path: &Path,
+    from: Option<&Path>,
+    base: &str,
+    rev: Option<&str>,
+    limit: bool,
+) -> Result<Option<Prepared>, String> {
+    let diff = compute(repo, path, from, base, rev, limit)?;
+    Ok(diff.map(|diff| Prepared::new(path, diff)))
+}
+
 /// The files changed from `base` to `rev` within `scope`, refusing when there are none.
 pub fn changed(
     repo: &Repo,
@@ -910,7 +946,7 @@ impl DiffView {
         };
         let computed = match self.folds_unseen(file) {
             true => Ok(None),
-            false => compute(
+            false => compute_prepared(
                 &self.repo,
                 &file.path,
                 file.from.as_deref(),
@@ -944,7 +980,7 @@ impl DiffView {
         let (base, rev) = (self.base.clone(), self.rev.clone());
         let wanted = path.clone();
         let computed = cx.background_spawn(async move {
-            compute(&repo, &path, from.as_deref(), &base, rev.as_deref(), limit)
+            compute_prepared(&repo, &path, from.as_deref(), &base, rev.as_deref(), limit)
         });
         cx.spawn_in(window, async move |this, cx| {
             let computed = computed.await;
@@ -969,28 +1005,29 @@ impl DiffView {
     fn show(
         &mut self,
         index: usize,
-        computed: Result<Option<Diff>, String>,
+        computed: Result<Option<Prepared>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(file) = self.files.get(index) else {
+        if index >= self.files.len() {
             return;
-        };
+        }
         self.selected = index;
         self.loading = None;
-        let path = file.path.clone();
         self.skipped = matches!(computed, Ok(None));
-        let (diff, error) = match computed {
-            Ok(diff) => (diff.unwrap_or_default(), None),
-            Err(error) => (Diff::default(), Some(error)),
+        let (prepared, error) = match computed {
+            Ok(prepared) => (prepared, None),
+            Err(error) => (None, Some(error)),
         };
-        let first = diff.hunks().first().copied().unwrap_or(0);
-        let language = crate::language_for(&path).unwrap_or("text");
-        self.highlighter = SyntaxHighlighter::new(language);
-        self.highlighter
-            .update(None, &ropey::Rope::from_str(&diff.text), None);
-        self.words = diff.words();
-        self.diff = diff;
+        let prepared = prepared.unwrap_or_else(|| Prepared {
+            diff: Diff::default(),
+            highlighter: SyntaxHighlighter::new("text"),
+            words: Vec::new(),
+        });
+        let first = prepared.diff.hunks().first().copied().unwrap_or(0);
+        self.highlighter = prepared.highlighter;
+        self.words = prepared.words;
+        self.diff = prepared.diff;
         self.unfolded.clear();
         self.error = error;
         self.drafting = None;

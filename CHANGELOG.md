@@ -19,6 +19,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - A pull request's file list finds each file's viewed state by path in constant time; the progress over the list and the Unviewed filter searched all the files for each one on every frame.
+- A file's diff is parsed for highlighting and its changed words found off the UI thread with the diff itself, where showing a large file paused the window.
 - The activity panel builds only the entries in view, keeps the latest 1,000, and redraws every 30 seconds so their ages move.
 - Large files in a diff (over 5,000 changed lines, or over 1 MiB on a side) are folded like generated files until Show diff, and a folded file's diff is not computed until then; an agent going to one of its lines shows it.
 - A diff read again after a refresh or a proposal edit is computed off the UI thread, and an agent going to the shown file of a commit's diff does not diff it again.
