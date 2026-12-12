@@ -495,7 +495,7 @@ impl ConflictView {
                  to keep the edits"
             ));
         }
-        let result = f.result();
+        let result = f.result_for_work_tree(repo);
         std::fs::write(&target, &result)
             .map_err(|e| failed(e.to_string()))
             .and_then(|()| repo.add(&f.path).map_err(|e| failed(e.to_string())))?;
