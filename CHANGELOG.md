@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `detente [PATH]` opens a repository without conflicts as a workspace showing its uncommitted changes (else its README or first file), with its pull requests listed when it has a `github.com` remote; before, it only showed a message.
+- The pull request list panel has All pull requests and Issues tabs that search the repository's pull requests or issues on GitHub as you type, with Open, Closed, and All filters and GitHub's search syntax (`label:bug`); a pull request opens in the window, an issue in the browser.
 
 ## [0.4.0] - 2026-12-12
 

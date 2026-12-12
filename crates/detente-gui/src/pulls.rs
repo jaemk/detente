@@ -5,10 +5,11 @@
 use std::path::PathBuf;
 
 use detente_core::git::Repo;
-use detente_core::github::{self, PullLists, PullSummary, Repository};
+use detente_core::github::{self, Item, Kind, Open, PullLists, PullSummary, Repository};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Global, Window, div, prelude::*};
+use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::{ActiveTheme, Selectable, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, Context, Entity, Global, Window, div, prelude::*};
 
 use crate::diff::GitHub;
 use crate::workspace::Workspace;
@@ -26,8 +27,41 @@ impl Default for Recent {
     }
 }
 
+/// How many results a search of pull requests or issues lists.
+const ITEM_LIMIT: usize = 50;
+/// How long typing pauses before a search runs.
+const SEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// What the list panel shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListTab {
+    /// The viewer's pull requests: those asking for review, their own, and those viewed lately.
+    #[default]
+    Yours,
+    /// All pull requests, searched.
+    Pulls,
+    /// All issues, searched.
+    Issues,
+}
+
+/// A search of a repository's pull requests or issues, in the list panel.
+pub struct ItemSearch {
+    /// The box the search is typed in.
+    pub input: Entity<InputState>,
+    pub open: Open,
+    pub items: Vec<Item>,
+    /// Whether a search is waiting to run or running.
+    pub searching: bool,
+    /// Why the search failed.
+    pub error: Option<String>,
+    id: u64,
+}
+
 /// The pull requests listed in a window.
 pub struct PullList {
+    pub tab: ListTab,
+    /// The search of the `Pulls` and `Issues` tabs, once either was shown.
+    pub search: Option<ItemSearch>,
     /// The work tree whose `github.com` repository is listed.
     pub repo: Repo,
     /// That repository, once read.
@@ -66,10 +100,13 @@ impl Workspace {
             .pull_list
             .take()
             .filter(|list| list.repo.root() == repo.root());
-        let (repository, lists) = kept.map_or((None, PullLists::default()), |list| {
-            (list.repository, list.lists)
-        });
+        let (tab, search, repository, lists) = kept
+            .map_or((ListTab::Yours, None, None, PullLists::default()), |list| {
+                (list.tab, list.search, list.repository, list.lists)
+            });
         self.pull_list = Some(PullList {
+            tab,
+            search,
             repo: repo.clone(),
             repository,
             lists,
@@ -112,6 +149,105 @@ impl Workspace {
     pub fn close_pull_list(&mut self, cx: &mut Context<Self>) {
         self.pull_list = None;
         cx.notify();
+    }
+
+    /// Shows `tab` of the list panel; the searched tabs search at once, for what is typed in
+    /// their box (kept between them).
+    pub fn set_list_tab(&mut self, tab: ListTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        if list.tab != tab
+            && let Some(search) = list.search.as_mut()
+        {
+            search.items.clear();
+        }
+        list.tab = tab;
+        if tab != ListTab::Yours && list.search.is_none() {
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Search, e.g. label:bug"));
+            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                    this.run_item_search(window, cx);
+                }
+            })
+            .detach();
+            list.search = Some(ItemSearch {
+                input,
+                open: Open::Open,
+                items: Vec::new(),
+                searching: false,
+                error: None,
+                id: 0,
+            });
+        }
+        if tab != ListTab::Yours {
+            self.run_item_search(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Lists the open, closed, or all items of the searched tabs, and searches again.
+    pub fn set_list_open(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(search) = self.pull_list.as_mut().and_then(|l| l.search.as_mut()) {
+            search.open = open;
+            self.run_item_search(window, cx);
+        }
+    }
+
+    /// Searches the listed repository's pull requests or issues (by the shown tab) for what is
+    /// typed, off the UI thread once typing pauses; a search another one replaced is dropped.
+    pub fn run_item_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        let kind = match list.tab {
+            ListTab::Pulls => Kind::Pulls,
+            ListTab::Issues => Kind::Issues,
+            ListTab::Yours => return,
+        };
+        let Some(search) = list.search.as_mut() else {
+            return;
+        };
+        search.id += 1;
+        search.searching = true;
+        let (id, open) = (search.id, search.open);
+        let text = search.input.read(cx).value().to_string();
+        let root = list.repo.root().to_path_buf();
+        let connect = cx.default_global::<GitHub>().clone();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DELAY).await;
+            let stale = |this: &mut Workspace| {
+                this.pull_list
+                    .as_ref()
+                    .and_then(|l| l.search.as_ref())
+                    .is_none_or(|s| s.id != id)
+            };
+            if this.update(cx, |this, _| stale(this)).unwrap_or(true) {
+                return;
+            }
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    github::search(&root, kind, open, &text, ITEM_LIMIT, &mut connect.0()?)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if stale(this) {
+                    return;
+                }
+                if let Some(search) = this.pull_list.as_mut().and_then(|l| l.search.as_mut()) {
+                    search.searching = false;
+                    match found {
+                        Ok(items) => (search.items, search.error) = (items, None),
+                        Err(error) => search.error = Some(error),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Reads pull request `number` of the listed repository, fetches its commits, and shows it
@@ -197,16 +333,96 @@ impl Workspace {
                     ),
             );
         let opening = list.opening;
+        let tabs = h_flex().gap_1().children(
+            [
+                (ListTab::Yours, "tab-yours", "Yours"),
+                (ListTab::Pulls, "tab-pulls", "All pull requests"),
+                (ListTab::Issues, "tab-issues", "Issues"),
+            ]
+            .map(|(tab, id, label)| {
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .label(label)
+                    .selected(list.tab == tab)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.set_list_tab(tab, window, cx)),
+                    )
+            }),
+        );
         let mut body = v_flex().gap_2();
-        let sections = [
-            (
-                "Review requested",
-                "requested",
-                &list.lists.review_requested,
-            ),
-            ("Mine", "mine", &list.lists.mine),
-            ("Recently viewed", "recent", &list.lists.recent),
-        ];
+        let searched = list.tab != ListTab::Yours;
+        let sections = if searched {
+            Vec::new()
+        } else {
+            vec![
+                (
+                    "Review requested",
+                    "requested",
+                    &list.lists.review_requested,
+                ),
+                ("Mine", "mine", &list.lists.mine),
+                ("Recently viewed", "recent", &list.lists.recent),
+            ]
+        };
+        if let (true, Some(search)) = (searched, &list.search) {
+            let issues = list.tab == ListTab::Issues;
+            let states = h_flex().gap_1().children(
+                [
+                    (Open::Open, "state-open", "Open"),
+                    (Open::Closed, "state-closed", "Closed"),
+                    (Open::All, "state-all", "All"),
+                ]
+                .map(|(open, id, label)| {
+                    Button::new(id)
+                        .ghost()
+                        .xsmall()
+                        .label(label)
+                        .selected(search.open == open)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_list_open(open, window, cx)
+                        }))
+                }),
+            );
+            let rows = search.items.iter().map(|item| {
+                let (number, url) = (item.number, item.url.clone());
+                Button::new((if issues { "issue" } else { "item" }, number as usize))
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .justify_start()
+                    .label(item_label(item, opening == Some(number)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // Pull requests open here; an issue opens on GitHub.
+                        if issues {
+                            cx.open_url(&url);
+                        } else if let Err(error) = this.open_listed(number, window, cx) {
+                            log::info!("{error}");
+                        }
+                    }))
+            });
+            body = body
+                .child(states)
+                .child(Input::new(&search.input).small().cleanable(true))
+                .children(
+                    search
+                        .error
+                        .clone()
+                        .map(|error| div().text_xs().text_color(danger).child(error)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(if search.searching {
+                            "searching...".to_string()
+                        } else {
+                            let n = search.items.len();
+                            format!("{n} {}", if n == 1 { "result" } else { "results" })
+                        }),
+                )
+                .children(rows);
+        }
         for (heading, key, pulls) in sections {
             let rows = pulls.iter().map(|pull| {
                 let number = pull.number;
@@ -240,6 +456,7 @@ impl Workspace {
                 .gap_2()
                 .p_3()
                 .child(header)
+                .child(tabs)
                 .children(
                     list.error
                         .clone()
@@ -249,6 +466,31 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+/// A search result's line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment
+/// count, and `closed`, `merged`, `draft`, or `opening` when so.
+pub fn item_label(item: &Item, opening: bool) -> String {
+    let mut label = format!("#{} {}", item.number, item.title);
+    if let Some(author) = &item.author {
+        label.push_str(&format!(" ({author})"));
+    }
+    for name in &item.labels {
+        label.push_str(&format!(" [{name}]"));
+    }
+    if item.comments > 0 {
+        label.push_str(&format!(" {} comments", item.comments));
+    }
+    if item.state != "open" {
+        label.push_str(&format!(" {}", item.state));
+    }
+    if item.draft {
+        label.push_str(" draft");
+    }
+    if opening {
+        label.push_str(" (opening)");
+    }
+    label
 }
 
 /// A pull request's line in the list: `#N TITLE (AUTHOR)`, with `draft` and `opening` marked.

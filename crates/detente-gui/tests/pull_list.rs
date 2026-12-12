@@ -5,10 +5,10 @@ use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::{Client, PullSummary};
+use detente_core::github::{Client, Item, Open, PullSummary};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::{Instance, execute};
-use detente_gui::pulls::{Recent, row_label};
+use detente_gui::pulls::{ListTab, Recent, item_label, row_label};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -225,4 +225,165 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
         .filter(|n| !n.is_null())
         .collect();
     assert_eq!(numbers, [json!(12), json!(13)]);
+}
+
+#[test]
+fn search_results_name_labels_comments_and_state() {
+    let mut item = Item {
+        number: 4,
+        title: "Crash".into(),
+        author: Some("ann".into()),
+        state: "open".into(),
+        draft: false,
+        labels: vec!["bug".into(), "ui".into()],
+        comments: 2,
+        updated_at: String::new(),
+        url: "u".into(),
+    };
+    assert_eq!(
+        item_label(&item, false),
+        "#4 Crash (ann) [bug] [ui] 2 comments"
+    );
+    item.state = "merged".into();
+    item.draft = true;
+    item.labels.clear();
+    item.comments = 0;
+    assert_eq!(
+        item_label(&item, true),
+        "#4 Crash (ann) merged draft (opening)"
+    );
+}
+
+#[gpui::test]
+fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+
+    // GitHub answers a search by the kind and state it names.
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let Some(q) = body["variables"]["q"].as_str() else {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                };
+                record.lock().unwrap().push(q.to_owned());
+                let node = |n: u64, title: &str, state: &str| {
+                    json!({"number": n, "title": title, "url": format!("u{n}"), "state": state,
+                        "updatedAt": "t", "author": {"login": "ann"},
+                        "labels": {"nodes": [{"name": "bug"}]}, "comments": {"totalCount": 1}})
+                };
+                Ok(
+                    json!({"data": {"search": {"nodes": if q.contains("is:issue") {
+                        vec![node(7, "Crash", "OPEN")]
+                    } else if q.contains("is:closed") {
+                        vec![node(2, "Old", "MERGED")]
+                    } else {
+                        vec![node(5, "New", "OPEN"), node(6, "Newer", "OPEN")]
+                    }}}}),
+                )
+            })))
+        })))
+    });
+
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let settle = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        vcx.run_until_parked();
+    };
+    let shown = |vcx: &mut VisualTestContext| -> (ListTab, Vec<u64>, bool) {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let items = list
+                .search
+                .as_ref()
+                .map(|s| &s.items[..])
+                .unwrap_or_default();
+            (
+                list.tab,
+                items.iter().map(|i| i.number).collect(),
+                list.search.as_ref().is_some_and(|s| s.searching),
+            )
+        })
+    };
+
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), (ListTab::Yours, vec![], false));
+
+    // All pull requests, open ones first.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
+    assert!(shown(vcx).2, "searching");
+    settle(vcx);
+    assert_eq!(shown(vcx), (ListTab::Pulls, vec![5, 6], false));
+
+    // The closed filter, and a search typed in the box, go to GitHub.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_open(Open::Closed, window, cx)));
+    settle(vcx);
+    assert_eq!(shown(vcx).1, [2]);
+    vcx.update(|window, cx| {
+        let input = ws
+            .read(cx)
+            .pull_list
+            .as_ref()
+            .unwrap()
+            .search
+            .as_ref()
+            .unwrap()
+            .input
+            .clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+    vcx.simulate_input("label:bug");
+    settle(vcx);
+
+    // Issues are another list, and show the same box.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Issues, window, cx)));
+    assert_eq!(
+        shown(vcx).1,
+        Vec::<u64>::new(),
+        "the pull requests are gone at once"
+    );
+    settle(vcx);
+    assert_eq!(shown(vcx), (ListTab::Issues, vec![7], false));
+
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(
+        sent,
+        [
+            "repo:o/n is:pr is:open sort:updated-desc",
+            "repo:o/n is:pr is:closed sort:updated-desc",
+            "repo:o/n is:pr is:closed label:bug sort:updated-desc",
+            "repo:o/n is:issue is:closed label:bug sort:updated-desc",
+        ]
+    );
 }
