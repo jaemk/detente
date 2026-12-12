@@ -85,6 +85,8 @@ actions!(
         GoForward,
         /// List the references to the identifier at the cursor (NAVIGA-2).
         FindReferences,
+        /// Search the files and lines of the repository as one types, listing the results in a picker.
+        FindEverywhere,
         /// Write the shown file to the work tree (NAVIGA-9).
         Save,
         /// Highlight the previous item of a picker.
@@ -272,6 +274,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             Some(CODE_EDITOR_CONTEXT),
         ),
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-shift-f", "ctrl-shift-f"),
+            FindEverywhere,
+            Some(CODE_CONTEXT),
+        ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
@@ -308,6 +315,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-d", "ctrl-alt-d"), DismissFinding, w),
         KeyBinding::new(secondary("cmd-alt-b", "ctrl-alt-b"), ToggleSidePanel, w),
         KeyBinding::new(secondary("cmd-b", "ctrl-b"), ToggleFileTree, w),
+        KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),

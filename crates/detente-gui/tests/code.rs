@@ -306,6 +306,67 @@ fn references_open_in_the_picker(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("helper_notes.md"), "see helper\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let settle = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    };
+    let key = format!("{}-shift-f", detente_gui::SECONDARY);
+
+    // It starts with the word at the cursor: files whose path matches, then lines.
+    cx.simulate_keystrokes(&key);
+    settle(cx);
+    view.read_with(cx, |v, cx| {
+        assert!(v.finding);
+        assert_eq!(v.find_box.read(cx).value().as_ref(), "helper");
+        assert_eq!(v.name_matches, 1);
+        assert_eq!(
+            v.choices,
+            [
+                at("helper_notes.md", 0, 0),
+                at("lib.rs", 0, 7),
+                at("main.rs", 1, 4)
+            ]
+        );
+        assert_eq!(v.choices_title, "1 file, 2 lines for helper");
+    });
+
+    // Typing replaces the query; up and down choose, enter goes there and closes it.
+    cx.simulate_input("main");
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices, [at("main.rs", 0, 0), at("main.rs", 0, 3)]);
+        assert_eq!(v.name_matches, 1);
+        assert_eq!(v.chosen, 0);
+    });
+    cx.simulate_keystrokes("down");
+    view.read_with(cx, |v, _| assert_eq!(v.chosen, 1));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(!v.finding && v.choices.is_empty());
+        assert_eq!(v.location, at("main.rs", 0, 3));
+    });
+
+    // Nothing typed lists nothing; escape closes it without moving.
+    cx.simulate_keystrokes(&key);
+    cx.simulate_keystrokes("backspace");
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.finding && v.choices.is_empty());
+    });
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert!(!v.finding);
+        assert_eq!(v.location, at("main.rs", 0, 3));
+    });
+}
+
+#[gpui::test]
 fn references_need_an_identifier(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 16));

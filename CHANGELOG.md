@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Find everywhere (`secondary-shift-f`) opens the definition picker with a box that lists, as you type, the files whose path matches and the lines that contain the text, grouped by file with a preview; case is ignored unless you type a capital, and from a diff it opens the line in a code view first.
 - A file tree on the left of a window lists the shown repository's files (the work tree's, or a code view's revision) as directories that open and close, opens a file on click, and folds to a strip with `<` or `secondary-b`; it can be resized, and Expand, Collapse, and Refresh buttons open or close every directory or list the files again.
 - `secondary-enter` in the Message the agent note box sends the message.
 - A pull request in a window you are using is checked on GitHub every minute and read again when it changed, so new comments and pushes show without Refresh; with a diff limited to some commits or a reply box open, the header says it changed instead.
