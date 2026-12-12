@@ -2,9 +2,12 @@
 
 The `detente` binary (`crates/detente/src/main.rs`). Tests: `crates/detente/tests/`.
 
-## CLI-1 No command
+## CLI-1 `detente [PATH]`
 
-Opens the GUI. A build without the `gui` feature prints an error and exits 2.
+Opens the GUI on the repository containing PATH (the current directory by default). With
+conflicts it shows them; otherwise a workspace window shows the work tree's changes, else
+the README or first file, and lists the repository's pull requests when it has a
+`github.com` remote (WORKSP-14). A build without the `gui` feature prints an error and exits 2.
 
 ## CLI-2 `detente conflicts FILE...`
 

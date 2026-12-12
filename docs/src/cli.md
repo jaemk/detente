@@ -1,6 +1,8 @@
 # Command line
 
-With no command, `detente` opens the GUI.
+With no command, `detente [PATH]` opens the GUI on the repository containing PATH (the current
+directory by default): its merge conflicts if it has any, else its uncommitted changes (or its
+README) and, with a `github.com` remote, its pull requests.
 
 ## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
