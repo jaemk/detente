@@ -294,7 +294,18 @@ fn replaced_lines_mark_the_words_that_differ(cx: &mut TestAppContext) {
         "the number, in the removed and the added line"
     );
     // The rows draw with the words filled.
-    VisualTestContext::from_window(w.handle, cx).run_until_parked();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    // A diff read again off the UI thread finds them there too.
+    std::fs::write(d.join("a.rs"), "one\nlet two = 3;\nthree\n").unwrap();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.reload(window, cx)))
+        .unwrap();
+    assert!(vcx.update(|_, cx| view.read(cx).loading.is_some()));
+    vcx.run_until_parked();
+    let words = vcx.update(|_, cx| view.read(cx).words.clone());
+    assert_eq!(words, [vec![], vec![10..11], vec![10..11], vec![]]);
 }
 
 #[gpui::test]
