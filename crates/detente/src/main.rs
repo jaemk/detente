@@ -50,7 +50,8 @@ enum Command {
     /// cherry-pick (the magic wand, CONFLI-3).
     ///
     /// A file that resolves fully is written and staged. Any other is rewritten with only its
-    /// remaining conflicts, as diff3-style markers. A file edited by hand since the merge wrote
+    /// remaining conflicts, as diff3-style markers, when anything in it was resolved; one with
+    /// nothing resolved keeps git's markers. A file edited by hand since the merge wrote
     /// it is left as it is, unless --force. Exits 1 when conflicts remain, 2 on errors.
     Resolve {
         /// Unmerged files to resolve; all of them when omitted.
@@ -334,10 +335,11 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool) -> ExitCode {
                 continue;
             }
         }
-        file.magic_wand();
+        let settled = file.magic_wand();
         let path = &file.path;
         let left = file.open().count();
-        let result = if dry_run {
+        // A file the wand settled nothing in keeps git's markers, with their labels and style.
+        let result = if dry_run || settled == 0 && left > 0 {
             Ok(left)
         } else {
             std::fs::write(repo.root().join(path), file.result_for_work_tree(&repo))
