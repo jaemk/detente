@@ -392,11 +392,17 @@ pub fn motion_range(
         _ => last,
     };
     if motion == Motion::NextWord {
-        end = end.min(line_end(first));
+        // The last word of a line ends there, as far as the count's last step goes: `2dw` from
+        // an empty line takes the line break and the next word too.
+        let before_last = match count.unwrap_or(1) {
+            0 | 1 => first,
+            n => apply(text, first, Motion::NextWord, Some(n - 1)),
+        };
+        end = end.min(line_end(before_last));
         // `dw` on an empty line deletes it.
         let empty =
             text[first..].starts_with('\n') && (first == 0 || text[..first].ends_with('\n'));
-        if empty && operator == Operator::Delete {
+        if empty && before_last == first && operator == Operator::Delete {
             end = first + 1;
         }
     }
@@ -455,9 +461,11 @@ pub fn search(text: &str, at: usize, pattern: &str, forward: bool, word: bool) -
     if pattern.is_empty() {
         return None;
     }
+    // Every start, so matches may overlap: `aa` is found at both ends of `aaa`.
     let mut matches = text
-        .match_indices(pattern)
+        .char_indices()
         .map(|(start, _)| start)
+        .filter(|&start| text[start..].starts_with(pattern))
         .filter(|&start| !word || whole_word(text, start, start + pattern.len()));
     match forward {
         true => {
@@ -644,6 +652,15 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_matches_are_each_found() {
+        let text = "aaa\n";
+        assert_eq!(search(text, 0, "aa", true, false), Some(1));
+        assert_eq!(search(text, 1, "aa", true, false), Some(0), "around");
+        assert_eq!(search(text, 1, "aa", false, false), Some(0));
+        assert_eq!(search(text, 0, "aa", false, false), Some(1), "around");
+    }
+
+    #[test]
     fn the_word_at_or_after_the_cursor() {
         let text = "let a_b = (cd);\n\nx";
         assert_eq!(word_at(text, 0), Some((0, "let")));
@@ -700,6 +717,11 @@ mod tests {
             "an empty line"
         );
         assert_eq!(c(34, Motion::NextWord, None), ("", false), "cw keeps it");
+        let text = "a\n\nfoo bar\n";
+        let (range, _) = motion_range(text, 2, Motion::NextWord, Some(2), Operator::Delete);
+        assert_eq!(&text[range], "\nfoo ", "the line, then a word");
+        let (range, _) = motion_range(text, 2, Motion::NextWord, None, Operator::Delete);
+        assert_eq!(&text[range], "\n", "just the line");
         assert_eq!(d(16, Motion::WordEnd, None), ("let", false));
         assert_eq!(
             d(16, Motion::PreviousWord, None),
