@@ -1560,6 +1560,56 @@ fn tabs_move_between_panes_and_within_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_activity_list_keeps_its_latest_entries(cx: &mut TestAppContext) {
+    use detente_gui::activity::{ACTIVITY_LIMIT, Did};
+
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let record = |cx: &mut TestAppContext, from: usize, to: usize| {
+        cx.update(|cx| {
+            workspace.update(cx, |ws, cx| {
+                for line in from..=to {
+                    let did = Did::Opened {
+                        lines: Some(lines(line, line)),
+                    };
+                    ws.record(1, Some("a.rs".into()), did, cx)
+                }
+            })
+        })
+    };
+    record(cx, 1, ACTIVITY_LIMIT);
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |ws, cx| {
+                    ws.show_activity(ACTIVITY_LIMIT - 1, window, cx)
+                })
+            })
+            .unwrap()
+    })
+    .unwrap();
+    // Three more push out the oldest three, and the entry shown keeps its place.
+    record(cx, ACTIVITY_LIMIT + 1, ACTIVITY_LIMIT + 3);
+    cx.update(|cx| {
+        let ws = workspace.read(cx);
+        assert_eq!(ws.activity.len(), ACTIVITY_LIMIT);
+        assert_eq!(
+            ws.activity[0].summary(),
+            "open a.rs:4",
+            "the open and lines 1-3 went"
+        );
+        assert_eq!(ws.activity_at, Some(ACTIVITY_LIMIT - 4));
+        let shown = &ws.activity[ws.activity_at.unwrap()];
+        assert_eq!(shown.summary(), format!("open a.rs:{ACTIVITY_LIMIT}"));
+    });
+}
+
+#[gpui::test]
 fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

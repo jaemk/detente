@@ -154,6 +154,10 @@ pub struct Workspace {
     pub activity: Vec<crate::activity::Activity>,
     /// The activity entry shown last, where stepping continues from.
     pub activity_at: Option<usize>,
+    /// Whether a timer draws the activity list again for its ages.
+    pub(crate) ageing: bool,
+    /// The activity list's scroll position, kept as entries come.
+    pub(crate) activity_scroll: gpui::UniformListScrollHandle,
     /// Whether the activity panel shows only its header.
     pub activity_collapsed: bool,
     /// The side panel's width in pixels, set by dragging its edge.
@@ -229,6 +233,8 @@ impl Workspace {
             session: None,
             activity: Vec::new(),
             activity_at: None,
+            ageing: false,
+            activity_scroll: gpui::UniformListScrollHandle::new(),
             activity_collapsed: false,
             side_width: SIDE_WIDTH,
             side_hidden: false,
