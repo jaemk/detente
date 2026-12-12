@@ -18,7 +18,7 @@ brew install detente          # the binary
 brew install --cask detente   # or, on macOS, Detente.app with `detente` on the PATH
 ```
 
-Or with cargo: `cargo install detente`.
+Or with cargo (Rust 1.100 or later): `cargo install detente`.
 
 ## Usage
 
