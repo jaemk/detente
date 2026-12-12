@@ -151,7 +151,7 @@ impl DiffView {
         if self.full_range.is_some() {
             self.limit(None, window, cx)?;
         }
-        self.shown_generated.insert(path.clone());
+        self.shown_folded.insert(path.clone());
         self.show_file(&path, None, window, cx)?;
         if self.expanded.insert(id) {
             self.lay_out();
