@@ -1871,6 +1871,24 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
 
     // Directories are closed until a file inside is shown; untracked files are listed.
     assert_eq!(rows(vcx), ["src", "a.rs", "b.rs", "new.rs"]);
+    let marks = |vcx: &mut VisualTestContext| -> Vec<(String, char)> {
+        vcx.update(|_, cx| {
+            let marks = &ws.read(cx).tree.marks;
+            marks
+                .iter()
+                .map(|(p, m)| (p.display().to_string(), *m))
+                .collect()
+        })
+    };
+    assert_eq!(
+        marks(vcx),
+        [
+            ("a.rs".to_string(), 'M'),
+            ("new.rs".to_string(), '?'),
+            ("src/lib.rs".to_string(), '?')
+        ],
+        "changed files are marked"
+    );
 
     // Showing a file opens its directories.
     run(vcx, Target::Focused, open(d, "src/lib.rs", None, None)).unwrap();
@@ -1902,6 +1920,7 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
     // A revision lists its own files.
     run(vcx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
     assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
+    assert!(marks(vcx).is_empty(), "a revision has no changes to mark");
 
     // The key collapses the tree to a strip and shows it again.
     assert!(!vcx.update(|_, cx| ws.read(cx).tree.hidden));

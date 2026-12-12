@@ -188,7 +188,11 @@ secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it.
 Built: `Repo::files` and `detente_core::filetree` (rows from paths and the open directories),
 `Workspace::sync_file_tree`, `Workspace::toggle_file_tree`, and the panel in
 `crates/detente-gui/src/tree.rs`, a virtualized list (`crates/detente-gui/tests/workspace.rs`).
-Not yet: keyboard navigation of the tree, and file status marks.
+Listing the work tree also reads its status (`Repo::status`): a changed file is marked at the
+row's end and colored by its change (`M` modified, `A` added, `?` untracked, `R` renamed, `D`
+deleted, `U` unmerged; staged and unstaged alike), and a directory holding one is colored as
+changed. The marks are read again when the files are (Refresh, or another repository or
+revision shown); a revision has none. Not yet: keyboard navigation of the tree.
 
 ## WORKSP-14 Open a repository
 

@@ -1,7 +1,7 @@
 //! The file tree (WORKSP-13): the shown repository's files as a collapsible tree on the window's
 //! left, collapsible to a strip.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -48,6 +48,10 @@ pub struct FileTree {
     rows: Vec<Row>,
     /// The file the tree last opened the directories of, so one the user closed stays closed.
     revealed: Option<PathBuf>,
+    /// The work tree's changed files and their marks (`Repo::status`); empty for a revision.
+    pub marks: BTreeMap<PathBuf, char>,
+    /// The directories holding a changed file.
+    changed_dirs: HashSet<PathBuf>,
     /// Why the files could not be listed.
     error: Option<String>,
     scroll: UniformListScrollHandle,
@@ -63,6 +67,8 @@ impl Default for FileTree {
             expanded: HashSet::new(),
             rows: Vec::new(),
             revealed: None,
+            marks: BTreeMap::new(),
+            changed_dirs: HashSet::new(),
             error: None,
             scroll: UniformListScrollHandle::new(),
         }
@@ -146,13 +152,29 @@ impl Workspace {
         let key = (root.clone(), rev);
         if self.tree.shown.as_ref() != Some(&key) {
             let same_repo = self.tree.shown.as_ref().is_some_and(|(r, _)| *r == root);
-            match Repo::discover(&root).and_then(|repo| repo.files(key.1.as_deref())) {
-                Ok(files) => {
+            let listed = Repo::discover(&root).and_then(|repo| {
+                let files = repo.files(key.1.as_deref())?;
+                // A revision has no changes to mark.
+                let marks = match key.1 {
+                    None => repo.status()?,
+                    Some(_) => BTreeMap::new(),
+                };
+                Ok((files, marks))
+            });
+            match listed {
+                Ok((files, marks)) => {
                     self.tree.files = files;
+                    self.tree.changed_dirs = marks
+                        .keys()
+                        .flat_map(|path| filetree::parents(path))
+                        .collect();
+                    self.tree.marks = marks;
                     self.tree.error = None;
                 }
                 Err(error) => {
                     self.tree.files.clear();
+                    self.tree.marks.clear();
+                    self.tree.changed_dirs.clear();
                     self.tree.error = Some(error.to_string());
                 }
             }
@@ -317,6 +339,25 @@ impl Workspace {
     fn tree_row(&self, row: &Row, shown: Option<&Path>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, active) = (theme.muted_foreground, theme.list_active);
+        // Changed files are colored by their mark, and directories holding one like a change.
+        let mark = self.tree.marks.get(&row.path).copied();
+        let color = |mark: char| match mark {
+            'A' | '?' => theme.success,
+            'D' | 'U' => theme.danger,
+            'R' => theme.info,
+            _ => theme.warning,
+        };
+        let changed = mark.map(color).or_else(|| {
+            (row.dir && self.tree.changed_dirs.contains(&row.path)).then_some(theme.warning)
+        });
+        let mark = mark.map(|m| {
+            div()
+                .flex_none()
+                .ml_auto()
+                .text_xs()
+                .text_color(color(m))
+                .child(m.to_string())
+        });
         let path = row.path.clone();
         let current = !row.dir && shown == Some(row.path.as_path());
         let base = h_flex()
@@ -332,6 +373,7 @@ impl Workspace {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
+            .when_some(changed, |d, color| d.text_color(color))
             .child(if row.dir {
                 format!("{}/", row.name)
             } else {
@@ -351,6 +393,7 @@ impl Workspace {
         } else {
             base.child(div().flex_none().w(px(10.)))
                 .child(name)
+                .children(mark)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_from_tree(path.clone(), window, cx)
                 }))

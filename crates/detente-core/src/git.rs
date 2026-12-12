@@ -108,6 +108,39 @@ impl Repo {
         }
     }
 
+    /// The work tree's changed files, from the root, each with a mark: `M` modified, `A` added,
+    /// `D` deleted, `R` renamed (the new path), `?` untracked, `U` unmerged. Staged and
+    /// unstaged changes are not told apart.
+    pub fn status(&self) -> Result<std::collections::BTreeMap<PathBuf, char>, Error> {
+        let out = self.git(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+        let mut marks = std::collections::BTreeMap::new();
+        let mut entries = out.split(|b| *b == 0).filter(|e| !e.is_empty());
+        while let Some(entry) = entries.next() {
+            let (Some(&x), Some(&y), Some(path)) = (entry.first(), entry.get(1), entry.get(3..))
+            else {
+                continue;
+            };
+            let (x, y) = (x as char, y as char);
+            if matches!(x, 'R' | 'C') {
+                // The source path follows.
+                entries.next();
+            }
+            let mark = match (x, y) {
+                ('?', '?') => '?',
+                ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => 'U',
+                ('R', _) => 'R',
+                ('A', _) | ('C', _) => 'A',
+                ('D', _) | (_, 'D') => 'D',
+                _ => 'M',
+            };
+            marks.insert(
+                PathBuf::from(String::from_utf8_lossy(path).into_owned()),
+                mark,
+            );
+        }
+        Ok(marks)
+    }
+
     /// Paths with unmerged index entries, relative to the root.
     pub fn unmerged(&self) -> Result<Vec<PathBuf>, Error> {
         let out = self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?;
@@ -340,6 +373,60 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_marks_each_changed_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.com"]);
+        for name in ["same.rs", "edit.rs", "gone.rs", "old.rs", "staged.rs"] {
+            std::fs::write(d.join(name), format!("{name}\n")).unwrap();
+        }
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        std::fs::write(d.join("edit.rs"), "two\n").unwrap();
+        std::fs::write(d.join("staged.rs"), "two\n").unwrap();
+        git(&["add", "staged.rs"]);
+        std::fs::remove_file(d.join("gone.rs")).unwrap();
+        git(&["mv", "old.rs", "moved.rs"]);
+        std::fs::create_dir(d.join("new")).unwrap();
+        std::fs::write(d.join("new/a.rs"), "a\n").unwrap();
+        std::fs::write(d.join("added.rs"), "a\n").unwrap();
+        git(&["add", "added.rs"]);
+        let marks: Vec<(String, char)> = Repo::discover(d)
+            .unwrap()
+            .status()
+            .unwrap()
+            .into_iter()
+            .map(|(p, m)| (p.display().to_string(), m))
+            .collect();
+        let want = [
+            ("added.rs", 'A'),
+            ("edit.rs", 'M'),
+            ("gone.rs", 'D'),
+            ("moved.rs", 'R'),
+            ("new/a.rs", '?'),
+            ("staged.rs", 'M'),
+        ];
+        assert_eq!(
+            marks,
+            want.map(|(p, m)| (p.to_string(), m)),
+            "untracked directories are listed by file, renames by their new path"
+        );
+    }
 
     #[test]
     fn files_are_the_work_trees_or_a_commits() {
