@@ -275,7 +275,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         ),
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
         KeyBinding::new(
-            secondary("cmd-shift-f", "ctrl-shift-f"),
+            secondary("cmd-alt-f", "ctrl-shift-f"),
             FindEverywhere,
             Some(CODE_CONTEXT),
         ),
@@ -315,7 +315,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-d", "ctrl-alt-d"), DismissFinding, w),
         KeyBinding::new(secondary("cmd-alt-b", "ctrl-alt-b"), ToggleSidePanel, w),
         KeyBinding::new(secondary("cmd-b", "ctrl-b"), ToggleFileTree, w),
-        KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
+        KeyBinding::new(secondary("cmd-alt-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),

@@ -315,10 +315,14 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
             .advance_clock(std::time::Duration::from_millis(300));
         cx.run_until_parked();
     };
-    let key = format!("{}-shift-f", detente_gui::SECONDARY);
+    let key = if cfg!(target_os = "macos") {
+        "cmd-alt-f"
+    } else {
+        "ctrl-shift-f"
+    };
 
     // It starts with the word at the cursor: files whose path matches, then lines.
-    cx.simulate_keystrokes(&key);
+    cx.simulate_keystrokes(key);
     settle(cx);
     view.read_with(cx, |v, cx| {
         assert!(v.finding);
@@ -353,7 +357,7 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
     });
 
     // Nothing typed lists nothing; escape closes it without moving.
-    cx.simulate_keystrokes(&key);
+    cx.simulate_keystrokes(key);
     cx.simulate_keystrokes("backspace");
     settle(cx);
     view.read_with(cx, |v, _| {

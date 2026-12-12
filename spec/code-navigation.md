@@ -48,7 +48,7 @@ Alt-F12 shows a definition inline below the current line without leaving the vie
 
 ## NAVIGA-5 Find
 
-Search everywhere (secondary-shift-f, `FindEverywhere`) opens the definition picker with a box
+Search everywhere (ctrl-shift-f, or cmd-alt-f on macOS where the editor binds cmd-shift-f to replace; `FindEverywhere`) opens the definition picker with a box
 to type in, starting with the word at the cursor, and lists as it is typed: the files whose
 path holds every word typed (those whose name does first, then shorter paths), under a Files
 heading, then the lines holding what was typed, grouped by file with the preview of NAVIGA-2.
