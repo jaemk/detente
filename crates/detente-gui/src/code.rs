@@ -16,15 +16,16 @@ use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input,
     InputEvent, InputState, OverviewRulerDecoration, OverviewRulerDecorationCollection,
     OverviewRulerLane, Position, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
-    Rope,
+    Rope, SpacerProvider,
 };
-use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Hsla, Task, WeakEntity, Window, div, prelude::*,
     px,
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
+
+mod notes;
 
 use crate::{
     Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, Save, SelectNext,
@@ -290,6 +291,8 @@ pub struct CodeView {
     /// Highlights of every file the view has shown; those of the shown file are drawn.
     pub highlights: Vec<Highlight>,
     decorations: Decorations,
+    /// The notes drawn in the editor, and the rows made for them.
+    notes: Rc<notes::NoteRows>,
     /// The vim mode and count, used while the `vim` setting is on (WORKSP-12).
     pub vim: crate::vim::Vim,
     /// The box a vim search is typed in.
@@ -339,6 +342,10 @@ impl CodeView {
                 labels: RefCell::default(),
             }
         });
+        let notes = Rc::new(notes::NoteRows::new(&editor, decorations.gutter.clone()));
+        editor.update(cx, |state, cx| {
+            state.set_spacer_provider(Some(notes.clone() as Rc<dyn SpacerProvider>), cx);
+        });
         let mut code = CodeView {
             repo,
             rev,
@@ -368,6 +375,7 @@ impl CodeView {
             disk_stamp: None,
             highlights: Vec::new(),
             decorations,
+            notes,
             vim: Default::default(),
             vim_search: crate::vim::search_box(window, cx),
             peek: None,
@@ -1157,7 +1165,7 @@ impl CodeView {
             )
     }
 
-    /// Highlights `lines` of the shown file, with `note` shown below the editor.
+    /// Highlights `lines` of the shown file, with `note` drawn below them.
     pub fn highlight(
         &mut self,
         id: u64,
@@ -1238,58 +1246,9 @@ impl CodeView {
         notes
     }
 
-    /// The shown file's annotations below the editor, each going to its lines when clicked.
-    fn notes_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let notes = self.notes();
-        if notes.is_empty() {
-            return None;
-        }
-        let theme = cx.theme();
-        let (border, muted) = (theme.border, theme.muted_foreground);
-        let rows: Vec<_> = notes
-            .into_iter()
-            .map(|h| {
-                let (id, lines) = (h.id, h.lines);
-                let at = if lines.start == lines.end {
-                    format!("{}", lines.start)
-                } else {
-                    format!("{}-{}", lines.start, lines.end)
-                };
-                h_flex()
-                    .id(("note", id))
-                    .items_start()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .border_l_2()
-                    .border_color(style_color(h.style, cx.theme()))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Err(error) = this.scroll_to(lines, window, cx) {
-                            this.status = error;
-                        }
-                        cx.notify();
-                    }))
-                    .child(div().flex_none().text_sm().text_color(muted).child(at))
-                    .child(div().flex_1().min_w_0().child(TextView::markdown(
-                        ("note-text", id),
-                        h.note.clone().unwrap_or_default(),
-                    )))
-            })
-            .collect();
-        Some(
-            v_flex()
-                .id("notes")
-                .flex_none()
-                .max_h(px(160.))
-                .overflow_y_scroll()
-                .gap_1()
-                .py_1()
-                .border_t_1()
-                .border_color(border)
-                .children(rows)
-                .into_any_element(),
-        )
+    /// Each line (from 0) of the shown file with notes drawn below it, and the rows they take.
+    pub fn note_rows(&self, cx: &App) -> Vec<(usize, usize)> {
+        self.notes.spaced(cx)
     }
 
     /// Removes the highlights `remove` picks, returning how many.
@@ -1476,6 +1435,7 @@ impl CodeView {
         let shown = self.shown.borrow().clone();
         let theme = cx.theme();
         let color = |style: Style| style_color(style, theme);
+        let mut notes = Vec::new();
         let drawn: Vec<(std::ops::Range<usize>, Hsla, String)> = self
             .highlights
             .iter()
@@ -1484,10 +1444,13 @@ impl CodeView {
                 let range = match h.columns {
                     Some(columns) => columns.byte_range(h.lines, &text),
                     None => h.lines.byte_range(&text),
-                };
-                Some((range?, color(h.style), badge(h.owner, h.id)))
+                }?;
+                let note = h.note.as_deref();
+                notes.push(note.map(|note| notes::Note::new(h.id, h.lines, note, color(h.style))));
+                Some((range, color(h.style), badge(h.owner, h.id)))
             })
             .collect();
+        *self.notes.notes.borrow_mut() = notes;
         let fills = drawn
             .iter()
             .map(|(range, color, _)| {
@@ -1517,6 +1480,8 @@ impl CodeView {
         self.decorations.fills.set(fills, cx);
         self.decorations.gutter.set(gutter, cx);
         self.decorations.ruler.set(ruler, cx);
+        self.editor
+            .update(cx, |state, cx| state.refresh_spacers(cx));
     }
 
     /// The repository shown.
@@ -1870,10 +1835,10 @@ impl Render for CodeView {
                             .readonly(self.rev.is_some() || normal),
                     )
                     .child(self.paint_badges(cx))
+                    .child(self.paint_notes(cx))
                     .child(self.paint_block_cursor(block, cx))
                     .children(self.peek_panel(cx)),
             )
-            .children(self.notes_strip(cx))
             .children(
                 self.vim_search_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),

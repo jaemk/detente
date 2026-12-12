@@ -74,14 +74,16 @@ focus highlight, replacing the one the last `open` placed in that view. Each hig
 entry of the activity panel (WORKSP-10); showing one goes to its view and first line (back
 returns to where the view was). Going to a line in a code view
 keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). The command
-`annotate` adds a highlight (`info` unless styled) with a Markdown note; the editor cannot draw
-blocks between lines, so the shown file's notes are listed by line in a strip below the editor,
-each with a bar in its style, and clicking one goes to its lines; `clear` removes them as
-highlights. The command `list_highlights` reads the window's highlights, by view then id: each
-with its id, view, file, lines, style, owner, and note. In a diff view a note is drawn inline, below
-the row of its last line (WORKSP-8). A highlight's owner is `agent`, or `user` for one the user
-made: `ToggleHighlight` (alt-h, in the `Workspace` context) highlights the selected lines of the
-focused pane's shown view (WORKSP-5; in a diff, lines of the new version) in the `info` style,
+`annotate` adds a highlight (`info` unless styled) with a Markdown note; `clear` removes them
+as highlights. A code view draws each note below the last of its lines, with a bar in its
+style: the editor makes blank rows there (gpui-kit's spacer rows, `code::notes`) and the lines
+after it move down. Notes ending on one line share its rows; the rows follow the line through
+edits, and fit the notes as drawn at the editor's width
+(`crates/detente-gui/tests/code.rs`). In a diff view a note is drawn below the row of its last
+line (WORKSP-8). The command `list_highlights` reads the window's highlights, by view then id:
+each with its id, view, file, lines, style, owner, and note. A highlight's owner is `agent`,
+or `user` for one the user made: `ToggleHighlight` (alt-h, in the `Workspace` context)
+highlights the selected lines of the focused pane's shown view (WORKSP-5; in a diff, lines of the new version) in the `info` style,
 or removes the user's highlight of just those lines. `clear` with an `owner` removes only that
 owner's (`crates/detente-gui/tests/workspace.rs`). `highlight` with `columns` (as WORKSP-5's:
 characters counted from 1, `start` in the first line and `end`, the column after the last, in

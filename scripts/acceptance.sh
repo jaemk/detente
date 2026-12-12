@@ -117,7 +117,7 @@ scenario_open() {
   r=$(gui send '{"command":"annotate","view":1,"lines":{"start":78,"end":78},"note":"Returns the **sum** of `f19` and one"}')
   check "annotate answers with its id" "$r" '.outcome == "highlighted" and .highlight == 3'
   sleep 0.3
-  shot annotate "below the editor, a notes strip with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar; line 78 filled in the info color"
+  shot annotate "line 78 filled in the info color; right below it, between lines 78 and 79, a note with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar, and line 79 moved down to make room; no notes strip below the editor"
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
   check "a missing file is refused" "\"$r\"" 'test("missing.rs")'
   # References to u32 (on line 3 of src/lib.rs, which src/new.rs also has) in the picker.

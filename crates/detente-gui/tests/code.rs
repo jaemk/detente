@@ -199,6 +199,68 @@ fn peek_shows_definitions_without_leaving(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn notes_are_drawn_in_rows_below_their_lines(cx: &mut TestAppContext) {
+    use detente_core::command::{Lines, Owner, Style};
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let note = |cx: &mut VisualTestContext, id, start, end, note: Option<&str>| {
+        view.update(cx, |v, cx| {
+            let lines = Lines { start, end };
+            let note = note.map(str::to_owned);
+            v.highlight(id, lines, Style::Warning, Owner::Agent, note, cx);
+        });
+        cx.run_until_parked();
+    };
+    let lines = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            v.note_rows(cx)
+                .into_iter()
+                .map(|(line, rows)| {
+                    assert!(rows > 0);
+                    line
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let spacer_rows = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let state = v.editor.read(cx);
+            let map = state.display_map();
+            (0..12).filter(|&r| map.is_spacer_row(r)).count()
+        })
+    };
+
+    // A highlight alone makes no room; a note makes it below its last line.
+    note(cx, 1, 3, 3, None);
+    assert_eq!(lines(cx), Vec::<usize>::new());
+    assert_eq!(spacer_rows(cx), 0);
+    note(cx, 2, 1, 2, Some("Calls *helper*"));
+    assert_eq!(lines(cx), vec![1]);
+    let rows = view.read_with(cx, |v, cx| v.note_rows(cx)[0].1);
+    assert_eq!(spacer_rows(cx), rows, "the editor made the rows");
+    view.read_with(cx, |v, cx| {
+        let map = v.editor.read(cx).display_map();
+        assert!(!map.is_spacer_row(1) && map.is_spacer_row(2));
+    });
+
+    // Notes ending on one line share its rows, which follow it through edits above it.
+    note(cx, 3, 2, 2, Some("Also"));
+    note(cx, 4, 3, 3, Some("End"));
+    assert_eq!(lines(cx), vec![1, 2]);
+    cx.simulate_input("// x\n");
+    cx.run_until_parked();
+    assert_eq!(lines(cx), vec![2, 3]);
+
+    // Clearing the notes takes the rows away.
+    view.update(cx, |v, cx| {
+        v.clear_highlights(|h| h.note.is_some(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(lines(cx), Vec::<usize>::new());
+    assert_eq!(spacer_rows(cx), 0);
+}
+
 /// `repo()` with a second definition of `helper`, in `util.rs`.
 fn two_definitions() -> (tempfile::TempDir, Repo) {
     let (dir, repo) = repo();
