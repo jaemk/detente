@@ -44,6 +44,9 @@ check() { # check DESCRIPTION JSON JQ_FILTER
 
 shot() { # shot NAME WHAT_IT_SHOULD_SHOW
   local name="$scenario-$1.png" taken
+  # Windows open, and the files sidebar lists the work tree, after a command answers: let the
+  # window draw them first.
+  sleep 0.5
   taken=$(gui shot "$scenario-$1")
   mv "$GUI_STATE/$name" "$out/$name"
   echo "- \`$name\`: $2" >>"$report"
@@ -149,7 +152,7 @@ scenario_diff() {
   r=$(gui send '{"command":"get_layout"}')
   check "the diff shows the first changed file" "$r" \
     '.views[0].path == "src/lib.rs" and .views[0].base != null'
-  shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; file list src/lib.rs, src/new.rs"
+  shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; file list src/lib.rs, src/new.rs; the files sidebar lists src/ (lib.rs, new.rs) and README.md"
   focus
   key F7
   sleep 0.5
