@@ -28,7 +28,10 @@ reads it and fetches its commits again off the UI thread, then shows it in place
 shown file, the description's toggle, the reply box when its thread remains, and the threads
 open in the conversation panel; a failure shows in the header and leaves the view as it was
 (`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
-There is no automatic refresh.
+While its window is in use, a shown pull request is asked every minute when it last changed
+(`Client::pull_updated_at`, a small query); when that moves, it is read again as Refresh does,
+unless the diff is limited to some commits or a reply box is open, when the header says it
+changed and Refresh reads it (`DiffView::polled`).
 
 ## REVIEW-2 Overview
 

@@ -18,7 +18,7 @@ The pull request is read with your [GitHub token](github-token.md), and its comm
 - **Files**: each file's added and removed lines and a viewed checkbox, synced with GitHub. `alt-v` marks the shown file viewed. Progress shows over the list.
 - **Conversation**: the header's Conversation button shows the timeline (commits, force-pushes, reviews, comments, review requests, labels) beside the diff, with a box to post a top-level comment.
 - **Review threads** show under their lines, with Resolve, Reply, and outdated threads marked. The conversation panel also lists every thread with its state (open, outdated, resolved, pending); click one to read it and reply or resolve there, or Go to code. Unresolved only filters the list. The header's Threads button opens the same list on its own, in the conversation's place.
-- **Refresh**: the header's Refresh (`f5` or `secondary-r`) reads the pull request from GitHub again; it does not refresh on its own. GitHub opens the pull request's page in the browser.
+- **Refresh**: the header's Refresh (`f5` or `secondary-r`) reads the pull request from GitHub again. The window checks every minute while you are using it and does the same when the pull request changed, unless the diff is limited to some commits or a reply box is open: then the header says it changed. GitHub opens the pull request's page in the browser.
 - **Code navigation** works inside the pull request's revisions: `secondary-click` an identifier for its definition, `shift-f12` for references.
 
 ## Reviewing

@@ -550,6 +550,62 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub cannot be reached: a read again shows as a failed refresh.
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            Ok(Client::new(Box::new(|_: Value| Err("offline".into()))))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let pull = pull(&base_tip, &head, "Fix");
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let polled = |vcx: &mut VisualTestContext, at: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.polled(at.into(), window, cx)));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.sync_error.clone(), d.notice.clone())
+        })
+    };
+
+    // The first answer is the baseline, and an unchanged one does nothing.
+    assert_eq!(polled(vcx, "T1"), (None, None));
+    assert_eq!(polled(vcx, "T1"), (None, None));
+    // A change reads the pull request again.
+    let (error, notice) = polled(vcx, "T2");
+    assert!(error.unwrap().starts_with("could not refresh"));
+    assert_eq!(notice, None);
+    // That read set the baseline anew: the next answer is not a change.
+    assert_eq!(polled(vcx, "T3").1, None);
+
+    // With a reply box open, it only says so.
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.replying = Some(0)));
+    let (_, notice) = polled(vcx, "T4");
+    assert_eq!(
+        notice.as_deref(),
+        Some("the pull request changed on GitHub; Refresh reads it")
+    );
+    assert!(!vcx.update(|_, cx| diff.read(cx).refreshing), "not read");
+}
+
+#[gpui::test]
 fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

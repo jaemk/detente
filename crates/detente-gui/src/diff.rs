@@ -39,6 +39,9 @@ pub use review::{new_thread, shown_body};
 pub use tree::ListRow;
 
 /// Rows the page keys move.
+/// How often a pull request in a window in use is checked for a change on GitHub.
+const PULL_POLL: std::time::Duration = std::time::Duration::from_secs(60);
+
 const PAGE: usize = 20;
 
 /// Items kept above a row scrolled to from out of view.
@@ -183,6 +186,12 @@ pub struct DiffView {
     pub unresolved_only: bool,
     /// Whether the pull request is being read again.
     pub refreshing: bool,
+    /// When GitHub last said the pull request changed, to tell when it did again.
+    pub updated_seen: Option<String>,
+    /// Whether the loop checking for a change on GitHub is going.
+    polling: bool,
+    /// Whether a check is out.
+    asking: bool,
     /// Resolved threads shown in full, by node id; the others show one line (REVIEW-4).
     pub expanded: HashSet<String>,
     /// Whether a reply, comment, or review is being sent.
@@ -362,6 +371,9 @@ impl DiffView {
             panel_threads: HashSet::new(),
             unresolved_only: false,
             refreshing: false,
+            updated_seen: None,
+            polling: false,
+            asking: false,
             expanded: HashSet::new(),
             sending: false,
             reply: cx.new(|cx| {
@@ -423,7 +435,64 @@ impl DiffView {
         self.range_start = None;
         self.lay_out();
         window.set_window_title(&self.title());
+        if !self.polling {
+            self.polling = true;
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(PULL_POLL).await;
+                    let alive = this.update_in(cx, |this, window, cx| this.poll_pull(window, cx));
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    /// Asks GitHub when the pull request last changed, unless the window is in the
+    /// background, and passes the answer to [`DiffView::polled`]. Failures are ignored: the next
+    /// check tries again.
+    fn poll_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.pull.as_ref().map(|p| p.id.clone()) else {
+            return;
+        };
+        if id.is_empty() || self.asking || self.refreshing || !window.is_window_active() {
+            return;
+        }
+        self.asking = true;
+        let connect = cx.default_global::<GitHub>().clone();
+        let asked = cx.background_spawn(async move { connect.0()?.pull_updated_at(&id) });
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = asked.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.asking = false;
+                if let Ok(at) = asked {
+                    this.polled(at, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Takes GitHub's answer for when the pull request last changed. The first one is the
+    /// baseline. A later one that differs reads the pull request again, unless that would drop
+    /// something the user is in the middle of (a diff limited to some commits, a reply box open):
+    /// then the header says it changed, and Refresh reads it.
+    pub fn polled(&mut self, at: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(seen) = self.updated_seen.replace(at.clone()) else {
+            return;
+        };
+        if seen == at {
+            return;
+        }
+        if self.full_range.is_none() && self.replying.is_none() {
+            let _ = self.refresh_pull(window, cx);
+        } else {
+            self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
+            cx.notify();
+        }
     }
 
     /// Reads the shown pull request from GitHub again, with its commits, off the UI thread,
@@ -440,6 +509,8 @@ impl DiffView {
         }
         let (root, url) = (self.repo.root().to_path_buf(), pull.url.clone());
         self.refreshing = true;
+        // The next check sets the baseline again, from what this reads.
+        self.updated_seen = None;
         self.sync_error = None;
         self.notice = None;
         cx.notify();
