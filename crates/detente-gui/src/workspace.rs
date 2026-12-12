@@ -162,6 +162,8 @@ pub struct Workspace {
     pub side_hidden: bool,
     /// The file tree on the window's left (WORKSP-13).
     pub tree: crate::tree::FileTree,
+    /// Whether the next file a diff view opens in a code view starts a search everywhere there.
+    pub(crate) find_on_open: bool,
     /// Views shown before, to go back to (NAVIGA-3), most recent last.
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
@@ -228,6 +230,7 @@ impl Workspace {
             side_width: SIDE_WIDTH,
             side_hidden: false,
             tree: Default::default(),
+            find_on_open: false,
             visited: Vec::new(),
             revisit: Vec::new(),
             messages: Vec::new(),
@@ -864,11 +867,18 @@ impl Workspace {
             end: event.line,
         };
         let (rev, path) = (event.rev.clone(), event.path.clone());
-        if let Err(error) = self.open(repo, rev, path, Some(lines), None, window, cx) {
-            diff.update(cx, |diff, cx| {
+        let find = std::mem::take(&mut self.find_on_open);
+        match self.open(repo, rev, path, Some(lines), None, window, cx) {
+            Ok(_) if find => {
+                if let Some(View::Code(code)) = self.active_view().cloned() {
+                    code.update(cx, |code, cx| code.find_start(window, cx));
+                }
+            }
+            Ok(_) => {}
+            Err(error) => diff.update(cx, |diff, cx| {
                 diff.status = Some(error);
                 cx.notify();
-            });
+            }),
         }
     }
 
@@ -1964,6 +1974,13 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::ToggleFileTree, _, cx| this.toggle_file_tree(cx)),
             )
+            // A code view handles this itself; a diff opens its line in one first.
+            .on_action(cx.listener(|this, _: &crate::FindEverywhere, _, cx| {
+                if let Some(View::Diff(diff)) = this.active_view().cloned() {
+                    this.find_on_open = true;
+                    diff.update(cx, |diff, cx| diff.open_in_code(cx));
+                }
+            }))
             .on_drag_move(cx.listener(
                 |this, event: &DragMoveEvent<crate::tree::DraggedTree>, window, cx| {
                     this.set_tree_width(f32::from(event.event.position.x), window, cx);

@@ -13,9 +13,10 @@ use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
-    DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
-    OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
-    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope,
+    DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input,
+    InputEvent, InputState, OverviewRulerDecoration, OverviewRulerDecorationCollection,
+    OverviewRulerLane, Position, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
+    Rope,
 };
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
@@ -25,7 +26,10 @@ use gpui::{
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
-use crate::{Cancel, Confirm, FindReferences, GoBack, GoForward, Save, SelectNext, SelectPrevious};
+use crate::{
+    Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, Save, SelectNext,
+    SelectPrevious,
+};
 
 /// The URI scheme of locations within the view's revision.
 const SCHEME: &str = "detente";
@@ -161,6 +165,12 @@ const CONTEXT_BELOW: usize = 10;
 /// How many lines the picker's preview shows before and after the chosen line.
 const PREVIEW_AROUND: usize = 3;
 
+/// How many files and how many lines a search everywhere lists at most.
+const FIND_LIMIT: usize = 100;
+
+/// How long typing in a search everywhere waits before searching.
+const FIND_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// How often a work tree file is checked for a change made on disk.
 const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -229,6 +239,12 @@ pub struct CodeView {
     /// (started, or cancelled, since) is dropped when it finishes.
     pub search_id: u64,
     picker: FocusHandle,
+    /// Whether the picker is a search everywhere, with its query box.
+    pub finding: bool,
+    /// How many of the first choices are files whose path matched rather than lines.
+    pub name_matches: usize,
+    /// The box a search everywhere is typed in.
+    pub find_box: Entity<InputState>,
     /// The shown file's text as last read or saved.
     saved: String,
     /// Unsaved edits of files navigated away from, by path: the text they were made to, and
@@ -304,6 +320,9 @@ impl CodeView {
             searching: None,
             search_id: 0,
             picker: cx.focus_handle(),
+            finding: false,
+            name_matches: 0,
+            find_box: find_box(window, cx),
             saved: String::new(),
             unsaved: HashMap::new(),
             overwrite: None,
@@ -329,8 +348,9 @@ impl CodeView {
         code
     }
 
-    /// Shows `choices` to pick a definition from.
-    pub fn choose(&mut self, choices: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Lists `choices` in the picker with each one's line and the lines around it, highlighting
+    /// the first.
+    fn load_choices(&mut self, choices: Vec<Location>) {
         let mut files: HashMap<PathBuf, Option<String>> = HashMap::new();
         self.previews = choices
             .iter()
@@ -361,10 +381,17 @@ impl CodeView {
                 .unwrap_or_default()
             })
             .collect();
-        self.status = format!("{} definitions", choices.len());
-        self.choices_title = self.status.clone();
         self.choices = choices;
         self.chosen = 0;
+    }
+
+    /// Shows `choices` to pick a definition from.
+    pub fn choose(&mut self, choices: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = false;
+        self.name_matches = 0;
+        self.status = format!("{} definitions", choices.len());
+        self.choices_title = self.status.clone();
+        self.load_choices(choices);
         window.focus(&self.picker, cx);
     }
 
@@ -432,11 +459,111 @@ impl CodeView {
         true
     }
 
+    /// Opens the picker as a search everywhere: a box to type in, listing the files whose path
+    /// matches and the lines that do, as it is typed. It starts with the word at the cursor.
+    pub fn find_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = true;
+        self.name_matches = 0;
+        self.choices.clear();
+        self.previews.clear();
+        self.surroundings.clear();
+        self.choices_title = "Find everywhere".into();
+        let word = self.word_at_cursor(cx).unwrap_or_default();
+        self.find_box.update(cx, |input, cx| {
+            input.set_value(word, window, cx);
+            input.select_all(window, cx);
+            input.focus(window, cx);
+        });
+        self.find_run(window, cx);
+        cx.notify();
+    }
+
+    /// Searches for what is typed in the search everywhere's box, off the UI thread once typing
+    /// pauses; a search another one replaced is dropped when it finishes.
+    fn find_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.find_box.read(cx).value().trim().to_owned();
+        self.search_id += 1;
+        let id = self.search_id;
+        if query.is_empty() {
+            self.searching = None;
+            self.name_matches = 0;
+            self.choices.clear();
+            self.choices_title = "Find everywhere".into();
+            cx.notify();
+            return;
+        }
+        let (repo, rev) = (self.repo.clone(), self.rev.clone());
+        self.searching = Some(query.clone());
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(FIND_DELAY).await;
+            if this
+                .update(cx, |this, _| this.search_id != id)
+                .unwrap_or(true)
+            {
+                return;
+            }
+            let asked = query.clone();
+            let found = cx
+                .background_executor()
+                .spawn(async move { repo.find(rev.as_deref(), &asked, FIND_LIMIT) })
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if this.search_id != id {
+                    return;
+                }
+                this.searching = None;
+                match found {
+                    Ok(found) => {
+                        this.name_matches = found.files.len();
+                        let count = |n: usize, one: &str| match n {
+                            1 => format!("1 {one}"),
+                            n => format!("{n} {one}s"),
+                        };
+                        this.choices_title = format!(
+                            "{}, {} for {query}",
+                            count(found.files.len(), "file"),
+                            count(found.text.len(), "line")
+                        );
+                        let places = found.files.into_iter().map(|path| Location {
+                            path,
+                            line: 0,
+                            column: 0,
+                        });
+                        let all: Vec<Location> = places.chain(found.text).collect();
+                        this.load_choices(all);
+                    }
+                    Err(error) => this.status = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Goes to the highlighted result of a search everywhere and closes it.
+    fn find_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choices.is_empty() {
+            return;
+        }
+        self.pick(self.chosen, window, cx);
+    }
+
     /// Moves the highlighted choice by `by`, wrapping around.
     pub fn move_choice(&mut self, by: isize) {
         let n = self.choices.len() as isize;
         if n > 0 {
             self.chosen = (self.chosen as isize + by).rem_euclid(n) as usize;
+        }
+    }
+
+    /// Ends a search everywhere, dropping a search still running.
+    fn close_find(&mut self) {
+        if self.finding {
+            self.finding = false;
+            self.name_matches = 0;
+            self.searching = None;
+            self.search_id += 1;
         }
     }
 
@@ -446,6 +573,7 @@ impl CodeView {
             return;
         };
         self.choices.clear();
+        self.close_find();
         self.navigate(to, window, cx);
     }
 
@@ -466,6 +594,7 @@ impl CodeView {
     /// Closes the picker without moving.
     pub fn cancel_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choices.clear();
+        self.close_find();
         self.status = format!(
             "{}:{}",
             self.location.path.display(),
@@ -481,10 +610,46 @@ impl CodeView {
         // Each file's choices under its path, with how many there are.
         let mut rows = Vec::new();
         let mut file: Option<&std::path::Path> = None;
+        let heading = |text: &str, n: usize| {
+            h_flex()
+                .gap_2()
+                .px_2()
+                .pt_1()
+                .text_xs()
+                .font_semibold()
+                .child(div().flex_1().child(text.to_owned()))
+                .child(div().text_color(muted).child(n.to_string()))
+                .into_any_element()
+        };
         for (i, l) in self.choices.iter().enumerate() {
+            if i < self.name_matches {
+                // A file whose path matched: the path is the whole row.
+                if i == 0 {
+                    rows.push(heading("Files", self.name_matches));
+                }
+                rows.push(
+                    h_flex()
+                        .id(("choice", i))
+                        .pl_4()
+                        .pr_2()
+                        .when(i == self.chosen, |d| d.bg(active))
+                        .child(l.path.display().to_string())
+                        .cursor_pointer()
+                        .hover(|d| d.bg(active))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_choice(i, window, cx);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+                continue;
+            }
             if file != Some(l.path.as_path()) {
                 file = Some(l.path.as_path());
-                let n = self.choices.iter().filter(|c| c.path == l.path).count();
+                let n = self.choices[self.name_matches..]
+                    .iter()
+                    .filter(|c| c.path == l.path)
+                    .count();
                 rows.push(
                     h_flex()
                         .gap_2()
@@ -544,6 +709,21 @@ impl CodeView {
                             .child(div().whitespace_nowrap().child(text.clone()))
                     }),
             );
+        if self.finding && self.choices.is_empty() && self.searching.is_none() {
+            let typed = !self.find_box.read(cx).value().trim().is_empty();
+            rows.push(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_color(muted)
+                    .child(if typed {
+                        "no matches"
+                    } else {
+                        "type to search"
+                    })
+                    .into_any_element(),
+            );
+        }
         let header = h_flex()
             .gap_2()
             .px_2()
@@ -551,7 +731,11 @@ impl CodeView {
             .text_xs()
             .text_color(muted)
             .child(div().flex_1().child(self.choices_title.clone()))
-            .child("click to open, enter to open and close, esc to close")
+            .child(if self.finding {
+                "type to search, up and down to choose, enter to open, esc to close"
+            } else {
+                "click to open, enter to open and close, esc to close"
+            })
             .child(
                 Button::new("picker-close")
                     .ghost()
@@ -570,6 +754,14 @@ impl CodeView {
             .border_b_1()
             .border_color(border)
             .child(header)
+            .when(self.finding, |d| {
+                d.child(
+                    div()
+                        .px_2()
+                        .pb_1()
+                        .child(Input::new(&self.find_box).small().cleanable(true)),
+                )
+            })
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
                 this.move_choice(-1);
                 cx.notify();
@@ -1196,6 +1388,23 @@ fn follow(
     true
 }
 
+/// The box a search everywhere is typed in: typing searches, enter opens the highlighted result.
+fn find_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find files and text"));
+    cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+        if !this.finding {
+            return;
+        }
+        match event {
+            InputEvent::Change => this.find_run(window, cx),
+            InputEvent::PressEnter { .. } => this.find_pick(window, cx),
+            _ => {}
+        }
+    })
+    .detach();
+    input
+}
+
 impl Render for CodeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -1230,6 +1439,9 @@ impl Render for CodeView {
                 this.find_references(window, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
+                this.find_start(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 if this.forward.is_empty() {
                     cx.propagate();
@@ -1251,7 +1463,9 @@ impl Render for CodeView {
                     .child(self.title())
                     .when(modified, |d| d.child(" (modified)")),
             )
-            .when(!self.choices.is_empty(), |d| d.child(self.picker(cx)))
+            .when(!self.choices.is_empty() || self.finding, |d| {
+                d.child(self.picker(cx))
+            })
             .child(
                 div()
                     .relative()

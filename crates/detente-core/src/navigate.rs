@@ -17,6 +17,15 @@ pub struct Location {
     pub column: usize,
 }
 
+/// What a search everywhere found (see [`Repo::find`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    /// Files whose path matches, best first.
+    pub files: Vec<PathBuf>,
+    /// Lines that match, by path and line.
+    pub text: Vec<Location>,
+}
+
 /// Keywords that introduce a definition in common languages.
 const KEYWORDS: &[&str] = &[
     "fn",
@@ -137,6 +146,62 @@ impl Repo {
             return Ok(Vec::new());
         }
         self.search(rev, &["-w", "-F", "-e", name], |text| columns(text, name))
+    }
+
+    /// What matches `query` in revision `rev`, or in the work tree when `None`, for a search
+    /// everywhere: the files whose path holds every word of `query` (those whose name does
+    /// first), then the lines holding `query` as typed. Matching ignores case unless `query`
+    /// has an uppercase letter. Each is cut to `limit` entries; a `query` of one character
+    /// matches only paths.
+    pub fn find(&self, rev: Option<&str>, query: &str, limit: usize) -> Result<Found, Error> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Found::default());
+        }
+        let smart = !query.chars().any(char::is_uppercase);
+        let fold = |s: &str| {
+            if smart {
+                s.to_lowercase()
+            } else {
+                s.to_owned()
+            }
+        };
+        let words: Vec<String> = query.split_whitespace().map(fold).collect();
+        let mut files: Vec<(bool, usize, PathBuf)> = self
+            .files(rev)?
+            .into_iter()
+            .filter_map(|path| {
+                let full = fold(&path.to_string_lossy());
+                if !words.iter().all(|w| full.contains(w.as_str())) {
+                    return None;
+                }
+                let name = fold(&path.file_name()?.to_string_lossy());
+                let in_name = words.iter().all(|w| name.contains(w.as_str()));
+                Some((!in_name, full.len(), path))
+            })
+            .collect();
+        files.sort();
+        files.truncate(limit);
+        let mut text = Vec::new();
+        if query.chars().count() > 1 {
+            let mut args = vec!["-F"];
+            if smart {
+                args.push("-i");
+            }
+            args.extend(["-e", query]);
+            let needle = fold(query);
+            text = self.search(rev, &args, |line| {
+                let line = fold(line);
+                line.find(&needle)
+                    .map(|i| vec![line[..i].chars().count()])
+                    .unwrap_or_default()
+            })?;
+            text.truncate(limit);
+        }
+        Ok(Found {
+            files: files.into_iter().map(|(_, _, path)| path).collect(),
+            text,
+        })
     }
 
     /// Runs `git grep` with `pattern_args` in `rev`, giving a location per column `columns`
@@ -317,6 +382,62 @@ mod tests {
             "def spin():\n    pass\n"
         );
         assert!(repo.read(Some("HEAD"), Path::new("missing")).is_err());
+    }
+
+    #[test]
+    fn find_matches_paths_by_word_and_lines_as_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::create_dir_all(d.join("src/parse")).unwrap();
+        std::fs::write(
+            d.join("src/parse/lexer.rs"),
+            "let Token = 1;\nlet token = 2;\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("src/token.rs"), "// a token\n").unwrap();
+        std::fs::write(d.join("README.md"), "tokens are made by the lexer\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        std::fs::write(d.join("a_new_token.rs"), "x\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let paths = |found: &Found| -> Vec<String> {
+            found
+                .files
+                .iter()
+                .map(|f| f.display().to_string())
+                .collect()
+        };
+
+        // Without capitals case is ignored; names rank before directories, shorter first.
+        let found = repo.find(None, "token", 50).unwrap();
+        assert_eq!(paths(&found), ["src/token.rs", "a_new_token.rs"]);
+        assert_eq!(
+            found.text,
+            [
+                at("README.md", 0, 0),
+                at("src/parse/lexer.rs", 0, 4),
+                at("src/parse/lexer.rs", 1, 4),
+                at("src/token.rs", 0, 5),
+            ]
+        );
+        // Every word has to be in the path, in any order.
+        assert_eq!(
+            paths(&repo.find(None, "lexer parse", 50).unwrap()),
+            ["src/parse/lexer.rs"]
+        );
+        // A capital makes it exact.
+        let found = repo.find(None, "Token", 50).unwrap();
+        assert_eq!(found.text, [at("src/parse/lexer.rs", 0, 4)]);
+        assert!(found.files.is_empty());
+        // One character matches paths only; limits cut each list; revisions list their own.
+        assert_eq!(repo.find(None, "x", 50).unwrap().text, []);
+        assert_eq!(repo.find(None, "token", 1).unwrap().text.len(), 1);
+        assert_eq!(
+            paths(&repo.find(Some("HEAD"), "token", 50).unwrap()),
+            ["src/token.rs"]
+        );
+        assert_eq!(repo.find(None, "  ", 50).unwrap(), Found::default());
     }
 
     #[test]

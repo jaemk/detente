@@ -46,10 +46,23 @@ the views gone back from. In and out of conflict views *(planned)*.
 
 Alt-F12 shows a definition inline below the current line without leaving the view.
 
-## NAVIGA-5 Find *(planned)*
+## NAVIGA-5 Find
 
-Fuzzy file finder (secondary-p), symbol search (secondary-t), and text search across the tree
-(secondary-shift-f) respecting `.gitignore`.
+Search everywhere (ctrl-shift-f, or cmd-alt-f on macOS where the editor binds cmd-shift-f to replace; `FindEverywhere`) opens the definition picker with a box
+to type in, starting with the word at the cursor, and lists as it is typed: the files whose
+path holds every word typed (those whose name does first, then shorter paths), under a Files
+heading, then the lines holding what was typed, grouped by file with the preview of NAVIGA-2.
+Matching ignores case unless the query has an uppercase letter; one character matches paths
+only. It searches the view's revision, or the work tree's tracked files for lines and its
+tracked and untracked (not ignored) files for paths, with 100 results of each kind at most
+(`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
+a search another replaced is dropped. Up and down choose, enter goes there and closes the
+picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
+the key first shows the cursor's line in a code view of the focused pane.
+
+Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. Not yet:
+symbol search (secondary-t), fuzzy (non-substring) matching of paths, regular expressions,
+and keeping the search when it is opened again.
 
 ## NAVIGA-6 File tree and outline *(planned)*
 

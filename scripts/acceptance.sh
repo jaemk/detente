@@ -132,6 +132,13 @@ scenario_open() {
   sleep 0.3
   shot file-tree-collapsed "the file tree is only a narrow strip with a '>' button on the left; the code view is wider"
   key ctrl+b
+  # Search everywhere: lines holding what is typed, and files whose path does, in the picker.
+  focus
+  key ctrl+shift+F
+  gui type "new"
+  sleep 1
+  shot find "above the editor, a picker titled '1 file, 1 line for new' with a box holding 'new' under it; a 'Files' heading with src/new.rs, then a heading for src/new.rs with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines"
+  key Escape
 }
 
 scenario_diff() {
