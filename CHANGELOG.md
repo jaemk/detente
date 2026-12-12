@@ -37,6 +37,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Highlights and notes in a code view follow edits to the text: adding another highlight after an edit moved the rest back to the lines they were made on, and `list_highlights` gave those lines.
 - On macOS, an agent's first tool call after the app restarted could fail with an unexpected end of file instead of reconnecting.
 - A binary file in a diff shows "Binary file, diff not shown" instead of an empty diff, and a file that is not UTF-8 text shows an error instead of being diffed as all added or all removed.
 - A change on GitHub held while a reply or comment box was open, a comment was sent, or the diff was limited to some commits is read once that ends; before, it waited for Refresh.
