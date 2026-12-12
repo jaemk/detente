@@ -28,6 +28,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On macOS, an agent's first tool call after the app restarted could fail with an unexpected end of file instead of reconnecting.
 - A binary file in a diff shows "Binary file, diff not shown" instead of an empty diff, and a file that is not UTF-8 text shows an error instead of being diffed as all added or all removed.
 - A change on GitHub held while a reply or comment box was open, a comment was sent, or the diff was limited to some commits is read once that ends; before, it waited for Refresh.
 - A pull request tab with text written and not sent (a reply, new comment, review summary, or conversation comment) is marked `*`, is not closed by `close`, and the window asks before closing or quitting; before, the text was lost.
