@@ -20,6 +20,13 @@ pub struct Repository {
     pub name: String,
 }
 
+impl Repository {
+    /// Whether `other` names the same repository: GitHub's names ignore case.
+    pub fn same(&self, other: &Repository) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+}
+
 impl std::fmt::Display for Repository {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.owner, self.name)
@@ -358,7 +365,7 @@ pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loa
     let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
     let remote = repo.github();
     let (source, repository) = match (named.repository, remote) {
-        (Some(named), Ok((remote, own))) if named == own => (remote, own),
+        (Some(named), Ok((remote, own))) if named.same(&own) => (remote, own),
         (Some(named), _) => (format!("https://github.com/{named}.git"), named),
         (None, Ok((remote, own))) => (remote, own),
         (None, Err(error)) => return Err(error),
@@ -368,11 +375,13 @@ pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loa
     Ok(Loaded { repo, pull, base })
 }
 
-/// The user's GitHub token, from where the settings file's `[github]` table says (ARCH-3).
+/// The user's GitHub token, from where the settings file's `[github]` table says (ARCH-3). A
+/// settings file that can't be read is an error, not the default source: it may name another.
 pub fn token() -> Result<String, String> {
-    let settings = crate::settings::path()
-        .and_then(|path| crate::settings::Settings::load(&path).ok())
-        .unwrap_or_default();
+    let settings = match crate::settings::path() {
+        Some(path) => crate::settings::Settings::load(&path)?,
+        None => crate::settings::Settings::default(),
+    };
     find_token(&settings.github, from_gh, env, keychain_token).map(|(token, _)| token)
 }
 
@@ -380,6 +389,7 @@ pub fn token() -> Result<String, String> {
 pub fn from_gh() -> Option<String> {
     std::process::Command::new("gh")
         .args(["auth", "token", "--hostname", "github.com"])
+        .stdin(std::process::Stdio::null())
         .output()
         .ok()
         .filter(|out| out.status.success())

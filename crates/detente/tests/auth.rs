@@ -49,6 +49,36 @@ fn status_names_where_the_token_comes_from() {
 }
 
 #[test]
+fn a_broken_settings_file_is_said_before_reaching_github() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "https://github.com/o/n.git"]);
+    let config = dir.path().join("config.toml");
+    // It names the environment as the source, but does not parse.
+    std::fs::write(&config, "[github]\ntoken = \"env\"\ntoken_env = 5\n").unwrap();
+    Command::cargo_bin("detente")
+        .unwrap()
+        .arg("issues")
+        .current_dir(&repo)
+        .env("DETENTE_CONFIG", &config)
+        .env("DBUS_SESSION_BUS_ADDRESS", dir.path().join("no-bus"))
+        .assert()
+        .code(2)
+        .stderr(contains("config.toml"));
+}
+
+#[test]
 fn an_empty_token_is_not_stored() {
     let dir = tempfile::tempdir().unwrap();
     auth(&dir, "", &["set-token"])
