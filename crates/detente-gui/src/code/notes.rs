@@ -1,7 +1,7 @@
 //! Notes in the code view's editor (WORKSP-4): each annotation is drawn below its last line,
 //! in blank spacer rows the editor makes room for, so the lines after it move down.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -11,11 +11,14 @@ use gpui::component::input::{EditorState, GutterDecorationCollection, Spacer, Sp
 use gpui::component::text::TextView;
 use gpui::component::{h_flex, v_flex};
 use gpui::{
-    App, AvailableSpace, ContentMask, Entity, Hsla, SharedString, WeakEntity, div, prelude::*, px,
-    size,
+    App, AvailableSpace, ContentMask, Entity, Hsla, Pixels, SharedString, WeakEntity, div,
+    prelude::*, px, size,
 };
 
 use super::CodeView;
+
+/// How many notes out of view are measured in a frame.
+const MEASURED_PER_FRAME: usize = 16;
 
 /// A note of the shown file.
 #[derive(Clone)]
@@ -66,8 +69,10 @@ pub(super) struct NoteRows {
     gutter: GutterDecorationCollection,
     /// The note of each gutter mark, in the same order.
     pub(super) notes: RefCell<Vec<Option<Note>>>,
-    /// The rows each group of notes took when last drawn, by its notes' ids.
+    /// The rows each group of notes takes at `width`, by its notes' ids.
     measured: RefCell<HashMap<Vec<u64>, usize>>,
+    /// The width the notes were measured at.
+    width: Cell<Option<Pixels>>,
 }
 
 impl NoteRows {
@@ -77,6 +82,7 @@ impl NoteRows {
             gutter,
             notes: RefCell::default(),
             measured: RefCell::default(),
+            width: Cell::default(),
         }
     }
 
@@ -192,53 +198,68 @@ impl CodeView {
                 let Some(height) = state.line_height() else {
                     return Vec::new();
                 };
+                // Every line's text starts at one x, right of the line numbers: the notes are
+                // level with it, and clear of the scrollbar.
                 let text = state.text();
-                let lines = text.len_lines(ropey::LineType::LF);
-                let placed: Vec<_> = groups
+                let first = state.visible_row_range().map_or(0, |rows| rows.start);
+                let first = text.line_to_byte_idx(
+                    first.min(text.len_lines(ropey::LineType::LF)),
+                    ropey::LineType::LF,
+                );
+                let left = state
+                    .range_to_bounds(&(first..first))
+                    .map_or(bounds.left(), |at| at.left())
+                    .max(bounds.left());
+                let width = (bounds.right() - left - px(12.)).max(px(120.));
+                let mut changed = false;
+                if rows.width.get() != Some(width) {
+                    rows.width.set(Some(width));
+                    rows.measured.borrow_mut().clear();
+                    changed = true;
+                }
+                let (placed, unseen): (Vec<_>, Vec<_>) = groups
                     .into_iter()
-                    .filter_map(|group| {
+                    .map(|group| {
                         let n = rows.rows(&group);
                         let room = height * n as f32;
                         // The rows start below the line's own; when it is scrolled out of
                         // view they end where the next line starts.
-                        let (top, beside) = match state.row_bounds(group.line) {
-                            Some(row) => (row.bottom(), group.line),
-                            None => (
-                                state.row_bounds(group.line + 1)?.top() - room,
-                                group.line + 1,
-                            ),
+                        let top = match state.row_bounds(group.line) {
+                            Some(row) => Some(row.bottom()),
+                            None => state.row_bounds(group.line + 1).map(|r| r.top() - room),
                         };
-                        if top >= bounds.bottom() || top + room <= bounds.top() {
-                            return None;
-                        }
-                        // Level with the line's text, right of the line numbers.
-                        let start = text.line_to_byte_idx(beside.min(lines), ropey::LineType::LF);
-                        let left = state
-                            .range_to_bounds(&(start..start))
-                            .map_or(bounds.left(), |at| at.left())
-                            .max(bounds.left());
-                        Some((group, n, gpui::point(left, top)))
+                        let top =
+                            top.filter(|&top| top < bounds.bottom() && top + room > bounds.top());
+                        (group, n, top)
                     })
-                    .collect();
+                    .partition(|(_, _, top)| top.is_some());
+                let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
                 let mut drawn = Vec::new();
-                let mut changed = false;
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    for (group, n, at) in placed {
-                        // Clear of the scrollbar.
-                        let width = (bounds.right() - at.x - px(12.)).max(px(120.));
+                    for (group, n, top) in placed {
                         let mut card = card(&group, width);
-                        let space =
-                            size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
                         let taken = card.layout_as_root(space, window, cx);
                         let fits = ((taken.height / height).ceil() as usize).max(1);
                         if fits != n {
                             rows.measured.borrow_mut().insert(group.key(), fits);
                             changed = true;
                         }
-                        card.prepaint_at(at, window, cx);
+                        card.prepaint_at(gpui::point(left, top.unwrap_or_default()), window, cx);
                         drawn.push(card);
                     }
                 });
+                // The notes out of view are measured too, a few each frame, so their rows are
+                // right before they are scrolled to.
+                let mut unmeasured = unseen
+                    .into_iter()
+                    .filter(|(group, _, _)| !rows.measured.borrow().contains_key(&group.key()));
+                for (group, n, _) in unmeasured.by_ref().take(MEASURED_PER_FRAME) {
+                    let taken = card(&group, width).layout_as_root(space, window, cx);
+                    let fits = ((taken.height / height).ceil() as usize).max(1);
+                    rows.measured.borrow_mut().insert(group.key(), fits);
+                    changed |= fits != n;
+                }
+                changed |= unmeasured.next().is_some();
                 if changed {
                     let editor = editor.clone();
                     cx.defer(move |cx| editor.update(cx, |state, cx| state.refresh_spacers(cx)));

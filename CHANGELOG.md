@@ -37,6 +37,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A long note out of view in a code view is measured at the editor's width before it is scrolled to, so the lines below it no longer move once it comes into view.
 - Highlights and notes in a code view follow edits to the text: adding another highlight after an edit moved the rest back to the lines they were made on, and `list_highlights` gave those lines.
 - On macOS, an agent's first tool call after the app restarted could fail with an unexpected end of file instead of reconnecting.
 - A binary file in a diff shows "Binary file, diff not shown" instead of an empty diff, and a file that is not UTF-8 text shows an error instead of being diffed as all added or all removed.
