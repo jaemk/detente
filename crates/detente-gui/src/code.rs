@@ -18,7 +18,7 @@ use gpui::component::input::{
     RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope,
 };
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Hsla, Task, WeakEntity, Window, div, prelude::*,
     px,
@@ -158,6 +158,9 @@ pub struct Highlight {
 /// Lines kept in view below a location the view goes to.
 const CONTEXT_BELOW: usize = 10;
 
+/// How many lines the picker's preview shows before and after the chosen line.
+const PREVIEW_AROUND: usize = 3;
+
 /// How often a work tree file is checked for a change made on disk.
 const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -216,6 +219,8 @@ pub struct CodeView {
     pub chosen: usize,
     /// Each choice's line, trimmed.
     pub previews: Vec<String>,
+    /// The lines around each choice, with their numbers (from 1), for the picker's preview.
+    pub surroundings: Vec<Vec<(usize, String)>>,
     /// What the choices are, shown over them.
     pub choices_title: String,
     /// The name being searched for, while a search runs.
@@ -294,6 +299,7 @@ impl CodeView {
             choices: Vec::new(),
             chosen: 0,
             previews: Vec::new(),
+            surroundings: Vec::new(),
             choices_title: String::new(),
             searching: None,
             search_id: 0,
@@ -337,6 +343,22 @@ impl CodeView {
                     .unwrap_or_default()
                     .trim()
                     .to_owned()
+            })
+            .collect();
+        self.surroundings = choices
+            .iter()
+            .map(|l| {
+                let text = files.get(&l.path).and_then(|t| t.as_deref());
+                let from = l.line.saturating_sub(PREVIEW_AROUND);
+                text.map(|t| {
+                    t.lines()
+                        .enumerate()
+                        .skip(from)
+                        .take(l.line - from + 1 + PREVIEW_AROUND)
+                        .map(|(n, line)| (n + 1, line.to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default()
             })
             .collect();
         self.status = format!("{} definitions", choices.len());
@@ -456,25 +478,72 @@ impl CodeView {
     fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, active, muted) = (theme.border, theme.list_active, theme.muted_foreground);
-        let rows = self.choices.iter().enumerate().map(|(i, l)| {
-            h_flex()
-                .id(("choice", i))
-                .gap_2()
-                .px_2()
-                .when(i == self.chosen, |d| d.bg(active))
-                .child(format!("{}:{}", l.path.display(), l.line + 1))
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child(self.previews.get(i).cloned().unwrap_or_default()),
-                )
-                .cursor_pointer()
-                .hover(|d| d.bg(active))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_choice(i, window, cx);
-                    cx.notify();
-                }))
-        });
+        // Each file's choices under its path, with how many there are.
+        let mut rows = Vec::new();
+        let mut file: Option<&std::path::Path> = None;
+        for (i, l) in self.choices.iter().enumerate() {
+            if file != Some(l.path.as_path()) {
+                file = Some(l.path.as_path());
+                let n = self.choices.iter().filter(|c| c.path == l.path).count();
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .px_2()
+                        .pt_1()
+                        .text_xs()
+                        .font_semibold()
+                        .child(div().flex_1().child(l.path.display().to_string()))
+                        .child(div().text_color(muted).child(n.to_string()))
+                        .into_any_element(),
+                );
+            }
+            rows.push(
+                h_flex()
+                    .id(("choice", i))
+                    .gap_2()
+                    .pl_4()
+                    .pr_2()
+                    .when(i == self.chosen, |d| d.bg(active))
+                    .child(format!("{}", l.line + 1))
+                    .child(
+                        div()
+                            .text_color(muted)
+                            .child(self.previews.get(i).cloned().unwrap_or_default()),
+                    )
+                    .cursor_pointer()
+                    .hover(|d| d.bg(active))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_choice(i, window, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // The lines around the highlighted choice, beside the list.
+        let chosen_line = self.choices.get(self.chosen).map(|l| l.line + 1);
+        let preview = v_flex()
+            .id("picker-preview")
+            .w(px(420.0))
+            .flex_none()
+            .overflow_hidden()
+            .border_l_1()
+            .border_color(border)
+            .px_2()
+            .text_xs()
+            .font_family(cx.theme().mono_font_family.clone())
+            .children(
+                self.surroundings
+                    .get(self.chosen)
+                    .into_iter()
+                    .flatten()
+                    .map(|(n, text)| {
+                        h_flex()
+                            .gap_2()
+                            .when(Some(*n) == chosen_line, |d| d.bg(active))
+                            .child(div().w(px(32.0)).text_color(muted).child(n.to_string()))
+                            .child(div().whitespace_nowrap().child(text.clone()))
+                    }),
+            );
         let header = h_flex()
             .gap_2()
             .px_2()
@@ -498,7 +567,6 @@ impl CodeView {
             .key_context(crate::PICKER_CONTEXT)
             .track_focus(&self.picker)
             .max_h(px(260.0))
-            .overflow_y_scroll()
             .border_b_1()
             .border_color(border)
             .child(header)
@@ -518,7 +586,21 @@ impl CodeView {
                 this.cancel_pick(window, cx);
                 cx.notify();
             }))
-            .children(rows)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(
+                        v_flex()
+                            .id("picker-list")
+                            .flex_1()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .children(rows),
+                    )
+                    .child(preview),
+            )
     }
 
     /// Highlights `lines` of the shown file, with `note` shown below the editor.

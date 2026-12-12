@@ -18,6 +18,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Clicking a row of the definition picker goes there and leaves the picker open, so the candidates can be tried in turn; it has a Close button, and escape still closes it.
+- The definition and reference picker lists its results grouped by file, each file under its path with a count, and shows the lines around the highlighted result beside the list.
 - In vim mode the cursor is a block in normal and visual modes.
 - The conversation panel's sections are cards under bold headings on a tinted background, the pull request description is a tinted block, and the pull request title and the activity heading are bold.
 

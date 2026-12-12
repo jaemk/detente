@@ -10,8 +10,10 @@ throughout the app (titles, tab labels, diff headers).
 ## NAVIGA-1 Go to definition
 
 Secondary-click (Cmd on macOS, Ctrl elsewhere) on an identifier, or F12, opens its definition.
-With several candidates, a picker above the code lists each as `path:line` and its line,
-those in the file shown first: up/down move, enter goes and closes, escape or Close closes,
+With several candidates, a picker above the code lists them grouped by file, each file under
+its path with a count and each candidate as its line number and line, those in the file shown
+first, with the lines around the highlighted one beside the list (`CodeView::surroundings`):
+up/down move, enter goes and closes, escape or Close closes,
 and clicking a row goes and leaves the picker open, with the keys, to go on to the others
 (`CodeView::open_choice`; history takes the first visit to each place only). From the
 conflict view, the code view opens at the first candidate with the picker shown. While a

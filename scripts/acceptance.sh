@@ -120,6 +120,12 @@ scenario_open() {
   shot annotate "below the editor, a notes strip with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar; line 78 filled in the info color"
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
   check "a missing file is refused" "\"$r\"" 'test("missing.rs")'
+  # References to u32 (on line 3 of src/lib.rs, which src/new.rs also has) in the picker.
+  focus
+  key ctrl+Home Down Down End ctrl+Left ctrl+Left shift+F12
+  sleep 1
+  shot references "above the editor, a picker titled '... references to u32' with src/lib.rs and src/new.rs each as a bold heading with its count, the lines of each under it indented with their numbers, the first row highlighted; to its right a numbered preview of the lines around the highlighted row, the row's own line filled"
+  key Escape
 }
 
 scenario_diff() {

@@ -289,6 +289,16 @@ fn references_open_in_the_picker(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(v.choices, vec![at("lib.rs", 0, 7), at("main.rs", 1, 4)]);
         assert_eq!(v.previews, ["pub fn helper() {}", "helper();"]);
+        // The preview shows the lines around each, numbered from 1.
+        assert_eq!(v.surroundings[0], [(1, "pub fn helper() {}".to_owned())]);
+        assert_eq!(
+            v.surroundings[1],
+            [
+                (1, "fn main() {".to_owned()),
+                (2, "    helper();".to_owned()),
+                (3, "}".to_owned()),
+            ]
+        );
         assert_eq!(v.status, "2 references to helper");
     });
     cx.simulate_keystrokes("down enter");
