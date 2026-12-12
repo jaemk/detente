@@ -30,7 +30,11 @@ GitHub's search syntax (`label:bug`, `author:ann`). A pull request opens in the 
 above. An issue opens in the panel in place of the lists (`Client::issue`, read off the UI
 thread): its state, title, author, date, labels, and assignees, its description and every
 comment as Markdown, and a box whose Comment (or secondary-enter) posts a comment and adds it
-below once GitHub has it; `< Issues` goes back to the list, Refresh reads it again, and GitHub
+below once GitHub has it. Close issue (Reopen issue when closed) changes its state, each label
+is a button that removes it, and `+ Label` lists the repository's other labels (the first 100,
+by name) to add one; each change is made off the UI thread and then the issue is read again,
+and a failure shows in the panel (`Client::set_issue_open`, `Client::repo_labels`,
+`Client::set_labels`). `< Issues` goes back to the list, Refresh reads it again, and GitHub
 opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
 last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Go > Issues) opens it on
 Issues, or closes it when it shows them, and closing the list focuses the shown view. The

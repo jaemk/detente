@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An issue chosen in the list panel opens there with its labels, assignees, description, and comments as Markdown, and a box to post a comment (`secondary-enter`).
 - `secondary-alt-o` (Go > Issues) opens the list panel on Issues, and the list opens on the tab shown last.
 - `detente issues [--closed | --all] [QUERY...]` prints the repository's issues.
+- An issue in the list panel can be closed, reopened, and labeled there: each label is a button that removes it, and `+ Label` lists the repository's labels to add.
 
 ### Fixed
 

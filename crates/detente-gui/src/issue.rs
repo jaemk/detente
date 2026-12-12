@@ -24,6 +24,12 @@ pub struct ShownIssue {
     pub error: Option<String>,
     /// The box a comment is written in.
     pub reply: Entity<TextareaState>,
+    /// The repository's labels as (node id, name), read with the issue.
+    pub repo_labels: Vec<(String, String)>,
+    /// Whether the labels to add are listed.
+    pub picking: bool,
+    /// Whether the issue is being closed, reopened, or labeled.
+    pub changing: bool,
 }
 
 impl Workspace {
@@ -55,6 +61,9 @@ impl Workspace {
             posting: false,
             error: None,
             reply,
+            repo_labels: Vec::new(),
+            picking: false,
+            changing: false,
         });
         self.read_issue(cx);
     }
@@ -72,8 +81,15 @@ impl Workspace {
         shown.error = None;
         let number = shown.number;
         let connect = cx.default_global::<GitHub>().clone();
-        let read =
-            cx.background_spawn(async move { github::issue(&root, number, &mut connect.0()?) });
+        let read = cx.background_spawn(async move {
+            let repo = detente_core::git::Repo::discover(&root).map_err(|e| e.to_string())?;
+            let (_, repository) = repo.github()?;
+            let mut client = connect.0()?;
+            let issue = client.issue(&repository, number)?;
+            // Best effort: the issue shows without the labels to add.
+            let labels = client.repo_labels(&repository).unwrap_or_default();
+            Ok::<_, String>((issue, labels))
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -83,8 +99,83 @@ impl Workspace {
                 };
                 shown.loading = false;
                 match read {
-                    Ok(issue) => shown.issue = Some(issue),
+                    Ok((issue, labels)) => {
+                        shown.issue = Some(issue);
+                        shown.repo_labels = labels;
+                    }
                     Err(error) => shown.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Closes the shown issue, or reopens it, then reads it again.
+    pub fn set_issue_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.change_issue(cx, move |client, id| client.set_issue_open(id, open));
+    }
+
+    /// Lists the labels to add to the shown issue, or hides them.
+    pub fn toggle_label_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+            shown.picking = !shown.picking;
+        }
+        cx.notify();
+    }
+
+    /// Removes label `name` from the shown issue when it has it, else adds it, then reads the
+    /// issue again.
+    pub fn toggle_issue_label(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        let Some(issue) = shown.issue.as_ref() else {
+            return;
+        };
+        let Some((label, _)) = shown.repo_labels.iter().find(|(_, n)| n == name) else {
+            shown.error = Some(format!("no label {name} in the repository"));
+            cx.notify();
+            return;
+        };
+        let add = !issue.labels.iter().any(|n| n == name);
+        let labels = vec![label.clone()];
+        shown.picking = false;
+        self.change_issue(cx, move |client, id| client.set_labels(id, &labels, add));
+    }
+
+    /// Runs `change` on the shown issue's node id off the UI thread, then reads it again; a
+    /// failure shows in the panel.
+    fn change_issue(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
+    ) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        let Some(issue) = shown.issue.as_ref() else {
+            return;
+        };
+        if shown.changing {
+            return;
+        }
+        shown.changing = true;
+        shown.error = None;
+        let (id, number) = (issue.id.clone(), shown.number);
+        let connect = cx.default_global::<GitHub>().clone();
+        let changed = cx.background_spawn(async move { change(&mut connect.0()?, &id) });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let changed = changed.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(shown) = this.shown_issue(number) else {
+                    return;
+                };
+                shown.changing = false;
+                match changed {
+                    Ok(()) => this.read_issue(cx),
+                    Err(error) => shown.error = Some(format!("not changed: {error}")),
                 }
                 cx.notify();
             });
@@ -206,9 +297,6 @@ impl Workspace {
                 issue.author.as_deref().unwrap_or("someone"),
                 date(&issue.created_at)
             );
-            if !issue.labels.is_empty() {
-                about.push_str(&format!(", labels: {}", issue.labels.join(", ")));
-            }
             if !issue.assignees.is_empty() {
                 about.push_str(&format!(", assigned to {}", issue.assignees.join(", ")));
             }
@@ -232,6 +320,7 @@ impl Workspace {
                         .child(issue.title.clone()),
                 )
                 .child(div().text_xs().text_color(muted).child(about))
+                .child(self.issue_labels(shown, issue, cx))
                 .child(card(
                     ("issue-body", issue.number as usize),
                     "Description".into(),
@@ -253,16 +342,33 @@ impl Workspace {
                     Some(card(("issue-comment", i), who, body.clone()))
                 }))
                 .child(Textarea::new(&shown.reply))
-                .child(
-                    h_flex().justify_end().child(
-                        Button::new("issue-comment")
-                            .small()
-                            .label(if shown.posting { "Posting" } else { "Comment" })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.post_issue_comment(window, cx)
-                            })),
-                    ),
-                );
+                .child({
+                    let open = issue.state == "open";
+                    h_flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("issue-state")
+                                .small()
+                                .ghost()
+                                .label(match (shown.changing, open) {
+                                    (true, _) => "Changing",
+                                    (false, true) => "Close issue",
+                                    (false, false) => "Reopen issue",
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_issue_open(!open, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("issue-comment")
+                                .small()
+                                .label(if shown.posting { "Posting" } else { "Comment" })
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.post_issue_comment(window, cx)
+                                })),
+                        )
+                });
         } else if shown.loading {
             body = body.child(
                 div()
@@ -278,6 +384,64 @@ impl Workspace {
                 .map(|error| div().text_xs().text_color(danger).child(error)),
         )
         .into_any_element()
+    }
+}
+
+impl Workspace {
+    /// The shown issue's labels, each a button that removes it, then `+ Label`, which lists
+    /// the repository's other labels to add.
+    fn issue_labels(
+        &self,
+        shown: &ShownIssue,
+        issue: &Issue,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let applied = issue.labels.iter().enumerate().map(|(i, name)| {
+            let name = name.clone();
+            Button::new(("issue-label", i))
+                .xsmall()
+                .outline()
+                .label(format!("{name} x"))
+                .tooltip("Remove the label")
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_issue_label(&name, cx)))
+        });
+        let row = h_flex().flex_wrap().gap_1().children(applied).child(
+            Button::new("issue-add-label")
+                .xsmall()
+                .ghost()
+                .label(if shown.picking { "- Label" } else { "+ Label" })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_label_picker(cx))),
+        );
+        let others: Vec<&String> = shown
+            .repo_labels
+            .iter()
+            .map(|(_, name)| name)
+            .filter(|name| !issue.labels.contains(name))
+            .collect();
+        let picker = shown.picking.then(|| {
+            h_flex()
+                .flex_wrap()
+                .gap_1()
+                .children(others.iter().enumerate().map(|(i, name)| {
+                    let name = (*name).clone();
+                    Button::new(("issue-pick-label", i))
+                        .xsmall()
+                        .ghost()
+                        .label(name.clone())
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle_issue_label(&name, cx)),
+                        )
+                }))
+                .when(others.is_empty(), |d| {
+                    d.child(div().text_xs().text_color(muted).child("no other labels"))
+                })
+        });
+        v_flex()
+            .gap_1()
+            .child(row)
+            .children(picker)
+            .into_any_element()
     }
 }
 
