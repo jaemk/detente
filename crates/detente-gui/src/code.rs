@@ -170,6 +170,11 @@ const FIND_LIMIT: usize = 100;
 /// How long typing in a search everywhere waits before searching.
 const FIND_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// The last search everywhere, which the next one starts with when nothing is selected.
+struct LastFind(String);
+
+impl gpui::Global for LastFind {}
+
 /// How often a work tree file is checked for a change made on disk.
 const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -406,13 +411,31 @@ impl CodeView {
     pub fn word_at_cursor(&self, cx: &App) -> Option<String> {
         let editor = self.editor.read(cx);
         let at = editor.cursor_position();
-        let text = editor.text().to_string();
-        let line = text.split('\n').nth(at.line as usize)?;
+        let text = editor.text();
+        let line = at.line as usize;
+        if line >= text.len_lines(ropey::LineType::LF) {
+            return None;
+        }
+        let line = text.line(line, ropey::LineType::LF).to_string();
+        let line = line.trim_end_matches(['\n', '\r']);
         let offset = line
             .char_indices()
             .nth(at.character as usize)
             .map_or(line.len(), |(i, _)| i);
         word_at(line, offset).map(|(_, w)| w.to_owned())
+    }
+
+    /// The selected text, when some is selected within one line.
+    fn selected_line(&self, cx: &App) -> Option<String> {
+        let editor = self.editor.read(cx);
+        let range = editor.selected_range();
+        let text = editor.text();
+        if range.is_empty() || range.end > text.len() {
+            return None;
+        }
+        let selected = text.slice(range).to_string();
+        let selected = selected.trim();
+        (!selected.is_empty() && !selected.contains('\n')).then(|| selected.to_owned())
     }
 
     /// Lists the references to the identifier at the cursor in the picker (NAVIGA-2). The
@@ -475,7 +498,12 @@ impl CodeView {
         self.previews.clear();
         self.surroundings.clear();
         self.choices_title = "Find everywhere".into();
-        let word = self.word_at_cursor(cx).unwrap_or_default();
+        // The selected text, else the last search (in any view), else the word at the cursor.
+        let word = self
+            .selected_line(cx)
+            .or_else(|| cx.try_global::<LastFind>().map(|last| last.0.clone()))
+            .or_else(|| self.word_at_cursor(cx))
+            .unwrap_or_default();
         self.find_box.update(cx, |input, cx| {
             input.set_value(word, window, cx);
             input.select_all(window, cx);
@@ -501,6 +529,7 @@ impl CodeView {
         }
         let (repo, rev) = (self.repo.clone(), self.rev.clone());
         self.searching = Some(query.clone());
+        cx.set_global(LastFind(query.clone()));
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(FIND_DELAY).await;
