@@ -8,7 +8,7 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 
 ![A code view with two highlights labeled in the gutter and a note below the editor](images/code.png)
 
-- **Go to definition**: `secondary-click` an identifier, or `f12`. With several candidates a picker lists each as `path:line`; click a row to go there and keep the picker open for the others, or use up and down and enter (which also closes it); escape or Close closes. The status bar says `searching for NAME...` while it looks.
+- **Go to definition**: `secondary-click` an identifier, or `f12`. With several candidates a picker lists each as `path:line`; click a row to go there and keep the picker open for the others, or use up and down and enter (which also closes it); escape or Close closes. The status bar says `searching for NAME...` while it looks; escape cancels the search.
 - **References**: `shift-f12` lists every whole-word occurrence of the name in the revision.
 - **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5.
 - **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace. `secondary-s` saves. Other revisions are read-only. Unsaved edits are kept while you navigate to other files.
