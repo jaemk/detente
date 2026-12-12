@@ -50,6 +50,163 @@ const KEYWORDS: &[&str] = &[
     "define",
 ];
 
+/// Keywords of [`KEYWORDS`] that declare locals, left out of an outline.
+const LOCALS: &[&str] = &["let", "var", "val"];
+
+/// Words that may come before a declaration's keyword.
+const MODIFIERS: &[&str] = &[
+    "pub",
+    "async",
+    "unsafe",
+    "extern",
+    "default",
+    "export",
+    "public",
+    "private",
+    "protected",
+    "internal",
+    "abstract",
+    "final",
+    "override",
+    "open",
+    "inline",
+    "data",
+    "sealed",
+    "declare",
+];
+
+/// A declaration in a file (NAVIGA-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Symbol {
+    /// 0-based.
+    pub line: usize,
+    /// Of the name, 0-based, in chars.
+    pub column: usize,
+    /// The keyword declaring it: `fn`, `struct`, `class`, ...
+    pub kind: &'static str,
+    /// Its name; for an `impl`, what it is of (`Display for Token`).
+    pub name: String,
+    /// How many of the symbols before it it is inside, by indentation.
+    pub depth: usize,
+}
+
+/// The declarations in `text`, by line: each line starting (after modifiers such as `pub` or
+/// `export`) with a keyword of [`KEYWORDS`], other than those of locals, and a name. A `const`
+/// or `static` needs `:` or `=` after its name, so C's `static int f(` is not one.
+pub fn outline(text: &str) -> Vec<Symbol> {
+    let mut symbols: Vec<Symbol> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for (line, content) in text.lines().enumerate() {
+        let Some((column, kind, name)) = declaration(content) else {
+            continue;
+        };
+        let indent: usize = content
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(|c| if c == '\t' { 4 } else { 1 })
+            .sum();
+        while open.last().is_some_and(|&o| o >= indent) {
+            open.pop();
+        }
+        symbols.push(Symbol {
+            line,
+            column,
+            kind,
+            name,
+            depth: open.len(),
+        });
+        open.push(indent);
+    }
+    symbols
+}
+
+/// The declaration `line` starts: its name's char column, keyword, and name.
+fn declaration(line: &str) -> Option<(usize, &'static str, String)> {
+    let trimmed = line.trim_start();
+    let mut rest = match trimmed.strip_prefix('#') {
+        Some(after) if after.starts_with("define") => after,
+        Some(_) => return None,
+        None => trimmed,
+    };
+    let word_len = |s: &str| {
+        s.find(|c: char| !(is_word(c) || c == '!'))
+            .unwrap_or(s.len())
+    };
+    let kind = loop {
+        let len = word_len(rest);
+        let word = &rest[..len];
+        rest = &rest[len..];
+        if MODIFIERS.contains(&word) {
+            // `pub(crate)`, `extern "C"`.
+            if word == "pub" && rest.starts_with('(') {
+                rest = &rest[rest.find(')')? + 1..];
+            }
+            rest = rest.trim_start();
+            if word == "extern" && rest.starts_with('"') {
+                rest = &rest[rest[1..].find('"')? + 2..];
+            }
+            rest = rest.trim_start();
+            continue;
+        }
+        let kind = *KEYWORDS.iter().find(|k| **k == word)?;
+        if LOCALS.contains(&kind) {
+            return None;
+        }
+        // `const fn`, `static async function`: the last keyword declares it.
+        let after = rest.trim_start();
+        let next = &after[..word_len(after)];
+        if matches!(kind, "const" | "static")
+            && (KEYWORDS.contains(&next) || MODIFIERS.contains(&next))
+        {
+            rest = after;
+            continue;
+        }
+        break kind;
+    };
+    // A generic list right after the keyword (`impl<T>`), then a Go receiver, then `mut`.
+    if rest.starts_with('<') {
+        let mut depth = 0;
+        let end = rest.char_indices().find_map(|(i, c)| {
+            match c {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(i)
+        })?;
+        rest = &rest[end + 1..];
+    }
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    rest = rest.trim_start();
+    if kind == "func" && rest.starts_with('(') {
+        rest = rest[rest.find(')')? + 1..].trim_start();
+    }
+    if let Some(after) = rest.strip_prefix("mut ") {
+        rest = after.trim_start();
+    }
+    let column = line.len() - rest.len();
+    let column = line[..column].chars().count();
+    let name = if kind == "impl" {
+        let end = [rest.find('{'), rest.find(" where")]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(rest.len());
+        rest[..end].split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        let len = rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
+        let name = &rest[..len];
+        if matches!(kind, "const" | "static") && !rest[len..].trim_start().starts_with([':', '=']) {
+            return None;
+        }
+        name.to_owned()
+    };
+    let first = name.chars().next()?;
+    (!first.is_numeric()).then_some((column, kind, name))
+}
+
 /// Whether `c` can be part of an identifier.
 pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -299,7 +456,7 @@ fn path_match(words: &[String], full: &str, name: &str) -> Option<(u8, usize)> {
 
 /// How many characters of `hay` the characters of `needle`, in order, spread over at the
 /// tightest of the greedy match's end: `None` when they are not all in `hay` in order.
-fn subsequence_spread(hay: &str, needle: &str) -> Option<usize> {
+pub fn subsequence_spread(hay: &str, needle: &str) -> Option<usize> {
     let hay: Vec<char> = hay.chars().collect();
     let needle: Vec<char> = needle.chars().collect();
     let mut at = 0;
@@ -505,6 +662,55 @@ mod tests {
         assert_eq!(
             paths(&repo.find(None, "rs", 50).unwrap()),
             ["src/token.rs", "a_new_token.rs", "src/parse/lexer.rs"]
+        );
+    }
+
+    #[test]
+    fn outlines_list_declarations_nested_by_indentation() {
+        let text = "\
+//! fn not_this
+use std::fmt;
+
+pub(crate) struct Token<T> {
+    kind: T,
+}
+
+impl<T: fmt::Debug> fmt::Display for Token<T> where T: Clone {
+    pub const fn new() -> Self {
+        let local = 1;
+        todo!()
+    }
+}
+
+const LIMIT: usize = 3;
+static int helper(void);
+#define MAX 10
+macro_rules! twice { () => {} }
+export default async function render() {}
+func (r *Repo) Read() {}
+class Shape(Base):
+    def area(self):
+        pass
+";
+        let got: Vec<(usize, usize, &str, String, usize)> = outline(text)
+            .into_iter()
+            .map(|s| (s.line, s.column, s.kind, s.name, s.depth))
+            .collect();
+        let s = |line, column, kind, name: &str, depth| (line, column, kind, name.into(), depth);
+        assert_eq!(
+            got,
+            [
+                s(3, 18, "struct", "Token", 0),
+                s(7, 20, "impl", "fmt::Display for Token<T>", 0),
+                s(8, 17, "fn", "new", 1),
+                s(14, 6, "const", "LIMIT", 0),
+                s(16, 8, "define", "MAX", 0),
+                s(17, 13, "macro_rules!", "twice", 0),
+                s(18, 30, "function", "render", 0),
+                s(19, 15, "func", "Read", 0),
+                s(20, 6, "class", "Shape", 0),
+                s(21, 8, "def", "area", 1),
+            ]
         );
     }
 

@@ -66,9 +66,17 @@ the key first shows the cursor's line in a code view of the focused pane.
 Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. Not yet:
 symbol search (secondary-t) and regular expressions.
 
-## NAVIGA-6 File tree and outline *(planned)*
+## NAVIGA-6 File tree and outline
 
 A collapsible file tree of the current tree and an outline of the current file's symbols.
+
+Built: the file tree is WORKSP-13. Secondary-shift-o (`Outline`, and Go > Outline) opens the
+picker on the shown file's declarations (`detente_core::navigate::outline`: lines starting,
+after modifiers such as `pub` or `export`, with a declaration keyword of NAVIGA-1 other than
+`let`, `var`, and `val`, nested by indentation), each as its keyword and name indented by its
+depth, at the last one starting at or before the cursor. Typing filters them by the name's
+characters in order, ignoring case; enter goes to one and closes the picker, and escape closes
+it (`crates/detente-gui/tests/code.rs`).
 
 ## NAVIGA-7 Hover *(planned)*
 

@@ -249,6 +249,10 @@ pub struct CodeView {
     picker: FocusHandle,
     /// Whether the picker is a search everywhere, with its query box.
     pub finding: bool,
+    /// Whether the search box filters the shown file's outline (NAVIGA-6) instead.
+    pub outlining: bool,
+    /// The shown file's declarations, while outlining.
+    outline: Vec<detente_core::navigate::Symbol>,
     /// How many of the first choices are files whose path matched rather than lines.
     pub name_matches: usize,
     /// The box a search everywhere is typed in.
@@ -331,6 +335,8 @@ impl CodeView {
             search_id: 0,
             picker: cx.focus_handle(),
             finding: false,
+            outlining: false,
+            outline: Vec::new(),
             name_matches: 0,
             find_box: find_box(window, cx),
             saved: String::new(),
@@ -493,6 +499,8 @@ impl CodeView {
     /// matches and the lines that do, as it is typed. It starts with the word at the cursor.
     pub fn find_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finding = true;
+        self.outlining = false;
+        self.outline.clear();
         self.name_matches = 0;
         self.choices.clear();
         self.previews.clear();
@@ -513,10 +521,76 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Opens the picker on the shown file's outline (NAVIGA-6), with the box to filter it, at
+    /// the declaration the cursor is in.
+    pub fn outline_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let line = editor.cursor_position().line as usize;
+        self.outline = detente_core::navigate::outline(&editor.text().to_string());
+        self.finding = true;
+        self.outlining = true;
+        self.find_box.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.find_run(window, cx);
+        // The last declaration starting at or before the cursor.
+        let at = self.choices.iter().rposition(|c| c.line <= line);
+        self.chosen = at.unwrap_or(0);
+        cx.notify();
+    }
+
+    /// Lists the outline's declarations whose name holds `query` (each character in order,
+    /// case ignored), each with its kind and name indented by its depth, and the lines around.
+    fn outline_filter(&mut self, query: &str, cx: &App) {
+        let query = query.to_lowercase();
+        let text = self.editor.read(cx).text().to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        let path = self.location.path.clone();
+        let shown: Vec<&detente_core::navigate::Symbol> = (self.outline.iter())
+            .filter(|s| {
+                query.is_empty()
+                    || detente_core::navigate::subsequence_spread(&s.name.to_lowercase(), &query)
+                        .is_some()
+            })
+            .collect();
+        self.previews = (shown.iter())
+            .map(|s| format!("{}{} {}", "  ".repeat(s.depth), s.kind, s.name))
+            .collect();
+        self.surroundings = (shown.iter())
+            .map(|s| {
+                let from = s.line.saturating_sub(PREVIEW_AROUND);
+                (lines.iter().enumerate())
+                    .skip(from)
+                    .take(s.line - from + 1 + PREVIEW_AROUND)
+                    .map(|(n, line)| (n + 1, (*line).to_owned()))
+                    .collect()
+            })
+            .collect();
+        self.choices = (shown.iter())
+            .map(|s| Location {
+                path: path.clone(),
+                line: s.line,
+                column: s.column,
+            })
+            .collect();
+        self.chosen = 0;
+        self.choices_title = match (self.choices.len(), self.outline.len()) {
+            (n, all) if n == all => format!("Outline: {n} declarations"),
+            (n, all) => format!("Outline: {n} of {all} declarations"),
+        };
+    }
+
     /// Searches for what is typed in the search everywhere's box, off the UI thread once typing
-    /// pauses; a search another one replaced is dropped when it finishes.
+    /// pauses; a search another one replaced is dropped when it finishes. While outlining, it
+    /// filters the outline at once instead.
     fn find_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.find_box.read(cx).value().trim().to_owned();
+        if self.outlining {
+            self.outline_filter(&query, cx);
+            cx.notify();
+            return;
+        }
         self.search_id += 1;
         let id = self.search_id;
         if query.is_empty() {
@@ -597,6 +671,8 @@ impl CodeView {
     fn close_find(&mut self) {
         if self.finding {
             self.finding = false;
+            self.outlining = false;
+            self.outline.clear();
             self.name_matches = 0;
             self.searching = None;
             self.search_id += 1;
@@ -752,10 +828,10 @@ impl CodeView {
                     .px_2()
                     .py_1()
                     .text_color(muted)
-                    .child(if typed {
-                        "no matches"
-                    } else {
-                        "type to search"
+                    .child(match (typed, self.outlining) {
+                        (true, _) => "no matches",
+                        (false, true) => "no declarations found",
+                        (false, false) => "type to search",
                     })
                     .into_any_element(),
             );
@@ -1499,6 +1575,9 @@ impl Render for CodeView {
             }))
             .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
                 this.find_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::Outline, window, cx| {
+                this.outline_start(window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 if this.forward.is_empty() {
