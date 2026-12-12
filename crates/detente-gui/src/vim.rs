@@ -509,17 +509,12 @@ impl CodeView {
         };
         let (text, at) = self.vim_at(cx);
         let forward = search.forward != reverse;
-        let mut to = at;
-        for _ in 0..count {
-            match vim::search(&text, to, &search.pattern, forward, search.word) {
-                Some(found) => to = found,
-                None => {
-                    self.status = format!("not found: {}", search.pattern);
-                    cx.notify();
-                    return;
-                }
-            }
-        }
+        let found = vim::search_count(&text, at, &search.pattern, forward, search.word, count);
+        let Some(to) = found else {
+            self.status = format!("not found: {}", search.pattern);
+            cx.notify();
+            return;
+        };
         if to != at {
             let here = self.here(cx);
             self.back.push(here);

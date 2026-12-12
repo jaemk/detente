@@ -523,38 +523,40 @@ fn whole_word(text: &str, start: usize, end: usize) -> bool {
 /// `at` of `text` finds: the next one after `at`, or the one before it when not `forward`,
 /// going around the text's ends. With `word`, only matches that are whole words count.
 pub fn search(text: &str, at: usize, pattern: &str, forward: bool, word: bool) -> Option<usize> {
+    search_count(text, at, pattern, forward, word, 1)
+}
+
+/// Where `count` searches find `pattern`, each from the last one's match, as [`search`] does
+/// one: `3n`. The text is read once, however large the count.
+pub fn search_count(
+    text: &str,
+    at: usize,
+    pattern: &str,
+    forward: bool,
+    word: bool,
+    count: usize,
+) -> Option<usize> {
     if pattern.is_empty() {
         return None;
     }
     // Every start, so matches may overlap: `aa` is found at both ends of `aaa`.
-    let mut matches = text
+    let starts: Vec<usize> = text
         .char_indices()
         .map(|(start, _)| start)
         .filter(|&start| text[start..].starts_with(pattern))
-        .filter(|&start| !word || whole_word(text, start, start + pattern.len()));
-    match forward {
-        true => {
-            let mut first = None;
-            for start in matches {
-                if start > at {
-                    return Some(start);
-                }
-                first = first.or(Some(start));
-            }
-            first
-        }
-        false => {
-            let mut before = None;
-            let mut last = None;
-            for start in matches.by_ref() {
-                if start < at {
-                    before = Some(start);
-                }
-                last = Some(start);
-            }
-            before.or(last)
-        }
+        .filter(|&start| !word || whole_word(text, start, start + pattern.len()))
+        .collect();
+    let n = starts.len();
+    if n == 0 {
+        return None;
     }
+    // The first search's match, going around the ends; each further one is the next match.
+    let steps = (count.max(1) - 1) % n;
+    let i = match forward {
+        true => (starts.partition_point(|&s| s <= at) + steps) % n,
+        false => (starts.partition_point(|&s| s < at) + n - 1 + n - steps) % n,
+    };
+    Some(starts[i])
 }
 
 /// The word at byte `at` of `text`, or the next one in its line, with where it starts: what
@@ -714,6 +716,25 @@ mod tests {
         assert_eq!(search(text, 4, "a", true, false), Some(8));
         assert_eq!(search(text, 4, "a", false, true), Some(21));
         assert_eq!(search(text, 21, "a", true, true), Some(4));
+    }
+
+    #[test]
+    fn a_counted_search_is_that_many_searches() {
+        let text = "ab a ab\nb ab\n";
+        for forward in [true, false] {
+            for at in 0..text.len() {
+                for count in 0..9 {
+                    let mut to = Some(at);
+                    for _ in 0..count.max(1) {
+                        to = to.and_then(|to| search(text, to, "ab", forward, false));
+                    }
+                    let got = search_count(text, at, "ab", forward, false, count);
+                    assert_eq!(got, to, "{count} from {at}, forward {forward}");
+                }
+            }
+        }
+        assert_eq!(search_count(text, 0, "zz", true, false, 5), None);
+        assert_eq!(search_count("ab", 0, "ab", true, false, 99_999), Some(0));
     }
 
     #[test]

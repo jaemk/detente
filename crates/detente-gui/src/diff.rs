@@ -454,13 +454,14 @@ impl DiffView {
     }
 
     /// Asks GitHub when the pull request last changed, unless the window is in the
-    /// background, and passes the answer to [`DiffView::polled`]. Failures are ignored: the next
-    /// check tries again.
+    /// background or a comment is being sent (a read then could show it twice), and passes the
+    /// answer to [`DiffView::polled`]. Failures are ignored: the next check tries again.
     fn poll_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.pull.as_ref().map(|p| p.id.clone()) else {
             return;
         };
-        if id.is_empty() || self.asking || self.refreshing || !window.is_window_active() {
+        let busy = self.asking || self.refreshing || self.sending;
+        if id.is_empty() || busy || !window.is_window_active() {
             return;
         }
         self.asking = true;
@@ -480,8 +481,8 @@ impl DiffView {
 
     /// Takes GitHub's answer for when the pull request last changed. The first one is the
     /// baseline. A later one that differs reads the pull request again, unless that would drop
-    /// something the user is in the middle of (a diff limited to some commits, a reply box open):
-    /// then the header says it changed, and Refresh reads it.
+    /// something the user is in the middle of (a diff limited to some commits, a reply or new
+    /// comment box open): then the header says it changed, and Refresh reads it.
     pub fn polled(&mut self, at: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(seen) = self.updated_seen.replace(at.clone()) else {
             return;
@@ -489,7 +490,12 @@ impl DiffView {
         if seen == at {
             return;
         }
-        if self.full_range.is_none() && self.replying.is_none() {
+        if self.sending {
+            // Asked before a comment went out: the next check, after it, sees the change again.
+            self.updated_seen = Some(seen);
+            return;
+        }
+        if self.full_range.is_none() && self.replying.is_none() && self.drafting.is_none() {
             let _ = self.refresh_pull(window, cx);
         } else {
             self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());

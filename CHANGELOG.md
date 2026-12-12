@@ -23,6 +23,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A relative path given to `open`, a finding, a tour step, or a question's option resolves `.` and `..` and is refused when it climbs out of the repository; before, `../x` opened (and could save) a file outside it.
 - A settings file that can't be read is reported when a GitHub token is needed, instead of the token being read from the default sources, which may not be the one it names.
 - Repository names from GitHub are compared ignoring case: a pull request named `Owner/Name#5` for the work tree's own repository is fetched from its remote, and recently viewed pull requests list whatever case the remote URL uses.
+- A jump in the code view to a file that can't be read leaves the back and forward history as it was; before, it added an entry, and a failed go back dropped one.
+- The activity panel reads the window's highlights once per draw, not once per entry, which slowed every frame of a long agent session.
+- A vim search repeated with a large count (`9999n`) reads the text once instead of once per repeat.
+- A pull request that changed on GitHub is not read again while a new comment box is open, which closed the box and lost its text on reopening; the header says it changed instead. Nor while a comment is being sent, which could show the comment twice.
+- The conflicts window asks before closing, or before the app quits, while resolutions are not yet written and staged; before, they were lost without a word.
+- Abort in the conflicts window asks again when anything else was done since it first asked; before, a press long after the first aborted at once.
 - `detente resolve` leaves a file it resolved nothing in as git wrote it, keeping git's marker labels and conflict style, instead of rewriting its markers.
 - Closing the pull request list while typing in its search box focuses the shown view, so keys work without a click.
 - `detente PATH` with a file shows that file; with a repository that has no files it keeps the window open and says why, instead of quitting; and a merge whose state can't be read is reported instead of opening the workspace.

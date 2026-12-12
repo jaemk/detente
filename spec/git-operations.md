@@ -45,7 +45,9 @@ message. Skip applies to rebase, cherry-pick, and revert.
 The conflict view's toolbar shows Continue, Skip, and Abort while an operation is in progress
 (tests: `crates/detente-gui/tests/conflicts.rs`). Continue needs no open conflicts; it writes
 and stages every resolved file first. Abort asks once in the status bar and runs on the second
-press. The command runs off the UI thread, then the view reads the unmerged files again: a
+press, when nothing else was done in between (anything else drops the question). Closing the
+window or quitting while a conflict is settled in a file not yet written and staged, or the
+result editor is open, asks before discarding it (as NAVIGA-9 does for edits). The command runs off the UI thread, then the view reads the unmerged files again: a
 rebase or sequence that stops on a later commit shows its conflicts, otherwise the status says
 the operation finished or was aborted.
 

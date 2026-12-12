@@ -1,6 +1,7 @@
 //! The side panel listing what was done in a workspace window by command (WORKSP-10): each
 //! open, diff, pull request, and highlight, oldest first, to go back to or step through.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -147,13 +148,20 @@ impl Workspace {
     /// Whether entry `entry` can still be shown: its view is open and, for a highlight, the
     /// highlight was not cleared.
     pub fn activity_live(&self, entry: &Activity, cx: &App) -> bool {
-        self.tabs().any(|t| t.id == entry.view)
-            && match entry.did {
-                Did::Highlighted { highlight, .. } => {
-                    self.listed_highlights(cx).iter().any(|h| h.id == highlight)
+        self.live_check(cx)(entry)
+    }
+
+    /// [`Self::activity_live`] for many entries: the open views and highlights are read once.
+    fn live_check(&self, cx: &App) -> impl Fn(&Activity) -> bool + use<> {
+        let views: HashSet<u64> = self.tabs().map(|t| t.id).collect();
+        let highlights: HashSet<u64> = self.listed_highlights(cx).iter().map(|h| h.id).collect();
+        move |entry| {
+            views.contains(&entry.view)
+                && match entry.did {
+                    Did::Highlighted { highlight, .. } => highlights.contains(&highlight),
+                    _ => true,
                 }
-                _ => true,
-            }
+        }
     }
 
     /// Shows entry `index` of the activity list: its view, at its lines.
@@ -210,9 +218,10 @@ impl Workspace {
             (None, true) => (0..count).collect(),
             (None, false) => (0..count).rev().collect(),
         };
+        let live = self.live_check(cx);
         let next = candidates
             .into_iter()
-            .find(|&i| self.activity_live(&self.activity[i], cx))
+            .find(|&i| live(&self.activity[i]))
             .ok_or("no more activity")?;
         self.show_activity(next, window, cx)
     }
@@ -234,6 +243,7 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, active, fg) = (theme.muted_foreground, theme.list_active, theme.foreground);
         let now = Instant::now();
+        let is_live = self.live_check(cx);
         let rows: Vec<AnyElement> = if collapsed {
             Vec::new()
         } else {
@@ -241,7 +251,7 @@ impl Workspace {
                 .iter()
                 .enumerate()
                 .map(|(i, entry)| {
-                    let live = self.activity_live(entry, cx);
+                    let live = is_live(entry);
                     let color = match entry.did {
                         Did::Highlighted { style, .. } => style_color(style, cx.theme()),
                         _ => muted.opacity(0.4),

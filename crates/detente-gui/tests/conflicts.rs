@@ -8,7 +8,8 @@ use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use detente_gui::conflicts::{self, ConflictView, Side};
 use detente_gui::{
-    AbortOperation, ContinueOperation, EditResult, MagicWand, MarkResolved, SkipOperation,
+    AbortOperation, AcceptOurs, ContinueOperation, EditResult, MagicWand, MarkResolved,
+    SkipOperation,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -55,6 +56,25 @@ fn opens_at_the_first_conflict(cx: &mut TestAppContext) {
         assert_eq!((v.file, v.cursor), (0, at(0, 0)));
         assert_eq!(v.status, "4 conflicts left");
     });
+}
+
+#[gpui::test]
+fn closing_over_unwritten_resolutions_asks_first(cx: &mut TestAppContext) {
+    let (view2, cx) = open(cx, session(), None);
+    view2.read_with(cx, |v, _| assert!(!v.has_unwritten(), "nothing chosen yet"));
+    cx.dispatch_action(AcceptOurs);
+    view2.read_with(cx, |v, _| assert!(v.has_unwritten()));
+    assert!(!cx.simulate_close(), "held back");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    view2.read_with(cx, |v, _| {
+        assert_eq!(v.session.open_count(), 3, "still there")
+    });
+    assert!(!cx.simulate_close());
+    cx.simulate_prompt_answer("Discard");
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| cx.windows().len()), 0, "the window is gone");
 }
 
 #[gpui::test]
@@ -543,6 +563,15 @@ fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     cx.dispatch_action(SkipOperation);
     assert_eq!(status(&view, cx), "a merge has no commit to skip");
 
+    cx.dispatch_action(AbortOperation);
+    assert_eq!(
+        status(&view, cx),
+        "abort the merge? resolutions are lost; abort again to confirm"
+    );
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+
+    // Doing anything else first drops the question: abort asks again.
+    cx.dispatch_action(MagicWand);
     cx.dispatch_action(AbortOperation);
     assert_eq!(
         status(&view, cx),
