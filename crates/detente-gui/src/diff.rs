@@ -1400,6 +1400,16 @@ impl DiffView {
         }
     }
 
+    /// Whether closing would lose text written for GitHub and not sent: in an open reply, new
+    /// comment, or review summary box, or the conversation's comment box.
+    pub fn has_unsent(&self, cx: &App) -> bool {
+        let written = |state: &Entity<TextareaState>| !state.read(cx).value().trim().is_empty();
+        (self.replying.is_some() && written(&self.reply))
+            || (self.drafting.is_some() && written(&self.draft))
+            || (self.finishing && written(&self.summary))
+            || written(&self.comment)
+    }
+
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
     /// file, or large (over [`LARGE_LINES`] changed lines or [`LARGE_BYTES`] on a side), and
     /// was not shown on request (REVIEW-3).

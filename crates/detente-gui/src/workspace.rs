@@ -71,11 +71,12 @@ impl View {
         }
     }
 
-    /// Whether the view has unsaved edits.
+    /// Whether closing the view loses work: unsaved edits, or text written for GitHub and
+    /// not sent.
     pub fn modified(&self, cx: &gpui::App) -> bool {
         match self {
             View::Code(v) => v.read(cx).has_unsaved(cx),
-            View::Diff(_) => false,
+            View::Diff(v) => v.read(cx).has_unsent(cx),
         }
     }
 
@@ -1340,7 +1341,10 @@ impl Workspace {
             return Err(format!("no view {view}"));
         };
         if p.tabs[index].view.modified(cx) {
-            return Err(format!("view {view} has unsaved edits; save them first"));
+            return Err(match p.tabs[index].view {
+                View::Code(_) => format!("view {view} has unsaved edits; save them first"),
+                View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
+            });
         }
         p.tabs.remove(index);
         if index < p.active || p.active >= p.tabs.len() {

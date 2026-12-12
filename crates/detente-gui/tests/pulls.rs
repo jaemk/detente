@@ -642,6 +642,43 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_not_sent_keeps_a_pull_request_from_closing(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull(&base_tip, &head, "Fix")),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let diff = vcx.update(|_, cx| ws.read(cx).diff(1).unwrap().clone());
+    let close = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close(1, window, cx)))
+    };
+
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("lgtm", window, cx)));
+    vcx.update(|_, cx| assert!(ws.read(cx).has_unsaved(cx), "the window asks first"));
+    assert_eq!(
+        close(vcx),
+        Err("view 1 has text not sent; send or clear it first".into())
+    );
+
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("  ", window, cx)));
+    vcx.update(|_, cx| assert!(!ws.read(cx).has_unsaved(cx)));
+    assert_eq!(close(vcx), Ok(()));
+}
+
+#[gpui::test]
 fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
@@ -1185,6 +1222,7 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         let result = vcx.update(|window, cx| {
             diff.update(cx, |d, cx| {
                 d.submit_review(ReviewEvent::Approve, window, cx)
+                    .map(gpui::Task::detach)
             })
         });
         vcx.run_until_parked();
@@ -2019,4 +2057,26 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
         last,
         json!({"review": "PRR_1", "event": "REQUEST_CHANGES", "body": "see the comments"})
     );
+
+    // A review GitHub refuses is not listed as submitted.
+    vcx.update(|_, cx| {
+        cx.set_global(GitHub(Arc::new(|| {
+            Ok(Client::new(Box::new(|_: Value| Err("offline".into()))))
+        })))
+    });
+    let before = vcx.update(|_, cx| ws.read(cx).activity.len());
+    assert!(run(vcx, submit(None)).is_ok());
+    vcx.run_until_parked();
+    let refused = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let error = ws.diff(2).unwrap().read(cx).sync_error.clone();
+        (error, ws.activity.len())
+    });
+    assert!(
+        refused
+            .0
+            .unwrap()
+            .starts_with("could not submit the review")
+    );
+    assert_eq!(refused.1, before, "no activity entry");
 }
