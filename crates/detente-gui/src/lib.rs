@@ -89,6 +89,8 @@ actions!(
         FindReferences,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
         FindEverywhere,
+        /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
+        Outline,
         /// Write the shown file to the work tree (NAVIGA-9).
         Save,
         /// Highlight the previous item of a picker.
@@ -292,6 +294,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             FindEverywhere,
             Some(CODE_CONTEXT),
         ),
+        KeyBinding::new(
+            secondary("cmd-shift-o", "ctrl-shift-o"),
+            Outline,
+            Some(CODE_CONTEXT),
+        ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
@@ -475,6 +482,7 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 MenuItem::action("Back", GoBack),
                 MenuItem::action("Forward", GoForward),
+                MenuItem::action("Outline", Outline),
                 MenuItem::separator(),
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Issues", ListIssues),
