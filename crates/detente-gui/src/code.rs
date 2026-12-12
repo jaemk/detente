@@ -132,13 +132,12 @@ fn links(found: Vec<Location>) -> Vec<LocationLink> {
 /// The character the block cursor covers at byte `at` of `text`: `Some(None)` over a line's
 /// end or an empty line, where it is as wide as a space, and `None` for a byte that is not on
 /// a character boundary or beyond the text.
-pub(crate) fn block_char(text: &str, at: usize) -> Option<Option<char>> {
+pub(crate) fn block_char(text: &ropey::Rope, at: usize) -> Option<Option<char>> {
     if at > text.len() || !text.is_char_boundary(at) {
         return None;
     }
     Some(
-        text[at..]
-            .chars()
+        text.chars_at(at)
             .next()
             .filter(|c| *c != '\n' && *c != '\r'),
     )
@@ -834,7 +833,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let text = self.editor.read(cx).value().to_string();
+        let text = self.editor.read(cx).text().to_string();
         if lines.byte_range(&text).is_none() {
             return Err(format!(
                 "lines {}-{} are not in the file",
@@ -854,7 +853,11 @@ impl CodeView {
     pub fn visible_lines(&self, cx: &App) -> Option<Lines> {
         let editor = self.editor.read(cx);
         let rows = editor.visible_row_range()?;
-        let end = rows.end.min(editor.value().lines().count().max(1));
+        let text = editor.text();
+        // As `str::lines` counts: a last line break ends a line, and does not start one.
+        let ended = text.len() > 0 && text.byte(text.len() - 1) == b'\n';
+        let lines = text.len_lines(ropey::LineType::LF) - usize::from(ended);
+        let end = rows.end.min(lines.max(1));
         (rows.start < end).then(|| Lines {
             start: rows.start + 1,
             end,
@@ -942,7 +945,7 @@ impl CodeView {
     /// The gutter labels of the shown file's highlights, by the line each starts on, in
     /// drawing order.
     pub fn badges(&self, cx: &App) -> Vec<(usize, String)> {
-        let text = self.editor.read(cx).value();
+        let text = self.editor.read(cx).text();
         let labels = self.decorations.labels.borrow();
         self.decorations
             .gutter
@@ -950,7 +953,8 @@ impl CodeView {
             .iter()
             .zip(labels.iter())
             .map(|(range, (label, _))| {
-                let line = text[..range.start.min(text.len())].matches('\n').count() + 1;
+                let line =
+                    text.byte_to_line_idx(range.start.min(text.len()), ropey::LineType::LF) + 1;
                 (line, label.to_string())
             })
             .collect()
@@ -1054,8 +1058,7 @@ impl CodeView {
                 let Some(height) = state.line_height() else {
                     return;
                 };
-                let text = state.value();
-                let Some(character) = block_char(&text, at) else {
+                let Some(character) = block_char(state.text(), at) else {
                     return;
                 };
                 let Some(start) = state.range_to_bounds(&(at..at)) else {
@@ -1107,7 +1110,7 @@ impl CodeView {
 
     /// Draws the shown file's highlights.
     fn decorate(&self, cx: &mut Context<Self>) {
-        let text = self.editor.read(cx).value().to_string();
+        let text = self.editor.read(cx).text().to_string();
         let shown = self.shown.borrow().clone();
         let theme = cx.theme();
         let color = |style: Style| style_color(style, theme);
@@ -1170,7 +1173,8 @@ impl CodeView {
 
     /// Whether the shown file has unsaved edits. Only the work tree is editable.
     pub fn modified(&self, cx: &App) -> bool {
-        self.rev.is_none() && self.editor.read(cx).value().as_ref() != self.saved
+        // The rope is compared in place: this runs on every frame.
+        self.rev.is_none() && *self.editor.read(cx).text() != self.saved.as_str()
     }
 
     /// Whether the shown file or one navigated away from has unsaved edits.
@@ -1185,7 +1189,7 @@ impl CodeView {
             self.status = "only the work tree can be saved".into();
             return;
         }
-        let text = self.editor.read(cx).value().to_string();
+        let text = self.editor.read(cx).text().to_string();
         let path = self.shown.borrow().clone();
         let file = self.repo.root().join(&path);
         if let Ok(disk) = std::fs::read(&file)
@@ -1268,7 +1272,7 @@ impl CodeView {
             match read {
                 Ok((saved, shown)) => {
                     if self.modified(cx) {
-                        let edited = self.editor.read(cx).value().to_string();
+                        let edited = self.editor.read(cx).text().to_string();
                         let from = self.shown.borrow().clone();
                         self.unsaved.insert(from, (self.saved.clone(), edited));
                     }
@@ -1555,17 +1559,21 @@ pub fn open_choices(
 mod tests {
     use super::block_char;
 
+    fn block_char_in(text: &str, at: usize) -> Option<Option<char>> {
+        block_char(&ropey::Rope::from_str(text), at)
+    }
+
     #[test]
     fn the_block_covers_the_character_at_the_cursor() {
-        assert_eq!(block_char("héllo", 0), Some(Some('h')));
-        assert_eq!(block_char("héllo", 1), Some(Some('é')));
-        assert_eq!(block_char("héllo", 2), None, "inside a character");
-        assert_eq!(block_char("héllo", 3), Some(Some('l')));
+        assert_eq!(block_char_in("héllo", 0), Some(Some('h')));
+        assert_eq!(block_char_in("héllo", 1), Some(Some('é')));
+        assert_eq!(block_char_in("héllo", 2), None, "inside a character");
+        assert_eq!(block_char_in("héllo", 3), Some(Some('l')));
         // A line's end and an empty line get a block as wide as a space.
-        assert_eq!(block_char("ab\ncd", 2), Some(None));
-        assert_eq!(block_char("ab\r\ncd", 2), Some(None));
-        assert_eq!(block_char("ab", 2), Some(None));
-        assert_eq!(block_char("", 0), Some(None));
-        assert_eq!(block_char("ab", 3), None, "past the end");
+        assert_eq!(block_char_in("ab\ncd", 2), Some(None));
+        assert_eq!(block_char_in("ab\r\ncd", 2), Some(None));
+        assert_eq!(block_char_in("ab", 2), Some(None));
+        assert_eq!(block_char_in("", 0), Some(None));
+        assert_eq!(block_char_in("ab", 3), None, "past the end");
     }
 }

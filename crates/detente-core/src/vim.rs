@@ -78,61 +78,83 @@ fn kind(c: char) -> Kind {
     }
 }
 
-/// The text as characters with their byte offsets, and the cursor as an index into them.
-struct Cursor {
-    chars: Vec<(usize, char)>,
+/// The text and the cursor, as a byte offset on a character boundary. Positions step by
+/// whole characters; the text is never copied or indexed as a whole, so a motion costs as
+/// much as the text it passes over.
+struct Cursor<'a> {
+    text: &'a str,
     at: usize,
 }
 
-impl Cursor {
-    fn new(text: &str, at: usize) -> Cursor {
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
-        let at = chars.partition_point(|(byte, _)| *byte < at);
-        Cursor { chars, at }
+impl<'a> Cursor<'a> {
+    fn new(text: &'a str, at: usize) -> Cursor<'a> {
+        // Off a character boundary, the cursor is on the next character.
+        let mut at = at.min(text.len());
+        while !text.is_char_boundary(at) {
+            at += 1;
+        }
+        Cursor { text, at }
+    }
+
+    fn len(&self) -> usize {
+        self.text.len()
     }
 
     fn char(&self, i: usize) -> Option<char> {
-        self.chars.get(i).map(|(_, c)| *c)
+        self.text.get(i..)?.chars().next()
     }
 
     fn kind(&self, i: usize) -> Option<Kind> {
         self.char(i).map(kind)
     }
 
+    /// The character after the one at `i`; past the text, one byte further.
+    fn next(&self, i: usize) -> usize {
+        i + self.char(i).map_or(1, char::len_utf8)
+    }
+
+    /// The character before the one at `i`, if there is one.
+    fn prev(&self, i: usize) -> Option<usize> {
+        let i = i.min(self.len());
+        self.text[..i].chars().next_back().map(|c| i - c.len_utf8())
+    }
+
     /// Whether `i` is an empty line's line break, which word motions stop at.
     fn empty_line(&self, i: usize) -> bool {
-        self.char(i) == Some('\n') && (i == 0 || self.char(i - 1) == Some('\n'))
+        self.char(i) == Some('\n') && (i == 0 || self.text[..i].ends_with('\n'))
     }
 
     /// The first character of the line `i` is in.
     fn line_start(&self, i: usize) -> usize {
-        let i = i.min(self.chars.len());
-        (0..i)
-            .rev()
-            .find(|&j| self.char(j) == Some('\n'))
-            .map_or(0, |j| j + 1)
+        let i = i.min(self.len());
+        self.text[..i].rfind('\n').map_or(0, |j| j + 1)
     }
 
     /// The line break ending the line `i` is in, or the text's end.
     fn line_break(&self, i: usize) -> usize {
-        (i..self.chars.len())
-            .find(|&j| self.char(j) == Some('\n'))
-            .unwrap_or(self.chars.len())
+        let i = i.min(self.len());
+        self.text[i..].find('\n').map_or(self.len(), |j| i + j)
     }
 
     /// The last place the cursor rests in the line `i` is in: its last character, or its
     /// start when it is empty.
     fn line_last(&self, i: usize) -> usize {
         let (start, end) = (self.line_start(i), self.line_break(i));
-        end.saturating_sub(1).max(start)
+        match end > start {
+            true => self.prev(end).unwrap_or(start),
+            false => start,
+        }
     }
 
     /// Where the cursor rests when a word motion ends at `i`: on a character, so not past
     /// the text nor on the line break ending the last line.
     fn rest(&self, i: usize) -> usize {
-        let i = i.min(self.chars.len().saturating_sub(1));
+        let i = match i >= self.len() {
+            true => self.prev(self.len()).unwrap_or(0),
+            false => i,
+        };
         match self.char(i) == Some('\n') && !self.empty_line(i) {
-            true => i - 1,
+            true => self.prev(i).unwrap_or(i),
             false => i,
         }
     }
@@ -140,9 +162,9 @@ impl Cursor {
     /// The first character of the line `i` is in that is not a space or tab.
     fn first_non_blank(&self, i: usize) -> usize {
         let (start, end) = (self.line_start(i), self.line_break(i));
-        (start..end)
-            .find(|&j| !matches!(self.char(j), Some(' ' | '\t')))
-            .unwrap_or(self.line_last(i))
+        self.text[start..end]
+            .find(|c| c != ' ' && c != '\t')
+            .map_or(self.line_last(i), |j| start + j)
     }
 
     /// The start of line `line` (from 0), the last line when past it.
@@ -151,7 +173,7 @@ impl Cursor {
         for _ in 0..line {
             let end = self.line_break(start);
             // A line break ending the text does not start another line.
-            if end + 1 >= self.chars.len() {
+            if end + 1 >= self.len() {
                 break;
             }
             start = end + 1;
@@ -166,7 +188,8 @@ impl Cursor {
 
     /// The bracket matching the first one at or after `at` in its line.
     fn matching_bracket(&self, at: usize) -> Option<usize> {
-        let from = (at..self.line_break(at)).find(|&i| self.char(i).and_then(pair).is_some())?;
+        let end = self.line_break(at);
+        let from = at + self.text.get(at..end)?.find(|c| pair(c).is_some())?;
         let open = self.char(from)?;
         let (close, forward) = pair(open)?;
         let mut depth = 0usize;
@@ -181,8 +204,8 @@ impl Cursor {
                 return Some(i);
             }
             i = match forward {
-                true => i + 1,
-                false => i.checked_sub(1)?,
+                true => self.next(i),
+                false => self.prev(i)?,
             };
         }
     }
@@ -191,17 +214,26 @@ impl Cursor {
         self.line(usize::MAX)
     }
 
-    /// The place in the line starting at `start` at the column `self.at` has in its line.
+    /// The place in the line starting at `start` at the column, in characters, `self.at` has
+    /// in its line.
     fn same_column(&self, start: usize) -> usize {
-        let column = self.at - self.line_start(self.at);
-        (start + column).min(self.line_last(start))
+        let column = self.text[self.line_start(self.at)..self.at].chars().count();
+        let last = self.line_last(start);
+        let end = self.line_break(start);
+        self.text[start..end]
+            .char_indices()
+            .nth(column)
+            .map_or(last, |(j, _)| (start + j).min(last))
     }
 
     fn step(&self, motion: Motion) -> usize {
-        let (at, len) = (self.at, self.chars.len());
+        let (at, len) = (self.at, self.len());
         match motion {
-            Motion::Left => at.saturating_sub(1).max(self.line_start(at)),
-            Motion::Right => (at + 1).min(self.line_last(at)),
+            Motion::Left => match at > self.line_start(at) {
+                true => self.prev(at).unwrap_or(at),
+                false => at,
+            },
+            Motion::Right => self.next(at).min(self.line_last(at)),
             Motion::Up => match self.line_start(at) {
                 0 => at,
                 start => self.same_column(self.line_start(start - 1)),
@@ -214,35 +246,38 @@ impl Cursor {
                 let mut i = at;
                 if let Some(first) = self.kind(i).filter(|k| *k != Kind::Space) {
                     while self.kind(i) == Some(first) {
-                        i += 1;
+                        i = self.next(i);
                     }
                 }
                 while self.kind(i) == Some(Kind::Space) && !(i != at && self.empty_line(i)) {
-                    i += 1;
+                    i = self.next(i);
                 }
                 self.rest(i)
             }
             Motion::PreviousWord => {
-                let Some(mut i) = at.checked_sub(1) else {
+                let Some(mut i) = self.prev(at) else {
                     return 0;
                 };
                 while i > 0 && self.kind(i) == Some(Kind::Space) && !self.empty_line(i) {
-                    i -= 1;
+                    i = self.prev(i).unwrap_or(0);
                 }
                 let run = self.kind(i);
-                while i > 0 && run != Some(Kind::Space) && self.kind(i - 1) == run {
-                    i -= 1;
+                while let Some(before) = self.prev(i)
+                    && run != Some(Kind::Space)
+                    && self.kind(before) == run
+                {
+                    i = before;
                 }
                 i
             }
             Motion::WordEnd => {
-                let mut i = at + 1;
+                let mut i = self.next(at);
                 while self.kind(i) == Some(Kind::Space) {
-                    i += 1;
+                    i = self.next(i);
                 }
                 let run = self.kind(i);
-                while run.is_some() && self.kind(i + 1) == run {
-                    i += 1;
+                while run.is_some() && self.kind(self.next(i)) == run {
+                    i = self.next(i);
                 }
                 self.rest(i)
             }
@@ -280,9 +315,9 @@ impl Cursor {
         }
     }
 
-    /// The byte offset of character `i`, the text's length past its end.
-    fn byte(&self, i: usize, text: &str) -> usize {
-        self.chars.get(i).map_or(text.len(), |(byte, _)| *byte)
+    /// The byte offset of position `i`, the text's length past its end.
+    fn byte(&self, i: usize) -> usize {
+        i.min(self.len())
     }
 }
 
@@ -293,7 +328,7 @@ pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usi
     let mut cursor = Cursor::new(text, at);
     if let (Motion::FileStart | Motion::FileEnd, Some(line)) = (motion, count) {
         let start = cursor.line(line.saturating_sub(1));
-        return cursor.byte(cursor.first_non_blank(start), text);
+        return cursor.byte(cursor.first_non_blank(start));
     }
     // `%` with a count is not a repeat in vim; it goes to the match once.
     let times = match motion {
@@ -307,7 +342,7 @@ pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usi
         }
         cursor.at = next;
     }
-    cursor.byte(cursor.at, text)
+    cursor.byte(cursor.at)
 }
 
 /// The bytes a visual mode selects with its ends at bytes `anchor` and `head` of `text`: both
