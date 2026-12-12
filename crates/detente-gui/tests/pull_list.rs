@@ -255,6 +255,68 @@ fn search_results_name_labels_comments_and_state() {
 }
 
 #[gpui::test]
+fn the_recently_viewed_list_without_github(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let state = tempfile::tempdir().unwrap();
+    let recent = state.path().join("recent.json");
+    std::fs::write(
+        &recent,
+        r#"[{"repository": "o/n", "number": 3, "title": "Old", "author": null,
+             "draft": false, "url": "u3"},
+            {"repository": "x/y", "number": 4, "title": "Other", "author": null,
+             "draft": false, "url": "u4"}]"#,
+    )
+    .unwrap();
+    cx.update(|cx| {
+        cx.set_global(Recent(Some(recent.clone())));
+        cx.set_global(GitHub(Arc::new(|| Err("no GitHub token".into()))));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let listed = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        (
+            list.repository.as_ref().map(|r| r.to_string()),
+            list.lists
+                .recent
+                .iter()
+                .map(|p| p.number)
+                .collect::<Vec<_>>(),
+            list.error.clone(),
+        )
+    });
+    assert_eq!(
+        listed,
+        (Some("o/n".into()), vec![3], Some("no GitHub token".into()))
+    );
+}
+
+#[gpui::test]
 fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

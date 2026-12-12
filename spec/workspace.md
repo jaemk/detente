@@ -191,8 +191,11 @@ Built: `Repo::files` and `detente_core::filetree` (rows from paths and the open 
 Listing the work tree also reads its status (`Repo::status`): a changed file is marked at the
 row's end and colored by its change (`M` modified, `A` added, `?` untracked, `R` renamed, `D`
 deleted, `U` unmerged; staged and unstaged alike), and a directory holding one is colored as
-changed. The marks are read again when the files are (Refresh, or another repository or
-revision shown); a revision has none. Not yet: keyboard navigation of the tree.
+changed. The files and marks are listed off the UI thread, the tree keeping its rows until they
+arrive, when another repository or revision is shown and on Refresh; the marks are also read
+again, off the UI thread, when the window draws and they are older than 3 seconds
+(`MARKS_EVERY`), so saves and staging show; a revision has none. Not yet: keyboard navigation of
+the tree, and deleted files (listed nowhere, though their directories are colored).
 
 ## WORKSP-14 Open a repository
 

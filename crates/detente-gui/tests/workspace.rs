@@ -1890,6 +1890,23 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
         "changed files are marked"
     );
 
+    // An edit on disk is marked once the marks are older than a few seconds and the window
+    // draws again.
+    std::fs::write(d.join("b.rs"), "edited\n").unwrap();
+    vcx.update(|_, cx| ws.update(cx, |_, cx| cx.notify()));
+    assert_eq!(marks(vcx).len(), 3, "not read again at once");
+    vcx.executor()
+        .advance_clock(detente_gui::tree::MARKS_EVERY + std::time::Duration::from_millis(1));
+    vcx.update(|_, cx| ws.update(cx, |_, cx| cx.notify()));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| ws.update(cx, |_, cx| cx.notify()));
+    assert_eq!(
+        marks(vcx)[1],
+        ("b.rs".to_string(), 'M'),
+        "the edit is marked"
+    );
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+
     // Showing a file opens its directories.
     run(vcx, Target::Focused, open(d, "src/lib.rs", None, None)).unwrap();
     assert_eq!(rows(vcx), ["src", "  lib.rs", "a.rs", "b.rs", "new.rs"]);

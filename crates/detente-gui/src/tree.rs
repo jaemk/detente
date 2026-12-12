@@ -55,6 +55,31 @@ pub struct FileTree {
     /// Why the files could not be listed.
     error: Option<String>,
     scroll: UniformListScrollHandle,
+    /// The repository root and revision being listed off the UI thread.
+    listing: Option<(PathBuf, Option<String>)>,
+    /// When the marks were last read, and whether a read is running.
+    marks_read: Option<std::time::Instant>,
+    reading_marks: bool,
+}
+
+/// How long the marks are kept before the work tree's status is read again, as the window is
+/// used: saves, reloads, and staging show within this.
+pub const MARKS_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Lists the files of the repository at `root` (in `rev`, else the work tree) and the work
+/// tree's marks.
+fn list(
+    root: &Path,
+    rev: Option<&str>,
+) -> Result<(Vec<PathBuf>, BTreeMap<PathBuf, char>), detente_core::git::Error> {
+    let repo = Repo::discover(root)?;
+    let files = repo.files(rev)?;
+    // A revision has no changes to mark.
+    let marks = match rev {
+        None => repo.status()?,
+        Some(_) => BTreeMap::new(),
+    };
+    Ok((files, marks))
 }
 
 impl Default for FileTree {
@@ -71,6 +96,9 @@ impl Default for FileTree {
             changed_dirs: HashSet::new(),
             error: None,
             scroll: UniformListScrollHandle::new(),
+            listing: None,
+            marks_read: None,
+            reading_marks: false,
         }
     }
 }
@@ -83,6 +111,14 @@ impl FileTree {
 
     fn rebuild(&mut self) {
         self.rows = filetree::rows(&self.files, &self.expanded);
+    }
+
+    fn set_marks(&mut self, marks: BTreeMap<PathBuf, char>) {
+        self.changed_dirs = marks
+            .keys()
+            .flat_map(|path| filetree::parents(path))
+            .collect();
+        self.marks = marks;
     }
 }
 
@@ -145,46 +181,33 @@ impl Workspace {
 
     /// Lists the files of the shown view's repository when that changed, and opens the
     /// directories of its file once, so the tree shows where it is.
-    pub(crate) fn sync_file_tree(&mut self, cx: &gpui::App) {
+    pub(crate) fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
         let Some((root, rev, path)) = self.tree_subject(cx) else {
             return;
         };
         let key = (root.clone(), rev);
         if self.tree.shown.as_ref() != Some(&key) {
-            let same_repo = self.tree.shown.as_ref().is_some_and(|(r, _)| *r == root);
-            let listed = Repo::discover(&root).and_then(|repo| {
-                let files = repo.files(key.1.as_deref())?;
-                // A revision has no changes to mark.
-                let marks = match key.1 {
-                    None => repo.status()?,
-                    Some(_) => BTreeMap::new(),
-                };
-                Ok((files, marks))
-            });
-            match listed {
-                Ok((files, marks)) => {
-                    self.tree.files = files;
-                    self.tree.changed_dirs = marks
-                        .keys()
-                        .flat_map(|path| filetree::parents(path))
-                        .collect();
-                    self.tree.marks = marks;
-                    self.tree.error = None;
-                }
-                Err(error) => {
-                    self.tree.files.clear();
-                    self.tree.marks.clear();
-                    self.tree.changed_dirs.clear();
-                    self.tree.error = Some(error.to_string());
-                }
+            // Listed off the UI thread; the tree keeps its rows until the list arrives.
+            if self.tree.listing.as_ref() != Some(&key) {
+                self.tree.listing = Some(key.clone());
+                let (wanted_root, wanted_rev) = key.clone();
+                let listed =
+                    cx.background_spawn(async move { list(&wanted_root, wanted_rev.as_deref()) });
+                cx.spawn(async move |this, cx| {
+                    let listed = listed.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.tree.listing.as_ref() != Some(&key) {
+                            return;
+                        }
+                        this.tree.listing = None;
+                        this.show_listed(key, listed, cx);
+                    });
+                })
+                .detach();
             }
-            if !same_repo {
-                self.tree.expanded.clear();
-                self.tree.revealed = None;
-            }
-            self.tree.shown = Some(key);
-            self.tree.rebuild();
+            return;
         }
+        self.refresh_marks(cx);
         if self.tree.revealed.as_deref() != Some(path.as_path()) {
             self.tree.expanded.extend(filetree::parents(&path));
             self.tree.revealed = Some(path.clone());
@@ -193,6 +216,74 @@ impl Workspace {
                 self.tree.scroll.scroll_to_item(at, ScrollStrategy::Center);
             }
         }
+    }
+
+    /// Shows what was listed for `key` (repository root and revision).
+    fn show_listed(
+        &mut self,
+        key: (PathBuf, Option<String>),
+        listed: Result<(Vec<PathBuf>, BTreeMap<PathBuf, char>), detente_core::git::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        let same_repo = self.tree.shown.as_ref().is_some_and(|(r, _)| *r == key.0);
+        match listed {
+            Ok((files, marks)) => {
+                self.tree.files = files;
+                self.tree.set_marks(marks);
+                self.tree.error = None;
+            }
+            Err(error) => {
+                self.tree.files.clear();
+                self.tree.set_marks(BTreeMap::new());
+                self.tree.error = Some(error.to_string());
+            }
+        }
+        if !same_repo {
+            self.tree.expanded.clear();
+            self.tree.revealed = None;
+        }
+        self.tree.shown = Some(key);
+        self.tree.marks_read = Some(cx.background_executor().now());
+        self.tree.rebuild();
+        cx.notify();
+    }
+
+    /// Reads the work tree's marks again off the UI thread once they are older than
+    /// [`MARKS_EVERY`], so they follow saves and staging as the window is used.
+    fn refresh_marks(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let Some((root, None)) = self.tree.shown.clone() else {
+            return;
+        };
+        let fresh = self
+            .tree
+            .marks_read
+            .is_some_and(|read| now.saturating_duration_since(read) < MARKS_EVERY);
+        if fresh || self.tree.reading_marks {
+            return;
+        }
+        self.tree.reading_marks = true;
+        let read = cx.background_spawn(async move { Repo::discover(&root)?.status() });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.tree.reading_marks = false;
+                this.tree.marks_read = Some(cx.background_executor().now());
+                // Kept when the read failed, or the tree moved to another repository.
+                if let Ok(marks) = read
+                    && this
+                        .tree
+                        .shown
+                        .as_ref()
+                        .is_some_and(|(_, rev)| rev.is_none())
+                    && marks != this.tree.marks
+                {
+                    this.tree.set_marks(marks);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Shows the file `path` of the tree, from the repository root, in the focused pane.

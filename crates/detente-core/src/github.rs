@@ -243,6 +243,31 @@ pub enum Open {
     All,
 }
 
+/// The results of a search: those read, and how many matched in all.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Items {
+    pub items: Vec<Item>,
+    pub total: u64,
+}
+
+impl Items {
+    /// `N results`, or `N of TOTAL results` when more matched than were read.
+    pub fn count(&self) -> String {
+        results(self.items.len(), self.total)
+    }
+}
+
+/// `N results`, or `N of TOTAL results` when `total` is more than the `read`.
+pub fn results(read: usize, total: u64) -> String {
+    let n = read as u64;
+    let noun = |n: u64| if n == 1 { "result" } else { "results" };
+    if total > n {
+        format!("{n} of {total} {}", noun(total))
+    } else {
+        format!("{n} {}", noun(n))
+    }
+}
+
 /// A pull request or issue in a search result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -301,7 +326,7 @@ pub fn search(
     text: &str,
     limit: usize,
     client: &mut Client,
-) -> Result<Vec<Item>, String> {
+) -> Result<Items, String> {
     let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
     let (_, repository) = repo.github()?;
     client.items(&repository, kind, open, text, limit)
@@ -444,6 +469,12 @@ pub type Transport = dyn FnMut(Value) -> Result<Value, String> + Send;
 
 /// The transport to `api.github.com` authenticated with `token`.
 pub fn http(token: String) -> Box<Transport> {
+    let agent = agent();
+    Box::new(move |body| send(&agent, &token, &body).map_err(|refused| refused.message))
+}
+
+/// An agent for `api.github.com`; its connections are kept and reused.
+fn agent() -> ureq::Agent {
     // ring rather than rustls's default aws-lc-rs, which needs cmake and a C toolchain to build.
     #[allow(deprecated)]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
@@ -453,30 +484,140 @@ pub fn http(token: String) -> Box<Transport> {
         // The system's trust store, which holds the authority of a proxy that re-signs TLS.
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
-    let agent = ureq::Agent::config_builder()
+    ureq::Agent::config_builder()
         .tls_config(tls)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(60)))
         .build()
-        .new_agent();
-    Box::new(move |body| {
-        let mut response = agent
-            .post("https://api.github.com/graphql")
-            .header("Authorization", &format!("bearer {token}"))
-            .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
-            .send_json(&body)
-            .map_err(|e| format!("could not reach GitHub: {e}"))?;
-        let status = response.status();
-        let value: Value = response
-            .body_mut()
-            .read_json()
-            .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))?;
-        if !status.is_success() {
-            let message = value["message"].as_str().unwrap_or("no message");
-            return Err(format!("GitHub answered {status}: {message}"));
+        .new_agent()
+}
+
+/// Why a request failed, and whether GitHub refused the token.
+struct Refused {
+    message: String,
+    unauthorized: bool,
+}
+
+fn send(agent: &ureq::Agent, token: &str, body: &Value) -> Result<Value, Refused> {
+    let failed = |message: String| Refused {
+        message,
+        unauthorized: false,
+    };
+    let mut response = agent
+        .post("https://api.github.com/graphql")
+        .header("Authorization", &format!("bearer {token}"))
+        .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
+        .send_json(body)
+        .map_err(|e| failed(format!("could not reach GitHub: {e}")))?;
+    let status = response.status();
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+    };
+    let (retry_after, remaining, reset) = (
+        header("retry-after"),
+        header("x-ratelimit-remaining"),
+        header("x-ratelimit-reset"),
+    );
+    let value: Value = response
+        .body_mut()
+        .read_json()
+        .map_err(|e| failed(format!("GitHub answered {status} with no JSON: {e}")))?;
+    if !status.is_success() {
+        let message = value["message"].as_str().unwrap_or("no message");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut said = format!("GitHub answered {status}: {message}");
+        if let Some(wait) = rate_limit_wait(status.as_u16(), retry_after, remaining, reset, now) {
+            said.push_str(&format!("; rate limited, try again in {}", minutes(wait)));
         }
-        Ok(value)
+        return Err(Refused {
+            message: said,
+            unauthorized: status.as_u16() == 401,
+        });
+    }
+    Ok(value)
+}
+
+/// How many seconds to wait when a response with `status` and these headers says the rate
+/// limit is spent: `Retry-After`, else the reset time of a spent limit.
+fn rate_limit_wait(
+    status: u16,
+    retry_after: Option<u64>,
+    remaining: Option<u64>,
+    reset: Option<u64>,
+    now: u64,
+) -> Option<u64> {
+    if !matches!(status, 403 | 429) {
+        return None;
+    }
+    retry_after.or_else(|| match (remaining, reset) {
+        (Some(0), Some(reset)) => Some(reset.saturating_sub(now)),
+        _ => None,
     })
+}
+
+/// `n` seconds as whole minutes, rounded up: `1 minute`, `3 minutes`.
+fn minutes(seconds: u64) -> String {
+    match seconds.div_ceil(60).max(1) {
+        1 => "1 minute".into(),
+        n => format!("{n} minutes"),
+    }
+}
+
+/// One connection to `api.github.com` for an app: an agent whose connections are reused, and
+/// the token, read once and again after GitHub refuses it, so each request does not run
+/// `gh auth token` or read the keychain.
+pub struct Connection {
+    agent: ureq::Agent,
+    token: std::sync::Mutex<Option<String>>,
+    read_token: fn() -> Result<String, String>,
+}
+
+impl Connection {
+    /// A connection reading its token with [`token`].
+    pub fn new() -> std::sync::Arc<Connection> {
+        Connection::with_token(token)
+    }
+
+    /// A connection reading its token with `read_token`.
+    pub fn with_token(read_token: fn() -> Result<String, String>) -> std::sync::Arc<Connection> {
+        std::sync::Arc::new(Connection {
+            agent: agent(),
+            token: std::sync::Mutex::new(None),
+            read_token,
+        })
+    }
+
+    /// The token, read when none is kept.
+    fn token(&self) -> Result<String, String> {
+        let mut kept = self.token.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(token) = kept.as_ref() {
+            return Ok(token.clone());
+        }
+        let token = (self.read_token)()?;
+        *kept = Some(token.clone());
+        Ok(token)
+    }
+
+    /// A client sending over this connection.
+    pub fn client(self: &std::sync::Arc<Self>) -> Result<Client, String> {
+        let token = self.token()?;
+        let connection = self.clone();
+        Ok(Client::new(Box::new(move |body| {
+            send(&connection.agent, &token, &body).map_err(|refused| {
+                if refused.unauthorized {
+                    // Read the token again next time: it may have been replaced.
+                    *connection.token.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+                refused.message
+            })
+        })))
+    }
 }
 
 /// A GraphQL client.
@@ -911,9 +1052,9 @@ impl Client {
         open: Open,
         text: &str,
         limit: usize,
-    ) -> Result<Vec<Item>, String> {
+    ) -> Result<Items, String> {
         let query = "query($q: String!, $limit: Int!) { \
-             search(type: ISSUE, query: $q, first: $limit) { nodes { \
+             search(type: ISSUE, query: $q, first: $limit) { issueCount nodes { \
              ... on PullRequest { number title url isDraft state updatedAt \
                author { login ... on User { name } } labels(first: 5) { nodes { name } } \
                comments { totalCount } } \
@@ -956,7 +1097,7 @@ impl Client {
         .collect::<Vec<_>>()
         .join(" ");
         let data = self.graphql(query, json!({ "q": q, "limit": limit.clamp(1, 100) }))?;
-        data["search"]["nodes"]
+        let items = data["search"]["nodes"]
             .as_array()
             .into_iter()
             .flatten()
@@ -982,7 +1123,11 @@ impl Client {
                     url: node["url"].as_str().unwrap_or_default().to_owned(),
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, String>>()?;
+        let total = data["search"]["issueCount"]
+            .as_u64()
+            .unwrap_or(items.len() as u64);
+        Ok(Items { items, total })
     }
 
     /// Closes the issue with node id `issue`, or reopens it.
@@ -2162,7 +2307,15 @@ mod tests {
                 30,
             )
             .unwrap();
-        assert_eq!(found.len(), 2);
+        assert_eq!(
+            (found.items.len(), found.total),
+            (2, 2),
+            "no count: those read"
+        );
+        assert_eq!(found.count(), "2 results");
+        assert_eq!(results(50, 1234), "50 of 1234 results");
+        assert_eq!(results(1, 1), "1 result");
+        let found = found.items;
         assert_eq!(
             found[0],
             Item {
@@ -2259,6 +2412,42 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent[1]["variables"]["after"], "c1");
         assert_eq!(sent[2]["variables"]["number"], 8);
+    }
+
+    #[test]
+    fn rate_limits_say_how_long_to_wait() {
+        let now = 1_000;
+        assert_eq!(rate_limit_wait(403, Some(30), None, None, now), Some(30));
+        assert_eq!(
+            rate_limit_wait(429, None, Some(0), Some(1_600), now),
+            Some(600)
+        );
+        assert_eq!(
+            rate_limit_wait(403, None, Some(5), Some(1_600), now),
+            None,
+            "a 403 with limit left is not about the rate"
+        );
+        assert_eq!(rate_limit_wait(500, Some(30), None, None, now), None);
+        assert_eq!(minutes(0), "1 minute");
+        assert_eq!(minutes(61), "2 minutes");
+    }
+
+    #[test]
+    fn a_connection_reads_its_token_once() {
+        static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn read() -> Result<String, String> {
+            READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok("t".into())
+        }
+        let connection = Connection::with_token(read);
+        connection.client().unwrap();
+        connection.client().unwrap();
+        assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        *connection.token.lock().unwrap() = None;
+        connection.client().unwrap();
+        assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let failing = Connection::with_token(|| Err("no GitHub token".into()));
+        assert_eq!(failing.client().err().as_deref(), Some("no GitHub token"));
     }
 
     #[test]
