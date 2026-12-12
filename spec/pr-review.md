@@ -47,8 +47,8 @@ open in the conversation panel; a failure shows in the header and leaves the vie
 (`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
 While its window is in use, a shown pull request is asked every minute when it last changed
 (`Client::pull_updated_at`, a small query); when that moves, it is read again as Refresh does,
-unless the diff is limited to some commits or a reply box is open, when the header says it
-changed and Refresh reads it (`DiffView::polled`).
+unless the diff is limited to some commits or a reply or new comment box is open, when the
+header says it changed and Refresh reads it (`DiffView::polled`).
 
 ## REVIEW-2 Overview
 

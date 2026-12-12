@@ -603,6 +603,42 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         Some("the pull request changed on GitHub; Refresh reads it")
     );
     assert!(!vcx.update(|_, cx| diff.read(cx).refreshing), "not read");
+
+    // So does a new comment box: reading the pull request again would close it.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.replying = None;
+            d.drafting = Some(0..1);
+            d.notice = None;
+        })
+    });
+    let (_, notice) = polled(vcx, "T5");
+    assert_eq!(
+        notice.as_deref(),
+        Some("the pull request changed on GitHub; Refresh reads it")
+    );
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert!(!d.refreshing, "not read");
+        assert_eq!(d.drafting, Some(0..1), "still open");
+    });
+
+    // An answer that lands while a comment is sent is not taken: the next one is still a change.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.drafting = None;
+            d.sending = true;
+            d.sync_error = None;
+            d.notice = None;
+        })
+    });
+    assert_eq!(polled(vcx, "T6"), (None, None));
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.sending = false));
+    let (error, _) = polled(vcx, "T6");
+    assert!(
+        error.unwrap().starts_with("could not refresh"),
+        "read again"
+    );
 }
 
 #[gpui::test]
