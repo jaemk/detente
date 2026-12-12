@@ -407,6 +407,58 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_outline_lists_declarations_filtered_as_typed(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(
+        dir.path().join("shapes.rs"),
+        "struct Shape;\n\nimpl Shape {\n    fn area(&self) {}\n\n    fn perimeter(&self) {}\n}\n",
+    )
+    .unwrap();
+    let (view, cx) = open(cx, repo, None, at("shapes.rs", 5, 4));
+    let key = format!("{}-shift-o", detente_gui::SECONDARY);
+    let picker = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            (v.choices_title.clone(), v.previews.clone(), v.chosen)
+        })
+    };
+
+    // It opens at the declaration the cursor is in, each indented by depth.
+    cx.simulate_keystrokes(&key);
+    assert_eq!(
+        picker(cx),
+        (
+            "Outline: 4 declarations".into(),
+            vec![
+                "struct Shape".into(),
+                "impl Shape".into(),
+                "  fn area".into(),
+                "  fn perimeter".into()
+            ],
+            3
+        )
+    );
+
+    // Typing filters by the name's letters in order; enter goes there.
+    cx.simulate_input("re");
+    assert_eq!(
+        picker(cx),
+        (
+            "Outline: 2 of 4 declarations".into(),
+            vec!["  fn area".into(), "  fn perimeter".into()],
+            0
+        )
+    );
+    cx.simulate_input("a");
+    assert_eq!(picker(cx).1, ["  fn area"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(!v.finding && !v.outlining && v.choices.is_empty());
+        assert_eq!(v.location, at("shapes.rs", 3, 7));
+    });
+}
+
+#[gpui::test]
 fn references_need_an_identifier(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 16));
