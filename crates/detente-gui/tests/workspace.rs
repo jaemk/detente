@@ -2025,6 +2025,98 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_file_tree_is_walked_with_keys_and_lists_deleted_files(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/lib.rs"), "lib\n").unwrap();
+    std::fs::remove_file(d.join("b.rs")).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let state = |vcx: &mut VisualTestContext| -> (Vec<String>, Option<String>) {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let tree = &ws.read(cx).tree;
+            let rows = (tree.rows().iter())
+                .map(|r| format!("{}{}", "  ".repeat(r.depth), r.name))
+                .collect();
+            (rows, tree.cursor.as_ref().map(|c| c.display().to_string()))
+        })
+    };
+    let cursor = |vcx: &mut VisualTestContext| state(vcx).1.unwrap();
+
+    // The deleted file is listed, marked.
+    assert_eq!(state(vcx).0, ["src", "a.rs", "b.rs"]);
+    assert_eq!(
+        vcx.update(|_, cx| ws.read(cx).tree.marks.get(Path::new("b.rs")).copied()),
+        Some('D')
+    );
+
+    // The key gives the tree the keys, at the shown file.
+    vcx.simulate_keystrokes(&format!("{}-shift-e", detente_gui::SECONDARY));
+    assert_eq!(cursor(vcx), "a.rs");
+    vcx.simulate_keystrokes("down");
+    assert_eq!(cursor(vcx), "b.rs");
+    vcx.simulate_keystrokes("down");
+    assert_eq!(cursor(vcx), "b.rs", "the last row stays");
+    vcx.simulate_keystrokes("up up");
+    assert_eq!(cursor(vcx), "src");
+
+    // Right opens a directory, then goes in; left goes out, then closes it.
+    vcx.simulate_keystrokes("right");
+    assert_eq!(
+        state(vcx),
+        (
+            vec![
+                "src".into(),
+                "  lib.rs".into(),
+                "a.rs".into(),
+                "b.rs".into()
+            ],
+            Some("src".into())
+        )
+    );
+    vcx.simulate_keystrokes("right");
+    assert_eq!(cursor(vcx), "src/lib.rs");
+    vcx.simulate_keystrokes("left");
+    assert_eq!(cursor(vcx), "src");
+    vcx.simulate_keystrokes("left");
+    assert_eq!(state(vcx).0, ["src", "a.rs", "b.rs"]);
+
+    // Enter opens a directory, or shows a file; escape gives the keys back to the pane.
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(state(vcx).0, ["src", "  lib.rs", "a.rs", "b.rs"]);
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    let shown_path = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let id = ws.shown().unwrap();
+            ws.view(id).map(|v| v.read(cx).location.path.clone())
+        })
+    };
+    assert_eq!(shown_path(vcx), Some(PathBuf::from("src/lib.rs")));
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes("down");
+    assert_eq!(cursor(vcx), "src/lib.rs", "the tree has the keys no more");
+
+    // A deleted file shows as its diff from HEAD.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_from_tree("b.rs".into(), window, cx)));
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let view = ws.active_view().unwrap().diff().cloned().unwrap();
+        let d = view.read(cx);
+        (d.path().display().to_string(), d.diff.counts())
+    });
+    assert_eq!(diff, ("b.rs".into(), (1, 0)));
+}
+
+#[gpui::test]
 fn a_repository_opens_on_its_changes_else_a_file(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
