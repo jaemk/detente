@@ -448,6 +448,71 @@ pub fn after_delete(text: &str, at: usize, line: bool) -> usize {
     }
 }
 
+/// What a paste does to a text: insert `text` at byte `at`, then put the cursor on byte `cursor`
+/// of the result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paste {
+    pub at: usize,
+    pub text: String,
+    pub cursor: usize,
+}
+
+/// `p` (after the cursor, or below its line when `linewise`) or, when `before`, `P`, of `count`
+/// copies of `register` in `text` with the cursor at byte `at`. Whole lines go above or below the
+/// cursor's line, with the cursor on the first one's first non-blank character; other text
+/// goes after or at the cursor, with the cursor on its last character, or its first when it
+/// spans lines.
+pub fn paste(
+    text: &str,
+    at: usize,
+    register: &str,
+    linewise: bool,
+    before: bool,
+    count: usize,
+) -> Paste {
+    let at = at.min(text.len());
+    let count = count.max(1);
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    if linewise {
+        let mut lines = register.trim_end_matches('\n').to_owned();
+        lines.push('\n');
+        let lines = lines.repeat(count);
+        let (pos, inserted, start) = if before {
+            (line_start, lines.clone(), line_start)
+        } else if line_end < text.len() {
+            (line_end + 1, lines.clone(), line_end + 1)
+        } else {
+            // Below the last line, which has no line break to go after.
+            let body = lines.trim_end_matches('\n');
+            (line_end, format!("\n{body}"), line_end + 1)
+        };
+        let first = lines.len() - lines.trim_start_matches([' ', '\t']).len();
+        let blank = lines.starts_with('\n');
+        return Paste {
+            at: pos,
+            text: inserted,
+            cursor: if blank { start } else { start + first },
+        };
+    }
+    let inserted = register.repeat(count);
+    let pos = match (before, text[at..].chars().next()) {
+        (false, Some(c)) if c != '\n' => at + c.len_utf8(),
+        _ => at,
+    };
+    let cursor = if inserted.contains('\n') {
+        pos
+    } else {
+        let last = inserted.chars().next_back().map_or(0, char::len_utf8);
+        pos + inserted.len() - last
+    };
+    Paste {
+        at: pos,
+        text: inserted,
+        cursor,
+    }
+}
+
 /// Whether `text[start..end]` stands alone as a word: no word character on either side.
 fn whole_word(text: &str, start: usize, end: usize) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| kind(c) == Kind::Word);
@@ -649,6 +714,28 @@ mod tests {
         assert_eq!(search(text, 4, "a", true, false), Some(8));
         assert_eq!(search(text, 4, "a", false, true), Some(21));
         assert_eq!(search(text, 21, "a", true, true), Some(4));
+    }
+
+    #[test]
+    fn pasting_text_and_lines() {
+        let text = "ab\n  cd\nef";
+        let p =
+            |at, reg: &str, linewise, before, count| paste(text, at, reg, linewise, before, count);
+        let got = |p: &Paste| (p.at, p.text.clone(), p.cursor);
+        // Characters: after the cursor's, or at it; the cursor on the last one pasted.
+        assert_eq!(got(&p(0, "XY", false, false, 1)), (1, "XY".into(), 2));
+        assert_eq!(got(&p(0, "XY", false, true, 1)), (0, "XY".into(), 1));
+        assert_eq!(got(&p(0, "X", false, false, 3)), (1, "XXX".into(), 3));
+        // On a line's end or an empty line, after is at the cursor.
+        assert_eq!(got(&p(2, "X", false, false, 1)), (2, "X".into(), 2));
+        // Text with a line break leaves the cursor at its start.
+        assert_eq!(got(&p(0, "x\ny", false, false, 1)), (1, "x\ny".into(), 1));
+        // Lines: below or above, the cursor on the first non-blank of the first.
+        assert_eq!(got(&p(0, "  z\n", true, false, 1)), (3, "  z\n".into(), 5));
+        assert_eq!(got(&p(4, "z", true, true, 1)), (3, "z\n".into(), 3));
+        assert_eq!(got(&p(0, "z\n", true, false, 2)), (3, "z\nz\n".into(), 3));
+        // Below the last line, which has no break.
+        assert_eq!(got(&p(9, "z\n", true, false, 1)), (10, "\nz".into(), 11));
     }
 
     #[test]

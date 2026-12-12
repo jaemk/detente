@@ -42,7 +42,13 @@ On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mo
 - `dd` and `cc` cover the cursor's line (`cc` keeps its line break). `D` and `C` cover the rest of the line.
 - A count before the operator and one after multiply: `2d3w` deletes six words.
 
-What they remove is copied to the clipboard. On a revision's file they do nothing and say it is read-only.
+What they remove is copied to the clipboard and kept in the unnamed register. On a revision's file they do nothing and say it is read-only.
+
+## Put and registers
+
+`p` puts the unnamed register's text after the cursor and `P` at it; whole lines (from `yy`, `Y`, `dd`, or a line-wise selection) go below or above the cursor's line. A count repeats the text. In a visual mode `p` replaces the selection, which the register then holds. If something else copied to the clipboard since, `p` puts that instead.
+
+`"` and a letter choose the register for the next command: `"ayy` yanks into `a`, `"ap` puts it, and a capital letter appends (`"Ayy`). `"0` is the last yank, `"+` and `"*` the clipboard, and `"_` keeps nothing.
 
 ## Insert mode
 
