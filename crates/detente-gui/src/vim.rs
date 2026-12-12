@@ -23,6 +23,13 @@ pub const PENDING_CONTEXT: &str = "VimPending";
 pub const SEARCH_CONTEXT: &str = "VimSearch";
 /// The key context of a code view in insert mode.
 pub const INSERT_CONTEXT: &str = "VimInsert";
+/// The key context a code view has beside [`NORMAL_CONTEXT`] while an operator waits for its
+/// motion or text object.
+pub const OPERATOR_CONTEXT: &str = "VimOperator";
+/// Normal mode outside the visual modes.
+const NOT_VISUAL: &str = "VimNormal && !VimVisual";
+/// Normal mode with no operator waiting, outside the visual modes.
+const PLAIN_NORMAL: &str = "VimNormal && !VimVisual && !VimOperator";
 
 actions!(
     vim,
@@ -102,6 +109,57 @@ actions!(
         Delete,
         /// Delete like `d`, then enter insert mode (`c`).
         Change,
+        /// Copy over the motion typed next, or with a second `y` the cursor's line and the
+        /// count's lines after it (`y`).
+        YankOperator,
+        /// Indent the lines the motion typed next covers, or the selection's, by one level
+        /// (`>`; `>>` the cursor's line).
+        Indent,
+        /// Take one level of indentation from the lines, as `>` covers them (`<`).
+        Outdent,
+        /// Lowercase over the motion typed next, or the selection (`gu`, `u` in a visual mode).
+        Lowercase,
+        /// Uppercase over the motion typed next, or the selection (`gU`, `U` in a visual mode).
+        Uppercase,
+        /// Swap the case over the motion typed next, or the selection (`g~`, `~` in a visual
+        /// mode).
+        ToggleCase,
+        /// Swap the case of the cursor's character, and the count's after it, moving past
+        /// them (`~`).
+        ToggleCaseHere,
+        /// The word, run of punctuation, or blanks at the cursor, for the operator waiting or
+        /// the visual mode (`iw`).
+        InnerWord,
+        /// The word with the blanks after it, else before it (`aw`).
+        AroundWord,
+        /// Inside the double-quoted string around the cursor, or the next in its line (`i"`).
+        InnerDoubleQuote,
+        /// The double-quoted string with its quotes (`a"`).
+        AroundDoubleQuote,
+        /// Inside the single-quoted string (`i'`).
+        InnerSingleQuote,
+        /// The single-quoted string with its quotes (`a'`).
+        AroundSingleQuote,
+        /// Inside the backtick-quoted string (`` i` ``).
+        InnerBacktick,
+        /// The backtick-quoted string with its backticks (`` a` ``).
+        AroundBacktick,
+        /// Inside the parentheses around the cursor (`i(`, `i)`, `ib`).
+        InnerParen,
+        /// The parentheses and what they hold (`a(`, `a)`, `ab`).
+        AroundParen,
+        /// Inside the braces around the cursor (`i{`, `i}`, `iB`).
+        InnerBrace,
+        /// The braces and what they hold (`a{`, `a}`, `aB`).
+        AroundBrace,
+        /// Inside the square brackets around the cursor (`i[`, `i]`).
+        InnerBracket,
+        /// The square brackets and what they hold (`a[`, `a]`).
+        AroundBracket,
+        /// Inside the angle brackets around the cursor (`i<`, `i>`).
+        InnerAngle,
+        /// The angle brackets and what they hold (`a<`, `a>`).
+        AroundAngle,
         /// Delete to the line's end (`D`).
         DeleteToEnd,
         /// Change to the line's end (`C`).
@@ -128,6 +186,7 @@ actions!(
 /// The default bindings of the vim actions.
 pub fn bindings() -> Vec<KeyBinding> {
     let normal = Some(NORMAL_CONTEXT);
+    let objects = Some("VimOperator || VimVisual");
     vec![
         KeyBinding::new("h", Left, normal),
         KeyBinding::new("j", Down, normal),
@@ -185,9 +244,50 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-v", VisualLine, normal),
         KeyBinding::new("o", SwapEnds, Some(VISUAL_CONTEXT)),
         KeyBinding::new("y", Yank, Some(VISUAL_CONTEXT)),
-        // Not in the visual modes, where y alone copies without waiting for a second y.
-        KeyBinding::new("y y", Yank, Some("VimNormal && !VimVisual")),
+        // Not in the visual modes, where y alone copies the selection.
+        KeyBinding::new("y", YankOperator, Some(NOT_VISUAL)),
         KeyBinding::new("shift-y", Yank, normal),
+        KeyBinding::new(">", Indent, normal),
+        KeyBinding::new("<", Outdent, normal),
+        KeyBinding::new("g u", Lowercase, Some(NOT_VISUAL)),
+        KeyBinding::new("g shift-u", Uppercase, Some(NOT_VISUAL)),
+        KeyBinding::new("g ~", ToggleCase, Some(NOT_VISUAL)),
+        // `guu`, `gUU`, and `g~~` take the lines, as `gugu` does.
+        KeyBinding::new("u", Lowercase, Some(OPERATOR_CONTEXT)),
+        KeyBinding::new("shift-u", Uppercase, Some(OPERATOR_CONTEXT)),
+        KeyBinding::new("~", ToggleCase, Some(OPERATOR_CONTEXT)),
+        KeyBinding::new("u", Lowercase, Some(VISUAL_CONTEXT)),
+        KeyBinding::new("shift-u", Uppercase, Some(VISUAL_CONTEXT)),
+        KeyBinding::new("~", ToggleCase, Some(VISUAL_CONTEXT)),
+        KeyBinding::new("~", ToggleCaseHere, Some(PLAIN_NORMAL)),
+        KeyBinding::new("i w", InnerWord, objects),
+        KeyBinding::new("a w", AroundWord, objects),
+        KeyBinding::new("i \"", InnerDoubleQuote, objects),
+        KeyBinding::new("a \"", AroundDoubleQuote, objects),
+        KeyBinding::new("i '", InnerSingleQuote, objects),
+        KeyBinding::new("a '", AroundSingleQuote, objects),
+        KeyBinding::new("i `", InnerBacktick, objects),
+        KeyBinding::new("a `", AroundBacktick, objects),
+        KeyBinding::new("i (", InnerParen, objects),
+        KeyBinding::new("i )", InnerParen, objects),
+        KeyBinding::new("i b", InnerParen, objects),
+        KeyBinding::new("a (", AroundParen, objects),
+        KeyBinding::new("a )", AroundParen, objects),
+        KeyBinding::new("a b", AroundParen, objects),
+        KeyBinding::new("i {", InnerBrace, objects),
+        KeyBinding::new("i }", InnerBrace, objects),
+        KeyBinding::new("i shift-b", InnerBrace, objects),
+        KeyBinding::new("a {", AroundBrace, objects),
+        KeyBinding::new("a }", AroundBrace, objects),
+        KeyBinding::new("a shift-b", AroundBrace, objects),
+        KeyBinding::new("i [", InnerBracket, objects),
+        KeyBinding::new("i ]", InnerBracket, objects),
+        KeyBinding::new("a [", AroundBracket, objects),
+        KeyBinding::new("a ]", AroundBracket, objects),
+        KeyBinding::new("i <", InnerAngle, objects),
+        KeyBinding::new("i >", InnerAngle, objects),
+        KeyBinding::new("a <", AroundAngle, objects),
+        KeyBinding::new("a >", AroundAngle, objects),
         KeyBinding::new("p", PutAfter, normal),
         KeyBinding::new("shift-p", PutBefore, normal),
         KeyBinding::new("\"", UseRegister, normal),
@@ -195,8 +295,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("c", Change, normal),
         KeyBinding::new("shift-d", DeleteToEnd, normal),
         KeyBinding::new("shift-c", ChangeToEnd, normal),
-        KeyBinding::new("i", Insert, normal),
-        KeyBinding::new("a", Append, normal),
+        // Where `i` and `a` start text objects, they do not wait to tell which is meant.
+        KeyBinding::new("i", Insert, Some(PLAIN_NORMAL)),
+        KeyBinding::new("a", Append, Some(PLAIN_NORMAL)),
         KeyBinding::new("1", Count1, normal),
         KeyBinding::new("2", Count2, normal),
         KeyBinding::new("3", Count3, normal),
@@ -315,10 +416,12 @@ impl CodeView {
             (true, false, None) => NORMAL_CONTEXT,
             (true, true, None) => INSERT_CONTEXT,
         };
-        // The visual modes have normal mode's keys, and their own context for more.
-        match self.vim.visual.is_some() && mode == NORMAL_CONTEXT {
-            true => format!("{} {mode} {VISUAL_CONTEXT}", crate::CODE_CONTEXT),
-            false => format!("{} {mode}", crate::CODE_CONTEXT),
+        // The visual modes have normal mode's keys, and their own context for more, as does an
+        // operator waiting.
+        match (mode == NORMAL_CONTEXT, self.vim.visual, self.vim.operator) {
+            (true, Some(_), _) => format!("{} {mode} {VISUAL_CONTEXT}", crate::CODE_CONTEXT),
+            (true, None, Some(_)) => format!("{} {mode} {OPERATOR_CONTEXT}", crate::CODE_CONTEXT),
+            _ => format!("{} {mode}", crate::CODE_CONTEXT),
         }
     }
 
@@ -512,9 +615,18 @@ impl CodeView {
             cx.notify();
             return;
         };
+        let pattern = match vim::search_pattern(&search.pattern, search.word) {
+            Ok(Some(pattern)) => pattern,
+            Ok(None) => return,
+            Err(why) => {
+                self.status = format!("bad pattern {}: {why}", search.pattern);
+                cx.notify();
+                return;
+            }
+        };
         let (text, at) = self.vim_at(cx);
         let forward = search.forward != reverse;
-        let found = vim::search_count(&text, at, &search.pattern, forward, search.word, count);
+        let found = vim::search_count(&text, at, &pattern, forward, count);
         let Some(to) = found else {
             self.status = format!("not found: {}", search.pattern);
             cx.notify();
@@ -667,7 +779,7 @@ impl CodeView {
         self.vim_sync(cx);
         let count = self.vim.count.take();
         let waiting = self.vim.operator.take();
-        if self.rev.is_some() {
+        if self.rev.is_some() && operator.edits() {
             self.vim.visual = None;
             self.status = "a revision's file is read-only".into();
             cx.notify();
@@ -705,17 +817,63 @@ impl CodeView {
         }
     }
 
-    /// Does `operator` to `range` of `text`, the editor's, whole lines when `line`: copies
-    /// what it removes to the clipboard, and for [`Operator::Change`] enters insert mode.
+    /// Does `operator` to `range` of `text`, the editor's, whole lines when `line` (and always
+    /// for indenting): copies what it removes or yanks to the clipboard, rewrites the text for
+    /// the case and indenting operators, and for [`Operator::Change`] enters insert mode.
     fn vim_operate(
         &mut self,
         operator: Operator,
         text: &str,
-        range: std::ops::Range<usize>,
-        line: bool,
+        mut range: std::ops::Range<usize>,
+        mut line: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if operator.linewise() && !line {
+            let last = range.end.saturating_sub(1).max(range.start);
+            range = vim::visual_range(text, range.start, last, true);
+            line = true;
+        }
+        match operator {
+            Operator::Delete | Operator::Change => {}
+            Operator::Yank => {
+                let copied = &text[range.clone()];
+                if !copied.is_empty() {
+                    self.vim_store(copied, line, true, cx);
+                }
+                self.status = match copied.lines().count() {
+                    0 | 1 => "copied".into(),
+                    lines => format!("copied {lines} lines"),
+                };
+                // To the start of what was copied, unless that is the cursor's line's.
+                let at = self.vim_at(cx).1;
+                let to = match line && range.start <= at {
+                    true => at,
+                    false => range.start,
+                };
+                self.vim_go(text, to, window, cx);
+                return;
+            }
+            _ => {
+                let unit = vim::indent_unit(text);
+                let covered = &text[range.clone()];
+                let new = vim::rewrite(covered, operator, &unit).unwrap_or_default();
+                if new != covered {
+                    let range = range.clone();
+                    self.editor.update(cx, |state, cx| {
+                        state.set_selected_range_with_direction(range, false, cx);
+                        state.replace(&new, window, cx);
+                    });
+                }
+                let text = self.editor.read(cx).text().to_string();
+                let to = match line {
+                    true => vim::apply(&text, range.start, Motion::FirstNonBlank, None),
+                    false => range.start,
+                };
+                self.vim_go(&text, to, window, cx);
+                return;
+            }
+        }
         let removed = &text[range.clone()];
         if !removed.is_empty() {
             self.vim_store(removed, line, false, cx);
@@ -727,13 +885,78 @@ impl CodeView {
         });
         let text = self.editor.read(cx).text().to_string();
         let to = match operator {
-            Operator::Delete => vim::after_delete(&text, start, line),
             Operator::Change => {
                 self.vim.insert = true;
                 start
             }
+            _ => vim::after_delete(&text, start, line),
         };
         self.vim_go(&text, to, window, cx);
+    }
+
+    /// Takes text object `object` (`iw`, `a(`, ...): the operator waiting does its work on it,
+    /// or a visual mode selects it.
+    pub fn vim_object(
+        &mut self,
+        object: vim::Object,
+        around: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take();
+        let (text, at) = self.vim_at(cx);
+        let waiting = self.vim.operator.take();
+        let count = match (waiting.and_then(|(_, before)| before), count) {
+            (Some(a), Some(b)) => Some(a.saturating_mul(b)),
+            (a, b) => a.or(b),
+        };
+        let Some(range) = vim::object_range(&text, at, object, around, count) else {
+            cx.notify();
+            return;
+        };
+        if let Some((operator, _)) = waiting {
+            self.vim_operate(operator, &text, range, false, window, cx);
+            return;
+        }
+        let Some(visual) = self.vim.visual.as_mut() else {
+            return;
+        };
+        if range.is_empty() {
+            return;
+        }
+        let last = text[..range.end]
+            .char_indices()
+            .next_back()
+            .map_or(range.start, |(i, _)| i);
+        visual.anchor = range.start;
+        visual.line = false;
+        self.vim_go(&text, last, window, cx);
+    }
+
+    /// Swaps the case of the cursor's character and the count's after it in the line, moving
+    /// past them (`~`).
+    pub fn vim_toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.operator = None;
+        let count = self.vim.count.take();
+        if self.rev.is_some() {
+            self.status = "a revision's file is read-only".into();
+            cx.notify();
+            return;
+        }
+        let (text, at) = self.vim_at(cx);
+        let (range, _) = vim::motion_range(&text, at, Motion::Right, count, Operator::ToggleCase);
+        let covered = &text[range.clone()];
+        let new = vim::rewrite(covered, Operator::ToggleCase, "").unwrap_or_default();
+        let end = range.start + new.len();
+        if new != covered {
+            self.editor.update(cx, |state, cx| {
+                state.set_selected_range_with_direction(range, false, cx);
+                state.replace(&new, window, cx);
+            });
+        }
+        let text = self.editor.read(cx).text().to_string();
+        self.vim_go(&text, vim::after_delete(&text, end, false), window, cx);
     }
 
     /// Keeps `text`, whole lines when `linewise`, in the register typed with `"` (appending to
@@ -1014,6 +1237,33 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         Count1 => 1, Count2 => 2, Count3 => 3, Count4 => 4, Count5 => 5,
         Count6 => 6, Count7 => 7, Count8 => 8, Count9 => 9,
     );
+    macro_rules! objects {
+        ($element:expr, $($action:ident => $object:expr, $around:expr);* $(;)?) => {
+            $element$(.on_action(cx.listener(|this, _: &$action, window, cx| {
+                this.vim_object($object, $around, window, cx);
+            })))*
+        };
+    }
+    use vim::Object::{Pair, Quote, Word};
+    let element = objects!(
+        element,
+        InnerWord => Word, false;
+        AroundWord => Word, true;
+        InnerDoubleQuote => Quote('"'), false;
+        AroundDoubleQuote => Quote('"'), true;
+        InnerSingleQuote => Quote('\''), false;
+        AroundSingleQuote => Quote('\''), true;
+        InnerBacktick => Quote('`'), false;
+        AroundBacktick => Quote('`'), true;
+        InnerParen => Pair('(', ')'), false;
+        AroundParen => Pair('(', ')'), true;
+        InnerBrace => Pair('{', '}'), false;
+        AroundBrace => Pair('{', '}'), true;
+        InnerBracket => Pair('[', ']'), false;
+        AroundBracket => Pair('[', ']'), true;
+        InnerAngle => Pair('<', '>'), false;
+        AroundAngle => Pair('<', '>'), true;
+    );
     element
         .on_action(cx.listener(|this, _: &LineStart, window, cx| {
             // After a digit, 0 is one more.
@@ -1095,6 +1345,27 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &Change, window, cx| {
             this.vim_operator(Operator::Change, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &YankOperator, window, cx| {
+            this.vim_operator(Operator::Yank, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Indent, window, cx| {
+            this.vim_operator(Operator::Indent, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Outdent, window, cx| {
+            this.vim_operator(Operator::Outdent, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Lowercase, window, cx| {
+            this.vim_operator(Operator::Lowercase, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Uppercase, window, cx| {
+            this.vim_operator(Operator::Uppercase, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ToggleCase, window, cx| {
+            this.vim_operator(Operator::ToggleCase, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ToggleCaseHere, window, cx| {
+            this.vim_toggle_case(window, cx);
         }))
         .on_action(cx.listener(|this, _: &DeleteToEnd, window, cx| {
             this.vim.visual = None;

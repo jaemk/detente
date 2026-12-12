@@ -25,12 +25,33 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `i`, `a` | insert before or after the cursor |
 | `v`, `V` | visual and visual line mode |
 | `y y`, `Y` | copy the cursor's line |
+| `~` | swap the case of the cursor's character and move past it |
 
-Counts work (`3w`, `12G`). Searches match the text as typed, not a pattern, and case counts. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
+Counts work (`3w`, `12G`). `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
 
 ## Visual modes
 
-Motions and searches move one end of the selection. `o` moves the cursor to the other end, `y` copies and returns to normal mode, and `d` and `c` delete and change the selection. Escape, or the mode's own key, leaves the mode.
+Motions and searches move one end of the selection, and a text object (`iw`, `a(`, ...) selects it. `o` moves the cursor to the other end, `y` copies and returns to normal mode, `d` and `c` delete and change the selection, `>` and `<` indent it, and `u`, `U`, and `~` lowercase, uppercase, and swap its case. Escape, or the mode's own key, leaves the mode.
+
+## Operators
+
+| Keys | Does |
+|------|------|
+| `d` | delete |
+| `c` | change: delete, then insert |
+| `y` | copy |
+| `>`, `<` | indent, outdent the lines by one level |
+| `gu`, `gU`, `g~` | lowercase, uppercase, swap case |
+
+An operator works on what the motion or text object typed after it covers, and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
+
+Text objects:
+
+| Keys | Covers |
+|------|--------|
+| `iw`, `aw` | the word (or punctuation, or blanks); `aw` with the blanks after it |
+| `i" a"`, `i' a'`, `` i` a` `` | the string around the cursor in its line, else the next; `a` with its quotes |
+| `i( a(` (`ib ab`), `i{ a{` (`iB aB`), `i[ a[`, `i< a<` | inside the brackets around the cursor, or with them; a count goes further out |
 
 ## Delete and change
 
@@ -42,7 +63,7 @@ On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mo
 - `dd` and `cc` cover the cursor's line (`cc` keeps its line break). `D` and `C` cover the rest of the line.
 - A count before the operator and one after multiply: `2d3w` deletes six words.
 
-What they remove is copied to the clipboard and kept in the unnamed register. On a revision's file they do nothing and say it is read-only.
+What they remove is copied to the clipboard and kept in the unnamed register. On a revision's file they (and every operator but `y`) do nothing and say it is read-only.
 
 ## Put and registers
 
@@ -70,4 +91,4 @@ l = ""
 
 ## Not built yet
 
-Patterns in searches, searches and marks as an operator's motion, operators other than `y`, `d`, and `c`, and vim keys in the conflict view.
+Searches and marks as an operator's motion, and vim keys in the conflict view.
