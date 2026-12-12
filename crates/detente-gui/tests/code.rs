@@ -263,6 +263,68 @@ fn notes_are_drawn_in_rows_below_their_lines(cx: &mut TestAppContext) {
     assert_eq!(spacer_rows(cx), 0);
 }
 
+#[gpui::test]
+fn highlights_follow_edits(cx: &mut TestAppContext) {
+    use detente_core::command::{Columns, Lines, Owner, Style};
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let mark = |cx: &mut VisualTestContext, id, line, note: Option<&str>| {
+        view.update(cx, |v, cx| {
+            let lines = Lines {
+                start: line,
+                end: line,
+            };
+            let note = note.map(str::to_owned);
+            v.highlight(id, lines, Style::Info, Owner::Agent, note, cx);
+        });
+        cx.run_until_parked();
+    };
+    let places = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.highlights
+                .iter()
+                .map(|h| {
+                    (
+                        h.id,
+                        h.lines.start,
+                        h.lines.end,
+                        h.columns.map(|c| (c.start, c.end)),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    mark(cx, 1, 2, Some("Calls it"));
+    mark(cx, 2, 2, None);
+    // `helper` in `    helper();`.
+    view.update(cx, |v, cx| v.narrow(2, Columns { start: 5, end: 11 }, cx));
+    cx.run_until_parked();
+
+    // A line added above moves them down.
+    cx.simulate_input("// x\n");
+    cx.run_until_parked();
+    assert_eq!(places(cx), vec![(1, 3, 3, None), (2, 3, 3, Some((5, 11)))]);
+
+    // A highlight added afterwards leaves them where the edit took them.
+    mark(cx, 3, 1, None);
+    assert_eq!(
+        places(cx),
+        vec![(1, 3, 3, None), (2, 3, 3, Some((5, 11))), (3, 1, 1, None)]
+    );
+    assert_eq!(view.read_with(cx, |v, cx| v.note_rows(cx))[0].0, 2);
+
+    // Text typed before a column range moves its columns.
+    view.update_in(cx, |v, window, cx| {
+        v.editor.update(cx, |state, cx| {
+            let at = gpui::component::input::Position::new(2, 0);
+            state.set_cursor_position(at, window, cx);
+        });
+    });
+    cx.simulate_input("  ");
+    cx.run_until_parked();
+    assert_eq!(places(cx)[1], (2, 3, 3, Some((7, 13))));
+}
+
 /// `repo()` with a second definition of `helper`, in `util.rs`.
 fn two_definitions() -> (tempfile::TempDir, Repo) {
     let (dir, repo) = repo();

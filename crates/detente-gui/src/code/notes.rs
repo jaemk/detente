@@ -20,8 +20,8 @@ use super::CodeView;
 /// A note of the shown file.
 #[derive(Clone)]
 pub(super) struct Note {
-    id: u64,
-    lines: Lines,
+    pub(super) id: u64,
+    pub(super) lines: Lines,
     text: SharedString,
     color: Hsla,
 }

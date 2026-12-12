@@ -222,6 +222,8 @@ struct Decorations {
     ruler: OverviewRulerDecorationCollection,
     /// The label and color of each gutter bar, in the same order.
     labels: RefCell<Vec<(gpui::SharedString, Hsla)>>,
+    /// The highlight of each gutter bar, in the same order: its range follows edits.
+    ids: RefCell<Vec<u64>>,
 }
 
 /// The width of the gutter strip highlights are marked in, wide enough for a label.
@@ -332,6 +334,12 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.follow_edits(cx);
+            }
+        })
+        .detach();
         let decorations = editor.update(cx, |state, cx| {
             let gutter = state.create_gutter_decorations_collection(Vec::new(), cx);
             state.set_gutter_decorations_width(px(GUTTER_WIDTH), cx);
@@ -340,6 +348,7 @@ impl CodeView {
                 gutter,
                 ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
                 labels: RefCell::default(),
+                ids: RefCell::default(),
             }
         });
         let notes = Rc::new(notes::NoteRows::new(&editor, decorations.gutter.clone()));
@@ -1435,6 +1444,7 @@ impl CodeView {
         let shown = self.shown.borrow().clone();
         let theme = cx.theme();
         let color = |style: Style| style_color(style, theme);
+        let mut ids = Vec::new();
         let mut notes = Vec::new();
         let drawn: Vec<(std::ops::Range<usize>, Hsla, String)> = self
             .highlights
@@ -1445,12 +1455,14 @@ impl CodeView {
                     Some(columns) => columns.byte_range(h.lines, &text),
                     None => h.lines.byte_range(&text),
                 }?;
+                ids.push(h.id);
                 let note = h.note.as_deref();
                 notes.push(note.map(|note| notes::Note::new(h.id, h.lines, note, color(h.style))));
                 Some((range, color(h.style), badge(h.owner, h.id)))
             })
             .collect();
         *self.notes.notes.borrow_mut() = notes;
+        *self.decorations.ids.borrow_mut() = ids;
         let fills = drawn
             .iter()
             .map(|(range, color, _)| {
@@ -1482,6 +1494,49 @@ impl CodeView {
         self.decorations.ruler.set(ruler, cx);
         self.editor
             .update(cx, |state, cx| state.refresh_spacers(cx));
+    }
+
+    /// Moves the shown file's highlights to the lines (and columns) edits took their ranges
+    /// to, so drawing them again and listing them keep up with the text.
+    fn follow_edits(&mut self, cx: &App) {
+        let ids = self.decorations.ids.borrow().clone();
+        if ids.is_empty() {
+            return;
+        }
+        let ranges = self.decorations.gutter.get_ranges(cx);
+        if ranges.len() != ids.len() {
+            return;
+        }
+        let text = self.editor.read(cx).text();
+        let len = text.len();
+        let line_of = |byte: usize| text.byte_to_line_idx(byte.min(len), ropey::LineType::LF);
+        // The 1-based column of the character at `byte`, in characters.
+        let column_of = |byte: usize| {
+            let byte = byte.min(len);
+            let start = text.line_to_byte_idx(line_of(byte), ropey::LineType::LF);
+            text.byte_to_char_idx(byte) - text.byte_to_char_idx(start) + 1
+        };
+        for (range, id) in ranges.iter().zip(ids) {
+            let Some(h) = self.highlights.iter_mut().find(|h| h.id == id) else {
+                continue;
+            };
+            let end = range.end.max(range.start);
+            h.lines = Lines {
+                start: line_of(range.start) + 1,
+                end: line_of(end) + 1,
+            };
+            if h.columns.is_some() {
+                h.columns = Some(Columns {
+                    start: column_of(range.start),
+                    end: column_of(end),
+                });
+            }
+        }
+        for note in self.notes.notes.borrow_mut().iter_mut().flatten() {
+            if let Some(h) = self.highlights.iter().find(|h| h.id == note.id) {
+                note.lines = h.lines;
+            }
+        }
     }
 
     /// The repository shown.
