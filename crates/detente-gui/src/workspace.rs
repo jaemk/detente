@@ -862,6 +862,23 @@ impl Workspace {
     /// Searches for the definitions a diff view asks for off the UI thread, then shows them in
     /// a code view tab of the focused pane, with the picker when there are several; the diff's
     /// status bar says what was found (REVIEW-8).
+    /// Lists what the user did in diff view `diff` in the activity list (WORKSP-10).
+    fn record_user_did(
+        &mut self,
+        diff: &Entity<DiffView>,
+        done: &crate::activity::UserDid,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self
+            .tabs()
+            .find(|tab| tab.view.diff() == Some(diff))
+            .map(|tab| tab.id);
+        if let Some(view) = view {
+            self.record_user(view, done.clone(), cx);
+        }
+    }
+
     /// Shows the file and line a diff view asked for in a code view of the focused pane, where
     /// definitions and references are a key away (REVIEW-8).
     fn open_file_of_diff(
@@ -1061,6 +1078,8 @@ impl Workspace {
                     .detach();
                 cx.subscribe_in(&view, window, Self::open_definition)
                     .detach();
+                cx.subscribe_in(&view, window, Self::record_user_did)
+                    .detach();
                 self.add_tab(target, View::Diff(view))?
             }
         };
@@ -1114,6 +1133,8 @@ impl Workspace {
                 cx.subscribe_in(&view, window, Self::open_file_of_diff)
                     .detach();
                 cx.subscribe_in(&view, window, Self::open_definition)
+                    .detach();
+                cx.subscribe_in(&view, window, Self::record_user_did)
                     .detach();
                 self.add_tab(target, View::Diff(view))?
             }

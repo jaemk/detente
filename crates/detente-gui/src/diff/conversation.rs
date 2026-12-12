@@ -120,6 +120,12 @@ impl DiffView {
                     Ok(item) => {
                         if let Some(pull) = this.pull.as_mut() {
                             pull.timeline.push(item);
+                            let did = crate::activity::Did::Commented {
+                                number: pull.number,
+                                lines: None,
+                                pending: false,
+                            };
+                            cx.emit(crate::activity::UserDid { path: None, did });
                         }
                         this.comment
                             .update(cx, |state, cx| state.set_value("", window, cx));

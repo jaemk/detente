@@ -1,6 +1,8 @@
 //! New comments on a pull request's lines, in a pending review that is submitted as Comment,
 //! Approve, or Request changes, or discarded (REVIEW-6).
 
+use std::path::PathBuf;
+
 use detente_core::diff::Row;
 use detente_core::github::{Client, NewThread, ReviewEvent, Side};
 use gpui::component::button::{Button, ButtonVariants};
@@ -9,6 +11,7 @@ use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Task, Window, div, prelude::*, px};
 
 use super::{DiffView, GitHub, Item};
+use crate::activity::{Did, UserDid};
 
 /// The thread a comment `body` on `rows` of file `path` starts: on the new side, unless the
 /// last row was removed, from the first of the rows with a line on that side to the last.
@@ -226,6 +229,14 @@ impl DiffView {
                 match result {
                     Ok(thread) => {
                         if let Some(pull) = this.pull.as_mut() {
+                            cx.emit(UserDid {
+                                path: Some(PathBuf::from(&thread.path)),
+                                did: Did::Commented {
+                                    number: pull.number,
+                                    lines: super::thread_lines(&thread),
+                                    pending: in_review,
+                                },
+                            });
                             pull.threads.push(thread);
                         }
                         if this.drafting == Some(rows) {
@@ -412,6 +423,10 @@ impl DiffView {
                                 thread.comments.retain(|c| !c.pending);
                             }
                             pull.threads.retain(|t| !t.comments.is_empty());
+                            let did = Did::Discarded {
+                                number: pull.number,
+                            };
+                            cx.emit(UserDid { path: None, did });
                         }
                         // Thread indexes may have moved.
                         this.replying = None;
@@ -554,7 +569,18 @@ impl DiffView {
                 .label(label)
                 .disabled(sending)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let result = this.submit_review(event, window, cx).map(Task::detach);
+                    let number = this.pull.as_ref().map_or(0, |p| p.number);
+                    // Listed as the user's once GitHub has it.
+                    let result = this.submit_review(event, window, cx).map(|sent| {
+                        cx.spawn(async move |this, cx| {
+                            if sent.await {
+                                let did = Did::Submitted { number, event };
+                                let _ =
+                                    this.update(cx, |_, cx| cx.emit(UserDid { path: None, did }));
+                            }
+                        })
+                        .detach()
+                    });
                     this.report(result, cx);
                 }))
         };
