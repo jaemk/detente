@@ -14,17 +14,17 @@ use std::ops::Range;
 
 use detente_core::navigate::{Location, is_word};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveText, IntoElement,
-    ListAlignment, ListOffset, ListState, SharedString, StyledText, WeakEntity, Window, div, list,
-    prelude::*, px,
+    AnyElement, AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable, Hsla,
+    InteractiveText, IntoElement, ListAlignment, ListOffset, ListState, SharedString, StyledText,
+    WeakEntity, Window, div, list, prelude::*, px,
 };
 
 use crate::code::CodeView;
 
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
-    AcceptTheirsThenOurs, ApplyEdit, ContinueOperation, EditResult, MagicWand, MarkResolved,
-    NextConflict, PreviousConflict, Reopen, SkipOperation,
+    AcceptTheirsThenOurs, ApplyEdit, ContinueOperation, EditResult, GoForward, MagicWand,
+    MarkResolved, NextConflict, PreviousConflict, Reopen, SkipOperation,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -147,6 +147,10 @@ pub struct ConflictView {
     pub editing: Option<(Cursor, Entity<EditorState>)>,
     /// The code view last opened by `open_definition`.
     pub code: Option<Entity<CodeView>>,
+    /// The window this view is in, which a code view opened from it goes back to.
+    window: AnyWindowHandle,
+    /// The code window gone back from, which forward shows again (NAVIGA-3).
+    pub forward: Option<AnyWindowHandle>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
     /// Whether the next abort runs: the first one asks.
@@ -181,6 +185,8 @@ impl ConflictView {
         let operation = repo.as_ref().and_then(Repo::operation);
         let mut view = ConflictView {
             operation,
+            window: window.window_handle(),
+            forward: None,
             confirm_abort: false,
             overwrite: None,
             written: BTreeMap::new(),
@@ -399,17 +405,50 @@ impl ConflictView {
         cx: &mut Context<Self>,
     ) {
         let opening = crate::code::open_choices(repo, rev, found, cx);
+        // Back from the code view's first location comes here again, to this conflict.
+        let (view, window, cursor, file) =
+            (cx.entity().downgrade(), self.window, self.cursor, self.file);
+        let came_from = std::rc::Rc::new(move |code: AnyWindowHandle, cx: &mut App| {
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                let _ = view.update(cx, |this, cx| {
+                    match cursor {
+                        Some(cursor) => this.go(Some(cursor)),
+                        None => this.show(file),
+                    }
+                    this.forward = Some(code);
+                    cx.notify();
+                });
+            });
+        });
+        // A new trip drops the window gone back from.
+        self.forward = None;
         cx.spawn(async move |this, cx| {
             let opened = opening.await;
             let _ = this.update(cx, |this, cx| {
                 match opened {
-                    Ok((_, code)) => this.code = Some(code),
+                    Ok((_, code)) => {
+                        code.update(cx, |code, _| code.came_from = Some(came_from));
+                        this.code = Some(code);
+                    }
                     Err(error) => this.status = format!("could not open a window: {error:#}"),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Shows the code window gone back from, if it is still open (NAVIGA-3).
+    pub fn go_forward(&mut self, cx: &mut App) {
+        let shown = self.forward.is_some_and(|code| {
+            code.update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        });
+        if !shown {
+            self.forward = None;
+            self.status = "nothing to go forward to".into();
+        }
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
@@ -922,6 +961,14 @@ impl Render for ConflictView {
                 this.step(Step::Abort, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &GoForward, _, cx| {
+                this.go_forward(cx);
+                cx.notify();
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
+            )
             .child(
                 v_flex()
                     .flex_1()

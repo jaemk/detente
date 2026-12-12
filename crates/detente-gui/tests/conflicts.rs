@@ -8,10 +8,10 @@ use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use detente_gui::conflicts::{self, ConflictView, Side};
 use detente_gui::{
-    AbortOperation, AcceptOurs, ContinueOperation, EditResult, MagicWand, MarkResolved,
-    SkipOperation,
+    AbortOperation, AcceptOurs, ContinueOperation, EditResult, GoBack, GoForward, MagicWand,
+    MarkResolved, SkipOperation,
 };
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 
 fn open(
     cx: &mut TestAppContext,
@@ -274,8 +274,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-#[gpui::test]
-fn definitions_open_in_each_side_revision(cx: &mut TestAppContext) {
+/// A merge where `main.rs` conflicts: ours calls `ours_fn`, defined in `ours.rs`, and theirs
+/// `theirs_fn`, in `theirs.rs`.
+fn side_definitions() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     git(d, &["init", "-q"]);
@@ -293,8 +294,13 @@ fn definitions_open_in_each_side_revision(cx: &mut TestAppContext) {
     git(d, &["add", "."]);
     git(d, &["commit", "-qm", "ours"]);
     git(d, &["merge", "-q", "topic"]);
+    dir
+}
 
-    let (session, repo) = detente_gui::load(d).unwrap();
+#[gpui::test]
+fn definitions_open_in_each_side_revision(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
     let (view, cx) = open(cx, session, Some(repo));
     let code = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |v, cx| {
@@ -337,6 +343,55 @@ fn definitions_open_in_each_side_revision(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |v, _| {
         assert_eq!(v.status, "no definition of theirs_fn in HEAD")
+    });
+}
+
+#[gpui::test]
+fn back_from_a_definition_returns_to_the_conflict(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let conflicts = cx.update(|window, _| window.window_handle());
+    let conflict = view.read_with(cx, |v, _| v.cursor);
+    assert!(conflict.is_some());
+
+    view.update(cx, |v, cx| {
+        v.open_definition(Side::Ours, "ours_fn".into(), cx)
+    });
+    cx.run_until_parked();
+    let code = view.read_with(cx, |v, _| v.code.clone().expect("a code view"));
+    let code_window = cx.update(|_, cx| {
+        cx.windows()
+            .into_iter()
+            .find(|w| *w != conflicts)
+            .expect("the code window")
+    });
+    // Moved away from the conflict in between, back returns to it.
+    view.update(cx, |v, _| v.cursor = None);
+
+    let code_cx = VisualTestContext::from_window(code_window, cx).into_mut();
+    code.update_in(code_cx, |c, window, cx| {
+        let focus = c.editor.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    code_cx.dispatch_action(GoBack);
+    code_cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.cursor, conflict);
+        assert_eq!(v.forward, Some(code_window));
+    });
+    assert_eq!(cx.update(|_, cx| cx.active_window()), Some(conflicts));
+
+    // Forward shows the code window again; with it closed there is nothing to go to.
+    cx.dispatch_action(GoForward);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.active_window()), Some(code_window));
+    code_cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    cx.dispatch_action(GoForward);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.forward, None);
+        assert_eq!(v.status, "nothing to go forward to");
     });
 }
 
