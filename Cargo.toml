@@ -7,10 +7,9 @@ exclude = ["fuzz"]
 [workspace.package]
 version = "0.4.1-dev"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jaemk/detente"
-homepage = "https://github.com/jaemk/detente"
 keywords = ["git", "merge", "conflict", "review", "github"]
 categories = ["command-line-utilities", "development-tools", "gui"]
 
