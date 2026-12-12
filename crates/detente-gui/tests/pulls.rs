@@ -639,6 +639,35 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         error.unwrap().starts_with("could not refresh"),
         "read again"
     );
+
+    // A held change is read once the box that held it closes.
+    assert_eq!(polled(vcx, "T7").1, None, "the baseline again");
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.replying = Some(0);
+            d.sync_error = None;
+        })
+    });
+    assert!(polled(vcx, "T8").1.is_some());
+    assert!(vcx.update(|_, cx| diff.read(cx).held));
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.replying = None;
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert!(!d.held);
+        assert!(
+            d.sync_error
+                .as_deref()
+                .unwrap()
+                .starts_with("could not refresh"),
+            "read again"
+        );
+    });
 }
 
 #[gpui::test]

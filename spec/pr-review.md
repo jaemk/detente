@@ -47,8 +47,9 @@ open in the conversation panel; a failure shows in the header and leaves the vie
 (`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
 While its window is in use, a shown pull request is asked every minute when it last changed
 (`Client::pull_updated_at`, a small query); when that moves, it is read again as Refresh does,
-unless the diff is limited to some commits or a reply or new comment box is open, when the
-header says it changed and Refresh reads it (`DiffView::polled`).
+unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
+being sent, when the header says it changed and it is read once that ends, or on Refresh
+(`DiffView::polled`).
 
 ## REVIEW-2 Overview
 
@@ -88,7 +89,9 @@ or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
 placeholder until Show diff; F7 passes over their changes. So do large files: over 5,000 changed
 lines, or over 1 MiB on a side (`LARGE_LINES`, `LARGE_BYTES`). A folded file's diff is not
-computed until shown, and an agent going to one of its lines shows it. Tree, over the list, shows it as a tree of directories, each
+computed until shown, and an agent going to one of its lines shows it. A binary file (by
+`git diff --numstat`) shows a placeholder with no Show diff, and a file that is not UTF-8 text
+shows an error in place of its diff. Tree, over the list, shows it as a tree of directories, each
 before its files; clicking one collapses or expands it, and showing a file expands the
 directories it is in.
 

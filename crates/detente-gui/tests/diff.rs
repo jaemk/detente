@@ -443,7 +443,9 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     vcx.simulate_keystrokes("alt-down");
     let (_, selected, _, error) = view(vcx);
     assert_eq!(selected, 1, "past the last hunk is the next file");
-    assert!(error.unwrap().starts_with("bin.dat: "), "not text");
+    assert_eq!(error, None);
+    let folded = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().read(cx).folded());
+    assert_eq!(folded, Some("Binary file, diff not shown"), "bin.dat");
     vcx.simulate_keystrokes("f8");
     assert_eq!(view(vcx).1, 2);
     vcx.simulate_keystrokes("f8");
@@ -461,7 +463,8 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
             d.step_file(-1, window, cx);
         })
     });
-    assert_eq!(state(vcx), (2, Some(0)));
+    // bin.dat, folded, is shown at once; a.rs is loading.
+    assert_eq!(state(vcx), (1, Some(0)));
     vcx.run_until_parked();
     assert_eq!(state(vcx), (0, None));
     vcx.simulate_keystrokes("f8 f8");
@@ -680,6 +683,50 @@ fn large_files_are_folded_and_not_diffed_until_shown(cx: &mut TestAppContext) {
     // An agent going to one of its lines shows it.
     show(vcx, "wide.txt", Some(0));
     assert_eq!(state(vcx), ("wide.txt".into(), None, 1));
+}
+
+#[gpui::test]
+fn binary_and_non_utf8_files_are_not_diffed_as_text(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("image.bin"), b"\x89PNG\0\x01\x02").unwrap();
+    std::fs::write(d.join("latin1.txt"), b"caf\xe9\n").unwrap();
+
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let show = |vcx: &mut VisualTestContext, path: &str, line: Option<usize>| {
+        vcx.update(|window, cx| {
+            view.update(cx, |d, cx| d.show_file(Path::new(path), line, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = view.read(cx);
+            (d.folded(), d.error.clone(), d.diff.rows.len())
+        })
+    };
+
+    // Binary stays folded, with nothing to show, even for an agent going to a line.
+    let binary = (Some("Binary file, diff not shown"), None, 0);
+    assert_eq!(show(vcx, "image.bin", None), binary);
+    assert_eq!(show(vcx, "image.bin", Some(0)), binary);
+    vcx.update(|window, cx| view.update(cx, |d, cx| d.show_folded(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| view.read(cx).folded()), binary.0);
+
+    // Text git diffs but that is not UTF-8 is an error, not an empty side.
+    assert_eq!(
+        show(vcx, "latin1.txt", None),
+        (
+            None,
+            Some("latin1.txt: not UTF-8 text, diff not shown".into()),
+            0
+        )
+    );
 }
 
 #[gpui::test]
