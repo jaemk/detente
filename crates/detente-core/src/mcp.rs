@@ -59,7 +59,11 @@ impl<'a> Server<'a> {
             dir,
             window: None,
             poll: Duration::from_millis(200),
-            github: Box::new(|| Ok(github::Client::new(github::http(github::token()?)))),
+            github: {
+                // One connection for the session: its token is read once.
+                let connection = github::Connection::new();
+                Box::new(move || connection.client())
+            },
             relabel: None,
             recent: None,
             watched: None,
