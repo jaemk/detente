@@ -271,17 +271,47 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     // GitHub answers a search by the kind and state it names.
     let sent = Arc::new(Mutex::new(Vec::<String>::new()));
     let record = sent.clone();
+    // Issue #7's state and labels, as closing, reopening, and labeling leave them.
+    let issue_state = Arc::new(Mutex::new(("OPEN", vec!["bug"])));
+    let changes = issue_state.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
         cx.set_global(GitHub(Arc::new(move || {
-            let record = record.clone();
+            let (record, changes) = (record.clone(), changes.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
+                let mut issue_state = changes.lock().unwrap();
+                if query.contains("closeIssue") || query.contains("reopenIssue") {
+                    assert_eq!(body["variables"]["issue"], "I_7");
+                    issue_state.0 = if query.contains("closeIssue") {
+                        "CLOSED"
+                    } else {
+                        "OPEN"
+                    };
+                    return Ok(json!({"data": {}}));
+                }
+                if query.contains("LabelsToLabelable") || query.contains("LabelsFromLabelable") {
+                    let name = match body["variables"]["labels"][0].as_str() {
+                        Some("L1") => "bug",
+                        _ => "ui",
+                    };
+                    issue_state.1.retain(|n| *n != name);
+                    if query.contains("addLabels") {
+                        issue_state.1.push(name);
+                    }
+                    return Ok(json!({"data": {}}));
+                }
+                if query.contains("labels(first: 100") {
+                    return Ok(json!({"data": {"repository": {"labels": {"nodes": [
+                        {"id": "L1", "name": "bug"}, {"id": "L2", "name": "ui"}]}}}}));
+                }
                 if query.contains("issue(number") {
+                    let labels: Vec<Value> =
+                        issue_state.1.iter().map(|n| json!({"name": n})).collect();
                     return Ok(json!({"data": {"repository": {"issue": {
                         "id": "I_7", "number": 7, "title": "Crash", "body": "It **crashes**",
-                        "url": "u7", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z",
-                        "author": {"login": "ann"}, "labels": {"nodes": [{"name": "bug"}]},
+                        "url": "u7", "state": issue_state.0, "createdAt": "2026-12-01T00:00:00Z",
+                        "author": {"login": "ann"}, "labels": {"nodes": labels},
                         "assignees": {"nodes": []},
                         "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [
                             {"__typename": "IssueComment", "id": "IC_1",
@@ -474,6 +504,50 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         shown.reply.read(cx).value().is_empty()
     });
     assert!(emptied, "the box is emptied once posted");
+
+    // Closing, reopening, and labeling change it on GitHub and read it again.
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let shown = ws
+                .read(cx)
+                .pull_list
+                .as_ref()
+                .unwrap()
+                .issue
+                .as_ref()
+                .unwrap();
+            let issue = shown.issue.as_ref().unwrap();
+            let names: Vec<String> = shown.repo_labels.iter().map(|(_, n)| n.clone()).collect();
+            (issue.state.clone(), issue.labels.clone(), names)
+        })
+    };
+    assert_eq!(
+        state(vcx),
+        (
+            "open".into(),
+            vec!["bug".into()],
+            vec!["bug".into(), "ui".into()]
+        )
+    );
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_issue_open(false, cx)));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).0, "closed");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_issue_open(true, cx)));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).0, "open");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_issue_label("ui", cx)));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).1, ["bug", "ui"], "added");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_issue_label("bug", cx)));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).1, ["ui"], "removed");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_issue_label("nope", cx)));
+    let error = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        list.issue.as_ref().unwrap().error.clone()
+    });
+    assert_eq!(error.as_deref(), Some("no label nope in the repository"));
+
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.close_issue(cx)));
     assert_eq!(
         shown(vcx),

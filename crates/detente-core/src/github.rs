@@ -963,6 +963,51 @@ impl Client {
             .collect()
     }
 
+    /// Closes the issue with node id `issue`, or reopens it.
+    pub fn set_issue_open(&mut self, issue: &str, open: bool) -> Result<(), String> {
+        let mutation = if open { "reopenIssue" } else { "closeIssue" };
+        let query = format!(
+            "mutation($issue: ID!) {{ {mutation}(input: {{issueId: $issue}}) {{ clientMutationId }} }}"
+        );
+        self.graphql(&query, json!({ "issue": issue })).map(drop)
+    }
+
+    /// The labels of `repository` as (node id, name), by name (up to 100).
+    pub fn repo_labels(
+        &mut self,
+        repository: &Repository,
+    ) -> Result<Vec<(String, String)>, String> {
+        let query = "query($owner: String!, $name: String!) { \
+             repository(owner: $owner, name: $name) { \
+             labels(first: 100, orderBy: {field: NAME, direction: ASC}) { nodes { id name } } } }";
+        let data = self.graphql(
+            query,
+            json!({ "owner": repository.owner, "name": repository.name }),
+        )?;
+        Ok(data["repository"]["labels"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| Some((n["id"].as_str()?.to_owned(), n["name"].as_str()?.to_owned())))
+            .collect())
+    }
+
+    /// Adds the labels with node ids `labels` to the issue or pull request with node id `to`,
+    /// or removes them.
+    pub fn set_labels(&mut self, to: &str, labels: &[String], add: bool) -> Result<(), String> {
+        let mutation = if add {
+            "addLabelsToLabelable"
+        } else {
+            "removeLabelsFromLabelable"
+        };
+        let query = format!(
+            "mutation($to: ID!, $labels: [ID!]!) {{ \
+             {mutation}(input: {{labelableId: $to, labelIds: $labels}}) {{ clientMutationId }} }}"
+        );
+        self.graphql(&query, json!({ "to": to, "labels": labels }))
+            .map(drop)
+    }
+
     /// Issue `number` of `repository` with all its comments.
     pub fn issue(&mut self, repository: &Repository, number: u64) -> Result<Issue, String> {
         let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
@@ -2190,6 +2235,42 @@ mod tests {
         let sent = sent.lock().unwrap();
         assert_eq!(sent[1]["variables"]["after"], "c1");
         assert_eq!(sent[2]["variables"]["number"], 8);
+    }
+
+    #[test]
+    fn issues_are_closed_reopened_and_labeled() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let pages = vec![
+            json!({"data": {"closeIssue": {"clientMutationId": null}}}),
+            json!({"data": {"reopenIssue": {"clientMutationId": null}}}),
+            json!({"data": {"repository": {"labels": {"nodes": [
+                {"id": "L1", "name": "bug"}, {"name": "no id"}, {"id": "L2", "name": "ui"}]}}}}),
+            json!({"data": {}}),
+            json!({"data": {}}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let repository = Repository {
+            owner: "o".into(),
+            name: "n".into(),
+        };
+        client.set_issue_open("I_1", false).unwrap();
+        client.set_issue_open("I_1", true).unwrap();
+        assert_eq!(
+            client.repo_labels(&repository).unwrap(),
+            [
+                ("L1".to_string(), "bug".to_string()),
+                ("L2".to_string(), "ui".to_string())
+            ]
+        );
+        client.set_labels("I_1", &["L1".into()], true).unwrap();
+        client.set_labels("I_1", &["L2".into()], false).unwrap();
+        let sent = sent.lock().unwrap();
+        let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
+        assert!(query(0).contains("closeIssue(input: {issueId: $issue})"));
+        assert!(query(1).contains("reopenIssue("));
+        assert!(query(3).contains("addLabelsToLabelable("));
+        assert!(query(4).contains("removeLabelsFromLabelable("));
+        assert_eq!(sent[3]["variables"], json!({"to": "I_1", "labels": ["L1"]}));
     }
 
     #[test]
