@@ -524,7 +524,8 @@ mod tests {
         std::fs::write(d.join("x.log"), "ignored\n").unwrap();
         git(d, &["rm", "-q", "gone.rs"]);
         git(d, &["commit", "-qam", "two"]);
-        std::fs::write(d.join("a.rs"), "z\n").unwrap();
+        // A different size, so git sees the change even within the index's timestamp.
+        std::fs::write(d.join("a.rs"), "zz\n").unwrap();
 
         let repo = Repo::discover(d).unwrap();
         let list = |base, rev, scope: Option<&str>| -> Vec<(String, Status)> {
