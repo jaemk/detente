@@ -162,7 +162,9 @@ Built: the panel lists each `open`, `open_diff`, `open_pr`, `highlight`, and `an
 the note's first line) with its file or scope, lines, a bar in the highlight's style, and its
 age; Previous, Next, and Clear buttons, alt-`]` and
 alt-`[` (and `]a` and `[a` in a code view in vim mode), and a collapsible header. Stepping skips entries whose view was closed or whose
-highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). Not
+highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). The
+list is virtualized, keeps the latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
+30 seconds while it has entries, so the ages move. Not
 yet: entries for the user's own actions.
 
 The side panel (this and the panels of questions, proposals, tours, findings, messages, and

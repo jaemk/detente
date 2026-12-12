@@ -466,8 +466,10 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
         })
     };
 
+    // One at a time: sent together, the two go out in either order.
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_resolved(0, true, cx)))
         .unwrap();
+    vcx.run_until_parked();
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_resolved(1, true, cx)))
         .unwrap();
     vcx.run_until_parked();

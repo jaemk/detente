@@ -2,6 +2,7 @@
 //! open, diff, pull request, and highlight, oldest first, to go back to or step through.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -9,10 +10,16 @@ use detente_core::command::{Lines, Style};
 use detente_core::navigate::Location;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, uniform_list};
 
 use crate::code::style_color;
 use crate::workspace::Workspace;
+
+/// The most entries the activity list keeps.
+pub const ACTIVITY_LIMIT: usize = 1000;
+
+/// How often the activity list is drawn again for its ages.
+const AGE_EVERY: Duration = Duration::from_secs(30);
 
 /// What a command did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +123,8 @@ pub fn age(elapsed: Duration) -> String {
 
 impl Workspace {
     /// Adds an entry to the activity list.
+    /// Past [`ACTIVITY_LIMIT`] entries the oldest goes. While the list has entries, it is drawn
+    /// again every [`AGE_EVERY`] so their ages move.
     pub fn record(&mut self, view: u64, path: Option<PathBuf>, did: Did, cx: &mut Context<Self>) {
         self.activity.push(Activity {
             view,
@@ -123,6 +132,30 @@ impl Workspace {
             did,
             at: Instant::now(),
         });
+        if self.activity.len() > ACTIVITY_LIMIT {
+            let over = self.activity.len() - ACTIVITY_LIMIT;
+            self.activity.drain(..over);
+            self.activity_at = self.activity_at.and_then(|at| at.checked_sub(over));
+        }
+        if !self.ageing {
+            self.ageing = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(AGE_EVERY).await;
+                    let more = this.update(cx, |this, cx| {
+                        this.ageing = !this.activity.is_empty();
+                        if this.ageing && !this.activity_collapsed {
+                            cx.notify();
+                        }
+                        this.ageing
+                    });
+                    if !more.unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         cx.notify();
     }
 
@@ -241,49 +274,59 @@ impl Workspace {
         }
         let collapsed = self.activity_collapsed;
         let theme = cx.theme();
-        let (muted, active, fg) = (theme.muted_foreground, theme.list_active, theme.foreground);
-        let now = Instant::now();
-        let is_live = self.live_check(cx);
-        let rows: Vec<AnyElement> = if collapsed {
-            Vec::new()
-        } else {
-            self.activity
-                .iter()
-                .enumerate()
-                .map(|(i, entry)| {
-                    let live = is_live(entry);
-                    let color = match entry.did {
-                        Did::Highlighted { style, .. } => style_color(style, cx.theme()),
-                        _ => muted.opacity(0.4),
-                    };
-                    h_flex()
-                        .id(("activity", i))
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .text_sm()
-                        .text_color(if live { fg } else { muted })
-                        .when(!live, |d| d.opacity(0.6))
-                        .when(self.activity_at == Some(i), |d| d.bg(active))
-                        .hover(|d| d.bg(active))
-                        .child(div().w(px(3.)).h_4().flex_none().bg(color))
-                        .child(div().min_w_0().flex_1().truncate().child(entry.summary()))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(age(now.saturating_duration_since(entry.at))),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Err(error) = this.show_activity(i, window, cx) {
-                                log::info!("{error}");
-                            }
-                        }))
-                        .into_any_element()
-                })
-                .collect()
-        };
+        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        // Only the entries in view are built.
+        let rows = (!collapsed).then(|| {
+            uniform_list(
+                "activity-list",
+                self.activity.len(),
+                cx.processor(|this, range: Range<usize>, _window, cx| {
+                    let is_live = this.live_check(cx);
+                    let now = Instant::now();
+                    let theme = cx.theme();
+                    let (muted, active, fg) =
+                        (theme.muted_foreground, theme.list_active, theme.foreground);
+                    range
+                        .filter_map(|i| Some((i, this.activity.get(i)?)))
+                        .map(|(i, entry)| {
+                            let live = is_live(entry);
+                            let color = match entry.did {
+                                Did::Highlighted { style, .. } => style_color(style, cx.theme()),
+                                _ => muted.opacity(0.4),
+                            };
+                            h_flex()
+                                .id(("activity", i))
+                                .gap_2()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(if live { fg } else { muted })
+                                .when(!live, |d| d.opacity(0.6))
+                                .when(this.activity_at == Some(i), |d| d.bg(active))
+                                .hover(|d| d.bg(active))
+                                .child(div().w(px(3.)).h_4().flex_none().bg(color))
+                                .child(div().min_w_0().flex_1().truncate().child(entry.summary()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(age(now.saturating_duration_since(entry.at))),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Err(error) = this.show_activity(i, window, cx) {
+                                        log::info!("{error}");
+                                    }
+                                }))
+                                .into_any_element()
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.activity_scroll)
+            .flex_1()
+            .min_h_0()
+        });
         let button =
             |id: &'static str, label: &'static str| Button::new(id).ghost().xsmall().label(label);
         let header = h_flex()
@@ -334,7 +377,6 @@ impl Workspace {
                 .min_h_0()
                 .gap_1()
                 .p_3()
-                .overflow_y_scroll()
                 .child(header)
                 .children(rows)
                 .into_any_element(),

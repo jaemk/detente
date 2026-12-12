@@ -174,6 +174,8 @@ pub struct DiffView {
     list: UniformListScrollHandle,
     /// The pull request the diff is of (REVIEW-1), from its merge base to its head.
     pub pull: Option<PullRequest>,
+    /// Where each of the pull request's files is in its `files`, by path.
+    pull_files: HashMap<String, usize>,
     /// Whether the pull request's description is shown.
     pub description: bool,
     /// Why the last change sent to GitHub failed.
@@ -384,6 +386,7 @@ impl DiffView {
             focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
             pull: None,
+            pull_files: HashMap::new(),
             label: None,
             status: None,
             searching: None,
@@ -459,6 +462,9 @@ impl DiffView {
         if self.pull.as_ref().map(|p| &p.head_oid) != Some(&pull.head_oid) {
             self.committed.clear();
         }
+        self.pull_files = (pull.files.iter().enumerate())
+            .map(|(at, file)| (file.path.clone(), at))
+            .collect();
         self.pull = Some(pull);
         self.full_range = None;
         self.range_start = None;
@@ -1637,7 +1643,13 @@ impl DiffView {
     pub fn viewed(&self, path: &Path) -> Option<Viewed> {
         let pull = self.pull.as_ref()?;
         let path = path.to_str()?;
-        pull.files.iter().find(|f| f.path == path).map(|f| f.viewed)
+        // Asked for every listed file on every frame: by the index, checked, else searched.
+        let indexed = (self.pull_files.get(path))
+            .and_then(|at| pull.files.get(*at))
+            .filter(|f| f.path == path);
+        indexed
+            .or_else(|| pull.files.iter().find(|f| f.path == path))
+            .map(|f| f.viewed)
     }
 
     /// The pull request's review progress (REVIEW-3): files viewed of the files listed, and
