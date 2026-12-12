@@ -121,6 +121,14 @@ impl Workspace {
             }
             None => {
                 let id = self.mark(view, lines, Style::Info, Owner::User, None, cx)?;
+                let did = crate::activity::Did::Highlighted {
+                    highlight: id,
+                    lines,
+                    style: Style::Info,
+                    note: None,
+                };
+                let path = Some(selected.view.path.clone());
+                self.record_user(view, crate::activity::UserDid { path, did }, cx);
                 cx.notify();
                 Ok(Some(id))
             }
