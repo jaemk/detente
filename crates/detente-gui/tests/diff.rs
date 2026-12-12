@@ -603,7 +603,7 @@ fn generated_files_are_collapsed_until_shown(cx: &mut TestAppContext) {
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let d = view1.read(cx);
-            (d.path().display().to_string(), d.generated_collapsed())
+            (d.path().display().to_string(), d.folded().is_some())
         })
     };
     let generated: Vec<bool> =
@@ -622,10 +622,64 @@ fn generated_files_are_collapsed_until_shown(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("f8 f8");
     assert_eq!(state(vcx).0, "b.rs");
     vcx.simulate_keystrokes("shift-f8 shift-f8");
-    vcx.update(|_, cx| view1.update(cx, |d, cx| d.show_generated(cx)));
+    vcx.update(|window, cx| view1.update(cx, |d, cx| d.show_folded(window, cx)));
+    vcx.run_until_parked();
     assert_eq!(state(vcx), ("Cargo.lock".into(), false), "shown on request");
     vcx.simulate_keystrokes("f8 shift-f8");
     assert_eq!(state(vcx), ("Cargo.lock".into(), false), "and stays shown");
+}
+
+#[gpui::test]
+fn large_files_are_folded_and_not_diffed_until_shown(cx: &mut TestAppContext) {
+    use detente_gui::diff::{LARGE_BYTES, LARGE_LINES};
+
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // Over the changed lines limit, and one line over the bytes limit.
+    std::fs::write(d.join("many.txt"), "x\n".repeat(LARGE_LINES + 1)).unwrap();
+    std::fs::write(d.join("wide.txt"), "y".repeat(LARGE_BYTES + 1) + "\n").unwrap();
+
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = view.read(cx);
+            (
+                d.path().display().to_string(),
+                d.folded(),
+                d.diff.rows.len(),
+            )
+        })
+    };
+    let show = |vcx: &mut VisualTestContext, path: &str, line: Option<usize>| {
+        vcx.update(|window, cx| {
+            view.update(cx, |d, cx| d.show_file(Path::new(path), line, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+    };
+
+    show(vcx, "many.txt", None);
+    assert_eq!(
+        state(vcx),
+        ("many.txt".into(), Some("Large file, diff not shown"), 0)
+    );
+    vcx.update(|window, cx| view.update(cx, |d, cx| d.show_folded(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx), ("many.txt".into(), None, LARGE_LINES + 1));
+
+    show(vcx, "wide.txt", None);
+    assert_eq!(
+        state(vcx),
+        ("wide.txt".into(), Some("Large file, diff not shown"), 0)
+    );
+    // An agent going to one of its lines shows it.
+    show(vcx, "wide.txt", Some(0));
+    assert_eq!(state(vcx), ("wide.txt".into(), None, 1));
 }
 
 #[gpui::test]

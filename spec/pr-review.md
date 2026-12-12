@@ -86,7 +86,9 @@ unviewed) at once and then on GitHub in the background; when GitHub refuses, the
 and the header shows why (`crates/detente-gui/tests/pulls.rs`). Files marked `linguist-generated`
 or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`/`.min.css`, and
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
-placeholder until Show diff; F7 passes over their changes. Tree, over the list, shows it as a tree of directories, each
+placeholder until Show diff; F7 passes over their changes. So do large files: over 5,000 changed
+lines, or over 1 MiB on a side (`LARGE_LINES`, `LARGE_BYTES`). A folded file's diff is not
+computed until shown, and an agent going to one of its lines shows it. Tree, over the list, shows it as a tree of directories, each
 before its files; clicking one collapses or expands it, and showing a file expands the
 directories it is in.
 

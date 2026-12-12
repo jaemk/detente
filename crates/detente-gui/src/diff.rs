@@ -235,8 +235,11 @@ pub struct DiffView {
     pub filter: Entity<InputState>,
     /// Whether the file list leaves out files marked viewed.
     pub unviewed_only: bool,
-    /// Generated files whose diff is shown; the others show a placeholder (REVIEW-3).
-    pub shown_generated: HashSet<PathBuf>,
+    /// Folded files (generated or large) whose diff is shown on request; the others show a
+    /// placeholder (REVIEW-3).
+    pub shown_folded: HashSet<PathBuf>,
+    /// Whether the shown file's diff was folded, not computed.
+    pub skipped: bool,
     /// The pull request's full range, while the diff is limited to part of it (REVIEW-7).
     pub full_range: Option<(String, Option<String>)>,
     /// The first commit of the commits the diff is limited to, when it is.
@@ -290,24 +293,35 @@ pub fn filter_matches(filter: &str, path: &Path) -> bool {
     })
 }
 
+/// Bytes past which a file's diff is folded until asked for: either side that large.
+pub const LARGE_BYTES: usize = 1 << 20;
+
+/// Changed lines past which a file's diff is folded until asked for.
+pub const LARGE_LINES: usize = 5_000;
+
 /// The diff of `path` from `base`, where it was at `from` when renamed, to `rev` (the work tree
-/// when `None`). A file missing on one side diffs as empty there.
+/// when `None`). A file missing on one side diffs as empty there. With `limit`, a side over
+/// [`LARGE_BYTES`] gives `None` instead, without diffing.
 pub fn compute(
     repo: &Repo,
     path: &Path,
     from: Option<&Path>,
     base: &str,
     rev: Option<&str>,
-) -> Result<Diff, String> {
+    limit: bool,
+) -> Result<Option<Diff>, String> {
     match (
         repo.read(Some(base), from.unwrap_or(path)),
         repo.read(rev, path),
     ) {
         (Err(_), Err(error)) => Err(format!("{}: {error}", path.display())),
-        (old, new) => Ok(Diff::lines(
-            &old.unwrap_or_default(),
-            &new.unwrap_or_default(),
-        )),
+        (old, new) => {
+            let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
+            if limit && old.len().max(new.len()) > LARGE_BYTES {
+                return Ok(None);
+            }
+            Ok(Some(Diff::lines(&old, &new)))
+        }
     }
 }
 
@@ -414,7 +428,8 @@ impl DiffView {
             filter: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Filter: path, *.rs, !test")),
             unviewed_only: false,
-            shown_generated: HashSet::new(),
+            shown_folded: HashSet::new(),
+            skipped: false,
             full_range: None,
             range_start: None,
             tree: false,
@@ -826,7 +841,8 @@ impl DiffView {
             .map_or(Path::new(""), |f| f.path.as_path())
     }
 
-    /// Lists the changed files again, keeping the shown one when it is still changed.
+    /// Lists the changed files again, keeping the shown one when it is still changed. Its diff
+    /// is computed off the UI thread.
     pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let files = changed(
             &self.repo,
@@ -837,8 +853,15 @@ impl DiffView {
         let shown = self.path().to_path_buf();
         let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
         self.files = files;
-        self.select(selected, window, cx);
+        self.select_later(selected, false, window, cx);
         Ok(())
+    }
+
+    /// Whether `file`'s diff is folded without computing it: generated, or with more changed
+    /// lines than [`LARGE_LINES`], and not shown on request.
+    fn folds_unseen(&self, file: &Changed) -> bool {
+        !self.shown_folded.contains(&file.path)
+            && (file.generated || file.additions + file.deletions > LARGE_LINES)
     }
 
     /// Shows file `index` at its first change.
@@ -846,13 +869,17 @@ impl DiffView {
         let Some(file) = self.files.get(index) else {
             return;
         };
-        let computed = compute(
-            &self.repo,
-            &file.path,
-            file.from.as_deref(),
-            &self.base,
-            self.rev.as_deref(),
-        );
+        let computed = match self.folds_unseen(file) {
+            true => Ok(None),
+            false => compute(
+                &self.repo,
+                &file.path,
+                file.from.as_deref(),
+                &self.base,
+                self.rev.as_deref(),
+                !self.shown_folded.contains(&file.path),
+            ),
+        };
         self.show(index, computed, window, cx);
     }
 
@@ -868,12 +895,17 @@ impl DiffView {
         let Some(file) = self.files.get(index) else {
             return;
         };
+        if self.folds_unseen(file) {
+            self.show(index, Ok(None), window, cx);
+            return;
+        }
         self.loading = Some(index);
+        let limit = !self.shown_folded.contains(&file.path);
         let (repo, path, from) = (self.repo.clone(), file.path.clone(), file.from.clone());
         let (base, rev) = (self.base.clone(), self.rev.clone());
         let wanted = path.clone();
         let computed = cx.background_spawn(async move {
-            compute(&repo, &path, from.as_deref(), &base, rev.as_deref())
+            compute(&repo, &path, from.as_deref(), &base, rev.as_deref(), limit)
         });
         cx.spawn_in(window, async move |this, cx| {
             let computed = computed.await;
@@ -894,11 +926,11 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Shows `computed`, the diff of file `index`, at its first change.
+    /// Shows `computed`, the diff of file `index`, at its first change; `None` folds it.
     fn show(
         &mut self,
         index: usize,
-        computed: Result<Diff, String>,
+        computed: Result<Option<Diff>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -908,8 +940,9 @@ impl DiffView {
         self.selected = index;
         self.loading = None;
         let path = file.path.clone();
+        self.skipped = matches!(computed, Ok(None));
         let (diff, error) = match computed {
-            Ok(diff) => (diff, None),
+            Ok(diff) => (diff.unwrap_or_default(), None),
             Err(error) => (Diff::default(), Some(error)),
         };
         let first = diff.hunks().first().copied().unwrap_or(0);
@@ -931,7 +964,8 @@ impl DiffView {
     }
 
     /// Shows the changed file `path` at line `line` of its new version (its first change when
-    /// `None`, or when the line is not in the new version).
+    /// `None`, or when the line is not in the new version). A line asked for in a folded file
+    /// shows its diff. A file of a commit already shown is not diffed again.
     pub fn show_file(
         &mut self,
         path: &Path,
@@ -944,14 +978,26 @@ impl DiffView {
             .iter()
             .position(|f| f.path == path)
             .ok_or(format!("{} did not change", path.display()))?;
-        self.select(index, window, cx);
+        if line.is_some() {
+            self.shown_folded.insert(path.to_path_buf());
+        }
+        // The work tree may have changed since; a commit has not.
+        let shown = index == self.selected
+            && self.loading.is_none()
+            && self.rev.is_some()
+            && self.error.is_none()
+            && !self.skipped;
+        if !shown {
+            self.select(index, window, cx);
+        }
         let row = line.and_then(|line| {
             self.diff.rows.iter().position(|row| match row {
                 Row::Same { new, .. } | Row::Added { new } => *new == line,
                 Row::Removed { .. } => false,
             })
         });
-        if let Some(row) = row {
+        let first = || self.diff.hunks().first().copied();
+        if let Some(row) = row.or_else(|| shown.then(first).flatten()) {
             self.move_to(row, window, cx);
         }
         Ok(())
@@ -1300,7 +1346,7 @@ impl DiffView {
     /// Goes to the next hunk, or the next listed file's first.
     pub fn next_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.cursor;
-        let hunks = if self.generated_collapsed() {
+        let hunks = if self.folded().is_some() {
             Vec::new()
         } else {
             self.diff.hunks()
@@ -1314,7 +1360,7 @@ impl DiffView {
     /// Goes to the previous hunk, or the previous listed file's last.
     pub fn previous_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.cursor;
-        let hunks = if self.generated_collapsed() {
+        let hunks = if self.folded().is_some() {
             Vec::new()
         } else {
             self.diff.hunks()
@@ -1354,18 +1400,30 @@ impl DiffView {
         }
     }
 
-    /// Whether the shown file is generated, vendored, or a lock file and its diff is not
-    /// shown (REVIEW-3).
-    pub fn generated_collapsed(&self) -> bool {
-        self.files
-            .get(self.selected)
-            .is_some_and(|f| f.generated && !self.shown_generated.contains(&f.path))
+    /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
+    /// file, or large (over [`LARGE_LINES`] changed lines or [`LARGE_BYTES`] on a side), and
+    /// was not shown on request (REVIEW-3).
+    pub fn folded(&self) -> Option<&'static str> {
+        let file = self.files.get(self.selected)?;
+        if self.shown_folded.contains(&file.path) {
+            return None;
+        }
+        if file.generated {
+            Some("Generated file, diff not shown")
+        } else if self.skipped {
+            Some("Large file, diff not shown")
+        } else {
+            None
+        }
     }
 
-    /// Shows the diff of the shown generated file.
-    pub fn show_generated(&mut self, cx: &mut Context<Self>) {
+    /// Shows the diff of the shown folded file, computed off the UI thread.
+    pub fn show_folded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path().to_path_buf();
-        self.shown_generated.insert(path);
+        self.shown_folded.insert(path);
+        if self.skipped {
+            self.select_later(self.selected, false, window, cx);
+        }
         cx.notify();
     }
 
@@ -3043,7 +3101,7 @@ impl Render for DiffView {
                     .child(rows),
             )
             .child(self.ruler(cx));
-        let body = if self.generated_collapsed() {
+        let body = if let Some(why) = self.folded() {
             v_flex()
                 .flex_1()
                 .min_h_0()
@@ -3051,12 +3109,12 @@ impl Render for DiffView {
                 .justify_center()
                 .gap_2()
                 .text_color(muted)
-                .child("Generated file, diff not shown")
+                .child(why)
                 .child(
                     Button::new("show-generated")
                         .small()
                         .label("Show diff")
-                        .on_click(cx.listener(|this, _, _, cx| this.show_generated(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.show_folded(window, cx))),
                 )
                 .into_any_element()
         } else {
