@@ -23,6 +23,9 @@ impl std::error::Error for Error {}
 /// The ref holding the last review snapshot (WORKSP-9).
 pub const REVIEWED_REF: &str = "refs/detente/reviewed/last";
 
+/// The message of the error for a file read as text that is not UTF-8.
+pub const NOT_TEXT: &str = "not UTF-8 text";
+
 /// A work tree.
 #[derive(Debug, Clone)]
 pub struct Repo {
@@ -183,7 +186,7 @@ impl Repo {
             match self.git(&["show", &spec]) {
                 Ok(bytes) => String::from_utf8(bytes).map_err(|_| Error {
                     command: format!("show {spec}"),
-                    message: "not UTF-8 text".into(),
+                    message: NOT_TEXT.into(),
                 }),
                 Err(_) if !required => Ok(String::new()),
                 Err(e) => Err(e),

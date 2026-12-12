@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use crate::git::{Error, Repo};
+use crate::git::{Error, NOT_TEXT, Repo};
 
 /// A place in a file of some revision.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -276,7 +276,7 @@ impl Repo {
         };
         String::from_utf8(bytes).map_err(|_| Error {
             command: format!("read {shown}"),
-            message: "not UTF-8 text".into(),
+            message: NOT_TEXT.into(),
         })
     }
 }

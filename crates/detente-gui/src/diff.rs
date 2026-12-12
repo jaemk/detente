@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
-use detente_core::git::Repo;
+use detente_core::git::{NOT_TEXT, Repo};
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -190,6 +190,8 @@ pub struct DiffView {
     pub refreshing: bool,
     /// When GitHub last said the pull request changed, to tell when it did again.
     pub updated_seen: Option<String>,
+    /// Whether a change on GitHub waits for what held it (see [`DiffView::polled`]) to end.
+    pub held: bool,
     /// Whether the loop checking for a change on GitHub is going.
     polling: bool,
     /// Whether a check is out.
@@ -314,6 +316,11 @@ pub fn compute(
         repo.read(Some(base), from.unwrap_or(path)),
         repo.read(rev, path),
     ) {
+        // Not an empty side: text git does not find binary can still not be UTF-8.
+        (Err(error), _) | (_, Err(error)) if error.message == NOT_TEXT => Err(format!(
+            "{}: not UTF-8 text, diff not shown",
+            path.display()
+        )),
         (Err(_), Err(error)) => Err(format!("{}: {error}", path.display())),
         (old, new) => {
             let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
@@ -388,6 +395,7 @@ impl DiffView {
             unresolved_only: false,
             refreshing: false,
             updated_seen: None,
+            held: false,
             polling: false,
             asking: false,
             expanded: HashSet::new(),
@@ -437,6 +445,10 @@ impl DiffView {
             collapsed_dirs: HashSet::new(),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+            this.release_held(window, cx)
+        })
+        .detach();
         view.select(0, window, cx);
         view
     }
@@ -497,7 +509,8 @@ impl DiffView {
     /// Takes GitHub's answer for when the pull request last changed. The first one is the
     /// baseline. A later one that differs reads the pull request again, unless that would drop
     /// something the user is in the middle of (a diff limited to some commits, a reply or new
-    /// comment box open): then the header says it changed, and Refresh reads it.
+    /// comment box open, a comment being sent): then the header says it changed, and it is
+    /// read once that ends, or on Refresh.
     pub fn polled(&mut self, at: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(seen) = self.updated_seen.replace(at.clone()) else {
             return;
@@ -510,11 +523,29 @@ impl DiffView {
             self.updated_seen = Some(seen);
             return;
         }
-        if self.full_range.is_none() && self.replying.is_none() && self.drafting.is_none() {
-            let _ = self.refresh_pull(window, cx);
-        } else {
+        if self.holds_refresh() {
+            self.held = true;
             self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
             cx.notify();
+        } else {
+            let _ = self.refresh_pull(window, cx);
+        }
+    }
+
+    /// Whether reading the pull request again now would drop something the user is in the
+    /// middle of.
+    fn holds_refresh(&self) -> bool {
+        self.full_range.is_some()
+            || self.replying.is_some()
+            || self.drafting.is_some()
+            || self.sending
+    }
+
+    /// Reads the pull request again when a held change (see [`DiffView::polled`]) is no
+    /// longer held. Runs whenever the view changes.
+    fn release_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held && !self.refreshing && !self.holds_refresh() {
+            let _ = self.refresh_pull(window, cx);
         }
     }
 
@@ -532,6 +563,7 @@ impl DiffView {
         }
         let (root, url) = (self.repo.root().to_path_buf(), pull.url.clone());
         self.refreshing = true;
+        self.held = false;
         // The next check sets the baseline again, from what this reads.
         self.updated_seen = None;
         self.sync_error = None;
@@ -860,8 +892,9 @@ impl DiffView {
     /// Whether `file`'s diff is folded without computing it: generated, or with more changed
     /// lines than [`LARGE_LINES`], and not shown on request.
     fn folds_unseen(&self, file: &Changed) -> bool {
-        !self.shown_folded.contains(&file.path)
-            && (file.generated || file.additions + file.deletions > LARGE_LINES)
+        file.binary
+            || !self.shown_folded.contains(&file.path)
+                && (file.generated || file.additions + file.deletions > LARGE_LINES)
     }
 
     /// Shows file `index` at its first change.
@@ -1415,6 +1448,9 @@ impl DiffView {
     /// was not shown on request (REVIEW-3).
     pub fn folded(&self) -> Option<&'static str> {
         let file = self.files.get(self.selected)?;
+        if file.binary {
+            return Some("Binary file, diff not shown");
+        }
         if self.shown_folded.contains(&file.path) {
             return None;
         }
@@ -3112,6 +3148,8 @@ impl Render for DiffView {
             )
             .child(self.ruler(cx));
         let body = if let Some(why) = self.folded() {
+            // A binary file has no text to diff.
+            let binary = self.files.get(self.selected).is_some_and(|f| f.binary);
             v_flex()
                 .flex_1()
                 .min_h_0()
@@ -3120,12 +3158,16 @@ impl Render for DiffView {
                 .gap_2()
                 .text_color(muted)
                 .child(why)
-                .child(
-                    Button::new("show-generated")
-                        .small()
-                        .label("Show diff")
-                        .on_click(cx.listener(|this, _, window, cx| this.show_folded(window, cx))),
-                )
+                .when(!binary, |d| {
+                    d.child(
+                        Button::new("show-generated")
+                            .small()
+                            .label("Show diff")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.show_folded(window, cx)),
+                            ),
+                    )
+                })
                 .into_any_element()
         } else {
             body.into_any_element()

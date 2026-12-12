@@ -31,6 +31,8 @@ pub struct Changed {
     /// Lines added and removed; 0 for a binary file.
     pub additions: usize,
     pub deletions: usize,
+    /// Whether git finds the file binary, on either side.
+    pub binary: bool,
     /// Whether the file is generated, vendored, or a lock file (REVIEW-3): by the work tree's
     /// `linguist-generated` or `linguist-vendored` attribute, else by its name.
     pub generated: bool,
@@ -96,7 +98,7 @@ impl Repo {
     ) -> Result<Vec<Changed>, Error> {
         // `added<TAB>deleted<TAB>path`, with `-` for both counts of a binary file. A renamed
         // file's path is empty, and its old and new paths are the next two records.
-        let mut counts: HashMap<PathBuf, (usize, usize)> = HashMap::new();
+        let mut counts: HashMap<PathBuf, (usize, usize, bool)> = HashMap::new();
         let out = self.git_with(numstat, env, b"")?;
         let mut records = out.split(|b| *b == 0);
         while let Some(record) = records.next() {
@@ -105,7 +107,12 @@ impl Repo {
             if let (Some(added), Some(deleted), Some(path)) =
                 (parts.next(), parts.next(), parts.next())
             {
-                let count = (added.parse().unwrap_or(0), deleted.parse().unwrap_or(0));
+                let binary = added == "-" && deleted == "-";
+                let count = (
+                    added.parse().unwrap_or(0),
+                    deleted.parse().unwrap_or(0),
+                    binary,
+                );
                 let path = match path.is_empty() {
                     true => records.nth(1).map(String::from_utf8_lossy),
                     false => Some(path.into()),
@@ -135,13 +142,14 @@ impl Repo {
                 Some(new) => (Some(path(first)), path(new)),
                 None => (None, path(first)),
             };
-            let (additions, deletions) = counts.get(&path).copied().unwrap_or_default();
+            let (additions, deletions, binary) = counts.get(&path).copied().unwrap_or_default();
             changed.push(Changed {
                 path,
                 from,
                 status,
                 additions,
                 deletions,
+                binary,
                 generated: false,
             });
         }
@@ -568,19 +576,26 @@ mod tests {
         // Line counts, untracked files and binary ones included.
         std::fs::write(d.join("a.rs"), "z\nw\nv").unwrap();
         std::fs::write(d.join("bin"), b"\0\x01").unwrap();
-        let counts: Vec<(String, usize, usize)> = repo
+        let counts: Vec<(String, usize, usize, bool)> = repo
             .changed("HEAD", None, None)
             .unwrap()
             .into_iter()
-            .map(|c| (c.path.display().to_string(), c.additions, c.deletions))
+            .map(|c| {
+                (
+                    c.path.display().to_string(),
+                    c.additions,
+                    c.deletions,
+                    c.binary,
+                )
+            })
             .collect();
         assert_eq!(
             counts,
             [
-                (".gitignore".to_string(), 1, 0),
-                ("a.rs".to_string(), 3, 1),
-                ("bin".to_string(), 0, 0),
-                ("src/new.rs".to_string(), 1, 0),
+                (".gitignore".to_string(), 1, 0, false),
+                ("a.rs".to_string(), 3, 1, false),
+                ("bin".to_string(), 0, 0, true),
+                ("src/new.rs".to_string(), 1, 0, false),
             ]
         );
 

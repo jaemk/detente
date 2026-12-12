@@ -26,6 +26,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A binary file in a diff shows "Binary file, diff not shown" instead of an empty diff, and a file that is not UTF-8 text shows an error instead of being diffed as all added or all removed.
+- A change on GitHub held while a reply or comment box was open, a comment was sent, or the diff was limited to some commits is read once that ends; before, it waited for Refresh.
 - A pull request tab with text written and not sent (a reply, new comment, review summary, or conversation comment) is marked `*`, is not closed by `close`, and the window asks before closing or quitting; before, the text was lost.
 - A review submitted from an agent's command is listed in the activity list once GitHub has it, not before: a refused one is not listed.
 - git runs with `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, and no standard input: reading the status for the file tree no longer takes `index.lock` from the user's own git commands, a fetch that needs credentials fails instead of waiting on the terminal, and git never reads the MCP server's input.
