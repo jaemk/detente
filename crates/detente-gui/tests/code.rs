@@ -361,6 +361,50 @@ fn saving_over_a_change_on_disk_takes_a_second_save(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_a_window_with_unsaved_edits_asks_first(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    cx.simulate_input("x");
+    assert!(!cx.simulate_close(), "held back");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert!(v.modified(cx), "still open, still edited")
+    });
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+
+    assert!(!cx.simulate_close());
+    cx.simulate_prompt_answer("Discard");
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| cx.windows().len()), 0, "the window is gone");
+}
+
+#[gpui::test]
+fn quitting_with_unsaved_edits_asks_first(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    cx.simulate_input("x");
+    cx.update(|_, cx| detente_gui::guard::quit(cx));
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| assert!(v.modified(cx), "not quit"));
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+}
+
+#[gpui::test]
+fn closing_a_saved_window_does_not_ask(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (_view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    cx.simulate_input("x");
+    cx.simulate_keystrokes(&format!("{}-s", detente_gui::SECONDARY));
+    assert!(cx.simulate_close());
+    assert!(!cx.has_pending_prompt());
+}
+
+#[gpui::test]
 fn unsaved_edits_survive_navigation(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));

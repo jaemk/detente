@@ -77,4 +77,5 @@ find (secondary-f), and replace (cmd-shift-f or ctrl-h). Secondary-s writes the 
 and the header marks a file with unsaved edits as modified. Navigating to another file keeps
 the unsaved text and restores it on return; it is only written by saving, and its tab is not
 closed. Saving a file that changed on disk since it was read keeps the disk contents and says
-so; saving again overwrites them.
+so; saving again overwrites them. Closing a window, or quitting, while a tab has unsaved edits
+asks first (Discard or Cancel; `crates/detente-gui/src/guard.rs`).

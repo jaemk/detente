@@ -1659,6 +1659,31 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_a_workspace_window_with_unsaved_edits_asks_first(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(
+        cx,
+        Target::Focused,
+        open(dir.path(), "a.rs", None, Some(lines(2, 3))),
+    )
+    .unwrap();
+    let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.simulate_input("x");
+    assert!(!vcx.simulate_close(), "held back");
+    assert!(vcx.has_pending_prompt());
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read(|cx| cx.windows().len()), 1);
+    assert!(!vcx.simulate_close());
+    vcx.simulate_prompt_answer("Discard");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read(|cx| cx.windows().len()), 0);
+}
+
+#[gpui::test]
 fn the_side_panel_is_resized_and_hidden(cx: &mut TestAppContext) {
     use detente_gui::workspace::{MIN_SIDE_WIDTH, SIDE_WIDTH};
     cx.update(detente_gui::init);

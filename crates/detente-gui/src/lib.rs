@@ -17,6 +17,7 @@ pub mod conflicts;
 pub mod diff;
 pub mod findings;
 pub mod follow;
+pub mod guard;
 pub mod highlights;
 pub mod instance;
 pub mod messages;
@@ -458,7 +459,7 @@ pub fn init(cx: &mut App) {
     gpui::init(cx);
     cx.bind_keys(key_bindings());
     cx.set_menus(menus());
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| guard::quit(cx));
     cx.on_action(|_: &NewWindow, cx| {
         if let Err(error) = instance::new_window(cx) {
             log::error!("{error}");

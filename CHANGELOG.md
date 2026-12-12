@@ -19,6 +19,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In vim mode the cursor is a block in normal and visual modes.
 - The conversation panel's sections are cards under bold headings on a tinted background, the pull request description is a tinted block, and the pull request title and the activity heading are bold.
 
+### Fixed
+
+- Closing a window or quitting while a file has unsaved edits asks whether to discard them; before, the edits were dropped silently.
+
 ## [0.3.2] - 2026-12-11
 
 ### Added
