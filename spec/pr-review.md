@@ -26,8 +26,10 @@ panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs
 panel's other tabs, All pull requests and Issues, search every pull request or issue of the
 repository on GitHub (`Client::items`, up to 50, most recently updated first) as the box is
 typed in, once typing pauses for 300 ms, with Open, Closed, and All filters; the box takes
-GitHub's search syntax (`label:bug`, `author:ann`). A pull request opens in the window as
-above. An issue opens in the panel in place of the lists (`Client::issue`, read off the UI
+GitHub's search syntax (`label:bug`, `author:ann`), less the qualifiers that would leave the
+repository or kind (`repo:`, `org:`, `user:`, `owner:`, `type:`, `is:pr`, `is:issue`), which are
+dropped. Refresh reads the lists and the shown tab's search again. A pull request opens in the
+window as above. An issue opens in the panel in place of the lists (`Client::issue`, read off the UI
 thread): its state, title, author, date, labels, and assignees, its description and every
 comment as Markdown, and a box whose Comment (or secondary-enter) posts a comment and adds it
 below once GitHub has it. Close issue (Reopen issue when closed) changes its state, each label

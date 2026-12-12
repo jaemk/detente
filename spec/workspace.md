@@ -198,8 +198,10 @@ revision shown); a revision has none. Not yet: keyboard navigation of the tree.
 
 `detente [PATH]` on a repository without conflicts opens a workspace window on its current
 state: the diff of the work tree from `HEAD` when anything changed, else the top-level README (or
-the first file listed) in a code view. A repository with a `github.com` remote also lists its
-pull requests (REVIEW-1). Not a repository: a window with the reason.
+the first file listed) in a code view; PATH a file shows that file. A repository with a
+`github.com` remote also lists its pull requests (REVIEW-1), on the list's last tab. A
+repository with nothing to show (no files) keeps its window open, saying why in the empty pane.
+Not a repository, or a merge whose state can't be read: a window with the reason.
 
 Built: `Workspace::open_repository` and `start::open_window` in
 `crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`).

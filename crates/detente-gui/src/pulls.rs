@@ -162,6 +162,17 @@ impl Workspace {
         Ok(())
     }
 
+    /// Reads the list panel's lists again, and the search of the shown tab.
+    pub fn refresh_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.list_pulls(cx)?;
+        self.run_item_search(window, cx);
+        Ok(())
+    }
+
     /// Closes the pull request list, focusing the shown view so keys reach the window when the
     /// focus was in the list's boxes.
     pub fn close_pull_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -369,8 +380,8 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .label(if list.loading { "Reading" } else { "Refresh" })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Err(error) = this.list_pulls(cx) {
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Err(error) = this.refresh_list(window, cx) {
                                     log::info!("{error}");
                                 }
                             })),

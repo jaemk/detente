@@ -30,6 +30,8 @@ pub struct ShownIssue {
     pub picking: bool,
     /// Whether the issue is being closed, reopened, or labeled.
     pub changing: bool,
+    /// Counts reads, so a read another one replaced is dropped.
+    pub read_id: u64,
 }
 
 impl Workspace {
@@ -64,6 +66,7 @@ impl Workspace {
             repo_labels: Vec::new(),
             picking: false,
             changing: false,
+            read_id: 0,
         });
         self.read_issue(cx);
     }
@@ -79,7 +82,8 @@ impl Workspace {
         };
         shown.loading = true;
         shown.error = None;
-        let number = shown.number;
+        shown.read_id += 1;
+        let (number, read_id) = (shown.number, shown.read_id);
         let connect = cx.default_global::<GitHub>().clone();
         let read = cx.background_spawn(async move {
             let repo = detente_core::git::Repo::discover(&root).map_err(|e| e.to_string())?;
@@ -94,14 +98,28 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(shown) = this.shown_issue(number) else {
+                // A read another one replaced is dropped.
+                let Some(shown) = this.shown_issue(number).filter(|s| s.read_id == read_id) else {
                     return;
                 };
                 shown.loading = false;
                 match read {
                     Ok((issue, labels)) => {
-                        shown.issue = Some(issue);
-                        shown.repo_labels = labels;
+                        // The issue's row in the search results shows it as now read.
+                        let row = this
+                            .pull_list
+                            .as_mut()
+                            .and_then(|l| l.search.as_mut())
+                            .and_then(|s| s.items.iter_mut().find(|i| i.number == number));
+                        if let Some(row) = row {
+                            row.state = issue.state.clone();
+                            row.labels = issue.labels.clone();
+                            row.comments = issue.comments.len() as u64;
+                        }
+                        if let Some(shown) = this.shown_issue(number) {
+                            shown.issue = Some(issue);
+                            shown.repo_labels = labels;
+                        }
                     }
                     Err(error) => shown.error = Some(error),
                 }
@@ -133,12 +151,23 @@ impl Workspace {
         let Some(issue) = shown.issue.as_ref() else {
             return;
         };
-        let Some((label, _)) = shown.repo_labels.iter().find(|(_, n)| n == name) else {
+        // A label the issue has is removed by its own id, so it need not be among the
+        // repository's labels read; one to add must be.
+        let applied = issue.labels.iter().position(|n| n == name);
+        let label = match applied {
+            Some(at) => issue.label_ids.get(at),
+            None => shown
+                .repo_labels
+                .iter()
+                .find(|(_, n)| n == name)
+                .map(|(id, _)| id),
+        };
+        let Some(label) = label else {
             shown.error = Some(format!("no label {name} in the repository"));
             cx.notify();
             return;
         };
-        let add = !issue.labels.iter().any(|n| n == name);
+        let add = applied.is_none();
         let labels = vec![label.clone()];
         shown.picking = false;
         self.change_issue(cx, move |client, id| client.set_labels(id, &labels, add));

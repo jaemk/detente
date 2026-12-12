@@ -19,6 +19,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Closing the pull request list while typing in its search box focuses the shown view, so keys work without a click.
+- `detente PATH` with a file shows that file; with a repository that has no files it keeps the window open and says why, instead of quitting; and a merge whose state can't be read is reported instead of opening the workspace.
+- The list panel's Refresh searches the shown tab again, a search drops qualifiers that would leave the repository (`repo:`, `org:`), and an issue's row follows it after closing, reopening, labeling, or commenting.
+- A label on an issue is removed by its own id, so labels past the repository's first 100 can be removed; a slower earlier read of an issue no longer replaces a newer one.
 
 ## [0.4.0] - 2026-12-12
 

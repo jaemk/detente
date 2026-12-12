@@ -525,6 +525,8 @@ pub struct Issue {
     pub state: String,
     pub author: Option<String>,
     pub labels: Vec<String>,
+    /// The node ids of `labels`, in order.
+    pub label_ids: Vec<String>,
     pub assignees: Vec<String>,
     /// When it was opened (RFC 3339).
     pub created_at: String,
@@ -928,11 +930,31 @@ impl Client {
             Open::All => "",
         };
         let repo = format!("repo:{repository}");
-        let q = [repo.as_str(), kind, open, text.trim(), "sort:updated-desc"]
-            .into_iter()
-            .filter(|part| !part.is_empty())
+        // Qualifiers that would widen the search past this repository and kind are dropped:
+        // a result is opened as a number of this repository.
+        let scoped = text
+            .split_whitespace()
+            .filter(|word| {
+                let word = word.to_ascii_lowercase();
+                ![
+                    "repo:", "org:", "user:", "owner:", "type:", "is:pr", "is:issue",
+                ]
+                .iter()
+                .any(|q| word.starts_with(q))
+            })
             .collect::<Vec<_>>()
             .join(" ");
+        let q = [
+            repo.as_str(),
+            kind,
+            open,
+            scoped.as_str(),
+            "sort:updated-desc",
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
         let data = self.graphql(query, json!({ "q": q, "limit": limit.clamp(1, 100) }))?;
         data["search"]["nodes"]
             .as_array()
@@ -1013,7 +1035,7 @@ impl Client {
         let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
              repository(owner: $owner, name: $name) { issue(number: $number) { \
              id number title body url state createdAt author { login ... on User { name } } \
-             labels(first: 20) { nodes { name } } assignees(first: 20) { nodes { login } } \
+             labels(first: 20) { nodes { id name } } assignees(first: 20) { nodes { login } } \
              comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
                __typename id createdAt author { login ... on User { name } } body url } } } } }";
         let variables = |after: &Value| {
@@ -1045,6 +1067,7 @@ impl Client {
                 .to_ascii_lowercase(),
             author: timeline::handle(&node["author"]),
             labels: names(&node["labels"], "name"),
+            label_ids: names(&node["labels"], "id"),
             assignees: names(&node["assignees"], "login"),
             created_at: node["createdAt"].as_str().unwrap_or_default().to_owned(),
             comments: Vec::new(),
@@ -2135,7 +2158,7 @@ mod tests {
                 &repository,
                 Kind::Issues,
                 Open::Open,
-                " label:bug crash ",
+                " label:bug repo:x/y Org:z is:pr crash ",
                 30,
             )
             .unwrap();
@@ -2180,7 +2203,7 @@ mod tests {
             json!({"data": {"repository": {"issue": {
                 "id": "I_1", "number": 7, "title": "Crash", "body": "It crashes", "url": "u",
                 "state": "CLOSED", "createdAt": "s", "author": {"login": "ann", "name": "Ann"},
-                "labels": {"nodes": [{"name": "bug"}]}, "assignees": {"nodes": [{"login": "cy"}]},
+                "labels": {"nodes": [{"id": "L1", "name": "bug"}]}, "assignees": {"nodes": [{"login": "cy"}]},
                 "comments": {"pageInfo": {"hasNextPage": true, "endCursor": "c1"},
                     "nodes": [comment("IC_1")]},
             }}}}),
@@ -2213,6 +2236,7 @@ mod tests {
                 vec!["cy".to_string()]
             )
         );
+        assert_eq!(issue.label_ids, ["L1"]);
         let bodies: Vec<_> = issue
             .comments
             .iter()

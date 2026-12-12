@@ -618,13 +618,36 @@ pub fn serve() -> anyhow::Result<()> {
     }
 }
 
-/// Runs the app on the repository containing `dir` until its window is closed.
-pub fn run(dir: &Path) {
-    let loaded = load(dir);
-    // Without conflicts, a repository opens as a workspace showing its current state.
-    let repository = match &loaded {
-        Err(_) => Repo::discover(dir).ok(),
-        Ok(_) => None,
+/// Runs the app on the repository containing `path` (a directory, or a file to show) until its
+/// window is closed.
+pub fn run(path: &Path) {
+    let (dir, file) = match path.parent() {
+        Some(parent) if path.is_file() => (parent, Some(path)),
+        _ => (path, None),
+    };
+    // `Path::parent` of a bare file name is empty.
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    // Conflicts show in their view; without any, a repository opens as a workspace showing
+    // its current state. A session that can't be read is said, not passed over.
+    enum Start {
+        Conflicts(Session, Repo),
+        Workspace(Repo, Option<std::path::PathBuf>),
+        Message(String),
+    }
+    let start = match Repo::discover(dir) {
+        Err(error) => Start::Message(error.to_string()),
+        Ok(repo) => match Session::load(&repo) {
+            Err(error) => Start::Message(error.to_string()),
+            Ok(session) if session.files.is_empty() && session.other.is_empty() => {
+                let file = file.and_then(|file| start::within(&repo, file));
+                Start::Workspace(repo, file)
+            }
+            Ok(session) => Start::Conflicts(session, repo),
+        },
     };
     application().run(move |cx| {
         init(cx);
@@ -632,14 +655,12 @@ pub fn run(dir: &Path) {
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");
         }
-        let opened = match loaded {
-            Ok((session, repo)) => conflicts::open(session, Some(repo), cx).map(drop),
-            Err(_) if repository.is_some() => repository
-                .map(|repo| start::open_window(repo, cx))
-                .transpose()
-                .map(drop)
-                .map_err(anyhow::Error::msg),
-            Err(message) => open_window("detente", cx, |_, _| Home {
+        let opened = match start {
+            Start::Conflicts(session, repo) => conflicts::open(session, Some(repo), cx).map(drop),
+            Start::Workspace(repo, file) => {
+                start::open_window(repo, file, cx).map_err(anyhow::Error::msg)
+            }
+            Start::Message(message) => open_window("detente", cx, |_, _| Home {
                 message: message.into(),
             })
             .map(drop),

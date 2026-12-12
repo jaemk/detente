@@ -306,8 +306,11 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                         {"id": "L1", "name": "bug"}, {"id": "L2", "name": "ui"}]}}}}));
                 }
                 if query.contains("issue(number") {
-                    let labels: Vec<Value> =
-                        issue_state.1.iter().map(|n| json!({"name": n})).collect();
+                    let labels: Vec<Value> = issue_state
+                        .1
+                        .iter()
+                        .map(|n| json!({"id": if *n == "bug" { "L1" } else { "L2" }, "name": n}))
+                        .collect();
                     return Ok(json!({"data": {"repository": {"issue": {
                         "id": "I_7", "number": 7, "title": "Crash", "body": "It **crashes**",
                         "url": "u7", "state": issue_state.0, "createdAt": "2026-12-01T00:00:00Z",
@@ -426,9 +429,9 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     settle(vcx);
     assert_eq!(shown(vcx), (ListTab::Issues, vec![7], false));
 
-    let sent = sent.lock().unwrap().clone();
+    let queries = sent.lock().unwrap().clone();
     assert_eq!(
-        sent,
+        queries,
         [
             "repo:o/n is:pr is:open sort:updated-desc",
             "repo:o/n is:pr is:closed sort:updated-desc",
@@ -532,6 +535,16 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_issue_open(false, cx)));
     vcx.run_until_parked();
     assert_eq!(state(vcx).0, "closed");
+    let row = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let item = &list.search.as_ref().unwrap().items[0];
+        (item.number, item.state.clone(), item.comments)
+    });
+    assert_eq!(
+        row,
+        (7, "closed".into(), 1),
+        "the search row follows the issue as read again"
+    );
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_issue_open(true, cx)));
     vcx.run_until_parked();
     assert_eq!(state(vcx).0, "open");
@@ -569,4 +582,13 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         (ListTab::Issues, vec![7], false),
         "the key shows issues"
     );
+
+    // Refresh searches the shown tab again.
+    let before = sent.lock().unwrap().len();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
+        .unwrap();
+    settle(vcx);
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), before + 1);
+    assert!(sent.last().unwrap().contains("is:issue"));
 }

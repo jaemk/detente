@@ -1947,13 +1947,34 @@ fn a_repository_opens_on_its_changes_else_a_file(cx: &mut TestAppContext) {
 
     // The work tree has an edit: its diff is shown.
     let repo = detente_core::git::Repo::discover(d).unwrap();
-    cx.update(|cx| detente_gui::start::open_window(repo.clone(), cx))
+    cx.update(|cx| detente_gui::start::open_window(repo.clone(), None, cx))
         .unwrap();
     assert_eq!(shown(cx), (true, false));
 
-    // Clean, the first file is shown (this repository has no README).
-    git(d, &["commit", "-qam", "two"]);
-    cx.update(|cx| detente_gui::start::open_window(repo, cx))
+    // A file given is shown instead, found from a path outside the root's spelling.
+    let file = detente_gui::start::within(&repo, &d.join("./b.rs"));
+    assert_eq!(file, Some(PathBuf::from("b.rs")));
+    assert_eq!(detente_gui::start::within(&repo, Path::new("/")), None);
+    cx.update(|cx| detente_gui::start::open_window(repo.clone(), file, cx))
         .unwrap();
     assert_eq!(shown(cx), (false, true));
+
+    // Clean, the first file is shown (this repository has no README).
+    git(d, &["commit", "-qam", "two"]);
+    cx.update(|cx| detente_gui::start::open_window(repo, None, cx))
+        .unwrap();
+    assert_eq!(shown(cx), (false, true));
+
+    // A repository without files keeps its window open and says why.
+    let empty = tempfile::tempdir().unwrap();
+    git(empty.path(), &["init", "-q"]);
+    let repo = detente_core::git::Repo::discover(empty.path()).unwrap();
+    cx.update(|cx| detente_gui::start::open_window(repo, None, cx))
+        .unwrap();
+    cx.run_until_parked();
+    let notice = cx.update(|cx| {
+        let w = cx.global::<Instance>().windows.last().unwrap().clone();
+        w.workspace.read(cx).notice.clone()
+    });
+    assert!(notice.unwrap().ends_with("has no files"));
 }
