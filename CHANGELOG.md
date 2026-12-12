@@ -22,6 +22,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Closing a window or quitting while a file has unsaved edits asks whether to discard them; before, the edits were dropped silently.
+- A work tree file open in a code view reloads when it changes on disk, within a second, keeping the cursor; with unsaved edits it keeps them and says the file changed.
 
 ## [0.3.2] - 2026-12-11
 

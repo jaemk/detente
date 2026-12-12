@@ -327,6 +327,49 @@ fn work_tree_edits_are_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let file = dir.path().join("main.rs");
+
+    // The poll picks it up by itself, with the cursor where it was.
+    std::fs::write(&file, "// new\nfn main() {\n    helper();\n}\n").unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "// new\nfn main() {\n    helper();\n}\n");
+    view.read_with(cx, |v, cx| {
+        assert!(!v.modified(cx));
+        assert_eq!(v.status, "main.rs changed on disk; reloaded");
+        assert_eq!(
+            v.editor.read(cx).cursor_position().line,
+            1,
+            "the cursor stays on its line"
+        );
+    });
+
+    // Unsaved edits are kept, and the change is said once.
+    cx.simulate_input("x");
+    let edited = text(&view, cx);
+    std::fs::write(&file, "theirs\n").unwrap();
+    view.update_in(cx, |v, window, cx| assert!(!v.check_disk(window, cx)));
+    assert_eq!(text(&view, cx), edited);
+    view.update_in(cx, |v, window, cx| {
+        assert_eq!(
+            v.status,
+            "main.rs changed on disk; your unsaved edits are kept"
+        );
+        v.status.clear();
+        assert!(!v.check_disk(window, cx));
+        assert_eq!(v.status, "", "not said again");
+    });
+
+    // Saving still asks before overwriting it.
+    cx.simulate_keystrokes(&format!("{}-s", detente_gui::SECONDARY));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs\n");
+}
+
+#[gpui::test]
 fn saving_over_a_change_on_disk_takes_a_second_save(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));

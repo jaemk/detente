@@ -144,6 +144,9 @@ pub struct Highlight {
 /// Lines kept in view below a location the view goes to.
 const CONTEXT_BELOW: usize = 10;
 
+/// How often a work tree file is checked for a change made on disk.
+const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The color a highlight in `style` is drawn in.
 pub(crate) fn style_color(style: Style, theme: &gpui::component::Theme) -> Hsla {
     match style {
@@ -211,6 +214,8 @@ pub struct CodeView {
     pub unsaved: HashMap<PathBuf, (String, String)>,
     /// The changed disk contents the last save refused to overwrite.
     overwrite: Option<Vec<u8>>,
+    /// Contents on disk that differ from the edited text, already reported.
+    stale: Option<String>,
     /// Highlights of every file the view has shown; those of the shown file are drawn.
     pub highlights: Vec<Highlight>,
     decorations: Decorations,
@@ -278,12 +283,25 @@ impl CodeView {
             saved: String::new(),
             unsaved: HashMap::new(),
             overwrite: None,
+            stale: None,
             highlights: Vec::new(),
             decorations,
             vim: Default::default(),
             vim_search: crate::vim::search_box(window, cx),
         };
         code.show(location, window, cx);
+        if code.rev.is_none() {
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(DISK_POLL).await;
+                    let alive = this.update_in(cx, |this, window, cx| this.check_disk(window, cx));
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         code
     }
 
@@ -879,6 +897,47 @@ impl CodeView {
             }
             Err(error) => self.status = format!("could not save {}: {error}", path.display()),
         }
+    }
+
+    /// Picks up a change made to the shown work tree file on disk (an agent's edit, a checkout,
+    /// a formatter): an unedited file shows the new text, with the cursor kept where it was;
+    /// one with unsaved edits keeps them and says so once, and saving asks before overwriting
+    /// (NAVIGA-9). Returns whether the text was reloaded.
+    pub fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.rev.is_some() {
+            return false;
+        }
+        let path = self.shown.borrow().clone();
+        let Ok(disk) = self.repo.read(None, &path) else {
+            return false;
+        };
+        if disk == self.saved {
+            self.stale = None;
+            return false;
+        }
+        if self.modified(cx) {
+            if self.stale.as_ref() != Some(&disk) {
+                self.status = format!(
+                    "{} changed on disk; your unsaved edits are kept",
+                    path.display()
+                );
+                self.stale = Some(disk);
+                cx.notify();
+            }
+            return false;
+        }
+        let at = self.editor.read(cx).cursor_position();
+        self.saved = disk.clone();
+        self.stale = None;
+        self.overwrite = None;
+        self.editor.update(cx, |state, cx| {
+            state.set_value(disk, window, cx);
+            state.set_cursor_position(at, window, cx);
+        });
+        self.decorate(cx);
+        self.status = format!("{} changed on disk; reloaded", path.display());
+        cx.notify();
+        true
     }
 
     /// Shows `to` without touching the history.
