@@ -46,7 +46,10 @@ otherwise (a path outside a repository, a file missing at the revision, no app).
 
 ## CLI-6 `detente mcp`
 
-Runs the agent API's MCP server on stdin and stdout (AGENT-1). Exits 0 when stdin ends.
+Runs the agent API's MCP server on stdin and stdout (AGENT-1). Exits 0 when stdin ends. A line that is not UTF-8 is answered with a parse error (-32700) and
+the server goes on. While a call waits (`timeout_seconds`), the messages that arrive are kept
+and answered after it, and a `notifications/cancelled` for the waiting request ends the wait,
+returning the status as it stands (`crates/detente-core/src/mcp.rs`).
 
 ## CLI-7 `detente send [--window ID | --new-window] JSON`
 

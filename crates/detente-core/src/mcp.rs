@@ -1,6 +1,7 @@
 //! The agent API's MCP server (AGENT-1): JSON-RPC 2.0 over newline-delimited stdio, with each
 //! tool a command (ARCH-6) sent to the app. One server is one agent session with its own window.
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -40,6 +41,12 @@ pub struct Server<'a> {
     watch_every: Duration,
     /// The `detente` command pending results say to wait with.
     exe: String,
+    /// What `run` reads, so a call that waits can see the messages meanwhile.
+    incoming: Option<mpsc::Receiver<io::Result<Vec<u8>>>>,
+    /// Messages read while a call waited, for `run` to answer next.
+    backlog: VecDeque<String>,
+    /// The id of the request being answered.
+    current: Option<Value>,
 }
 
 impl<'a> Server<'a> {
@@ -58,6 +65,9 @@ impl<'a> Server<'a> {
             watched: None,
             watch_every: Duration::from_millis(500),
             exe: "detente".into(),
+            incoming: None,
+            backlog: VecDeque::new(),
+            current: None,
         }
     }
 
@@ -110,9 +120,12 @@ impl<'a> Server<'a> {
     /// while the selection is subscribed to, notifies its changes.
     pub fn run(&mut self, input: impl BufRead + Send, mut output: impl Write) -> io::Result<()> {
         let (lines, received) = mpsc::channel();
-        std::thread::scope(|scope| {
+        self.incoming = Some(received);
+        let done = std::thread::scope(|scope| {
             scope.spawn(move || {
-                for line in input.lines() {
+                // Split on bytes: a line that is not UTF-8 is answered with an error, and
+                // does not end the server.
+                for line in input.split(b'\n') {
                     if lines.send(line).is_err() {
                         break;
                     }
@@ -121,17 +134,27 @@ impl<'a> Server<'a> {
             let mut checked = Instant::now();
             loop {
                 let wait = self.watch_every.saturating_sub(checked.elapsed());
-                let message = match received.recv_timeout(wait) {
-                    Ok(line) => {
-                        let line = line?;
-                        if line.trim().is_empty() {
-                            None
-                        } else {
-                            self.handle(&line)
+                let line = match self.backlog.pop_front() {
+                    Some(line) => Ok(Some(line)),
+                    None => {
+                        let read = self
+                            .incoming
+                            .as_ref()
+                            .map(|incoming| incoming.recv_timeout(wait));
+                        match read {
+                            Some(Ok(bytes)) => match String::from_utf8(bytes?) {
+                                Ok(line) => Ok(Some(line)),
+                                Err(_) => Err(error(Value::Null, -32700, "parse error: not UTF-8")),
+                            },
+                            Some(Err(mpsc::RecvTimeoutError::Timeout)) => Ok(None),
+                            _ => return Ok(()),
                         }
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                };
+                let message = match line {
+                    Ok(Some(line)) if !line.trim().is_empty() => self.handle(&line),
+                    Ok(_) => None,
+                    Err(reply) => Some(reply),
                 };
                 let changed = if checked.elapsed() >= self.watch_every {
                     checked = Instant::now();
@@ -145,7 +168,44 @@ impl<'a> Server<'a> {
                     output.flush()?;
                 }
             }
-        })
+        });
+        self.incoming = None;
+        done
+    }
+
+    /// Waits up to `wait`, reading what `run` is sent meanwhile: a `notifications/cancelled`
+    /// for the request being answered ends the wait (`true`); any other message is kept for `run`
+    /// to answer after.
+    fn pause(&mut self, wait: Duration) -> bool {
+        let Some(incoming) = &self.incoming else {
+            std::thread::sleep(wait);
+            return false;
+        };
+        let deadline = Instant::now() + wait;
+        let mut cancelled = false;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let bytes = match incoming.recv_timeout(left) {
+                Ok(Ok(bytes)) => bytes,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // Input ended: the call still finishes its wait.
+                    std::thread::sleep(left);
+                    break;
+                }
+                _ => break,
+            };
+            let line = String::from_utf8_lossy(&bytes).into_owned();
+            let message: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+            if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled")
+                && self.current.is_some()
+                && message["params"].get("requestId") == self.current.as_ref()
+            {
+                cancelled = true;
+                break;
+            }
+            self.backlog.push_back(line);
+        }
+        cancelled
     }
 
     /// Checks a watched selection for changes every `every` in `run`.
@@ -163,6 +223,7 @@ impl<'a> Server<'a> {
         let id = message.get("id").cloned()?;
         let method = message.get("method").and_then(Value::as_str).unwrap_or("");
         let params = message.get("params").cloned().unwrap_or(Value::Null);
+        self.current = Some(id.clone());
         let result = match method {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
@@ -180,6 +241,7 @@ impl<'a> Server<'a> {
             "resources/unsubscribe" => self.subscribe(&params, false),
             _ => Err((-32601, format!("unknown method {method}"))),
         };
+        self.current = None;
         Some(match result {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err((code, text)) => error(id, code, &text),
@@ -797,7 +859,10 @@ impl<'a> Server<'a> {
             if !pending || left.is_zero() {
                 return Ok(outcome);
             }
-            std::thread::sleep(self.poll.min(left));
+            // A cancelled request returns as it stands.
+            if self.pause(self.poll.min(left)) {
+                return Ok(outcome);
+            }
         }
     }
 
@@ -2387,6 +2452,91 @@ mod tests {
             sent.borrow()[0],
             (Target::Focused, Command::GetSelection { view: None })
         );
+    }
+
+    /// What `run` reads from, fed by the test while the server runs.
+    struct Fed(mpsc::Receiver<Vec<u8>>, io::Cursor<Vec<u8>>);
+
+    impl io::Read for Fed {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.1.position() as usize >= self.1.get_ref().len() {
+                match self.0.recv() {
+                    Ok(bytes) => self.1 = io::Cursor::new(bytes),
+                    Err(_) => return Ok(0),
+                }
+            }
+            self.1.read(buf)
+        }
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_answered_with_an_error() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let ping = |id: u64| json!({"jsonrpc": "2.0", "id": id, "method": "ping"}).to_string();
+        let mut input = format!("{}\n", ping(1)).into_bytes();
+        input.extend_from_slice(b"\xff\xfe not json\n");
+        input.extend_from_slice(format!("{}\n", ping(2)).as_bytes());
+        let mut out = Vec::new();
+        server.run(input.as_slice(), &mut out).unwrap();
+        let out: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0]["id"], 1);
+        assert_eq!(out[1]["error"]["code"], -32700);
+        assert_eq!(out[2]["id"], 2, "the server went on");
+    }
+
+    #[test]
+    fn a_cancelled_wait_ends_and_other_requests_are_answered_after() {
+        let dir = repo();
+        let mut server = Server::new(dir.path().to_path_buf(), |_, command| {
+            Ok(match command {
+                Command::GetAnswer { question } => Ok(Outcome::Answer {
+                    question,
+                    answer: command::Answer::Pending,
+                }),
+                _ => Err("unexpected".into()),
+            })
+        });
+        server.window = Some(5);
+        server.poll = Duration::from_millis(5);
+        let (feed, fed) = mpsc::channel();
+        let send = |value: Value| feed.send(format!("{value}\n").into_bytes()).unwrap();
+        // Waits a minute for the answer, with a ping and a cancellation after it.
+        send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "await_answer", "arguments": {"question": 7, "timeout_seconds": 60}}}));
+        send(json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}));
+        send(
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": 2}}),
+        );
+        drop(feed);
+        let started = Instant::now();
+        let mut out = Vec::new();
+        server
+            .run(
+                io::BufReader::new(Fed(fed, io::Cursor::new(Vec::new()))),
+                &mut out,
+            )
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the wait ended"
+        );
+        let out: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0]["id"], 2);
+        assert_eq!(out[0]["result"]["structuredContent"]["status"], "pending");
+        assert_eq!(out[1], json!({"jsonrpc": "2.0", "id": 3, "result": {}}));
     }
 
     #[test]
