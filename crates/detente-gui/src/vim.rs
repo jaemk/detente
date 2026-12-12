@@ -89,6 +89,14 @@ actions!(
         /// Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode,
         /// `yy` otherwise).
         Yank,
+        /// Put the register's text after the cursor, or below its line for whole lines, as many
+        /// times as the count; in a visual mode it replaces the selection (`p`).
+        PutAfter,
+        /// Put the register's text at the cursor, or above its line for whole lines (`P`).
+        PutBefore,
+        /// Use the register of the letter typed next for the next yank, delete, change, or put
+        /// (`"`).
+        UseRegister,
         /// Delete over the motion typed next, the selection in a visual mode, or with a
         /// second `d` the cursor's line and the count's lines after it (`d`).
         Delete,
@@ -180,6 +188,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         // Not in the visual modes, where y alone copies without waiting for a second y.
         KeyBinding::new("y y", Yank, Some("VimNormal && !VimVisual")),
         KeyBinding::new("shift-y", Yank, normal),
+        KeyBinding::new("p", PutAfter, normal),
+        KeyBinding::new("shift-p", PutBefore, normal),
+        KeyBinding::new("\"", UseRegister, normal),
         KeyBinding::new("d", Delete, normal),
         KeyBinding::new("c", Change, normal),
         KeyBinding::new("shift-d", DeleteToEnd, normal),
@@ -217,6 +228,18 @@ pub struct Vim {
     pub pending: Option<Pending>,
     /// The operator waiting for a motion, with the count typed before it.
     pub operator: Option<(Operator, Option<usize>)>,
+    /// The registers: `"` is the unnamed one every yank and delete sets, `0` the last yank's,
+    /// and `a` to `z` are named.
+    pub registers: std::collections::HashMap<char, Register>,
+    /// The register typed with `"` for the next command.
+    pub register: Option<char>,
+}
+
+/// Text a yank or delete kept, and whether it is whole lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Register {
+    pub text: String,
+    pub linewise: bool,
 }
 
 /// A command that takes the letter typed after it.
@@ -228,6 +251,8 @@ pub enum Pending {
     MarkLine,
     /// `` ` ``
     Mark,
+    /// `"`
+    Register,
 }
 
 /// A visual mode's selection: from the character at `anchor` to the one at `head`, the
@@ -599,8 +624,10 @@ impl CodeView {
         self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let (text, at) = self.vim_at(cx);
+        let mut visual_line = None;
         let (range, to) = match self.vim.visual.take() {
             Some(visual) => {
+                visual_line = Some(visual.line);
                 let range = vim::visual_range(&text, visual.anchor, visual.head, visual.line);
                 // The cursor goes to the start, or the first line's start.
                 let to = match visual.line {
@@ -619,7 +646,8 @@ impl CodeView {
         };
         let copied = &text[range];
         let lines = copied.lines().count();
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.to_owned()));
+        let linewise = visual_line.unwrap_or(true);
+        self.vim_store(copied, linewise, true, cx);
         self.status = match lines {
             0 | 1 => "copied".into(),
             lines => format!("copied {lines} lines"),
@@ -690,7 +718,7 @@ impl CodeView {
     ) {
         let removed = &text[range.clone()];
         if !removed.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(removed.to_owned()));
+            self.vim_store(removed, line, false, cx);
         }
         let start = range.start;
         self.editor.update(cx, |state, cx| {
@@ -706,6 +734,127 @@ impl CodeView {
             }
         };
         self.vim_go(&text, to, window, cx);
+    }
+
+    /// Keeps `text`, whole lines when `linewise`, in the register typed with `"` (appending to
+    /// it for a capital letter) and in the unnamed one, and copies it to the clipboard. A yank
+    /// also sets register `0`. The register `_` keeps nothing.
+    fn vim_store(&mut self, text: &str, linewise: bool, yank: bool, cx: &mut Context<Self>) {
+        let name = self.vim.register.take();
+        if name == Some('_') {
+            return;
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        let mut kept = Register {
+            text: text.to_owned(),
+            linewise,
+        };
+        if let Some(name) = name.filter(char::is_ascii_alphabetic) {
+            let key = name.to_ascii_lowercase();
+            if name.is_ascii_uppercase()
+                && let Some(old) = self.vim.registers.get(&key)
+            {
+                let mut joined = old.text.clone();
+                if !old.linewise && linewise && !joined.ends_with('\n') {
+                    joined.push('\n');
+                }
+                joined.push_str(text);
+                kept = Register {
+                    text: joined,
+                    linewise: old.linewise || linewise,
+                };
+            }
+            self.vim.registers.insert(key, kept.clone());
+        }
+        if yank {
+            self.vim.registers.insert('0', kept.clone());
+        }
+        self.vim.registers.insert('"', kept);
+    }
+
+    /// What register `name` (the unnamed one for `None`) holds. The unnamed register reads
+    /// the clipboard when something else put text there since, and `+` and `*` always do.
+    fn vim_register(&self, name: Option<char>, cx: &App) -> Option<Register> {
+        let clipboard = || {
+            let text = cx.read_from_clipboard()?.text()?;
+            Some(Register {
+                linewise: text.ends_with('\n'),
+                text,
+            })
+        };
+        match name.map(|n| n.to_ascii_lowercase()) {
+            Some('+' | '*') => clipboard(),
+            None | Some('"') => {
+                let own = self.vim.registers.get(&'"');
+                match clipboard() {
+                    Some(outside) if own.is_none_or(|own| own.text != outside.text) => {
+                        Some(outside)
+                    }
+                    _ => own.cloned(),
+                }
+            }
+            Some(name) => self.vim.registers.get(&name).cloned(),
+        }
+    }
+
+    /// Puts a register's text (`p`, or `P` when `before`): see [`vim::paste`]. In a visual mode
+    /// it replaces the selection, which the register then holds.
+    pub fn vim_put(&mut self, before: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take().unwrap_or(1).max(1);
+        let name = self.vim.register.take();
+        if self.rev.is_some() {
+            self.vim.visual = None;
+            self.status = "a revision's file is read-only".into();
+            cx.notify();
+            return;
+        }
+        let Some(register) = self.vim_register(name, cx) else {
+            self.vim.visual = None;
+            self.status = match name {
+                Some(name) => format!("register {name} is empty"),
+                None => "nothing to put".into(),
+            };
+            cx.notify();
+            return;
+        };
+        let (mut text, mut at) = self.vim_at(cx);
+        let mut before = before;
+        if let Some(visual) = self.vim.visual.take() {
+            let range = match visual.line {
+                true => vim::line_range(&text, visual.anchor, visual.head, Operator::Delete),
+                false => vim::visual_range(&text, visual.anchor, visual.head, false),
+            };
+            self.vim.register = None;
+            self.vim_store(&text[range.clone()], visual.line, false, cx);
+            let start = range.start;
+            self.editor.update(cx, |state, cx| {
+                state.set_selected_range_with_direction(range, false, cx);
+                state.replace("", window, cx);
+            });
+            text = self.editor.read(cx).value().to_string();
+            // Where the selection was: before what follows it, or after the last line.
+            (at, before) = match start >= text.len() && start > 0 {
+                true => (
+                    vim::apply(&text, text.len() - 1, Motion::LineStart, None),
+                    false,
+                ),
+                false => (start, true),
+            };
+        }
+        let put = vim::paste(&text, at, &register.text, register.linewise, before, count);
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(put.at..put.at, false, cx);
+            state.replace(&put.text, window, cx);
+        });
+        let text = self.editor.read(cx).value().to_string();
+        self.vim_go(&text, put.cursor, window, cx);
+    }
+
+    /// Waits for the letter of the register `"` is for, keeping the count typed before it.
+    pub fn vim_pend_register(&mut self, cx: &mut Context<Self>) {
+        self.vim.pending = Some(Pending::Register);
+        cx.notify();
     }
 
     /// Waits for the letter of the mark `pending` is for.
@@ -728,6 +877,20 @@ impl CodeView {
         };
         cx.notify();
         let mut chars = key.chars();
+        if pending == Pending::Register {
+            return match (chars.next(), chars.next()) {
+                (Some(name), None)
+                    if name.is_ascii_alphanumeric() || ['"', '+', '*', '_'].contains(&name) =>
+                {
+                    self.vim.register = Some(name);
+                    true
+                }
+                _ => {
+                    self.status = format!("not a register: {key}");
+                    true
+                }
+            };
+        }
         let (Some(mark), None) = (chars.next().filter(|c| c.is_alphabetic()), chars.next()) else {
             self.status = format!("not a mark: {key}");
             return true;
@@ -789,6 +952,7 @@ impl CodeView {
 
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
     pub fn vim_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.register = None;
         self.vim.count = None;
         self.vim.operator = None;
         if self.vim.pending.take().is_some() {
@@ -907,6 +1071,15 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &SwapEnds, window, cx| {
             this.vim_swap_ends(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PutAfter, window, cx| {
+            this.vim_put(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PutBefore, window, cx| {
+            this.vim_put(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &UseRegister, _, cx| {
+            this.vim_pend_register(cx);
         }))
         .on_action(cx.listener(|this, _: &Yank, window, cx| {
             this.vim_yank(window, cx);

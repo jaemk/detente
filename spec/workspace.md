@@ -361,8 +361,14 @@ motion typed after it covers: `j k gg G` cover whole lines, `e $ %` the characte
 and the others stop before it; `w` stops at its line's end, and `cw` on a word is `ce`. `dd`
 and `cc` cover the cursor's line (`cc` keeps its line break), `D` and `C` the rest of the
 line, and in the visual modes `d` and `c` cover the selection. A count before the operator and
-one after multiply. What they remove is copied to the clipboard. On a revision's file they do
-nothing and say it is read-only.
+one after multiply. What they remove is copied to the clipboard and kept in the unnamed
+register. On a revision's file they do nothing and say it is read-only.
+
+`p` and `P` put a register's text after and at the cursor, or below and above its line for whole
+lines, as many times as the count; in a visual mode `p` replaces the selection (`vim::paste`,
+`CodeView::vim_put`). The register is the unnamed one, or the clipboard's text when something
+else put it there since; `"` and a letter pick another for the next command: `a` to `z`
+(a capital appends), `0` for the last yank, `+` and `*` for the clipboard, `_` for none.
 
 Diff views take vim's keys too, while the view itself has the focus (not its filter or a
 comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` a

@@ -967,7 +967,7 @@ fn vim_operators_are_for_the_work_tree(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));
     vim(cx);
-    for keys in ["d d", "c w", "shift-d", "v d"] {
+    for keys in ["d d", "c w", "shift-d", "v d", "p", "shift-p", "v p"] {
         cx.simulate_keystrokes(keys);
         assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n", "{keys}");
         view.read_with(cx, |v, cx| {
@@ -975,4 +975,40 @@ fn vim_operators_are_for_the_work_tree(cx: &mut TestAppContext) {
             assert_eq!(v.status, "a revision's file is read-only");
         });
     }
+}
+
+#[gpui::test]
+fn vim_puts_what_was_yanked_or_deleted(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+
+    // Whole lines go below or above the cursor's line, which the cursor moves to.
+    cx.simulate_keystrokes("d d p");
+    assert_eq!(text(&view, cx), "    helper();\nfn main() {\n}\n");
+    assert_eq!(cursor(&view, cx), (1, 0));
+    cx.simulate_keystrokes("shift-p");
+    assert_eq!(
+        text(&view, cx),
+        "    helper();\nfn main() {\nfn main() {\n}\n"
+    );
+
+    // A named register survives other yanks and deletes, and takes a count.
+    cx.simulate_keystrokes("g g \" a y y d d \" a 2 p");
+    assert_eq!(
+        text(&view, cx),
+        "fn main() {\n    helper();\n    helper();\nfn main() {\n}\n"
+    );
+    assert_eq!(cursor(&view, cx), (1, 4));
+    cx.simulate_keystrokes("\" b p");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "register b is empty"));
+
+    // Characters go after the cursor; a visual selection is replaced, and held by the register.
+    cx.simulate_keystrokes("g g d w");
+    assert_eq!(&text(&view, cx)[..8], "main() {");
+    cx.simulate_keystrokes("v e p");
+    assert_eq!(&text(&view, cx)[..8], "fn () {\n");
+    cx.simulate_keystrokes("shift-p");
+    assert_eq!(&text(&view, cx)[..13], "fnmain () {\n ");
+    assert_eq!(cursor(&view, cx), (0, 5));
 }
