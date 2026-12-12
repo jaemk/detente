@@ -1,4 +1,4 @@
-# Workspace *(planned)*
+# Workspace
 
 The window as a box of panes and tabs of views, shared between the user and an agent
 (AGENT-*). Any window can hold views from several repositories.

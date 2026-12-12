@@ -15,7 +15,7 @@ helpers, signing, and every merge/rebase/stash behavior match what the user gets
 Reads that run often (status, blobs at a revision, diffs of large trees) may move to `gix`
 *(planned)* where profiling shows process spawning matters; writes stay on `git`.
 
-## ARCH-3 GitHub access *(planned)*
+## ARCH-3 GitHub access
 
 GitHub only; no other hosts. The GraphQL API covers pull requests, review threads (including
 resolve/unresolve), reviews, and the timeline; REST fills gaps (e.g. file viewed state if not in
@@ -46,13 +46,15 @@ standard input; `detente auth clear-token` removes it; `detente auth status` nam
 token comes from without printing it (`detente_core::github::find_token`, tests there and in
 `crates/detente/tests/auth.rs`).
 
-## ARCH-4 Code intelligence *(planned)*
+## ARCH-4 Code intelligence
 
-- Syntax highlighting and outlines from tree-sitter grammars.
+- Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Outlines from them
+  *(planned)*: NAVIGA-6 reads declarations by indentation.
 - Go to definition, references, and hover from language servers (LSP) when one is installed
-  for the language, started per work tree.
-- Without a language server, a tree-sitter symbol index of the work tree answers definition
-  and reference queries by name.
+  for the language, started per work tree *(planned)*.
+- Without a language server, a symbol index of the work tree answers definition and reference
+  queries by name. Built as a search of the revision (`git grep`, NAVIGA-1 and NAVIGA-2); a
+  tree-sitter index *(planned)*.
 - Any revision is browsable without a checkout: files are read from git objects, so the base,
   ours, theirs, and PR head trees can be explored while the work tree is mid-merge (NAVIGA-8).
 
@@ -64,11 +66,12 @@ data is paged and cached per pull request.
 
 The conflict view's rows are a gpui `list`: only rows within the viewport plus 400px each side
 are built and measured, and moving to an off-screen conflict scrolls by row (test:
-`large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). The rest
-A file chosen in a diff view's window is diffed off the UI thread (WORKSP-8). The rest
-*(planned)*: the file lists, the PR diff views, and GitHub paging.
+`large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). File lists
+(`uniform_list`) and diff rows (`list`) are virtualized too, and a file chosen in a diff view's
+window is diffed off the UI thread (WORKSP-8). GitHub data is read in pages; caching it per
+pull request *(planned)*.
 
-## ARCH-6 Commands and the app instance *(planned)*
+## ARCH-6 Commands and the app instance
 
 Every action in a window is a command: a request and result type in `detente-core`
 (serializable as JSON, no gpui) that `detente-gui` executes against a window. Key bindings,
@@ -89,5 +92,5 @@ them against workspace windows (WORKSP-1) one at a time. A socket file nobody an
 replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command serves the socket
 unless another app already does, but still opens its own window. A request carries its agent
 session's label, and the window it runs in belongs to that session's connection (AGENT-1). The
-commands are the variants of `detente_core::command::Command` (AGENT-2 to AGENT-9). Not yet
-built: events; clients wait by asking again.
+commands are the variants of `detente_core::command::Command` (AGENT-2 to AGENT-9). Events
+*(planned)*: clients wait by asking again.
