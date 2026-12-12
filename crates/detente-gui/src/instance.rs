@@ -822,8 +822,20 @@ pub fn new_window(cx: &mut App) -> Result<WorkspaceWindow, String> {
     let instance = cx.default_global::<Instance>();
     instance.next_window += 1;
     let id = instance.next_window;
-    let (handle, workspace) = crate::open_window("detente", cx, move |_, _| Workspace::new(id))
-        .map_err(|e| format!("could not open a window: {e:#}"))?;
+    let (handle, workspace) = crate::open_window(
+        "detente",
+        cx,
+        move |window, cx: &mut gpui::Context<Workspace>| {
+            let workspace = Workspace::new(id);
+            let this = cx.entity().downgrade();
+            crate::guard::watch(window, cx, move |cx| {
+                this.read_with(cx, |ws, cx| ws.has_unsaved(cx))
+                    .unwrap_or(false)
+            });
+            workspace
+        },
+    )
+    .map_err(|e| format!("could not open a window: {e:#}"))?;
     let window = WorkspaceWindow { handle, workspace };
     cx.global_mut::<Instance>().windows.push(window.clone());
     Ok(window)

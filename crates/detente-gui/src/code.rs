@@ -1143,6 +1143,11 @@ pub fn open_choices(
         if !choices.is_empty() {
             code.choose(choices, window, cx);
         }
+        let this = cx.entity().downgrade();
+        crate::guard::watch(window, cx, move |cx| {
+            this.read_with(cx, |code, cx| code.has_unsaved(cx))
+                .unwrap_or(false)
+        });
         code
     })
 }
