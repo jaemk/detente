@@ -21,6 +21,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The MCP server no longer stops on a line that is not UTF-8: it answers with a parse error and goes on.
+- While an MCP call waits for the user, the server keeps the messages it receives and answers them after; a `notifications/cancelled` for the waiting request ends the wait.
 - Closing a window or quitting while a file has unsaved edits asks whether to discard them; before, the edits were dropped silently.
 
 ## [0.3.2] - 2026-12-11
