@@ -79,7 +79,8 @@ as highlights. A highlight in a code view follows edits to the text: drawing it 
 `list_highlights` use its lines (and columns) as edited. A code view draws each note below the
 last of its lines, with a bar in its style: the editor makes blank rows there (gpui-kit's spacer rows, `code::notes`) and the lines
 after it move down. Notes ending on one line share its rows; the rows follow the line through
-edits, and fit the notes as drawn at the editor's width
+edits, and fit the notes at the editor's width: those out of view are measured too, a few each
+frame, so scrolling to one does not move the lines below it
 (`crates/detente-gui/tests/code.rs`). In a diff view a note is drawn below the row of its last
 line (WORKSP-8). The command `list_highlights` reads the window's highlights, by view then id:
 each with its id, view, file, lines, style, owner, and note. A highlight's owner is `agent`,

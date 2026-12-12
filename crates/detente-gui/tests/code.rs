@@ -264,6 +264,35 @@ fn notes_are_drawn_in_rows_below_their_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn notes_out_of_view_are_measured(cx: &mut TestAppContext) {
+    use detente_core::command::{Lines, Owner, Style};
+    let (dir, repo) = repo();
+    let long: String = (1..=300).map(|n| format!("let x{n} = {n};\n")).collect();
+    std::fs::write(dir.path().join("long.rs"), long).unwrap();
+    let (view, cx) = open(cx, repo, None, at("long.rs", 0, 0));
+    let words = "word ".repeat(400);
+    view.update(cx, |v, cx| {
+        let lines = Lines {
+            start: 280,
+            end: 280,
+        };
+        v.highlight(1, lines, Style::Info, Owner::Agent, Some(words), cx);
+    });
+    cx.run_until_parked();
+    let (line, rows) = view.read_with(cx, |v, cx| {
+        assert_eq!(
+            v.visible_lines(cx).map(|l| l.start),
+            Some(1),
+            "not scrolled to it"
+        );
+        v.note_rows(cx)[0]
+    });
+    assert_eq!(line, 279);
+    // One line of text guesses two rows; wrapped at the editor's width it takes more.
+    assert!(rows > 2, "{rows}");
+}
+
+#[gpui::test]
 fn highlights_follow_edits(cx: &mut TestAppContext) {
     use detente_core::command::{Columns, Lines, Owner, Style};
     let (_dir, repo) = repo();
