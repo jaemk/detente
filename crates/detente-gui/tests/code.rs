@@ -66,6 +66,31 @@ fn text(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
 }
 
 #[gpui::test]
+fn a_location_that_cannot_be_shown_leaves_the_history(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("gone.rs", 0, 0), window, cx)
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("main.rs", 1, 6), "not moved");
+        assert!(v.back.is_empty(), "no jump to go back from");
+    });
+
+    // A file gone since it was left: going back fails and keeps the way back.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx)
+    });
+    std::fs::remove_file(dir.path().join("main.rs")).unwrap();
+    view.update_in(cx, |v, window, cx| v.go_back(window, cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("lib.rs", 0, 0), "not moved");
+        assert_eq!(v.back, vec![at("main.rs", 1, 6)]);
+        assert!(v.forward.is_empty());
+    });
+}
+
+#[gpui::test]
 fn go_to_definition_then_back_and_forward(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));

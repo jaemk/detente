@@ -332,7 +332,8 @@ impl CodeView {
             vim: Default::default(),
             vim_search: crate::vim::search_box(window, cx),
         };
-        code.show(location, window, cx);
+        // A file that cannot be read says so in the status.
+        let _ = code.show(location, window, cx);
         if code.rev.is_none() {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
@@ -1250,8 +1251,9 @@ impl CodeView {
         true
     }
 
-    /// Shows `to` without touching the history.
-    fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows `to` without touching the history. False, with the error in the status, when its
+    /// file cannot be read.
+    fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let same_file = *self.shown.borrow() == to.path;
         if !same_file {
             // Unsaved edits are restored with the text they were made to, so saving them
@@ -1283,7 +1285,7 @@ impl CodeView {
                 }
                 Err(error) => {
                     self.status = error.to_string();
-                    return;
+                    return false;
                 }
             }
         }
@@ -1315,6 +1317,7 @@ impl CodeView {
             self.location.line + 1
         );
         window.set_window_title(&self.title());
+        true
     }
 
     /// The cursor's location in the shown file.
@@ -1330,24 +1333,29 @@ impl CodeView {
     /// Goes to `to`, remembering the cursor's location to go back to.
     pub fn navigate(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
         let here = self.here(cx);
-        self.show(to, window, cx);
-        self.back.push(here);
-        self.forward.clear();
+        if self.show(to, window, cx) {
+            self.back.push(here);
+            self.forward.clear();
+        }
     }
 
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(to) = self.back.pop() {
+        if let Some(to) = self.back.last().cloned() {
             let here = self.here(cx);
-            self.show(to, window, cx);
-            self.forward.push(here);
+            if self.show(to, window, cx) {
+                self.back.pop();
+                self.forward.push(here);
+            }
         }
     }
 
     pub fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(to) = self.forward.pop() {
+        if let Some(to) = self.forward.last().cloned() {
             let here = self.here(cx);
-            self.show(to, window, cx);
-            self.back.push(here);
+            if self.show(to, window, cx) {
+                self.forward.pop();
+                self.back.push(here);
+            }
         }
     }
 }
