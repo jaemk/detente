@@ -80,6 +80,6 @@ Tabs an agent opened have a dot before their label. The activity panel lists wha
 
 ## Sending context to the agent
 
-`secondary-alt-m` starts a message with the focused view's selection (the cursor's line when nothing is selected). Send queues it with your note, and the agent reads the queue with `get_messages`. The server also offers the selection as the resource `detente://selection`.
+`secondary-alt-m` starts a message with the focused view's selection (the cursor's line when nothing is selected). Send, or `secondary-enter` in the note box, queues it with your note, and the agent reads the queue with `get_messages`. The server also offers the selection as the resource `detente://selection`.
 
 ![The side panel's message box holding a note, with the selection's place above it](images/message.png)

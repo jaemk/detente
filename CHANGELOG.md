@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `secondary-enter` in the Message the agent note box sends the message.
 - A pull request in a window you are using is checked on GitHub every minute and read again when it changed, so new comments and pushes show without Refresh; with a diff limited to some commits or a reply box open, the header says it changed instead.
 - Pull request authors, commenters, reviewers, and timeline actors show their display name in parentheses after their handle, e.g. `ann (Ann Lee)`, when they have one.
 - A Threads button in a pull request's header opens a panel of only its review threads, in the conversation's place, grouped by file, with the same states, Unresolved only filter, Reply, Resolve, and Go to code.
