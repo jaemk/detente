@@ -37,7 +37,7 @@ Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.
 
 ## Highlights and annotations
 
-A highlight marks lines or a range of characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note. An agent makes them with the `highlight` and `annotate` tools; you make yours with `alt-h`. A side panel lists the agent's activity and yours (highlights, and pull request comments, replies, resolved threads, viewed files, and reviews), and `alt-]` and `alt-[` step through it.
+A highlight marks lines or a range of characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note, shown below its lines: while a file has notes its code view draws it as read-only rows with the notes inline. Click a line (or press `enter`) to edit there, with the notes listed below the editor; `alt-n` switches back. An agent makes them with the `highlight` and `annotate` tools; you make yours with `alt-h`. A side panel lists the agent's activity and yours (highlights, and pull request comments, replies, resolved threads, viewed files, and reviews), and `alt-]` and `alt-[` step through it.
 
 ## Review snapshots
 

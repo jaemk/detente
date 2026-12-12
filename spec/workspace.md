@@ -74,10 +74,17 @@ focus highlight, replacing the one the last `open` placed in that view. Each hig
 entry of the activity panel (WORKSP-10); showing one goes to its view and first line (back
 returns to where the view was). Going to a line in a code view
 keeps the lines after it in view (`crates/detente-gui/tests/workspace.rs`). The command
-`annotate` adds a highlight (`info` unless styled) with a Markdown note; the editor cannot draw
-blocks between lines, so the shown file's notes are listed by line in a strip below the editor,
-each with a bar in its style, and clicking one goes to its lines; `clear` removes them as
-highlights. The command `list_highlights` reads the window's highlights, by view then id: each
+`annotate` adds a highlight (`info` unless styled) with a Markdown note; `clear` removes them
+as highlights. While the shown file has notes, a code view draws it as rows, as a diff is
+(`code::reading`): each line with its number, syntax, and highlights, and each note below its
+last line (those ending on one line together), starting where the editor was. The editor
+cannot draw blocks between lines. Clicking a line, enter, or `i` goes to the editor at it, to
+edit; there the notes are listed by line in a strip below the editor, each with a bar in its
+style, and clicking one goes to its lines. `ReadNotes` (alt-n, Go > Notes Inline, or the
+header's Notes inline and Edit buttons) switches between the two, and a new note draws the
+rows again. The rows take up, down, `j`, `k`, page up and down, space, `ctrl-d`, and
+`ctrl-u` to scroll (key context `CodeReading`), and follow locations gone to
+(`crates/detente-gui/tests/code.rs`). The command `list_highlights` reads the window's highlights, by view then id: each
 with its id, view, file, lines, style, owner, and note. In a diff view a note is drawn inline, below
 the row of its last line (WORKSP-8). A highlight's owner is `agent`, or `user` for one the user
 made: `ToggleHighlight` (alt-h, in the `Workspace` context) highlights the selected lines of the
