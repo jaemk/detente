@@ -56,6 +56,8 @@ pub struct ItemSearch {
     pub input: Entity<InputState>,
     pub open: Open,
     pub items: Vec<Item>,
+    /// How many matched in all; more than `items` when GitHub has more.
+    pub total: u64,
     /// Whether a search is waiting to run or running.
     pub searching: bool,
     /// Why the search failed.
@@ -135,11 +137,14 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let recent = cx.default_global::<Recent>().0.clone();
         let read = cx.background_spawn(async move {
-            let (repository, mut lists) = github::list(repo.root(), &mut connect.0()?)?;
-            if let Some(recent) = recent {
-                lists.recent = detente_core::recent::of(&recent, &repository);
-            }
-            Ok::<_, String>((repository, lists))
+            // The recently viewed are kept here, so they list without GitHub (offline, or
+            // without a token).
+            let (_, repository) = repo.github()?;
+            let recent = recent
+                .map(|recent| detente_core::recent::of(&recent, &repository))
+                .unwrap_or_default();
+            let read = connect.0().and_then(|mut client| client.pulls(&repository));
+            Ok::<_, String>((repository, recent, read))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -149,9 +154,13 @@ impl Workspace {
                 };
                 list.loading = false;
                 match read {
-                    Ok((repository, lists)) => {
+                    Ok((repository, recent, read)) => {
                         list.repository = Some(repository);
-                        list.lists = lists;
+                        match read {
+                            Ok(lists) => list.lists = lists,
+                            Err(error) => list.error = Some(error),
+                        }
+                        list.lists.recent = recent;
                     }
                     Err(error) => list.error = Some(error),
                 }
@@ -238,6 +247,7 @@ impl Workspace {
                 input,
                 open: Open::Open,
                 items: Vec::new(),
+                total: 0,
                 searching: false,
                 error: None,
                 id: 0,
@@ -302,7 +312,10 @@ impl Workspace {
                 if let Some(search) = this.pull_list.as_mut().and_then(|l| l.search.as_mut()) {
                     search.searching = false;
                     match found {
-                        Ok(items) => (search.items, search.error) = (items, None),
+                        Ok(found) => {
+                            (search.items, search.total, search.error) =
+                                (found.items, found.total, None)
+                        }
                         Err(error) => search.error = Some(error),
                     }
                 }
@@ -481,8 +494,7 @@ impl Workspace {
                         .child(if search.searching {
                             "searching...".to_string()
                         } else {
-                            let n = search.items.len();
-                            format!("{n} {}", if n == 1 { "result" } else { "results" })
+                            github::results(search.items.len(), search.total)
                         }),
                 )
                 .children(rows);

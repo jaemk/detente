@@ -777,12 +777,14 @@ fn list_issues(query: &str, open: detente_core::github::Open) -> ExitCode {
         .map(|token| github::Client::new(github::http(token)))
         .and_then(|mut client| github::search(&cwd, Kind::Issues, open, query, 100, &mut client));
     match listed {
-        Ok(items) => {
-            for item in &items {
+        Ok(found) => {
+            for item in &found.items {
                 println!("{}", item.line());
             }
-            if items.is_empty() {
+            if found.items.is_empty() {
                 println!("no issues");
+            } else if found.total > found.items.len() as u64 {
+                println!("({}; narrow the query for the rest)", found.count());
             }
             ExitCode::SUCCESS
         }

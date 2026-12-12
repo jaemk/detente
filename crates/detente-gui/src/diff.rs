@@ -105,7 +105,9 @@ impl Global for GitHub {}
 
 impl Default for GitHub {
     fn default() -> Self {
-        GitHub(Arc::new(|| Ok(Client::new(github::http(github::token()?)))))
+        // One connection for the app: its token is read once, its connections reused.
+        let connection = github::Connection::new();
+        GitHub(Arc::new(move || connection.client()))
     }
 }
 
