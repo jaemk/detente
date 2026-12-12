@@ -802,6 +802,20 @@ impl Client {
         })
     }
 
+    /// When the pull request with node id `pull` last changed (RFC 3339): a new comment,
+    /// review, push, or label moves it. A small query, to tell whether to read the pull
+    /// request again.
+    pub fn pull_updated_at(&mut self, pull: &str) -> Result<String, String> {
+        let data = self.graphql(
+            "query($id: ID!) { node(id: $id) { ... on PullRequest { updatedAt } } }",
+            json!({ "id": pull }),
+        )?;
+        data["node"]["updatedAt"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "no pull request".into())
+    }
+
     /// Marks file `path` of the pull request with node id `pull` viewed, or not.
     pub fn set_viewed(&mut self, pull: &str, path: &str, viewed: bool) -> Result<(), String> {
         let mutation = if viewed {
@@ -1468,6 +1482,25 @@ mod tests {
             client.pull_request(&repository(), 3),
             Err("Bad credentials; again".into())
         );
+    }
+
+    #[test]
+    fn the_time_a_pull_request_changed_is_read() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let pages = vec![
+            json!({"data": {"node": {"updatedAt": "2026-12-11T10:00:00Z"}}}),
+            json!({"data": {"node": null}}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        assert_eq!(
+            client.pull_updated_at("PR_1"),
+            Ok("2026-12-11T10:00:00Z".into())
+        );
+        assert_eq!(
+            client.pull_updated_at("PR_1"),
+            Err("no pull request".into())
+        );
+        assert_eq!(sent.lock().unwrap()[0]["variables"]["id"], "PR_1");
     }
 
     #[test]
