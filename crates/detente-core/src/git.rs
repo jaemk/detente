@@ -64,6 +64,18 @@ impl Repo {
         }
     }
 
+    /// `rev` when it can be passed to git as a revision: a value starting with `-` would be
+    /// read as an option (`--output=FILE` writes a file, `git grep -O CMD` runs one).
+    pub(crate) fn revision<'a>(&self, command: &str, rev: &'a str) -> Result<&'a str, Error> {
+        if rev.is_empty() || rev.starts_with('-') {
+            return Err(Error {
+                command: format!("{command} {rev}"),
+                message: "not a revision".into(),
+            });
+        }
+        Ok(rev)
+    }
+
     /// Whether `rev` names a commit.
     pub fn has_commit(&self, rev: &str) -> bool {
         let spec = format!("{rev}^{{commit}}");
@@ -96,12 +108,7 @@ impl Repo {
                 Ok(files.into_iter().collect())
             }
             Some(rev) => {
-                if rev.starts_with('-') {
-                    return Err(Error {
-                        command: format!("ls-tree {rev}"),
-                        message: "not a revision".into(),
-                    });
-                }
+                let rev = self.revision("ls-tree", rev)?;
                 let args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev];
                 Ok(paths(self.git(&args)?).into_iter().collect())
             }
@@ -480,6 +487,32 @@ mod tests {
         let index = std::fs::read(d.join(".git/index")).unwrap();
         repo.status().unwrap();
         assert_eq!(std::fs::read(d.join(".git/index")).unwrap(), index);
+    }
+
+    #[test]
+    fn revisions_starting_with_a_dash_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let ok = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(d)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        std::fs::write(d.join("a"), "a\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let out = d.join("written");
+        let output = format!("--output={}", out.display());
+        let pager = format!("--open-files-in-pager=touch {}", out.display());
+        let refused = |e: Error| assert_eq!(e.message, "not a revision", "{}", e.command);
+        refused(repo.changed(&output, None, None).unwrap_err());
+        refused(repo.changed("HEAD", Some(&output), None).unwrap_err());
+        refused(repo.read(Some(&output), Path::new("a")).unwrap_err());
+        refused(repo.references(Some(&pager), "a").unwrap_err());
+        refused(repo.find(Some(&pager), "aa", 5).unwrap_err());
+        refused(repo.files(Some("-x")).unwrap_err());
+        assert!(!out.exists(), "git took a revision for an option");
     }
 
     #[test]
