@@ -343,7 +343,7 @@ scenario_session() {
   gui type "Why is this public?"
   sleep 0.5
   shot message "the side panel's 'Message the agent' shows 'src/lib.rs:1', the note box with 'Why is this public?', and Send and Cancel"
-  gui click 1180 254
+  key ctrl+Return
   sleep 0.3
   r=$(gui send '{"command":"get_messages"}')
   check "get_messages returns the note and selection" "$r" \

@@ -872,8 +872,8 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
     vcx.run_until_parked();
     assert!(vcx.update(|_, cx| ws.read(cx).composing.is_some()));
     vcx.simulate_input("is this right?");
-    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)))
-        .unwrap();
+    // The key in the note box sends it.
+    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
     assert!(vcx.update(|_, cx| ws.read(cx).composing.is_none()));
 
     // A second, dropped.

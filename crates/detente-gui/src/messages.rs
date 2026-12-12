@@ -3,7 +3,7 @@
 
 use detente_core::command::{Message, Selected};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
@@ -28,6 +28,17 @@ impl Workspace {
                         .placeholder("Note for the agent")
                 });
                 cx.observe(&note, |_, _, cx| cx.notify()).detach();
+                // The box takes secondary-enter: it sends the message.
+                cx.subscribe_in(&note, window, |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter {
+                        secondary: true, ..
+                    } = event
+                        && let Err(error) = this.send_message(window, cx)
+                    {
+                        log::info!("{error}");
+                    }
+                })
+                .detach();
                 note
             }
         };
