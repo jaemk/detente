@@ -386,8 +386,10 @@ and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work tree file, and
 in the `VimNormal` context.
 
 `/` and `?` open a box to type a search in (enter searches, escape leaves), `n` and `N` repeat
-it, and `*` and `#` search for the word at the cursor as a whole word. Searches match the text
-as typed (not a pattern, and case counts), go around the file's ends, and are jumps.
+it, and `*` and `#` search for the word at the cursor as a whole word, as written. What is typed
+is a regular expression (the `regex` crate's syntax, `^` and `$` at each line's start and end;
+`vim::search_pattern`), and one that is not says why in the status line. Case counts; searches
+go around the file's ends and are jumps.
 
 `v` and `V` enter the visual and visual line modes, where the motions and searches move one end
 of the editor's selection (the selection of WORKSP-5), from the cursor's character or line when
@@ -411,6 +413,19 @@ line, and in the visual modes `d` and `c` cover the selection. A count before th
 one after multiply. What they remove is copied to the clipboard and kept in the unnamed
 register. On a revision's file they do nothing and say it is read-only.
 
+The other operators cover a motion the same way: `y` copies (`yy` the line, and on a revision's
+file too), `>` and `<` indent and outdent the lines covered by one level (the file's: a tab, or
+its least indentation from 2 to 8 spaces, else 4; empty lines stay empty; `>>` and `<<` the
+line), and `gu`, `gU`, and `g~` lowercase, uppercase, and swap the case (`guu`, `gUU`, `g~~` the
+line). In the visual modes `>`, `<`, `u`, `U`, and `~` work on the selection; in normal mode `~`
+swaps the case of the cursor's character (and the count's) and moves past. While an operator
+waits the view has the `VimOperator` key context. Text objects, after an operator or in a
+visual mode (which selects them): `iw` and `aw` (a word, run of punctuation, or blanks; `aw` with
+the blanks after, else before), `i" a" i' a' i` a`` (the string around the cursor in its line,
+else the next; inside, or with its quotes), and `i( a( ib ab`, `i{ a{ iB aB`, `i[ a[`, and
+`i< a<` (the brackets around the cursor, nested, the count's pair out; inside, or with them;
+`vim::object_range`).
+
 `p` and `P` put a register's text after and at the cursor, or below and above its line for whole
 lines, as many times as the count; in a visual mode `p` replaces the selection (`vim::paste`,
 `CodeView::vim_put`). The register is the unnamed one, or the clipboard's text when something
@@ -423,5 +438,4 @@ page, `gg G` to the first and last row, `]c [c` to the next and previous change,
 next and previous file, `]a [a` through the activity, `gd` to the definition, and `y` copies the
 selected rows. Their key context is `VimDiff` beside `Diff`.
 
-Not yet: patterns in searches, searches and marks as an operator's motion, operators other than
-`y`, `d`, and `c`, and vim keys in the conflict view.
+Not yet: searches and marks as an operator's motion, and vim keys in the conflict view.

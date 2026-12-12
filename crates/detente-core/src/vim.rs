@@ -359,13 +359,227 @@ pub fn visual_range(text: &str, anchor: usize, head: usize, line: bool) -> std::
     first..end
 }
 
-/// An operator: what `d` and `c` do to the text a motion covers.
+/// An operator: what is done to the text a motion, a text object, or a selection covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operator {
     /// `d`: deletes the text.
     Delete,
     /// `c`: deletes the text and enters insert mode, keeping a whole line's line break.
     Change,
+    /// `y`: copies the text.
+    Yank,
+    /// `>`: indents the lines by one level.
+    Indent,
+    /// `<`: takes one level of indentation from the lines.
+    Outdent,
+    /// `gu`: lowercases the text.
+    Lowercase,
+    /// `gU`: uppercases the text.
+    Uppercase,
+    /// `g~`: swaps the case of each letter.
+    ToggleCase,
+}
+
+impl Operator {
+    /// Whether the operator changes the text.
+    pub fn edits(self) -> bool {
+        self != Operator::Yank
+    }
+
+    /// Whether the operator works on the whole lines of what it covers.
+    pub fn linewise(self) -> bool {
+        matches!(self, Operator::Indent | Operator::Outdent)
+    }
+}
+
+/// One level of indentation in `text`: a tab when a line starts with one before any starts
+/// with spaces, else as many spaces as the least indented line that has some (from 2 to 8),
+/// else 4.
+pub fn indent_unit(text: &str) -> String {
+    let mut least: Option<usize> = None;
+    for line in text.lines() {
+        if line.starts_with('\t') && least.is_none() {
+            return "\t".into();
+        }
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        if spaces > 0 && line.len() > spaces {
+            least = Some(least.map_or(spaces, |l| l.min(spaces)));
+        }
+    }
+    " ".repeat(least.unwrap_or(4).clamp(2, 8))
+}
+
+/// What `operator` puts in place of `covered` (whole lines for indenting, with their breaks),
+/// for the operators that rewrite text: `None` for the others. Indenting adds `unit` to each
+/// line that is not empty; outdenting takes up to one `unit` of leading blanks, a tab counting
+/// as a whole one.
+pub fn rewrite(covered: &str, operator: Operator, unit: &str) -> Option<String> {
+    let swap = |c: char| -> String {
+        match (c.is_lowercase(), c.is_uppercase()) {
+            (true, _) => c.to_uppercase().collect(),
+            (_, true) => c.to_lowercase().collect(),
+            _ => c.into(),
+        }
+    };
+    Some(match operator {
+        Operator::Lowercase => covered.to_lowercase(),
+        Operator::Uppercase => covered.to_uppercase(),
+        Operator::ToggleCase => covered.chars().map(swap).collect(),
+        Operator::Indent => covered
+            .split_inclusive('\n')
+            .map(
+                |line| match line.trim_end_matches(['\n', '\r']).is_empty() {
+                    true => line.to_owned(),
+                    false => format!("{unit}{line}"),
+                },
+            )
+            .collect(),
+        Operator::Outdent => {
+            let width = unit.len().max(1);
+            covered
+                .split_inclusive('\n')
+                .map(|line| {
+                    let cut = match line.starts_with('\t') {
+                        true => 1,
+                        false => line.len() - line.trim_start_matches(' ').len(),
+                    };
+                    &line[cut.min(width)..]
+                })
+                .collect()
+        }
+        Operator::Delete | Operator::Change | Operator::Yank => return None,
+    })
+}
+
+/// A text object: what `iw`, `a(`, `i"` and the like cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Object {
+    /// `w`: a word, a run of punctuation, or a run of blanks.
+    Word,
+    /// A string between two of these quotes, in one line.
+    Quote(char),
+    /// A block between these brackets, which nest.
+    Pair(char, char),
+}
+
+/// The bytes of `text` text object `object` covers at byte `at`, inside it or with `around`
+/// its delimiters too (for a word, the blanks after it, else before it). Brackets take the
+/// `count`th pair around the cursor (or the one it is on); a quote, the pair around the cursor
+/// in its line, else the next one in the line. `None` when there is none.
+pub fn object_range(
+    text: &str,
+    at: usize,
+    object: Object,
+    around: bool,
+    count: Option<usize>,
+) -> Option<std::ops::Range<usize>> {
+    let at = at.min(text.len());
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    match object {
+        Object::Word => {
+            let here = text[at..line_end].chars().next()?;
+            let same = |c: &char| kind(*c) == kind(here);
+            let start = text[line_start..at]
+                .char_indices()
+                .rev()
+                .take_while(|(_, c)| same(c))
+                .last()
+                .map_or(at, |(i, _)| line_start + i);
+            let end = text[at..line_end]
+                .char_indices()
+                .find(|(_, c)| !same(c))
+                .map_or(line_end, |(i, _)| at + i);
+            if !around || kind(here) == Kind::Space {
+                return Some(start..end);
+            }
+            let blank = |c: &char| c.is_whitespace();
+            let after = text[end..line_end]
+                .char_indices()
+                .find(|(_, c)| !blank(c))
+                .map_or(line_end, |(i, _)| end + i);
+            if after > end {
+                return Some(start..after);
+            }
+            let before = text[line_start..start]
+                .char_indices()
+                .rev()
+                .take_while(|(_, c)| blank(c))
+                .last()
+                .map_or(start, |(i, _)| line_start + i);
+            Some(before..end)
+        }
+        Object::Quote(quote) => {
+            let line = &text[line_start..line_end];
+            let mut quotes = Vec::new();
+            let mut escaped = false;
+            for (i, c) in line.char_indices() {
+                if c == quote && !escaped {
+                    quotes.push(line_start + i);
+                }
+                escaped = c == '\\' && !escaped;
+            }
+            let (open, close) = quotes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[open, close]| (open, close))
+                .find(|&(open, close)| open <= at && at <= close)
+                .or_else(|| {
+                    // The next string in the line.
+                    let first = quotes.iter().position(|&q| q > at)?;
+                    Some((*quotes.get(first)?, *quotes.get(first + 1)?))
+                })?;
+            Some(match around {
+                true => open..close + quote.len_utf8(),
+                false => open + quote.len_utf8()..close,
+            })
+        }
+        Object::Pair(open, close) => {
+            // Back to the `count`th unclosed opening bracket, counting one the cursor is on
+            // (and on a closing one, its pair: the scan starts before it).
+            let mut depth = 0;
+            let mut needed = count.unwrap_or(1).max(1);
+            let mut start = None;
+            let from = match text[at..].starts_with(open) {
+                true => at + open.len_utf8(),
+                false => at,
+            };
+            for (i, c) in text[..from].char_indices().rev() {
+                if c == close {
+                    depth += 1;
+                } else if c == open {
+                    if depth == 0 {
+                        needed -= 1;
+                        if needed == 0 {
+                            start = Some(i);
+                            break;
+                        }
+                    } else {
+                        depth -= 1;
+                    }
+                }
+            }
+            let start = start?;
+            let mut depth = 0;
+            let body = start + open.len_utf8();
+            let end = text[body..].char_indices().find_map(|(i, c)| {
+                if c == open {
+                    depth += 1;
+                } else if c == close {
+                    if depth == 0 {
+                        return Some(body + i);
+                    }
+                    depth -= 1;
+                }
+                None
+            })?;
+            Some(match around {
+                true => start..end + close.len_utf8(),
+                false => body..end,
+            })
+        }
+    }
 }
 
 /// The bytes of `text` an operator covers with `motion` from byte `at`, done `count` times,
@@ -548,17 +762,40 @@ pub fn paste(
     }
 }
 
-/// Whether `text[start..end]` stands alone as a word: no word character on either side.
-fn whole_word(text: &str, start: usize, end: usize) -> bool {
-    let word = |c: Option<char>| c.is_some_and(|c| kind(c) == Kind::Word);
-    !word(text[..start].chars().next_back()) && !word(text[end..].chars().next())
+/// What a search looks for: `pattern` as a regular expression (the `regex` crate's syntax,
+/// where `^` and `$` match at each line's start and end), or with `word`, the text as written
+/// as a whole word, as `*` and `#` search. Case counts. An empty pattern finds nothing; one
+/// that is not a regular expression is an error saying why.
+pub fn search_pattern(pattern: &str, word: bool) -> Result<Option<regex::Regex>, String> {
+    if pattern.is_empty() {
+        return Ok(None);
+    }
+    let pattern = match word {
+        true => format!(r"\b{}\b", regex::escape(pattern)),
+        false => pattern.to_owned(),
+    };
+    regex::RegexBuilder::new(&pattern)
+        .multi_line(true)
+        .build()
+        .map(Some)
+        .map_err(|e| match e {
+            regex::Error::Syntax(why) => why
+                .lines()
+                .last()
+                .unwrap_or_default()
+                .trim()
+                .trim_start_matches("error: ")
+                .to_owned(),
+            e => e.to_string(),
+        })
 }
 
-/// The start of the match of `pattern` (as written, case and all) that a search from byte
-/// `at` of `text` finds: the next one after `at`, or the one before it when not `forward`,
-/// going around the text's ends. With `word`, only matches that are whole words count.
+/// The start of the match of `pattern` (see [`search_pattern`]) that a search from byte `at`
+/// of `text` finds: the next one after `at`, or the one before it when not `forward`, going
+/// around the text's ends. A pattern that is not a regular expression finds nothing.
 pub fn search(text: &str, at: usize, pattern: &str, forward: bool, word: bool) -> Option<usize> {
-    search_count(text, at, pattern, forward, word, 1)
+    let pattern = search_pattern(pattern, word).ok()??;
+    search_count(text, at, &pattern, forward, 1)
 }
 
 /// Where `count` searches find `pattern`, each from the last one's match, as [`search`] does
@@ -566,21 +803,25 @@ pub fn search(text: &str, at: usize, pattern: &str, forward: bool, word: bool) -
 pub fn search_count(
     text: &str,
     at: usize,
-    pattern: &str,
+    pattern: &regex::Regex,
     forward: bool,
-    word: bool,
     count: usize,
 ) -> Option<usize> {
-    if pattern.is_empty() {
-        return None;
-    }
     // Every start, so matches may overlap: `aa` is found at both ends of `aaa`.
-    let starts: Vec<usize> = text
-        .char_indices()
-        .map(|(start, _)| start)
-        .filter(|&start| text[start..].starts_with(pattern))
-        .filter(|&start| !word || whole_word(text, start, start + pattern.len()))
-        .collect();
+    let mut starts = Vec::new();
+    let mut from = 0;
+    while let Some(found) = pattern.find_at(text, from) {
+        let start = found.start();
+        // Not past a trailing line break, where no line is.
+        if start == text.len() && start > 0 {
+            break;
+        }
+        starts.push(start);
+        match text[start..].chars().next() {
+            Some(c) => from = start + c.len_utf8(),
+            None => break,
+        }
+    }
     let n = starts.len();
     if n == 0 {
         return None;
@@ -763,13 +1004,93 @@ mod tests {
                     for _ in 0..count.max(1) {
                         to = to.and_then(|to| search(text, to, "ab", forward, false));
                     }
-                    let got = search_count(text, at, "ab", forward, false, count);
+                    let ab = search_pattern("ab", false).unwrap().unwrap();
+                    let got = search_count(text, at, &ab, forward, count);
                     assert_eq!(got, to, "{count} from {at}, forward {forward}");
                 }
             }
         }
-        assert_eq!(search_count(text, 0, "zz", true, false, 5), None);
-        assert_eq!(search_count("ab", 0, "ab", true, false, 99_999), Some(0));
+        let pattern = |p| search_pattern(p, false).unwrap().unwrap();
+        assert_eq!(search_count(text, 0, &pattern("zz"), true, 5), None);
+        assert_eq!(search_count("ab", 0, &pattern("ab"), true, 99_999), Some(0));
+    }
+
+    #[test]
+    fn operators_rewrite_case_and_indentation() {
+        let rw = |s, op| rewrite(s, op, "    ").unwrap();
+        assert_eq!(rw("Ab_Ç1", Operator::Lowercase), "ab_ç1");
+        assert_eq!(rw("Ab_ç1", Operator::Uppercase), "AB_Ç1");
+        assert_eq!(rw("Ab_ç1", Operator::ToggleCase), "aB_Ç1");
+        // Empty lines are not indented; outdenting takes at most a level.
+        assert_eq!(rw("a\n\n  b\n", Operator::Indent), "    a\n\n      b\n");
+        assert_eq!(
+            rw("      a\n  b\n\tc\nd", Operator::Outdent),
+            "  a\nb\nc\nd"
+        );
+        assert_eq!(rewrite("a", Operator::Delete, "    "), None);
+        assert_eq!(rewrite("a", Operator::Yank, "    "), None);
+        // The unit is the file's.
+        assert_eq!(indent_unit("fn a() {\n  b\n    c\n}\n"), "  ");
+        assert_eq!(indent_unit("a\n\tb\n"), "\t");
+        assert_eq!(indent_unit("a\n"), "    ");
+        assert_eq!(
+            indent_unit("a\n \n b\n"),
+            "  ",
+            "at least 2, blank lines left out"
+        );
+        assert!(Operator::Indent.linewise() && !Operator::Lowercase.linewise());
+        assert!(!Operator::Yank.edits() && Operator::ToggleCase.edits());
+    }
+
+    #[test]
+    fn text_objects_cover_words_strings_and_blocks() {
+        let text = "let ab = f(x, (y + z)) + \"s \\\" t\";\n";
+        let obj =
+            |at, object, around| object_range(text, at, object, around, None).map(|r| &text[r]);
+        // Words, punctuation, and blanks; `aw` takes the blanks after, else before.
+        assert_eq!(obj(5, Object::Word, false), Some("ab"));
+        assert_eq!(obj(5, Object::Word, true), Some("ab "));
+        assert_eq!(obj(7, Object::Word, false), Some("="));
+        assert_eq!(obj(6, Object::Word, false), Some(" "));
+        assert_eq!(object_range("a b", 2, Object::Word, true, None), Some(1..3));
+        // Brackets nest; the cursor on one takes its pair; a count goes further out.
+        let paren = Object::Pair('(', ')');
+        assert_eq!(obj(16, paren, false), Some("y + z"));
+        assert_eq!(obj(16, paren, true), Some("(y + z)"));
+        assert_eq!(obj(11, paren, false), Some("x, (y + z)"));
+        assert_eq!(obj(14, paren, false), Some("y + z"), "on the opening one");
+        assert_eq!(obj(20, paren, false), Some("y + z"), "on the closing one");
+        let out = object_range(text, 16, paren, false, Some(2)).map(|r| &text[r]);
+        assert_eq!(out, Some("x, (y + z)"));
+        assert_eq!(obj(2, paren, false), None);
+        // Strings in the line, an escaped quote inside; before one, the next.
+        let quote = Object::Quote('"');
+        assert_eq!(obj(28, quote, false), Some("s \\\" t"));
+        assert_eq!(obj(28, quote, true), Some("\"s \\\" t\""));
+        assert_eq!(obj(0, quote, false), Some("s \\\" t"));
+        assert_eq!(obj(0, Object::Quote('\''), false), None);
+        assert_eq!(object_range("()", 0, paren, false, None), Some(1..1));
+    }
+
+    #[test]
+    fn searches_are_regular_expressions() {
+        let text = "fn a() {}\n  let b1 = a;\nfn c2() {}\n";
+        assert_eq!(search(text, 0, r"\d", true, false), Some(17));
+        assert_eq!(search(text, 0, r"^fn \w+", true, false), Some(24));
+        assert_eq!(search(text, 0, r"\(\)", true, false), Some(4));
+        assert_eq!(search(text, 4, "a|c", true, false), Some(21));
+        // `^` and `$` match at each line, not only the text's ends.
+        assert_eq!(search(text, 0, r"\{\}$", true, false), Some(7));
+        assert_eq!(search(text, 0, "^  ", true, false), Some(10));
+        // An empty match is found where it is, once per character.
+        assert_eq!(search(text, 0, "^", true, false), Some(10));
+        // `*` and `#` search the text as written, as a whole word.
+        assert_eq!(search(text, 0, "a(", true, true), None);
+        assert_eq!(search(text, 0, "b1", true, true), Some(16));
+        // A pattern that is not a regular expression says why.
+        let bad = search_pattern("a(", false).unwrap_err();
+        assert!(bad.contains("unclosed"), "{bad}");
+        assert!(matches!(search_pattern("", false), Ok(None)));
     }
 
     #[test]
