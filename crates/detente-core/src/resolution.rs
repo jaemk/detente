@@ -50,6 +50,18 @@ fn unlabelled(text: &str) -> String {
         .collect()
 }
 
+/// Whether most of `bytes`' lines end in CRLF.
+fn uses_crlf(bytes: &[u8]) -> bool {
+    let crlf = bytes.windows(2).filter(|w| w == b"\r\n").count();
+    let lf = bytes.iter().filter(|b| **b == b'\n').count();
+    crlf > 0 && crlf * 2 >= lf
+}
+
+/// `text` with every line ending as CRLF.
+fn crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 /// `a` then `b`, with a line break between them when `a` lacks one.
 fn joined(a: &str, b: &str) -> String {
     let mut out = a.to_owned();
@@ -252,6 +264,17 @@ impl FileResolution {
         Ok(!merged.iter().any(|written| unlabelled(written) == found))
     }
 
+    /// `result`, in the line endings the work tree's copy of the file has: git writes CRLF there
+    /// when `core.autocrlf` or `core.eol` ask for it, while the versions merged are read from the
+    /// index with LF.
+    pub fn result_for_work_tree(&self, repo: &Repo) -> String {
+        let result = self.result();
+        match std::fs::read(repo.root().join(&self.path)) {
+            Ok(found) if uses_crlf(&found) => crlf(&result),
+            _ => result,
+        }
+    }
+
     /// The result text, with each open conflict as diff3-style markers.
     pub fn result(&self) -> String {
         let chunks = self
@@ -452,5 +475,33 @@ mod tests {
         }
         assert_eq!(s.next_open(None), None);
         assert_eq!(s.previous_open(at(0, 0)), None);
+    }
+
+    #[test]
+    fn the_result_takes_the_work_tree_files_line_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let repo = Repo::discover(dir.path()).unwrap();
+        let mut file = FileResolution::new("f".into(), "1\nk\n", "a\nk\n", "c\nk\n");
+        file.set(0, State::Chosen(Choice::Ours));
+        assert_eq!(file.result(), "a\nk\n");
+
+        std::fs::write(
+            dir.path().join("f"),
+            "<<<<<<< ours\r\na\r\n=======\r\nc\r\n",
+        )
+        .unwrap();
+        assert_eq!(file.result_for_work_tree(&repo), "a\r\nk\r\n");
+
+        std::fs::write(dir.path().join("f"), "<<<<<<< ours\na\n=======\nc\n").unwrap();
+        assert_eq!(file.result_for_work_tree(&repo), "a\nk\n");
+
+        std::fs::remove_file(dir.path().join("f")).unwrap();
+        assert_eq!(file.result_for_work_tree(&repo), "a\nk\n", "no file yet");
     }
 }
