@@ -360,14 +360,61 @@ impl DiffView {
     }
 
     /// The threads panel, when it is open on a pull request: every thread, with the filter.
+    /// The pull request's threads (indexes into `pull.threads`) by file, then by line: the order
+    /// the Threads panel lists them in.
+    pub fn threads_order(&self) -> Vec<usize> {
+        let Some(pull) = &self.pull else {
+            return Vec::new();
+        };
+        let mut order: Vec<usize> = (0..pull.threads.len()).collect();
+        order.sort_by_key(|&i| {
+            let thread = &pull.threads[i];
+            (&thread.path, thread.line.or(thread.original_line))
+        });
+        order
+    }
+
     pub(super) fn threads_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.threads_open)?;
         let count = pull.threads.len();
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
         let only = self.unresolved_only;
-        let rows: Vec<_> = (0..count)
-            .filter_map(|i| self.panel_thread(i, cx))
-            .collect();
+        // Each file under its path.
+        let order = self.threads_order();
+        let mut rows = Vec::new();
+        let mut file: Option<&str> = None;
+        for i in order {
+            let Some(row) = self.panel_thread(i, cx) else {
+                continue;
+            };
+            let path = pull.threads[i].path.as_str();
+            if file != Some(path) {
+                file = Some(path);
+                let shown = pull
+                    .threads
+                    .iter()
+                    .filter(|t| t.path == path && !(self.unresolved_only && t.resolved))
+                    .count();
+                let theme = cx.theme();
+                rows.push(
+                    h_flex()
+                        .id(SharedString::from(format!("threads-file-{path}")))
+                        .gap_2()
+                        .pt_1()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(theme.foreground)
+                        .child(div().flex_1().truncate().child(path.to_owned()))
+                        .child(
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .child(shown.to_string()),
+                        )
+                        .into_any_element(),
+                );
+            }
+            rows.push(row);
+        }
         let empty = rows.is_empty();
         let theme = cx.theme();
         let (muted, border, sidebar, fg) = (

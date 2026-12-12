@@ -613,10 +613,11 @@ fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     let (fork, head, base_tip) = forked(d);
     let mut pull = pull(&base_tip, &head, "Fix");
     pull.threads = vec![
-        thread("a.rs", Side::Right, Some(1), "new"),
         thread("b.rs", Side::Right, Some(1), "old"),
+        thread("a.rs", Side::Right, Some(9), "late"),
+        thread("a.rs", Side::Right, Some(2), "early"),
     ];
-    pull.threads[1].resolved = true;
+    pull.threads[0].resolved = true;
     run(
         cx,
         Command::OpenPr {
@@ -631,6 +632,9 @@ fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    // The panel lists them by file, then by line.
+    let order = vcx.update(|_, cx| diff.read(cx).threads_order());
+    assert_eq!(order, [2, 1, 0]);
     let shown = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let d = diff.read(cx);
