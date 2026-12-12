@@ -16,8 +16,9 @@ and clicking a row goes and leaves the picker open, with the keys, to go on to t
 (`CodeView::open_choice`; history takes the first visit to each place only). From the
 conflict view, the code view opens at the first candidate with the picker shown. While a
 search runs the status bar says `searching for NAME...` (the diff's too, REVIEW-8), and one
-that finds nothing says `no definition of NAME`
-(`crates/detente-gui/tests/code.rs`).
+that finds nothing says `no definition of NAME`. Escape while one runs cancels it
+(`CodeView::cancel_search`), and a search that is not the latest started shows nothing when it
+finishes (`crates/detente-gui/tests/code.rs`).
 
 Definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/navigate.rs`):
 `git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,

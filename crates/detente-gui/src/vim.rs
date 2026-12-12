@@ -948,7 +948,9 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         // The editor takes escape first; it leaves insert mode too.
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-            if this.vim_on(cx) {
+            if this.cancel_search(cx) {
+                cx.stop_propagation();
+            } else if this.vim_on(cx) {
                 this.vim_escape(window, cx);
             }
         }))

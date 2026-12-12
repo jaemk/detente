@@ -74,18 +74,32 @@ impl DefinitionProvider for Definitions {
         let shared = self.found.clone();
         let view = self.view.clone();
         cx.spawn(async move |cx| {
-            let _ = view.update(cx, |view, cx| {
-                view.searching = Some(name.clone());
-                cx.notify();
-            });
+            let id = view
+                .update(cx, |view, cx| {
+                    view.search_id += 1;
+                    view.searching = Some(name.clone());
+                    cx.notify();
+                    view.search_id
+                })
+                .unwrap_or_default();
             let found = search.await;
-            let _ = view.update(cx, |view, cx| {
-                view.searching = None;
-                if found.as_ref().is_ok_and(|f| f.is_empty()) {
-                    view.status = format!("no definition of {name}");
-                }
-                cx.notify();
-            });
+            let current = view
+                .update(cx, |view, cx| {
+                    let current = view.search_id == id;
+                    if current {
+                        view.searching = None;
+                        if found.as_ref().is_ok_and(|f| f.is_empty()) {
+                            view.status = format!("no definition of {name}");
+                        }
+                        cx.notify();
+                    }
+                    current
+                })
+                .unwrap_or(true);
+            if !current {
+                // Cancelled, or another search started: its result is not shown.
+                return Ok(Vec::new());
+            }
             let mut found = found?;
             found.sort_by_key(|l| l.path != here);
             *shared.borrow_mut() = found.clone();
@@ -206,6 +220,9 @@ pub struct CodeView {
     pub choices_title: String,
     /// The name being searched for, while a search runs.
     pub searching: Option<String>,
+    /// Which search `searching` and its result belong to: a search that is not the latest
+    /// (started, or cancelled, since) is dropped when it finishes.
+    pub search_id: u64,
     picker: FocusHandle,
     /// The shown file's text as last read or saved.
     saved: String,
@@ -279,6 +296,7 @@ impl CodeView {
             previews: Vec::new(),
             choices_title: String::new(),
             searching: None,
+            search_id: 0,
             picker: cx.focus_handle(),
             saved: String::new(),
             unsaved: HashMap::new(),
@@ -350,11 +368,17 @@ impl CodeView {
         };
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
         let found = cx.background_spawn(async move { repo.references(rev.as_deref(), &query) });
+        self.search_id += 1;
+        let id = self.search_id;
         self.searching = Some(name.clone());
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.search_id != id {
+                    // Cancelled, or another search started: its result is not shown.
+                    return;
+                }
                 this.searching = None;
                 match found {
                     Ok(found) if found.is_empty() => {
@@ -372,6 +396,18 @@ impl CodeView {
             });
         })
         .detach();
+    }
+
+    /// Stops waiting for the search in progress, if any (`escape`): its result is dropped when
+    /// it arrives. Returns whether one was running.
+    pub fn cancel_search(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(name) = self.searching.take() else {
+            return false;
+        };
+        self.search_id += 1;
+        self.status = format!("search for {name} cancelled");
+        cx.notify();
+        true
     }
 
     /// Moves the highlighted choice by `by`, wrapping around.

@@ -197,6 +197,32 @@ fn a_search_shows_while_it_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_cancels_a_search_and_its_result_is_dropped(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 9));
+    view.update_in(cx, |v, window, cx| v.find_references(window, cx));
+    view.read_with(cx, |v, _| assert!(v.searching.is_some()));
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.searching, None);
+        assert_eq!(v.status, "search for helper cancelled");
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.choices.is_empty(), "the cancelled search showed nothing");
+        assert_eq!(v.status, "search for helper cancelled");
+    });
+
+    // A search started after a cancelled one shows its own result.
+    view.update_in(cx, |v, window, cx| v.find_references(window, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "2 references to helper");
+        assert_eq!(v.choices.len(), 2);
+    });
+}
+
+#[gpui::test]
 fn a_name_without_a_definition_says_so(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(

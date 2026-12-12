@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Threads button in a pull request's header opens a panel of only its review threads, in the conversation's place, with the same states, Unresolved only filter, Reply, Resolve, and Go to code.
 - The side panel (activity, questions, findings, and the others) can be resized by dragging its left edge and hidden to a strip with Hide or `secondary-alt-b`; it shows again by itself when the agent waits on something in it.
 - A search for definitions or references says `searching for NAME...` in the status bar of the code view and the diff while it runs, and a definition search that finds nothing says so.
+- Escape cancels a running search for references or definitions; a search that another one replaced no longer shows its result.
 
 ### Changed
 
