@@ -1,4 +1,4 @@
-# Agent API *(planned)*
+# Agent API
 
 An MCP server through which a local agent (e.g. Claude Code) drives a detente window beside its
 terminal: showing code, diffs, and pull requests, asking questions anchored to code, and walking

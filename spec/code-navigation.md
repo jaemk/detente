@@ -32,7 +32,8 @@ Shift-F12 lists the references to the symbol under the cursor, grouped by file, 
 
 In the code view the list is the definition picker: every whole-word occurrence of the name
 in the view's revision (`Repo::references`, `git grep -w -F`), sorted by path and position,
-each with its line. Grouping by file and a preview pane *(planned)*.
+each with its line: each file's under its path with their count, beside a pane previewing the
+lines around the chosen one (`crates/detente-gui/tests/code.rs`).
 
 ## NAVIGA-3 History
 

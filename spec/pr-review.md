@@ -1,4 +1,4 @@
-# Pull Request Review *(planned)*
+# Pull Request Review
 
 Reviewing GitHub pull requests (ARCH-3), built for very large ones (ARCH-5).
 

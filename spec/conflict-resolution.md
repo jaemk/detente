@@ -4,17 +4,22 @@ Resolving the unmerged files of a merge, rebase, cherry-pick, or revert. Tests:
 `crates/detente-core/src/merge.rs`, `crates/detente-core/src/conflict.rs`,
 `crates/detente/tests/resolve.rs`.
 
-## CONFLI-1 Conflict list *(planned)*
+## CONFLI-1 Conflict list
 
 The window lists the unmerged files with each one's state (conflicts left, resolved, or a
 non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
-actions (GITOPS-6). The list updates when the index changes on disk.
+actions (GITOPS-6). The list updates when the index changes on disk *(planned)*; it is read
+again after Continue, Skip, and Abort (`crates/detente-gui/tests/conflicts.rs`).
 
-## CONFLI-2 Three-way view *(planned)*
+## CONFLI-2 Three-way view
 
 A file opens as three panes: ours, the result, and theirs, with changes against the base
 highlighted in each. The base can be shown as a fourth pane. The result pane is editable
 (NAVIGA-9). Conflicting regions are linked across panes and scroll together.
+
+Built as three aligned columns of one scrolling list, a row per region (CONFLI-4), with each
+conflict's result editable (EditResult). Highlighting changes against the base, the base
+pane, and editing the whole result *(planned)*.
 
 ## CONFLI-3 Magic wand
 
@@ -27,9 +32,10 @@ unchanged line between them) are one region, as in git.
 whitespace, and single other characters) and settles it when the finer merge has no conflicts,
 e.g. ours changes a parameter's type and theirs changes the return type on the same line.
 
-In the GUI *(planned)* one action applies the wand to every unmerged file and reports how many
+In the GUI one action (MagicWand) applies the wand to every unmerged file and reports how many
 conflicts it settled and how many remain. Each settled region stays marked as automatically
-resolved, shows which rule settled it (`How`), and can be reverted to a conflict.
+resolved and can be reverted to a conflict (Reopen); showing which rule settled it (`How`)
+*(planned)*.
 
 ## CONFLI-4 Stepping through conflicts
 
@@ -67,10 +73,11 @@ resolves the conflict with the edited text (`Choice::Custom`, ending in a line b
 on; escape closes the editor without a change. Editing the whole file's result *(planned)*
 waits on NAVIGA-9.
 
-## CONFLI-5 Marking resolved *(planned)*
+## CONFLI-5 Marking resolved
 
-A file whose result has no conflicts left is saved and staged (`git add`). Saving a result that
-still contains conflict markers (CONFLI-8) asks first.
+A file whose result has no conflicts left is saved and staged (`git add`; MarkResolved, test
+`mark_resolved_writes_and_stages`). Saving a result that still contains conflict markers
+(CONFLI-8) asks first *(planned)*.
 
 A work tree file edited by hand (as in CLI-3) is overwritten only when marked resolved a second
 time. One that was also added with git is left as it is.
@@ -89,7 +96,8 @@ peek, and find *(planned)*.
 ## CONFLI-7 Non-text conflicts *(planned)*
 
 Delete/modify, rename/rename, binary, and submodule conflicts offer a choice of side (and,
-for delete/modify, the modified content) instead of a three-way view.
+for delete/modify, the modified content) instead of a three-way view. They are listed as
+"not text" in the file list (CONFLI-1).
 
 ## CONFLI-8 Conflict markers
 
