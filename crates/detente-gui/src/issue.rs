@@ -213,9 +213,20 @@ impl Workspace {
     }
 
     /// Goes back from the shown issue to the list.
-    pub fn close_issue(&mut self, cx: &mut Context<Self>) {
-        if let Some(list) = self.pull_list.as_mut() {
-            list.issue = None;
+    /// The focus moves to the list's search box (else the shown view), as the comment box it
+    /// may have been in goes away.
+    pub fn close_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        list.issue = None;
+        match list.search.as_ref().map(|s| s.input.clone()) {
+            Some(input) => input.update(cx, |input, cx| input.focus(window, cx)),
+            None => {
+                if let Some(view) = self.active_view() {
+                    window.focus(&view.focus_handle(cx), cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -237,7 +248,8 @@ impl Workspace {
         shown.error = None;
         let (id, number) = (issue.id.clone(), shown.number);
         let connect = cx.default_global::<GitHub>().clone();
-        let posted = cx.background_spawn(async move { connect.0()?.add_comment(&id, &body) });
+        let sent = body.clone();
+        let posted = cx.background_spawn(async move { connect.0()?.add_comment(&id, &sent) });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let posted = posted.await;
@@ -251,9 +263,19 @@ impl Workspace {
                         if let Some(issue) = shown.issue.as_mut() {
                             issue.comments.push(comment);
                         }
-                        shown
-                            .reply
-                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        // Emptied only while it holds what was posted, not what was typed since.
+                        let reply = shown.reply.clone();
+                        if reply.read(cx).value().trim() == body {
+                            reply.update(cx, |state, cx| state.set_value("", window, cx));
+                        }
+                        let row = this
+                            .pull_list
+                            .as_mut()
+                            .and_then(|l| l.search.as_mut())
+                            .and_then(|s| s.items.iter_mut().find(|i| i.number == number));
+                        if let Some(row) = row {
+                            row.comments += 1;
+                        }
                     }
                     Err(error) => shown.error = Some(format!("not posted: {error}")),
                 }
@@ -291,7 +313,7 @@ impl Workspace {
                     .ghost()
                     .xsmall()
                     .label("< Issues")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_issue(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.close_issue(window, cx))),
             )
             .child(
                 h_flex()

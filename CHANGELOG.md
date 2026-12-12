@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The app reads the GitHub token once and reuses its connections, instead of running `gh auth token` (or reading the keychain) and opening a new TLS connection for every request; a refused token is read again on the next request.
 - A rate-limited GitHub request says how long to wait.
 - Recently viewed pull requests list without GitHub (offline or without a token).
+- Going back from an issue focuses the list's search box, so keys keep working after typing a comment; a comment posted slowly no longer empties text typed into the box since, and the issue's row counts it.
 - Searches of pull requests and issues say how many matched in all, e.g. `50 of 1234 results`, and `detente issues` says when there are more than it printed.
 
 ## [0.4.0] - 2026-12-12
