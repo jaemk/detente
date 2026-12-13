@@ -448,7 +448,7 @@ fn annotations_are_listed_below_the_editor_and_cleared(cx: &mut TestAppContext) 
         [
             "open a.rs",
             "annotate a.rs:3 Third",
-            "annotate a.rs:1-2 First *two*"
+            "annotate a.rs:1-2 First two"
         ]
     );
     assert_eq!(

@@ -16,6 +16,7 @@
 #   type TEXT          type text into the focused window
 #   click X Y          click at screen coordinates
 #   drag X1 Y1 X2 Y2   press the left button at one screen position and release it at another
+#   scroll X Y N       turn the wheel N notches at screen coordinates (down; negative is up)
 #   windows            list the app's windows: id, geometry, title
 #   log                print the app's log
 #
@@ -110,7 +111,7 @@ shot() {
   echo "$out (still black after 6s)"
 }
 
-cmd=${1:?usage: scripts/gui.sh start|stop|send|cli|shot|key|type|click|windows|log}
+cmd=${1:?usage: scripts/gui.sh start|stop|send|cli|shot|key|type|click|scroll|windows|log}
 shift
 case "$cmd" in
   start) start ;;
@@ -126,6 +127,15 @@ case "$cmd" in
   key) python3 "$root/scripts/xkey.py" "$@" ;;
   type) xdotool type --delay 20 -- "$*" ;;
   click) xdotool mousemove "${1:?X}" "${2:?Y}" click 1 ;;
+  scroll)
+    n=${3:?N}
+    button=5
+    if [ "$n" -lt 0 ]; then
+      button=4
+      n=$((-n))
+    fi
+    xdotool mousemove "$1" "$2" click --repeat "$n" --delay 50 "$button"
+    ;;
   drag)
     xdotool mousemove "${1:?X1}" "${2:?Y1}" mousedown 1
     # In two steps: a drag is noticed once the mouse moves with the button down.

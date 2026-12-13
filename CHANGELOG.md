@@ -36,9 +36,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A work tree file shown in the code view is read again only when its size or modification time changed (or changed in the last 2 seconds), instead of every second.
 - The code view draws without copying the file's text: the unsaved check, the tab title's `*`, and vim's block cursor read the editor's text in place, where each frame copied the whole file before.
 - Vim motions step through the text from the cursor instead of listing every character of the file for each key.
+- A pull request's title has its own line in the header, with the summary and buttons under it; a diff limited to some commits shows what is shown and All changes on a line of their own.
+- The diff keeps at least 360px when the conversation or threads panel is open: the file list and the panel narrow first. The flat file list cuts a path's directory short before its name.
+- The activity panel and the conversation's threads show a note's or comment's first line as plain text, without its Markdown marks.
+- The references picker shows each line number in the code font, right-aligned, with the column added when one line holds more than one reference; previews are in the code font.
 
 ### Fixed
 
+- The conflict view's ours, result, and theirs columns line up with their headings, and an unresolved result reads `(unresolved)` in muted italics.
+- Long entries in the activity panel end with `...` instead of running past the panel, and the buttons in a thread's reply box or a new comment box wrap when the diff is narrow.
+- A long revision range in a diff's file heading is cut short instead of pushing Side by side out of view.
 - A long note out of view in a code view is measured at the editor's width before it is scrolled to, so the lines below it no longer move once it comes into view.
 - Highlights and notes in a code view follow edits to the text: adding another highlight after an edit moved the rest back to the lines they were made on, and `list_highlights` gave those lines.
 - On macOS, an agent's first tool call after the app restarted could fail with an unexpected end of file instead of reconnecting.

@@ -819,9 +819,13 @@ impl ConflictView {
             }
         };
         let collapse = matches!(region, Region::Unchanged(_));
+        let unresolved = region.result().is_none();
+        let muted = theme.muted_foreground;
         let view = cx.entity().downgrade();
+        // Full width, so the three columns line up with the header's.
         let row = h_flex()
             .id(("region", i))
+            .w_full()
             .items_start()
             .border_1()
             .border_color(if current {
@@ -836,13 +840,17 @@ impl ConflictView {
                 Side::Ours,
                 view.clone(),
             ))
-            .child(code_cell(
-                ("result", i),
-                display(&result, collapse),
-                result_bg,
-                Side::Result,
-                view.clone(),
-            ))
+            .child(
+                code_cell(
+                    ("result", i),
+                    display(&result, collapse),
+                    result_bg,
+                    Side::Result,
+                    view.clone(),
+                )
+                // The placeholder is not code.
+                .when(unresolved, |d| d.text_color(muted).italic()),
+            )
             .child(code_cell(
                 ("theirs", i),
                 display(region.theirs(), collapse),

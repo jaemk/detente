@@ -310,6 +310,10 @@ pub fn filter_matches(filter: &str, path: &Path) -> bool {
 /// Bytes past which a file's diff is folded until asked for: either side that large.
 pub const LARGE_BYTES: usize = 1 << 20;
 
+/// The narrowest the diff's rows get while the file list and a side panel shrink to make
+/// room.
+const DIFF_MIN_WIDTH: f32 = 360.;
+
 /// Changed lines past which a file's diff is folded until asked for.
 pub const LARGE_LINES: usize = 5_000;
 
@@ -2136,6 +2140,7 @@ impl DiffView {
         let range = if self.full_range.is_some() {
             Some(
                 h_flex()
+                    .flex_none()
                     .gap_2()
                     .child(
                         div()
@@ -2223,38 +2228,51 @@ impl DiffView {
         v_flex()
             .border_b_1()
             .border_color(border)
+            // The title has its own line, so the buttons do not cut it short.
             .child(
                 h_flex()
                     .gap_2()
                     .px_3()
-                    .py_2()
-                    .child(div().text_color(color).child(state))
+                    .pt_2()
+                    .pb_1()
+                    .child(div().flex_none().text_color(color).child(state))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
+                            .truncate()
                             .font_semibold()
                             .child(format!("#{} {}", pull.number, pull.title)),
-                    )
-                    .children(toggle)
-                    .child(threads_button)
-                    .child(conversation)
-                    .child(refresh)
-                    .child(github)
-                    .child(review),
+                    ),
             )
             .child(
                 h_flex()
-                    .gap_2()
+                    .flex_wrap()
+                    .gap_x_2()
                     .px_3()
                     .pb_2()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(summary)
-                    .children(range),
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(px(200.))
+                            .gap_2()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(div().min_w_0().truncate().child(summary)),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .children(toggle)
+                            .child(threads_button)
+                            .child(conversation)
+                            .child(refresh)
+                            .child(github)
+                            .child(review),
+                    ),
             )
+            // Its own line, so it is not cut short.
+            .children(range.map(|range| range.px_3().pb_2().text_sm()))
             .children(self.sync_error.clone().map(|error| {
                 div()
                     .px_3()
@@ -2822,13 +2840,16 @@ impl DiffView {
     fn file_row(&self, i: usize, depth: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let file = &self.files[i];
-        let name = if self.tree {
-            file.path
-                .file_name()
-                .map_or(String::new(), |n| n.to_string_lossy().into_owned())
-        } else {
-            file.path.display().to_string()
-        };
+        let name = file
+            .path
+            .file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        // In the list, the directory: cut short before the name is.
+        let dir = (!self.tree)
+            .then(|| file.path.parent())
+            .flatten()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map(|dir| format!("{}/", dir.display()));
         let (mark, color) = match file.status {
             Status::Added => ("A", theme.success),
             Status::Modified => ("M", theme.muted_foreground),
@@ -2878,13 +2899,18 @@ impl DiffView {
             .when(self.loading == Some(i), |d| d.bg(theme.list_hover))
             .child(div().flex_none().text_color(color).child(mark))
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(name),
+                    .children(dir.map(|dir| {
+                        div()
+                            .min_w_0()
+                            .flex_shrink(1000.)
+                            .truncate()
+                            .text_color(muted)
+                            .child(dir)
+                    }))
+                    .child(div().min_w_0().truncate().child(name)),
             )
             .child(counts)
             .children(changed.map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
@@ -3108,6 +3134,7 @@ impl DiffView {
                     this.report(result, cx);
                 }));
             return h_flex()
+                .flex_wrap()
                 .gap_2()
                 .child(reply)
                 .child(resolve)
@@ -3148,9 +3175,9 @@ impl DiffView {
                 this.report(result, cx);
             }));
         let buttons = if in_review {
-            h_flex().gap_2().child(review).child(now)
+            h_flex().flex_wrap().gap_2().child(review).child(now)
         } else {
-            h_flex().gap_2().child(now).child(review)
+            h_flex().flex_wrap().gap_2().child(now).child(review)
         };
         v_flex()
             .gap_2()
@@ -3255,9 +3282,10 @@ impl Render for DiffView {
             body.into_any_element()
         };
         let searching = cx.theme().info;
+        // The side panels give way before the diff is too narrow to read.
         let diff = v_flex()
             .flex_1()
-            .min_w_0()
+            .min_w(px(DIFF_MIN_WIDTH))
             .h_full()
             .child(
                 h_flex()
@@ -3267,9 +3295,23 @@ impl Render for DiffView {
                     .border_b_1()
                     .border_color(border)
                     .text_color(muted)
-                    .child(format!("{} {}", self.heading(), self.revs()))
-                    .child(div().text_color(red).child(format!("-{removed}")))
-                    .child(div().text_color(green).child(format!("+{added}")))
+                    .child(div().min_w_0().truncate().child(format!(
+                        "{} {}",
+                        self.heading(),
+                        self.revs()
+                    )))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(red)
+                            .child(format!("-{removed}")),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(green)
+                            .child(format!("+{added}")),
+                    )
                     .child(div().flex_1())
                     .child(
                         Checkbox::new("split")
@@ -3326,7 +3368,7 @@ impl Render for DiffView {
             .border_color(border)
             .text_xs()
             .text_color(muted)
-            .child(summary)
+            .child(div().min_w_0().truncate().child(summary))
             .child(
                 Checkbox::new("tree")
                     .label("Tree")
@@ -3363,8 +3405,9 @@ impl Render for DiffView {
         let files = (count > 1 || self.pull.is_some()).then(|| {
             v_flex()
                 .w(px(260.))
+                .min_w(px(200.))
                 .h_full()
-                .flex_none()
+                .flex_shrink(1.)
                 .border_r_1()
                 .border_color(border)
                 .child(progress)

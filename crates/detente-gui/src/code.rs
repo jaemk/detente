@@ -990,6 +990,29 @@ impl CodeView {
         // Each file's choices under its path, with how many there are.
         let mut rows = Vec::new();
         let mut file: Option<&std::path::Path> = None;
+        let mono = theme.mono_font_family.clone();
+        // A line with more than one choice shows each one's column too.
+        let shared = |i: usize| {
+            let at = |j: usize| self.choices.get(j).map(|c| (&c.path, c.line));
+            let here = at(i);
+            (i > self.name_matches && at(i - 1) == here) || at(i + 1) == here
+        };
+        let labels: Vec<String> = (0..self.choices.len())
+            .map(|i| {
+                let l = &self.choices[i];
+                if shared(i) {
+                    format!("{}:{}", l.line + 1, l.column + 1)
+                } else {
+                    (l.line + 1).to_string()
+                }
+            })
+            .collect();
+        // Wide enough for the longest, so the numbers line up.
+        let digits = labels[self.name_matches.min(labels.len())..]
+            .iter()
+            .map(String::len)
+            .max()
+            .unwrap_or(1);
         let heading = |text: &str, n: usize| {
             h_flex()
                 .gap_2()
@@ -1049,10 +1072,22 @@ impl CodeView {
                     .pl_4()
                     .pr_2()
                     .when(i == self.chosen, |d| d.bg(active))
-                    .child(format!("{}", l.line + 1))
+                    .child(
+                        div()
+                            .flex_none()
+                            .min_w(gpui::rems(0.65 * digits as f32))
+                            .text_right()
+                            .font_family(mono.clone())
+                            .text_sm()
+                            .child(labels[i].clone()),
+                    )
                     .child(
                         div()
                             .text_color(muted)
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono.clone())
+                            .text_sm()
                             .child(self.previews.get(i).cloned().unwrap_or_default()),
                     )
                     .cursor_pointer()

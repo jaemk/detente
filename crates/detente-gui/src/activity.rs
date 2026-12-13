@@ -87,6 +87,46 @@ pub struct Activity {
     pub at: Instant,
 }
 
+/// A line of Markdown as plain text: without heading, quote, and list marks, emphasis and
+/// code marks, or links' targets (`[text](url)` is `text`).
+pub(crate) fn plain_markdown(line: &str) -> String {
+    let mut line = line.trim_start();
+    line = line.trim_start_matches('#').trim_start();
+    line = line.trim_start_matches('>').trim_start();
+    if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|m| line.strip_prefix(m)) {
+        line = rest;
+    }
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        // A link: its text, without the target.
+        if c == '['
+            && let Some(close) = rest.find("](")
+            && let Some(end) = rest[close..].find(')')
+        {
+            out.push_str(&plain_markdown(&rest[1..close]));
+            rest = &rest[close + end + 1..];
+            continue;
+        }
+        // Emphasis: `*` and `**`, and `_`/`__` not inside a word, as in snake_case.
+        let inside_word = |rest: &str| {
+            out.chars().next_back().is_some_and(char::is_alphanumeric)
+                && rest
+                    .trim_start_matches('_')
+                    .starts_with(char::is_alphanumeric)
+        };
+        // A `*` with spaces around it is not emphasis: `2 * 3`.
+        let spaced = out.ends_with(' ') && rest[1..].starts_with(' ');
+        if (c == '*' && !spaced) || c == '`' || (c == '_' && !inside_word(rest)) {
+            rest = &rest[1..];
+            continue;
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out.trim_end().to_owned()
+}
+
 impl Activity {
     /// The entry as one line, e.g. `highlight src/lib.rs:3-4`.
     pub fn summary(&self) -> String {
@@ -132,7 +172,11 @@ impl Activity {
                 "annotate {}{} {}",
                 path.unwrap_or_default(),
                 at(Some(*lines)),
-                note.lines().next().unwrap_or_default()
+                plain_markdown(
+                    note.lines()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or_default()
+                )
             ),
             Did::Commented {
                 number,
@@ -372,6 +416,7 @@ impl Workspace {
                             };
                             h_flex()
                                 .id(("activity", i))
+                                .w_full()
                                 .gap_2()
                                 .px_2()
                                 .py_1()
@@ -390,6 +435,7 @@ impl Workspace {
                                 .child(div().min_w_0().flex_1().truncate().child(entry.summary()))
                                 .child(
                                     div()
+                                        .flex_none()
                                         .text_xs()
                                         .text_color(muted)
                                         .child(age(now.saturating_duration_since(entry.at))),
@@ -632,6 +678,39 @@ mod tests {
         ];
         for (entry, summary) in cases {
             assert_eq!(entry.summary(), summary);
+        }
+    }
+
+    #[test]
+    fn notes_are_summarized_as_plain_text() {
+        let cases = [
+            ("Returns the **sum** of `f19`", "Returns the sum of f19"),
+            ("\n## Why _this_?", "Why this?"),
+            (
+                "- see [the docs](https://x.y/z) and `snake_case`",
+                "see the docs and snake_case",
+            ),
+            ("> a __big__ change", "a big change"),
+            ("2 * 3 is_not_emphasis", "2 * 3 is_not_emphasis"),
+        ];
+        for (note, summary) in cases {
+            let entry = Activity {
+                view: 1,
+                path: Some(PathBuf::from("a.rs")),
+                did: Did::Highlighted {
+                    highlight: 1,
+                    lines: Lines { start: 1, end: 1 },
+                    style: Style::Info,
+                    note: Some(note.into()),
+                },
+                owner: Owner::Agent,
+                at: Instant::now(),
+            };
+            assert_eq!(
+                entry.summary(),
+                format!("annotate a.rs:1 {summary}"),
+                "{note:?}"
+            );
         }
     }
 }
