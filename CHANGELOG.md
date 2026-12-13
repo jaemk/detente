@@ -19,7 +19,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The file tree marks and colors the work tree's changed files (`M`, `A`, `?`, `R`, `D`, `U`) and colors the directories holding them.
 - `detente [PATH]` opens a repository without conflicts as a workspace showing its uncommitted changes (else its README or first file), with its pull requests listed when it has a `github.com` remote; before, it only showed a message.
 - The pull request list panel has All pull requests and Issues tabs that search the repository's pull requests or issues on GitHub as you type, with Open, Closed, and All filters and GitHub's search syntax (`label:bug`); a pull request opens in the window.
-- An issue chosen in the list panel opens there with its labels, assignees, description, and comments as Markdown, and a box to post a comment (`secondary-enter`).
+- An issue chosen in the list panel opens there with its labels, assignees, description, and comments as Markdown, and a box to post a comment (`secondary-enter`). A comment not posted is kept for the issue when another is shown or the list closed, and the window asks before closing with one.
 - `secondary-alt-o` (Go > Issues) opens the list panel on Issues, and the list opens on the tab shown last.
 - `detente issues [--closed | --all] [QUERY...]` prints the repository's issues.
 - An issue in the list panel can be closed, reopened, and labeled there: each label is a button that removes it, and `+ Label` lists the repository's labels to add.
