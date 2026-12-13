@@ -895,11 +895,11 @@ fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow,
 
 /// Opens an empty workspace window.
 pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
-    let opening = cx.update(|cx| {
+    let (id, opening) = cx.update(|cx| {
         let instance = cx.default_global::<Instance>();
         instance.next_window += 1;
         let id = instance.next_window;
-        crate::open_window(
+        let opening = crate::open_window(
             "detente",
             cx,
             move |window, cx: &mut gpui::Context<Workspace>| {
@@ -911,11 +911,22 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 });
                 workspace
             },
-        )
+        );
+        (id, opening)
     });
-    let (handle, workspace) = opening
-        .await
-        .map_err(|e| format!("could not open a window: {e:#}"))?;
+    let (handle, workspace) = match opening.await {
+        Ok(opened) => opened,
+        Err(error) => {
+            // No window has the id: the next one takes it.
+            cx.update(|cx| {
+                let instance = cx.default_global::<Instance>();
+                if instance.next_window == id {
+                    instance.next_window -= 1;
+                }
+            });
+            return Err(format!("could not open a window: {error:#}"));
+        }
+    };
     let window = WorkspaceWindow { handle, workspace };
     cx.update(|cx| {
         cx.default_global::<Instance>().windows.push(window.clone());

@@ -864,9 +864,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Searches for the definitions a diff view asks for off the UI thread, then shows them in
-    /// a code view tab of the focused pane, with the picker when there are several; the diff's
-    /// status bar says what was found (REVIEW-8).
     /// Lists what the user did in diff view `diff` in the activity list (WORKSP-10).
     fn record_user_did(
         &mut self,
@@ -914,6 +911,9 @@ impl Workspace {
         }
     }
 
+    /// Searches for the definitions a diff view asks for off the UI thread, then shows them in
+    /// a code view tab of the focused pane, with the picker when there are several; the diff's
+    /// status bar says what was found (REVIEW-8).
     fn open_definition(
         &mut self,
         diff: &Entity<DiffView>,
