@@ -106,6 +106,14 @@ impl Workspace {
             (Some(list), None) => list.repo.clone(),
             (None, None) => return Err("no repository is shown".into()),
         };
+        // A list of another work tree goes, with its issue.
+        if self
+            .pull_list
+            .as_ref()
+            .is_some_and(|list| list.repo.root() != repo.root())
+        {
+            self.keep_issue_draft(cx);
+        }
         let kept = self
             .pull_list
             .take()
@@ -185,6 +193,7 @@ impl Workspace {
     /// Closes the pull request list, focusing the shown view so keys reach the window when the
     /// focus was in the list's boxes.
     pub fn close_pull_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_issue_draft(cx);
         self.pull_list = None;
         if let Some(view) = self.active_view() {
             window.focus(&view.focus_handle(cx), cx);
@@ -207,6 +216,7 @@ impl Workspace {
                 Ok(())
             }
             Some(_) => {
+                self.keep_issue_draft(cx);
                 if let Some(list) = self.pull_list.as_mut() {
                     list.issue = None;
                 }

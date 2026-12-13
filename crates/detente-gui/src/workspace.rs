@@ -181,6 +181,9 @@ pub struct Workspace {
     pub pull_list: Option<crate::pulls::PullList>,
     /// Why the window shows nothing, said in its empty pane (e.g. a repository without files).
     pub notice: Option<String>,
+    /// Comments written on issues in the list panel and not posted, by work tree and issue
+    /// number: an issue shown again has its own back.
+    pub issue_drafts: HashMap<(std::path::PathBuf, u64), String>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
     pub(crate) next_proposal: u64,
@@ -246,6 +249,7 @@ impl Workspace {
             composing: None,
             pull_list: None,
             notice: None,
+            issue_drafts: HashMap::new(),
             proposals: Vec::new(),
             next_proposal: 1,
             focus: None,
@@ -336,11 +340,12 @@ impl Workspace {
         )
     }
 
-    /// Whether any tab has unsaved edits.
+    /// Whether any tab has unsaved edits, or an issue a comment not posted.
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
         self.panes()
             .iter()
             .any(|p| p.tabs.iter().any(|t| t.view.modified(cx)))
+            || self.has_unposted(cx)
     }
 
     /// The panes, depth first.

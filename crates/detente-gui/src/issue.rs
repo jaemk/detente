@@ -37,13 +37,22 @@ pub struct ShownIssue {
 impl Workspace {
     /// Shows issue `number` of the listed repository in the list panel, reading it.
     pub fn open_issue(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_issue_draft(cx);
         let Some(list) = self.pull_list.as_mut() else {
             return;
         };
+        // The box holds the draft while the issue is shown.
+        let draft = self
+            .issue_drafts
+            .remove(&(list.repo.root().to_path_buf(), number));
         let reply = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            let mut state = TextareaState::new(window, cx)
                 .auto_grow(2, 8)
-                .placeholder("Comment")
+                .placeholder("Comment");
+            if let Some(draft) = draft {
+                state.set_value(draft, window, cx);
+            }
+            state
         });
         cx.observe(&reply, |_, _, cx| cx.notify()).detach();
         // The box takes secondary-enter: it posts the comment.
@@ -216,6 +225,7 @@ impl Workspace {
     /// The focus moves to the list's search box (else the shown view), as the comment box it
     /// may have been in goes away.
     pub fn close_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_issue_draft(cx);
         let Some(list) = self.pull_list.as_mut() else {
             return;
         };
@@ -283,6 +293,32 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Keeps what is written in the shown issue's box, to give it back when the issue is shown
+    /// again: called before the box goes away.
+    pub(crate) fn keep_issue_draft(&mut self, cx: &Context<Self>) {
+        let Some(list) = self.pull_list.as_ref() else {
+            return;
+        };
+        let Some(shown) = list.issue.as_ref() else {
+            return;
+        };
+        let key = (list.repo.root().to_path_buf(), shown.number);
+        let text = shown.reply.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            self.issue_drafts.remove(&key);
+        } else {
+            self.issue_drafts.insert(key, text);
+        }
+    }
+
+    /// Whether a comment is written on an issue and not posted: in the shown issue's box, or
+    /// kept from one shown before.
+    pub(crate) fn has_unposted(&self, cx: &gpui::App) -> bool {
+        let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
+        !self.issue_drafts.is_empty()
+            || shown.is_some_and(|s| !s.reply.read(cx).value().trim().is_empty())
     }
 
     /// The shown issue, while it is issue `number`.

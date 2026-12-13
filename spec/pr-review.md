@@ -32,7 +32,9 @@ dropped. Refresh reads the lists and the shown tab's search again. A pull reques
 window as above. An issue opens in the panel in place of the lists (`Client::issue`, read off the UI
 thread): its state, title, author, date, labels, and assignees, its description and every
 comment as Markdown, and a box whose Comment (or secondary-enter) posts a comment and adds it
-below once GitHub has it. Close issue (Reopen issue when closed) changes its state, each label
+below once GitHub has it. A comment written and not posted is kept for the issue while the window
+is open (`Workspace::issue_drafts`) and given back when it is shown again, and the window asks
+before closing or quitting with one. Close issue (Reopen issue when closed) changes its state, each label
 is a button that removes it, and `+ Label` lists the repository's other labels (the first 100,
 by name) to add one; each change is made off the UI thread and then the issue is read again,
 and a failure shows in the panel (`Client::set_issue_open`, `Client::repo_labels`,

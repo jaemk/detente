@@ -630,7 +630,33 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     });
     assert_eq!(error.as_deref(), Some("no label nope in the repository"));
 
+    // A comment written and not posted counts as unsaved, and is kept for the issue.
+    let reply = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            list.issue.as_ref().unwrap().reply.clone()
+        })
+    };
+    let unsaved = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).has_unsaved(cx));
+    assert!(!unsaved(vcx));
+    let typed = reply(vcx);
+    vcx.update(|window, cx| typed.update(cx, |state, cx| state.set_value("Draft", window, cx)));
+    assert!(unsaved(vcx), "the box holds a comment");
+
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_issue(window, cx)));
+    assert!(unsaved(vcx), "kept after going back to the list");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+    let restored = reply(vcx);
+    assert_eq!(
+        vcx.update(|_, cx| restored.read(cx).value().to_string()),
+        "Draft"
+    );
+    vcx.update(|window, cx| restored.update(cx, |state, cx| state.set_value("", window, cx)));
+    assert!(!unsaved(vcx), "emptied");
+
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_issue(window, cx)));
+    assert!(!unsaved(vcx));
     assert_eq!(
         shown(vcx),
         (ListTab::Issues, vec![7], false),
