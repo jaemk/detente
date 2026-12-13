@@ -1187,6 +1187,13 @@ fn vim_operators_yank_indent_and_change_case(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("y b");
     assert_eq!(clipboard(cx).as_deref(), Some("fn "));
     assert_eq!(cursor(&view, cx), (0, 0), "to the start of what was copied");
+    cx.simulate_keystrokes("j l y k");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("fn main() {\n    helper();\n")
+    );
+    assert_eq!(cursor(&view, cx), (0, 1), "up to the first line copied");
+    cx.simulate_keystrokes("0");
     cx.simulate_keystrokes("2 y y");
     assert_eq!(
         clipboard(cx).as_deref(),
