@@ -166,12 +166,15 @@ fn declaration(line: &str) -> Option<(usize, &'static str, String)> {
     // A generic list right after the keyword (`impl<T>`), then a Go receiver, then `mut`.
     if rest.starts_with('<') {
         let mut depth = 0;
+        let mut prev = ' ';
         let end = rest.char_indices().find_map(|(i, c)| {
             match c {
                 '<' => depth += 1,
-                '>' => depth -= 1,
+                // Not the `>` of `->` (`impl<F: Fn() -> u8>`).
+                '>' if prev != '-' => depth -= 1,
                 _ => {}
             }
+            prev = c;
             (depth == 0).then_some(i)
         })?;
         rest = &rest[end + 1..];
@@ -691,6 +694,7 @@ func (r *Repo) Read() {}
 class Shape(Base):
     def area(self):
         pass
+impl<F: Fn() -> u8> Run for F {}
 ";
         let got: Vec<(usize, usize, &str, String, usize)> = outline(text)
             .into_iter()
@@ -710,6 +714,7 @@ class Shape(Base):
                 s(19, 15, "func", "Read", 0),
                 s(20, 6, "class", "Shape", 0),
                 s(21, 8, "def", "area", 1),
+                s(23, 20, "impl", "Run for F", 0),
             ]
         );
     }

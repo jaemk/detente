@@ -226,6 +226,8 @@ impl Workspace {
             }
             return;
         }
+        // Back on the listed repository before another's list arrived: that list is dropped.
+        self.tree.listing = None;
         self.refresh_marks(cx);
         if self.tree.revealed.as_deref() != Some(path.as_path()) {
             self.tree.expanded.extend(filetree::parents(&path));
