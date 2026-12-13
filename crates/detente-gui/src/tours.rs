@@ -7,7 +7,7 @@ use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
 
 use crate::workspace::Workspace;
 
@@ -241,6 +241,35 @@ impl Workspace {
         }
     }
 
+    /// Ends tour `id`, finished by the user when `done`, else cancelled if still under way.
+    /// When it was the tour shown, the next one's step shows, and the focus moves on from its
+    /// comment box when that had it.
+    pub(crate) fn close_tour(
+        &mut self,
+        id: u64,
+        done: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let shown = self.open_tour().is_some_and(|t| t.id == id);
+        match done {
+            true => self.finish_tour(id, cx)?,
+            false => self.cancel_tour(id, cx)?,
+        }
+        if !shown {
+            return Ok(());
+        }
+        let typing = (self.tours.iter().find(|t| t.id == id))
+            .is_some_and(|t| t.comment.focus_handle(cx).is_focused(window));
+        if let Some(next) = self.open_tour().map(|t| t.id) {
+            self.show_step(next, window, cx);
+        }
+        if typing {
+            self.focus_shown(window, cx);
+        }
+        Ok(())
+    }
+
     fn end_tour(
         &mut self,
         id: u64,
@@ -405,8 +434,8 @@ impl Workspace {
                             Button::new("done")
                                 .primary()
                                 .label("Done")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Err(error) = this.finish_tour(id, cx) {
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Err(error) = this.close_tour(id, true, window, cx) {
                                         log::warn!("{error}");
                                     }
                                 }))

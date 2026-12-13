@@ -317,6 +317,56 @@ fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_next_tour_shows_when_one_ends(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let line = |n| Some(Lines { start: n, end: n });
+    let first = vec![
+        step(d, "b.rs", None, false),
+        step(d, "b.rs", line(2), false),
+    ];
+    let second = vec![
+        step(d, "a.rs", line(2), false),
+        step(d, "b.rs", None, false),
+    ];
+    run(cx, Command::Tour { steps: first }).unwrap();
+    run(cx, Command::Tour { steps: second }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = ws.read(cx).active_view().unwrap().code().unwrap().clone();
+            view.read(cx).location.path.clone()
+        })
+    };
+    assert_eq!(shown(vcx), Path::new("b.rs"));
+
+    // Cancelled while its comment is being written: the next tour's first step shows, and
+    // the keys work.
+    let comment = vcx.update(|_, cx| ws.read(cx).tours[0].comment.clone());
+    vcx.update(|window, cx| window.focus(&comment.focus_handle(cx), cx));
+    vcx.simulate_input("half");
+    run(vcx, Command::CancelTour { tour: 1 }).unwrap();
+    assert_eq!(shown(vcx), Path::new("a.rs"));
+    vcx.simulate_keystrokes("f9");
+    assert_eq!(state(vcx, 2).1, 1);
+    assert_eq!(shown(vcx), Path::new("b.rs"));
+
+    // A tour waiting behind the open one is cancelled without showing anything.
+    let third = vec![step(d, "a.rs", None, false)];
+    run(vcx, Command::Tour { steps: third }).unwrap();
+    run(vcx, Command::CancelTour { tour: 3 }).unwrap();
+    assert_eq!(shown(vcx), Path::new("b.rs"));
+    assert_eq!(
+        state(vcx, 2),
+        (TourStatus::Pending, 1, vec![Reaction::default(); 2])
+    );
+}
+
+#[gpui::test]
 fn tours_and_questions_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppContext) {
     use detente_core::command::Question;
     use detente_core::settings::Settings;

@@ -1123,6 +1123,12 @@ diff --git a/a.rs b/a.rs
     let quiet = patch.replace("+TWO", "+Two");
     save(vcx, &quiet).unwrap();
     assert_eq!(editing(vcx), None);
+    let diff_focused = vcx.update(|window, cx| {
+        use gpui::Focusable;
+        let diff = ws.read(cx).diff(1).unwrap();
+        diff.focus_handle(cx).contains_focused(window, cx)
+    });
+    assert!(diff_focused, "the focus moves on from the box to the diff");
     // The diff is computed again off the UI thread.
     vcx.run_until_parked();
     let text = vcx.update(|_, cx| ws.read(cx).diff(1).unwrap().read(cx).diff.text.clone());

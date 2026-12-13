@@ -546,9 +546,13 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         }
         Command::CancelTour { tour } => {
             let target = window(request.target, false, cx)?;
+            let workspace = target.workspace.clone();
             target
-                .workspace
-                .update(cx, |ws, cx| ws.cancel_tour(tour, cx))?;
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.close_tour(tour, false, window, cx))
+                })
+                .map_err(|e| e.to_string())??;
             tour_outcome(&target, tour, cx)
         }
         Command::AddFindings { findings } => {
@@ -609,8 +613,16 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
+                        use gpui::Focusable;
+                        // Its text box goes: the focus moves on from it, as when answered.
+                        let typing = (ws.questions.iter().find(|q| q.id == question))
+                            .and_then(|q| q.text.as_ref())
+                            .is_some_and(|text| text.focus_handle(cx).is_focused(window));
                         let answer = ws.cancel_question(question, cx);
-                        ws.close_option_views(window, cx);
+                        match typing {
+                            true => ws.focus_after_question(window, cx),
+                            false => ws.close_option_views(window, cx),
+                        }
                         answer
                     })
                 })

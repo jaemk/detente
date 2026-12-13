@@ -30,6 +30,12 @@ pub struct Proposing {
     pub editor: Option<Entity<TextareaState>>,
 }
 
+/// Whether the box editing a patch has the focus.
+fn typing(editor: &Entity<TextareaState>, window: &Window, cx: &gpui::App) -> bool {
+    use gpui::Focusable;
+    editor.focus_handle(cx).is_focused(window)
+}
+
 impl Workspace {
     /// Shows `patch` against `repo`'s work tree as a diff in the focused pane. Returns the
     /// proposal's id and the diff view's.
@@ -147,6 +153,7 @@ impl Workspace {
         if p.status != ProposalStatus::Pending {
             return Err(format!("proposal {id} is decided"));
         }
+        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
         p.editor = open.then(|| {
             let patch = p.patch.clone();
             let editor = cx.new(|cx| TextareaState::new(window, cx).rows(16));
@@ -156,6 +163,9 @@ impl Workspace {
             });
             editor
         });
+        if typing && !open {
+            self.focus_shown(window, cx);
+        }
         cx.notify();
         Ok(())
     }
@@ -198,8 +208,11 @@ impl Workspace {
         }
         p.files = files;
         p.error = None;
-        p.editor = None;
+        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
         let view = p.view;
+        if typing {
+            self.focus_shown(window, cx);
+        }
         if let Some(diff) = self.diff(view) {
             diff.update(cx, |diff, cx| {
                 diff.base = base;
@@ -233,12 +246,15 @@ impl Workspace {
         }
         p.status = status;
         p.error = None;
-        p.editor = None;
+        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
         let view = p.view;
         if self.tabs().any(|t| t.id == view)
             && let Err(error) = self.close(view, window, cx)
         {
             log::warn!("{error}");
+        }
+        if typing {
+            self.focus_shown(window, cx);
         }
         cx.notify();
         self.proposal(id)
