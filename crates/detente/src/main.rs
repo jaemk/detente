@@ -30,7 +30,8 @@ use detente_core::conflict;
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
-    /// A directory in the repository to open.
+    /// A directory or file in the repository to open: a file is shown when there are no
+    /// conflicts.
     path: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
