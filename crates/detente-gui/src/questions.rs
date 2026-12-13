@@ -112,6 +112,12 @@ impl Workspace {
             window.focus(&text.focus_handle(cx), cx);
             return;
         }
+        self.focus_shown(window, cx);
+    }
+
+    /// Focuses the focused pane's view, else the window, so its keys keep working once a box
+    /// that had the focus is gone.
+    pub(crate) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self
             .panes()
             .into_iter()

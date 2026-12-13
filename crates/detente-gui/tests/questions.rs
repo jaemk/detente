@@ -391,3 +391,28 @@ fn questions_are_answered_with_keys(cx: &mut TestAppContext) {
         })
     );
 }
+
+#[gpui::test]
+fn a_question_cancelled_while_typing_its_answer_leaves_the_keys_working(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let options = || vec![choice("a", None), choice("b", None)];
+    run(cx, ask(options(), false, true)).unwrap();
+    run(cx, ask(options(), false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    // The first question's text box has the focus when the agent cancels it.
+    vcx.simulate_input("half");
+    run(vcx, Command::CancelQuestion { question: 1 }).unwrap();
+    vcx.simulate_keystrokes("alt-2");
+    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    assert_eq!(
+        answer(vcx, 2),
+        Ok(Answer::Answered {
+            chosen: vec![1],
+            labels: vec!["b".into()],
+            text: None,
+        })
+    );
+}
