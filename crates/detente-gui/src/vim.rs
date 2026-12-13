@@ -845,11 +845,17 @@ impl CodeView {
                     0 | 1 => "copied".into(),
                     lines => format!("copied {lines} lines"),
                 };
-                // To the start of what was copied, unless that is the cursor's line's.
+                // To the start of what was copied: for lines, the first line in the cursor's column
+                // (`yk`), so `yy` and `yj` leave it.
                 let at = self.vim_at(cx).1;
-                let to = match line && range.start <= at {
-                    true => at,
-                    false => range.start,
+                let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+                let to = match (line, range.start < line_start) {
+                    (true, true) => {
+                        let up = text[range.start..line_start].matches('\n').count();
+                        vim::apply(text, at, Motion::Up, Some(up))
+                    }
+                    (true, false) => at,
+                    (false, _) => range.start,
                 };
                 self.vim_go(text, to, window, cx);
                 return;
