@@ -361,6 +361,14 @@ fn highlights_are_added_and_cleared(cx: &mut TestAppContext) {
     };
     assert_eq!(run(cx, Target::Focused, columns(2, 4)), added(4));
     assert_eq!(highlights(cx, 1).1, vec![0..3, 8..13, 9..11]);
+    // Whole lines are banded across the editor; only the columns are filled.
+    let (bands, fills) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        let code = window.workspace.read(cx).view(1).unwrap().read(cx);
+        (code.bands(cx), code.fills(cx))
+    });
+    assert_eq!(bands, vec![0..=0, 2..=2]);
+    assert_eq!(fills, vec![9..11]);
     assert_eq!(
         run(cx, Target::Focused, columns(4, 4)),
         Err("columns 4-4 are not a range of characters in lines 3-3".into())

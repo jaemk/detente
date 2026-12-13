@@ -113,14 +113,14 @@ scenario_open() {
   r=$(gui send '{"command":"highlight","view":1,"lines":{"start":77,"end":80},"style":"warning"}')
   check "highlight answers with its id" "$r" '.outcome == "highlighted" and .highlight == 2'
   sleep 0.3
-  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view; side panel 'Highlights 2' listing src/lib.rs:9-12 (focus) and src/lib.rs:77-80 (warning), each with a bar in its color"
+  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the band across the editor's whole width (line numbers included), not only under the text; side panel 'v Activity (2)' listing open src/lib.rs:9-12 and highlight src/lib.rs:77-80, each with a bar in its color"
   gui click 1300 164
   sleep 0.3
-  shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines filled in the warning color, the cursor on line 77"
+  shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines banded in the warning color across the editor's whole width, the cursor on line 77"
   r=$(gui send '{"command":"annotate","view":1,"lines":{"start":78,"end":78},"note":"Returns the **sum** of `f19` and one"}')
   check "annotate answers with its id" "$r" '.outcome == "highlighted" and .highlight == 3'
   sleep 0.3
-  shot annotate "line 78 filled in the info color; right below it, between lines 78 and 79, a note with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar, and line 79 moved down to make room; no notes strip below the editor"
+  shot annotate "line 78 banded in the info color across the editor's whole width; right below it, between lines 78 and 79, a note with '78' and 'Returns the sum of f19 and one' (sum in bold, f19 as code) beside an info-colored bar, and line 79 moved down to make room; no notes strip below the editor"
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"missing.rs"}')" 2>&1 || true)
   check "a missing file is refused" "\"$r\"" 'test("missing.rs")'
   # References to u32 (on line 3 of src/lib.rs, which src/new.rs also has) in the picker.
@@ -142,6 +142,13 @@ scenario_open() {
   sleep 1
   shot find "above the editor, a picker titled '1 file, 1 line for new' with a box holding 'new' under it; a 'Files' heading with src/new.rs, then a heading for src/new.rs with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines"
   key Escape
+  # The side panel's '>', in a strip down its left edge beside the Activity heading.
+  gui click 1156 88
+  sleep 0.3
+  shot side-hidden "the side panel is only a narrow strip on the right with a '<' button at its top, level with where '>' was; the code view is wider"
+  gui click 1486 88
+  sleep 0.3
+  shot side-shown "the side panel is back: a '>' at the top of a strip down its left edge, level with 'v Activity (3)', the panel's lines to its right"
 }
 
 scenario_diff() {
