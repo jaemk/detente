@@ -242,8 +242,8 @@ impl DiffView {
             .unwrap_or("ghost".into());
         let excerpt = first
             .and_then(|c| c.body.lines().find(|l| !l.trim().is_empty()))
-            .unwrap_or("")
-            .to_owned();
+            .map(crate::activity::plain_markdown)
+            .unwrap_or_default();
         let head = v_flex()
             .id(("thread-link", i))
             .px_1()
@@ -437,7 +437,8 @@ impl DiffView {
         Some(
             v_flex()
                 .w(px(400.))
-                .flex_none()
+                .min_w(px(240.))
+                .flex_shrink(1.)
                 .h_full()
                 .bg(sidebar)
                 .border_l_1()
@@ -458,6 +459,8 @@ impl DiffView {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
+                                .truncate()
                                 .text_xs()
                                 .text_color(muted)
                                 .child(format!("{open} open of {count}")),
@@ -595,6 +598,8 @@ impl DiffView {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
+                                .truncate()
                                 .text_xs()
                                 .text_color(muted)
                                 .child(format!("{open} open of {count}")),
@@ -707,7 +712,8 @@ impl DiffView {
         Some(
             v_flex()
                 .w(px(400.))
-                .flex_none()
+                .min_w(px(240.))
+                .flex_shrink(1.)
                 .h_full()
                 .bg(sidebar)
                 .border_l_1()

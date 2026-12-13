@@ -492,10 +492,12 @@ impl DiffView {
             .is_some_and(|p| p.pending_review.is_some());
         let buttons = if pending {
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .child(post("add-draft", "Add to review", true).primary())
         } else {
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .child(post("comment-now", "Comment now", false).primary())
                 .child(post("add-draft", "Start a review", true).ghost())
