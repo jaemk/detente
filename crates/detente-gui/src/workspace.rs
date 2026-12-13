@@ -1937,7 +1937,7 @@ impl Render for Workspace {
                 .border_l_1()
                 .border_color(border);
             if hidden {
-                return column.child(
+                return column.pt_2().child(
                     Button::new("show-side")
                         .ghost()
                         .xsmall()
@@ -1946,36 +1946,44 @@ impl Render for Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
                 );
             }
-            column = column
-                .child(
-                    div()
-                        .id("side-resize")
-                        .absolute()
-                        .top_0()
-                        .left(px(-3.))
-                        .h_full()
-                        .w(px(6.))
-                        .cursor_col_resize()
-                        .hover(|d| d.bg(muted.opacity(0.3)))
-                        .on_drag(DraggedSide, |side, _, _, cx| cx.new(|_| side.clone())),
-                )
-                .child(
-                    h_flex().justify_end().px_2().pt_1().child(
-                        Button::new("hide-side")
-                            .ghost()
-                            .xsmall()
-                            .label("Hide >")
-                            .tooltip("Hide the side panel")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
-                    ),
-                );
+            column = column.child(
+                div()
+                    .id("side-resize")
+                    .absolute()
+                    .top_0()
+                    .left(px(-3.))
+                    .h_full()
+                    .w(px(6.))
+                    .cursor_col_resize()
+                    .hover(|d| d.bg(muted.opacity(0.3)))
+                    .on_drag(DraggedSide, |side, _, _, cx| cx.new(|_| side.clone())),
+            );
+            let mut stack = v_flex().flex_1().min_w_0().h_full();
             for (i, panel) in panels.into_iter().enumerate() {
                 if i > 0 {
-                    column = column.child(div().border_t_1().border_color(border));
+                    stack = stack.child(div().border_t_1().border_color(border));
                 }
-                column = column.child(panel);
+                stack = stack.child(panel);
             }
-            column
+            // The hide button in a strip down the panel's edge, where the show button is
+            // when it is hidden, so it does not take a line of its own.
+            column.child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(
+                        v_flex().flex_none().w(px(27.)).h_full().pt_2().child(
+                            Button::new("hide-side")
+                                .ghost()
+                                .xsmall()
+                                .label(">")
+                                .tooltip("Hide the side panel")
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
+                        ),
+                    )
+                    .child(stack),
+            )
         });
         let bar = self.disconnected_bar(cx);
         let pending = self.pending_bar(cx);

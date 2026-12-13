@@ -14,9 +14,9 @@ use detente_core::navigate::{Location, word_at};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input,
-    InputEvent, InputState, OverviewRulerDecoration, OverviewRulerDecorationCollection,
-    OverviewRulerLane, Position, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
-    Rope, SpacerProvider,
+    InputEvent, InputState, LineDecoration, LineDecorationProvider, OverviewRulerDecoration,
+    OverviewRulerDecorationCollection, OverviewRulerLane, Position, RangeDecoration,
+    RangeDecorationCollection, RangeDecorationStyle, Rope, SpacerProvider,
 };
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
@@ -221,12 +221,65 @@ pub(crate) fn style_color(style: Style, theme: &gpui::component::Theme) -> Hsla 
 /// labeled with [`badge`], and a mark on the scrollbar.
 struct Decorations {
     fills: RangeDecorationCollection,
+    /// The whole-line highlights, as bands across the editor.
+    bands: Rc<Bands>,
     gutter: GutterDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
     /// The label and color of each gutter bar, in the same order.
     labels: RefCell<Vec<(gpui::SharedString, Hsla)>>,
     /// The highlight of each gutter bar, in the same order: its range follows edits.
     ids: RefCell<Vec<u64>>,
+}
+
+/// The bands of the whole-line highlights: each fills its lines across the editor's width,
+/// where a fill of the text would end with each line's text.
+struct Bands {
+    editor: WeakEntity<EditorState>,
+    /// The highlights' gutter marks, whose ranges follow edits.
+    gutter: GutterDecorationCollection,
+    /// The band color of each gutter mark, in the same order: none for a highlight of some
+    /// columns.
+    colors: RefCell<Vec<Option<Hsla>>>,
+}
+
+impl Bands {
+    /// The rows (from 0) of each band and its color.
+    fn spans(&self, cx: &App) -> Vec<(std::ops::RangeInclusive<usize>, Hsla)> {
+        let colors = self.colors.borrow();
+        if colors.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        let Some(editor) = self.editor.upgrade() else {
+            return Vec::new();
+        };
+        let ranges = self.gutter.get_ranges(cx);
+        if ranges.len() != colors.len() {
+            return Vec::new();
+        }
+        let text = editor.read(cx).text();
+        let line = |byte: usize| text.byte_to_line_idx(byte.min(text.len()), ropey::LineType::LF);
+        ranges
+            .iter()
+            .zip(colors.iter())
+            .filter_map(|(range, color)| {
+                let last = range.end.saturating_sub(1).max(range.start);
+                Some((line(range.start)..=line(last), (*color)?))
+            })
+            .collect()
+    }
+}
+
+impl LineDecorationProvider for Bands {
+    fn line_decorations(&self, rows: std::ops::Range<usize>, cx: &App) -> Vec<LineDecoration> {
+        self.spans(cx)
+            .into_iter()
+            .flat_map(|(span, color)| {
+                let first = (*span.start()).max(rows.start);
+                let last = (*span.end()).min(rows.end.saturating_sub(1));
+                (first..=last).map(move |row| LineDecoration::new(row).with_background(color))
+            })
+            .collect()
+    }
 }
 
 /// The width of the gutter strip highlights are marked in, wide enough for a label.
@@ -349,8 +402,15 @@ impl CodeView {
         let decorations = editor.update(cx, |state, cx| {
             let gutter = state.create_gutter_decorations_collection(Vec::new(), cx);
             state.set_gutter_decorations_width(px(GUTTER_WIDTH), cx);
+            let bands = Rc::new(Bands {
+                editor: cx.entity().downgrade(),
+                gutter: gutter.clone(),
+                colors: RefCell::default(),
+            });
+            state.create_line_decorations_collection(bands.clone(), cx);
             Decorations {
                 fills: state.create_range_decorations_collection(Vec::new(), cx),
+                bands: bands.clone(),
                 gutter,
                 ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
                 labels: RefCell::default(),
@@ -1475,8 +1535,23 @@ impl CodeView {
         .size_full()
     }
 
-    /// The byte ranges filled in the editor, in drawing order.
+    /// The byte ranges of the highlights drawn in the editor, in drawing order.
     pub fn decorated(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        self.decorations.gutter.get_ranges(cx)
+    }
+
+    /// The rows (from 0) banded across the editor's width: the whole-line highlights.
+    pub fn bands(&self, cx: &App) -> Vec<std::ops::RangeInclusive<usize>> {
+        self.decorations
+            .bands
+            .spans(cx)
+            .into_iter()
+            .map(|(rows, _)| rows)
+            .collect()
+    }
+
+    /// The byte ranges filled under the text: the highlights of some columns.
+    pub fn fills(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
         self.decorations.fills.get_ranges(cx)
     }
 
@@ -1488,7 +1563,7 @@ impl CodeView {
         let color = |style: Style| style_color(style, theme);
         let mut ids = Vec::new();
         let mut notes = Vec::new();
-        let drawn: Vec<(std::ops::Range<usize>, Hsla, String)> = self
+        let drawn: Vec<(std::ops::Range<usize>, Hsla, String, bool)> = self
             .highlights
             .iter()
             .filter(|h| h.path == shown)
@@ -1500,14 +1575,25 @@ impl CodeView {
                 ids.push(h.id);
                 let note = h.note.as_deref();
                 notes.push(note.map(|note| notes::Note::new(h.id, h.lines, note, color(h.style))));
-                Some((range, color(h.style), badge(h.owner, h.id)))
+                Some((
+                    range,
+                    color(h.style),
+                    badge(h.owner, h.id),
+                    h.columns.is_none(),
+                ))
             })
             .collect();
         *self.notes.notes.borrow_mut() = notes;
         *self.decorations.ids.borrow_mut() = ids;
+        // Whole lines are banded across the editor; only some columns are filled.
+        *self.decorations.bands.colors.borrow_mut() = drawn
+            .iter()
+            .map(|(_, color, _, whole)| whole.then(|| color.opacity(0.18)))
+            .collect();
         let fills = drawn
             .iter()
-            .map(|(range, color, _)| {
+            .filter(|(_, _, _, whole)| !whole)
+            .map(|(range, color, _, _)| {
                 RangeDecoration::new(range.clone())
                     .with_style(RangeDecorationStyle::Fill)
                     .with_color(color.opacity(0.25))
@@ -1515,17 +1601,17 @@ impl CodeView {
             .collect();
         let gutter = drawn
             .iter()
-            .map(|(range, color, _)| {
+            .map(|(range, color, _, _)| {
                 GutterDecoration::new(range.clone()).with_color(color.opacity(0.4))
             })
             .collect();
         *self.decorations.labels.borrow_mut() = drawn
             .iter()
-            .map(|(_, color, label)| (label.clone().into(), *color))
+            .map(|(_, color, label, _)| (label.clone().into(), *color))
             .collect();
         let ruler = drawn
             .iter()
-            .map(|(range, color, _)| {
+            .map(|(range, color, _, _)| {
                 OverviewRulerDecoration::new(range.clone())
                     .with_lane(OverviewRulerLane::Left)
                     .with_color(*color)

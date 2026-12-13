@@ -39,6 +39,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request's title has its own line in the header, with the summary and buttons under it; a diff limited to some commits shows what is shown and All changes on a line of their own.
 - The diff keeps at least 360px when the conversation or threads panel is open: the file list and the panel narrow first. The flat file list cuts a path's directory short before its name.
 - The activity panel and the conversation's threads show a note's or comment's first line as plain text, without its Markdown marks.
+- A highlight of whole lines in a code view is a band across the editor's width, line numbers included, instead of a fill that ended with each line's text; a highlight of some columns still fills only those characters.
+- The side panel's hide button is a `>` in a strip down the panel's left edge, where `<` shows it again, instead of `Hide >` on a line of its own.
 - The references picker shows each line number in the code font, right-aligned, with the column added when one line holds more than one reference; previews are in the code font.
 
 ### Fixed

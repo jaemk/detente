@@ -333,6 +333,8 @@ fn highlights_follow_edits(cx: &mut TestAppContext) {
     cx.simulate_input("// x\n");
     cx.run_until_parked();
     assert_eq!(places(cx), vec![(1, 3, 3, None), (2, 3, 3, Some((5, 11)))]);
+    // The whole-line one's band moves with it.
+    assert_eq!(view.read_with(cx, |v, cx| v.bands(cx)), vec![2..=2]);
 
     // A highlight added afterwards leaves them where the edit took them.
     mark(cx, 3, 1, None);
