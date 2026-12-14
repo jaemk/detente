@@ -7,7 +7,7 @@ use detente_core::diff::Row;
 use detente_core::github::{Client, NewThread, ReviewEvent, Side};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
-use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Task, Window, div, prelude::*, px};
 
 use super::{DiffView, GitHub, Item};
@@ -554,9 +554,14 @@ impl DiffView {
             "Review".to_owned()
         };
         let finishing = self.finishing;
-        Button::new("review").ghost().label(label).on_click(
-            cx.listener(move |this, _, window, cx| this.open_finish(!finishing, window, cx)),
-        )
+        Button::new("review")
+            .primary()
+            .small()
+            .label(label)
+            .selected(self.finishing)
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.open_finish(!finishing, window, cx)),
+            )
     }
 
     /// The box submitting the review: its summary, how to submit it, and discarding it.

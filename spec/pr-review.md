@@ -69,8 +69,10 @@ Built: the description, state, and branches in the pull request's header (REVIEW
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
 of the timeline (commits, force-pushes, submitted reviews, comments, review requests, labels,
 closing, reopening, merging, draft changes, renames, and dismissals) are read with the pull
-request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header's
-Conversation button shows them in a panel beside the diff, with review and comment bodies as
+request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header shows
+the state as a chip with its icon, the branches as chips, and icon buttons with tooltips: the
+description, Threads (unresolved / all), Conversation (its event count), refresh, and GitHub,
+then Review. The Conversation button shows them in a panel beside the diff, with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
 timeline once GitHub has it. Each comment or review card has Quote, which adds its lines
 after `> ` to the box; clicking a force-push limits the diff to the heads before and after it
