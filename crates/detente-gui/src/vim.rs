@@ -4,7 +4,9 @@
 use detente_core::navigate::Location;
 use detente_core::vim::{self, Motion, Operator};
 use gpui::component::Sizable;
-use gpui::component::input::{Escape, GoToDefinition, Input, InputEvent, InputState, Position};
+use gpui::component::input::{
+    Escape, GoToDefinition, Input, InputEvent, InputState, Position, ShowHover,
+};
 use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
 
 use crate::code::CodeView;
@@ -206,6 +208,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-d", HalfPageDown, normal),
         KeyBinding::new("ctrl-u", HalfPageUp, normal),
         KeyBinding::new("g d", GoToDefinition, normal),
+        KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).
         KeyBinding::new("ctrl-o", crate::GoBack, normal),
         KeyBinding::new("ctrl-i", crate::GoForward, normal),

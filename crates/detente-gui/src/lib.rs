@@ -33,7 +33,7 @@ pub mod tree;
 pub mod vim;
 pub mod workspace;
 
-use gpui::component::input::GoToDefinition;
+use gpui::component::input::{GoToDefinition, ShowHover};
 
 use std::path::Path;
 
@@ -297,6 +297,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-f12", PeekDefinition, Some(CODE_CONTEXT)),
         KeyBinding::new(
+            secondary("cmd-k cmd-i", "ctrl-k ctrl-i"),
+            ShowHover,
+            Some(CODE_CONTEXT),
+        ),
+        KeyBinding::new(
             secondary("cmd-alt-f", "ctrl-shift-f"),
             FindEverywhere,
             Some(CODE_CONTEXT),
@@ -491,6 +496,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Forward", GoForward),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Peek Definition", PeekDefinition),
+                MenuItem::action("Show Hover", ShowHover),
                 MenuItem::separator(),
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Issues", ListIssues),

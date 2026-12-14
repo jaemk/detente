@@ -21,6 +21,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `` ` `` + letter, `'` + letter | go to a mark, go to its line |
 | `ctrl-o ctrl-i` | back and forward through jumps |
 | `gd` | go to definition |
+| `K` | show the hover at the cursor (NAVIGA-7) |
 | `] a`, `[ a` | next and previous agent activity |
 | `i`, `a` | insert before or after the cursor |
 | `v`, `V` | visual and visual line mode |

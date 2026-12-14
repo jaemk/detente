@@ -99,7 +99,8 @@ it (`crates/detente-gui/tests/code.rs`).
 Hovering an identifier shows its type and docs from the language server.
 
 Built for the work tree's files: the editor's hover popover, filled from the server's
-`textDocument/hover` (`detente_gui::lsp::Hovers`, `crates/detente-gui/tests/lsp.rs`). Other
+`textDocument/hover`, for the identifier under the mouse, or at the cursor with
+secondary-k secondary-i (`ShowHover`, Go > Show Hover; `K` in vim's normal mode) (`detente_gui::lsp::Hovers`, `crates/detente-gui/tests/lsp.rs`). Other
 revisions show none.
 
 ## NAVIGA-8 Revisions
