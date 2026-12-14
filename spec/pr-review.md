@@ -20,7 +20,10 @@ review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 `$XDG_STATE_HOME/detente/recent.json` (`~/.local/state` without it, or the file
 `DETENTE_RECENT` names) (`detente_core::recent`). In the window, secondary-alt-p lists the same
 three groups in the side panel for the repository of the focused pane's view (else the first
-view's), read off the UI thread, with refresh and close icon buttons; choosing one reads it, fetches its
+view's), read off the UI thread, with refresh and close icon buttons, each group headed by its
+count, and each row its state icon and title over its number and author (a search result adds
+its comment count and labels as chips; the recently viewed have a muted icon, their state
+unread); the tabs are one segmented control and the search box has a search icon; choosing one reads it, fetches its
 commits, records it as viewed, and shows it in the focused pane, and a failure shows in the
 panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`). While it
 opens, its row is selected and a line says what it does and for how long (`opening #N: reading

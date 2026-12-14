@@ -11,8 +11,8 @@ use detente_core::github::{self, Item, Kind, Open, PullLists, PullSummary, Repos
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
-use gpui::component::{ActiveTheme, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Global, Window, div, prelude::*};
+use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, App, Context, Entity, Global, Window, div, prelude::*, px};
 
 use crate::diff::GitHub;
 use crate::workspace::Workspace;
@@ -427,16 +427,21 @@ impl Workspace {
     pub(crate) fn pull_list_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = self.pull_list.as_ref()?;
         let theme = cx.theme();
-        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let (muted, danger, success) = (theme.muted_foreground, theme.danger, theme.success);
+        let (segment_bg, segment_border) = (theme.muted, theme.border);
         let name = list.repository.as_ref().map_or_else(
             || "Pull requests".to_string(),
-            |repository| format!("Pull requests of {repository}"),
+            |repository| repository.to_string(),
         );
         let header = h_flex()
-            .justify_between()
+            .gap_2()
             .text_sm()
-            .text_color(muted)
-            .child(name)
+            .child(
+                Icon::from(IconName::GitPullRequest)
+                    .small()
+                    .text_color(muted),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(name))
             .child(
                 h_flex()
                     .gap_1()
@@ -479,23 +484,32 @@ impl Workspace {
                 .text_color(cx.theme().info)
                 .child(format!("opening #{number}: {doing} ({seconds}s)"))
         });
-        let tabs = h_flex().gap_1().children(
-            [
-                (ListTab::Yours, "tab-yours", "Yours"),
-                (ListTab::Pulls, "tab-pulls", "All pull requests"),
-                (ListTab::Issues, "tab-issues", "Issues"),
-            ]
-            .map(|(tab, id, label)| {
-                Button::new(id)
-                    .ghost()
-                    .xsmall()
-                    .label(label)
-                    .selected(list.tab == tab)
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.set_list_tab(tab, window, cx)),
-                    )
-            }),
-        );
+        // A segmented control: the tabs in one rounded track.
+        let tabs = h_flex()
+            .p(px(2.))
+            .gap(px(2.))
+            .rounded_md()
+            .bg(segment_bg.opacity(0.5))
+            .border_1()
+            .border_color(segment_border)
+            .children(
+                [
+                    (ListTab::Yours, "tab-yours", "Yours"),
+                    (ListTab::Pulls, "tab-pulls", "All pull requests"),
+                    (ListTab::Issues, "tab-issues", "Issues"),
+                ]
+                .map(|(tab, id, label)| {
+                    Button::new(id)
+                        .ghost()
+                        .xsmall()
+                        .label(label)
+                        .selected(list.tab == tab)
+                        .flex_1()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_list_tab(tab, window, cx)
+                        }))
+                }),
+            );
         let mut body = v_flex().gap_2();
         let searched = list.tab != ListTab::Yours;
         let sections = if searched {
@@ -532,26 +546,53 @@ impl Workspace {
             );
             let rows = search.items.iter().map(|item| {
                 let number = item.number;
-                Button::new((if issues { "issue" } else { "item" }, number as usize))
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .justify_start()
-                    .label(item_label(item))
-                    .selected(!issues && opening == Some(number))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        // A pull request opens in a pane; an issue in this panel.
-                        if issues {
-                            this.open_issue(number, window, cx);
-                        } else {
-                            let result = this.open_listed(number, window, cx);
-                            this.list_failed(result, cx);
-                        }
-                    }))
+                let (icon, color) = item_icon(item, issues, cx);
+                let details = h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .child(div().flex_none().child(format!("#{number}")))
+                    .children(item.author.clone().map(|a| div().flex_none().child(a)))
+                    .when(item.comments > 0, |d| {
+                        d.child(
+                            h_flex()
+                                .flex_none()
+                                .gap_0p5()
+                                .child(Icon::from(IconName::MessageSquare).xsmall())
+                                .child(item.comments.to_string()),
+                        )
+                    })
+                    .children(
+                        item.labels
+                            .iter()
+                            .map(|l| crate::chrome::chip(l.clone(), muted)),
+                    );
+                entry(
+                    (if issues { "issue" } else { "item" }, number as usize),
+                    icon,
+                    color,
+                    item.title.clone(),
+                    details,
+                    !issues && opening == Some(number),
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // A pull request opens in a pane; an issue in this panel.
+                    if issues {
+                        this.open_issue(number, window, cx);
+                    } else {
+                        let result = this.open_listed(number, window, cx);
+                        this.list_failed(result, cx);
+                    }
+                }))
             });
             body = body
                 .child(states)
-                .child(Input::new(&search.input).small().cleanable(true))
+                .child(
+                    Input::new(&search.input)
+                        .small()
+                        .cleanable(true)
+                        .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
+                )
                 .children(
                     search
                         .error
@@ -573,24 +614,63 @@ impl Workspace {
         for (heading, key, pulls) in sections {
             let rows = pulls.iter().map(|pull| {
                 let number = pull.number;
-                Button::new((key, number as usize))
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .justify_start()
-                    .label(row_label(pull))
-                    .selected(opening == Some(number))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let result = this.open_listed(number, window, cx);
-                        this.list_failed(result, cx);
-                    }))
+                // The recently viewed have no state: their icon is muted.
+                let (icon, color) = match (pull.draft, key) {
+                    (true, _) => (IconName::GitPullRequestDraft, muted),
+                    (false, "recent") => (IconName::GitPullRequest, muted),
+                    (false, _) => (IconName::GitPullRequest, success),
+                };
+                let details = h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .child(div().flex_none().child(format!("#{number}")))
+                    .children(
+                        pull.author
+                            .clone()
+                            .map(|a| div().min_w_0().truncate().child(a)),
+                    )
+                    .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)));
+                entry(
+                    (key, number as usize),
+                    icon,
+                    color,
+                    pull.title.clone(),
+                    details,
+                    opening == Some(number),
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let result = this.open_listed(number, window, cx);
+                    this.list_failed(result, cx);
+                }))
             });
+            let count = pulls.len();
             body = body.child(
                 v_flex()
-                    .child(div().text_xs().text_color(muted).child(heading))
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .px_2()
+                            .pb_0p5()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(heading)
+                            .child(
+                                div()
+                                    .text_color(muted.opacity(0.7))
+                                    .child(count.to_string()),
+                            ),
+                    )
                     .children(rows)
                     .when(pulls.is_empty(), |d| {
-                        d.child(div().text_xs().text_color(muted).pl_2().child("none"))
+                        d.child(
+                            div()
+                                .px_2()
+                                .text_xs()
+                                .text_color(muted.opacity(0.7))
+                                .child("none"),
+                        )
                     }),
             );
         }
@@ -618,6 +698,64 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+/// A search result's icon and its color, by its kind and state.
+fn item_icon(item: &Item, issue: bool, cx: &App) -> (IconName, gpui::Hsla) {
+    let theme = cx.theme();
+    match (issue, item.state.as_str(), item.draft) {
+        (true, "closed", _) => (IconName::CircleCheck, theme.info),
+        (true, _, _) => (IconName::CircleDot, theme.success),
+        (false, "merged", _) => (IconName::GitMerge, theme.info),
+        (false, "closed", _) => (IconName::GitPullRequestClosed, theme.red),
+        (false, _, true) => (IconName::GitPullRequestDraft, theme.muted_foreground),
+        (false, _, false) => (IconName::GitPullRequest, theme.success),
+    }
+}
+
+/// A row of the list: an icon, then the title over a muted line of details; filled under the
+/// mouse, and while `selected`.
+fn entry(
+    id: impl Into<gpui::ElementId>,
+    icon: IconName,
+    color: gpui::Hsla,
+    title: String,
+    details: impl IntoElement,
+    selected: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
+    h_flex()
+        .id(id)
+        .w_full()
+        .items_start()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .when(selected, |d| d.bg(active))
+        .child(
+            div()
+                .pt(px(3.))
+                .child(Icon::from(icon).xsmall().text_color(color)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(title))
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(details),
+                ),
+        )
 }
 
 /// A search result's line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment

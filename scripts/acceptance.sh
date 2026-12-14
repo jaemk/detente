@@ -113,7 +113,7 @@ scenario_open() {
   r=$(gui send '{"command":"highlight","view":1,"lines":{"start":77,"end":80},"style":"warning"}')
   check "highlight answers with its id" "$r" '.outcome == "highlighted" and .highlight == 2'
   sleep 0.3
-  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the band across the editor's whole width (line numbers included), not only under the text; side panel 'v Activity (2)' listing open src/lib.rs:9-12 and highlight src/lib.rs:77-80, each with a bar in its color"
+  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the band across the editor's whole width (line numbers included), not only under the text; side panel 'Activity 2' under a chevron listing open src/lib.rs:9-12 and highlight src/lib.rs:77-80, each with a bar in its color"
   gui click 1300 164
   sleep 0.3
   shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines banded in the warning color across the editor's whole width, the cursor on line 77"
@@ -148,7 +148,7 @@ scenario_open() {
   shot side-hidden "the side panel is only a narrow strip on the right with a '<' button at its top, level with where '>' was; the code view is wider"
   gui click 1486 88
   sleep 0.3
-  shot side-shown "the side panel is back: a '>' at the top of a strip down its left edge, level with 'v Activity (3)', the panel's lines to its right"
+  shot side-shown "the side panel is back: a '>' at the top of a strip down its left edge, level with 'Activity 3', the panel's lines to its right"
 }
 
 scenario_diff() {
