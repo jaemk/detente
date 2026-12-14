@@ -428,12 +428,7 @@ impl Client {
     /// Tells the server `path` (opened with [`Client::sync`]) was saved, which some servers
     /// check the work tree on (rust-analyzer runs `cargo check`).
     pub fn saved(&self, path: &Path) -> Result<(), String> {
-        let opened = self
-            .documents
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(path);
-        if !opened {
+        if !self.is_open(path) {
             return Ok(());
         }
         let uri = file_uri(&self.root.join(path));
@@ -553,6 +548,12 @@ impl Client {
             Some(_) => {}
         }
         Ok(())
+    }
+
+    /// Whether `path` was opened in the server with [`Client::sync`].
+    pub fn is_open(&self, path: &Path) -> bool {
+        let documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());
+        documents.contains_key(path)
     }
 
     /// The position of byte `offset` of `text`, in the server's encoding.

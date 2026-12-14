@@ -12,6 +12,7 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 - **References**: `shift-f12` lists the references the language server finds, else every whole-word occurrence of the name in the revision.
 - **Hover**: in the work tree, resting the mouse on an identifier, or `secondary-k secondary-i` (Go > Show Hover) at the cursor, shows its type and docs from the language server. Escape closes it.
 - **Diagnostics**: in the work tree, the language server's errors and warnings are underlined as you edit. The line above the status bar shows the one under the mouse or at the cursor, and the status bar counts them. Saving a file lets servers that check on save (rust-analyzer runs `cargo check`) report on the whole work tree.
+- **Diagnostics in diffs**: work tree diffs underline the same diagnostics on the new version's lines, and the status bar shows the one on the cursor's row.
 - **Problems**: `secondary-shift-m` (Go > Problems) lists every error and warning the work tree's language servers reported, by file; enter goes to one.
 - **Peek definition**: `alt-f12` shows the definition below the cursor's line without leaving the file. Up and down show the other definitions, enter goes there, escape closes it.
 - **Outline**: `secondary-shift-o` (Go > Outline) lists the file's declarations (`fn`, `struct`, `impl`, `class`, `def`, `func`, ...) nested by indentation, starting at the one the cursor is in. Type to filter by name; enter goes there.

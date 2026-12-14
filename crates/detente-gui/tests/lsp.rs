@@ -14,6 +14,7 @@ use detente_core::lsp::{Client, Servers, file_uri};
 use detente_core::navigate::Location;
 use detente_core::settings::{Lsp, Settings};
 use detente_gui::code::{self, CodeView};
+use detente_gui::diff::RowProblem;
 use detente_gui::instance::Instance;
 use detente_gui::lsp::LanguageServers;
 use gpui::component::input::GoToDefinition;
@@ -475,4 +476,84 @@ fn work_tree_diffs_ask_the_server_first(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes(&format!("{}-shift-m", detente_gui::SECONDARY));
     let status = vcx.update(|_, cx| view.read(cx).status.clone().unwrap_or_default());
     assert_eq!(status, "no problems");
+}
+
+#[gpui::test]
+fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    std::fs::write(
+        d.join("main.rs"),
+        "fn main() {\n    helper();\n    hélper();\n}\n",
+    )
+    .unwrap();
+    let root: PathBuf = repo.root().to_owned();
+    // Opening main.rs reports an error at the added call (after a two-byte character), and a
+    // warning on a line spanning to the next.
+    let (servers, started) = fakes(|root, method| {
+        if method != "textDocument/didOpen" {
+            return Value::Null;
+        }
+        let mut spanning = diagnostic(1, 4, 0, 2, "spans");
+        spanning["range"]["end"]["line"] = json!(2);
+        json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": file_uri(&root.join("main.rs")),
+                "diagnostics": [diagnostic(2, 5, 10, 1, "no `hélper`"), spanning],
+            },
+        })
+    });
+    cx.update(detente_gui::init);
+    let global = LanguageServers(servers.clone());
+    cx.update(|cx| cx.set_global(global));
+    let open = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: Some("main.rs".into()),
+        base: None,
+        rev: None,
+        pane: None,
+    };
+    assert!(run(cx, open).is_ok());
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    poll(vcx, &client, 1);
+
+    // The diff gave the server the file from disk.
+    let received = started.lock().unwrap()[0].clone();
+    let opened = &received.method("textDocument/didOpen")[0]["params"]["textDocument"];
+    assert_eq!(
+        opened["text"],
+        "fn main() {\n    helper();\n    hélper();\n}\n"
+    );
+    let rows = vcx.update(|_, cx| view.read(cx).diff.rows.clone());
+    let row = |new: usize| {
+        rows.iter()
+            .position(
+                |r| matches!(r, Row::Same { new: n, .. } | Row::Added { new: n } if *n == new),
+            )
+            .unwrap()
+    };
+    let problems = vcx.update(|_, cx| view.read(cx).problems.clone());
+    let at = |p: &RowProblem| (p.row, p.columns.clone(), p.message.clone());
+    assert_eq!(
+        problems.iter().map(at).collect::<Vec<_>>(),
+        vec![
+            (row(3), 5..11, "no `hélper`".to_owned()),
+            (row(2), 4..13, "spans".to_owned()),
+        ]
+    );
+
+    // Off any of them, a row names its most severe.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row(2), 0, window, cx)));
+    let problem = vcx.update(|_, cx| view.read(cx).problem().cloned());
+    assert_eq!(problem.map(|p| p.message), Some("spans".to_owned()));
+
+    // The cursor's row names its diagnostic.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row(3), 6, window, cx)));
+    let problem = vcx.update(|_, cx| view.read(cx).problem().cloned());
+    assert_eq!(problem.map(|p| p.message), Some("no `hélper`".to_owned()));
 }

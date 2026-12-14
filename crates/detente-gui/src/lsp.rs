@@ -81,6 +81,28 @@ pub fn severity_name(severity: Option<DiagnosticSeverity>) -> &'static str {
     }
 }
 
+/// How severe a severity is, most first: errors, warnings, information, hints.
+pub fn severity_rank(severity: Option<DiagnosticSeverity>) -> u8 {
+    match severity {
+        Some(DiagnosticSeverity::ERROR) => 0,
+        Some(DiagnosticSeverity::WARNING) => 1,
+        Some(DiagnosticSeverity::HINT) => 3,
+        _ => 2,
+    }
+}
+
+/// How a severity is colored.
+pub fn severity_color(severity: Option<DiagnosticSeverity>, cx: &App) -> gpui::Hsla {
+    use gpui::component::ActiveTheme;
+    let theme = cx.theme();
+    match severity {
+        Some(DiagnosticSeverity::ERROR) => theme.danger,
+        Some(DiagnosticSeverity::WARNING) => theme.warning,
+        Some(DiagnosticSeverity::HINT) => theme.muted_foreground,
+        _ => theme.info,
+    }
+}
+
 /// How many problems there are, and of them errors and warnings: `3 problems: 1 error, 2
 /// warnings`.
 pub fn problem_counts(problems: &[Problem]) -> String {

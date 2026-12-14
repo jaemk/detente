@@ -23,6 +23,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `secondary-alt-o` (Go > Issues) opens the list panel on Issues, and the list opens on the tab shown last.
 - `detente issues [--closed | --all] [QUERY...]` prints the repository's issues.
 - An issue in the list panel can be closed, reopened, and labeled there: each label is a button that removes it, and `+ Label` lists the repository's labels to add.
+- Work tree diffs underline the language server's diagnostics on the new version's lines and show the cursor row's in the status bar.
 - `secondary-shift-m` (Go > Problems) lists the errors and warnings the work tree's language servers reported, from a code or diff view. Saving a file tells its server, so rust-analyzer runs `cargo check`.
 - Code views of work tree files show the language server's diagnostics: errors and warnings underlined as you edit, the one under the mouse or at the cursor named above the status bar, and their counts in it.
 - In diffs of the work tree, go to definition and references on the work tree's rows ask its language server first.

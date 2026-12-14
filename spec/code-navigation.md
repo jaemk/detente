@@ -142,7 +142,13 @@ servers published, in the definition picker by file and place, each as its sever
 first line of its message, titled with their count (`2 problems: 1 error, 1 warning`); enter
 goes to one. From a diff view it opens a code view at the first with the list. Without a
 running server, or with nothing published, the status bar says so (`detente_core::lsp::Client::problems`,
-`crates/detente-gui/tests/lsp.rs`). Not yet: diagnostics in diff views.
+`crates/detente-gui/tests/lsp.rs`).
+
+In a work tree diff the shown file's diagnostics are underlined on the rows of its lines (the
+new version's side), and the status bar shows the cursor's row's (the one under the caret, else
+the most severe) with its severity, message, and source. The diff gives the server the file from disk
+when no code view has it open, and reads what it published every 250ms
+(`detente_gui::diff::DiffView::check_diagnostics`, `crates/detente-gui/tests/lsp.rs`).
 
 ## NAVIGA-9 Basic editing
 

@@ -112,6 +112,19 @@ impl Default for GitHub {
     }
 }
 
+/// How often a work tree diff reads its language server's diagnostics (NAVIGA-10).
+const LSP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A diagnostic on a row of the diff: the bytes of the row's line it covers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowProblem {
+    pub row: usize,
+    pub columns: Range<usize>,
+    pub severity: Option<lsp_types::DiagnosticSeverity>,
+    pub message: String,
+    pub source: Option<String>,
+}
+
 /// Asks the window to show the definitions of `name`, or with `references` the references to
 /// it, in revision `rev` (the work tree when `None`): emitted on secondary-click of an
 /// identifier in a row, and by `OpenInCode` and `FindReferences` at the caret (REVIEW-8).
@@ -161,6 +174,10 @@ pub struct DiffView {
     pub status: Option<String>,
     /// The name being searched for, while a definition or reference search runs.
     pub searching: Option<String>,
+    /// The work tree language server's diagnostics on the shown file's rows (NAVIGA-10).
+    pub problems: Vec<RowProblem>,
+    /// The file and the server's count of publications `problems` are from.
+    problems_from: Option<(PathBuf, u64)>,
     /// The files changed, by path.
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
@@ -499,8 +516,24 @@ impl DiffView {
             tree: false,
             split: false,
             collapsed_dirs: HashSet::new(),
+            problems: Vec::new(),
+            problems_from: None,
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
+        if view.rev.is_none() {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(LSP_POLL).await;
+                    if this
+                        .update(cx, |this, cx| this.check_diagnostics(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
             this.release_held(window, cx)
         })
@@ -1031,6 +1064,8 @@ impl DiffView {
         }
         self.selected = index;
         self.loading = None;
+        self.problems.clear();
+        self.problems_from = None;
         // A work tree file's language server answers its definitions and references (NAVIGA-8).
         if self.rev.is_none() {
             crate::lsp::start(self.repo.root(), &self.files[index].path, cx);
@@ -1605,6 +1640,86 @@ impl DiffView {
             references,
             at,
         });
+    }
+
+    /// Gives the work tree's language server the shown file when no view opened it there, and
+    /// places what it last published for the file on the rows of its lines when that is new
+    /// (NAVIGA-10).
+    pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
+        if self.rev.is_some() {
+            return;
+        }
+        let Some(path) = self.files.get(self.selected).map(|f| f.path.clone()) else {
+            return;
+        };
+        let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) else {
+            return;
+        };
+        let file = self.repo.root().join(&path);
+        if !client.is_open(&path)
+            && let Ok(text) = std::fs::read_to_string(&file)
+        {
+            let (client, path) = (client.clone(), path.clone());
+            cx.background_spawn(async move {
+                if let Err(error) = client.sync(&path, &text) {
+                    log::debug!("language server: {error}");
+                }
+            })
+            .detach();
+        }
+        let from = Some((path.clone(), client.published()));
+        if self.problems_from == from {
+            return;
+        }
+        self.problems_from = from;
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let rows: HashMap<usize, usize> = self
+            .diff
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(row, r)| match r {
+                Row::Same { new, .. } | Row::Added { new } => Some((new.checked_sub(1)?, row)),
+                Row::Removed { .. } => None,
+            })
+            .collect();
+        self.problems = client
+            .diagnostics(&path, &text)
+            .into_iter()
+            .filter_map(|d| {
+                let line = d.range.start.line as usize;
+                let row = *rows.get(&line)?;
+                let text = lines.get(line)?;
+                let byte = |c: u32| {
+                    text.char_indices()
+                        .nth(c as usize)
+                        .map_or(text.len(), |(i, _)| i)
+                };
+                let start = byte(d.range.start.character);
+                let end = match d.range.end.line as usize == line {
+                    true => byte(d.range.end.character),
+                    false => text.len(),
+                };
+                Some(RowProblem {
+                    row,
+                    columns: start..end.max(start),
+                    severity: d.severity,
+                    message: d.message,
+                    source: d.source,
+                })
+            })
+            .collect();
+        cx.notify();
+    }
+
+    /// The diagnostic on the cursor's row: the one under the caret, else the most severe.
+    pub fn problem(&self) -> Option<&RowProblem> {
+        let on_row = || self.problems.iter().filter(|p| p.row == self.cursor);
+        let caret = self.caret().map(|(_, at)| at);
+        caret
+            .and_then(|at| on_row().find(|p| p.columns.contains(&at) || p.columns.end == at))
+            .or_else(|| on_row().min_by_key(|p| crate::lsp::severity_rank(p.severity)))
     }
 
     /// Where byte `at` of row `row`'s line is in the work tree's file, when the row is the
@@ -2797,6 +2912,37 @@ impl DiffView {
             true => styles,
             false => gpui::combine_highlights(styles, marks).collect(),
         };
+        // The language server's diagnostics are underlined, on the new version's side.
+        let problems: Vec<_> = self
+            .problems
+            .iter()
+            .filter(|p| p.row == row && id != "left-text")
+            .filter_map(|p| {
+                let start = shown_offset(line, p.columns.start).min(text.len());
+                let end = shown_offset(line, p.columns.end).min(text.len());
+                // An empty range underlines the character after it, or the one before at the end.
+                let range = match (start < end, text.len()) {
+                    (true, _) => start..end,
+                    (false, 0) => return None,
+                    (false, len) if start >= len => text.floor_char_boundary(len - 1)..len,
+                    (false, _) => start..text.ceil_char_boundary(start + 1),
+                };
+                let underline = gpui::UnderlineStyle {
+                    thickness: px(1.),
+                    color: Some(crate::lsp::severity_color(p.severity, cx)),
+                    wavy: true,
+                };
+                let style = gpui::HighlightStyle {
+                    underline: Some(underline),
+                    ..Default::default()
+                };
+                Some((range, style))
+            })
+            .collect();
+        let styles: Vec<_> = match problems.is_empty() {
+            true => styles,
+            false => gpui::combine_highlights(styles, problems).collect(),
+        };
         let styles: Vec<_> = match caret {
             Some(caret) => {
                 let under = gpui::HighlightStyle {
@@ -3389,6 +3535,29 @@ impl Render for DiffView {
                                 div()
                                     .text_color(searching)
                                     .child(format!("searching for {name}..."))
+                            }))
+                            .children(self.problem().map(|p| {
+                                let source = p
+                                    .source
+                                    .as_ref()
+                                    .map(|s| format!(" ({s})"))
+                                    .unwrap_or_default();
+                                let message = p.message.lines().next().unwrap_or_default();
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(crate::lsp::severity_color(p.severity, cx))
+                                            .child(crate::lsp::severity_name(p.severity)),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(format!("{message}{source}")),
+                                    )
                             })),
                     )
                     .child(div().text_color(muted).child(place)),
