@@ -22,7 +22,12 @@ review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 three groups in the side panel for the repository of the focused pane's view (else the first
 view's), read off the UI thread, with Refresh and Close; choosing one reads it, fetches its
 commits, records it as viewed, and shows it in the focused pane, and a failure shows in the
-panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`). The
+panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`). While it
+opens, its row is selected and a line says what it does and for how long (`opening #N: reading
+it from GitHub (3s)`, then `fetching its commits`; `detente_core::github::load_reporting`); a
+second click on it (a double click) changes nothing, and choosing another says the first is
+being opened. The base and head commits are fetched in one `git fetch`, and earlier heads in
+another, each falling back to one commit at a time. The
 panel's other tabs, All pull requests and Issues, search every pull request or issue of the
 repository on GitHub (`Client::items`, up to 50, most recently updated first) as the box is
 typed in, once typing pauses for 300 ms, with Open, Closed, and All filters; the box takes

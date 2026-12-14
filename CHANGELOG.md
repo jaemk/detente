@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Choosing a pull request in the list shows it is opening (its row selected, and a line saying whether it is being read from GitHub or its commits fetched, and for how long), and a second click on it (a double click) no longer fails; a pull request's commits are fetched in one or two `git fetch` runs instead of one per commit. Before, nothing showed while it opened.
 - The file tree, or the strip it folds to, stays on the window's left when the focused pane shows no view or every tab is closed, listing the repository shown last; before, it disappeared with no way to show it.
 
 ## [0.5.0] - 2026-12-14

@@ -143,21 +143,30 @@ impl Repo {
     /// are not here: by commit, else by `refs/pull/N/head` and the base branch. Returns the
     /// merge base the pull request's diff starts from.
     pub fn fetch_pull(&self, source: &str, pull: &PullRequest) -> Result<String, String> {
-        let fetch = |spec: &str| {
-            self.git(&["fetch", "--no-tags", "--quiet", "--", source, spec])
-                .is_ok()
+        // Each fetch is a connection to the remote, so commits are fetched together when they
+        // can be, and one by one when that fails (one of them is not served).
+        let fetch = |specs: &[&str]| {
+            let mut args = vec!["fetch", "--no-tags", "--quiet", "--", source];
+            args.extend(specs);
+            self.git(&args).is_ok()
         };
         let wanted = [
             (&pull.base_oid, format!("refs/heads/{}", pull.base_ref)),
             (&pull.head_oid, format!("refs/pull/{}/head", pull.number)),
         ];
-        for (oid, fallback) in wanted {
-            if !self.has_commit(oid) && !fetch(oid) {
-                fetch(&fallback);
+        let missing: Vec<&str> = (wanted.iter())
+            .map(|(oid, _)| oid.as_str())
+            .filter(|oid| !self.has_commit(oid))
+            .collect();
+        if !missing.is_empty() && !fetch(&missing) {
+            for (oid, fallback) in &wanted {
+                if !self.has_commit(oid) && !fetch(&[oid.as_str()]) {
+                    fetch(&[fallback.as_str()]);
+                }
             }
-            if !self.has_commit(oid) {
-                return Err(format!("could not fetch {oid} from {source}"));
-            }
+        }
+        if let Some((oid, _)) = wanted.iter().find(|(oid, _)| !self.has_commit(oid)) {
+            return Err(format!("could not fetch {oid} from {source}"));
         }
         // Earlier heads, for diffs since a review and across force-pushes (REVIEW-7): fetched
         // when they can be, as a force-push may have left them unreachable.
@@ -165,9 +174,15 @@ impl Repo {
             Event::ForcePushed { before, after } => [before.as_ref(), after.as_ref()],
             _ => [None, None],
         });
-        for oid in pull.reviewed_oid.iter().chain(pushed.flatten()) {
-            if !self.has_commit(oid) {
-                fetch(oid);
+        let mut earlier: Vec<&str> = (pull.reviewed_oid.iter().chain(pushed.flatten()))
+            .map(String::as_str)
+            .filter(|oid| !self.has_commit(oid))
+            .collect();
+        earlier.sort_unstable();
+        earlier.dedup();
+        if !earlier.is_empty() && !fetch(&earlier) {
+            for oid in earlier {
+                fetch(&[oid]);
             }
         }
         let out = self
@@ -359,6 +374,25 @@ pub struct Loaded {
 /// into the work tree at `dir`. A pull request of another repository than the work tree's
 /// `github.com` remote is fetched by URL.
 pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loaded, String> {
+    load_reporting(dir, arg, client, &|_| {})
+}
+
+/// What [`load_reporting`] is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loading {
+    /// Reading the pull request from GitHub.
+    Reading,
+    /// Fetching its commits into the work tree.
+    Fetching,
+}
+
+/// [`load`], telling `report` what it does as it goes.
+pub fn load_reporting(
+    dir: &std::path::Path,
+    arg: &str,
+    client: &mut Client,
+    report: &dyn Fn(Loading),
+) -> Result<Loaded, String> {
     let named = parse_pull(arg).ok_or(format!(
         "{arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
     ))?;
@@ -370,7 +404,9 @@ pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loa
         (None, Ok((remote, own))) => (remote, own),
         (None, Err(error)) => return Err(error),
     };
+    report(Loading::Reading);
     let pull = client.pull_request(&repository, named.number)?;
+    report(Loading::Fetching);
     let base = repo.fetch_pull(&source, &pull)?;
     Ok(Loaded { repo, pull, base })
 }
