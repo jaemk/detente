@@ -2070,6 +2070,30 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
     assert!(vcx.update(|_, cx| ws.read(cx).tree.hidden));
     vcx.simulate_keystrokes(&format!("{}-b", detente_gui::SECONDARY));
     assert!(!vcx.update(|_, cx| ws.read(cx).tree.hidden));
+
+    // With every tab closed the tree keeps listing the repository, so it can still be shown
+    // and a file opened from it.
+    let views: Vec<u64> = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        ws.panes()
+            .iter()
+            .flat_map(|p| p.tabs.iter().map(|t| t.id))
+            .collect()
+    });
+    for view in views {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close(view, window, cx)))
+            .unwrap();
+    }
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).shown()), None);
+    let listed = vcx.update(|_, cx| ws.read(cx).tree_repository(cx));
+    assert_eq!(
+        listed.map(|r| r.canonicalize().unwrap()),
+        Some(d.canonicalize().unwrap())
+    );
+    assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_from_tree("b.rs".into(), window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| ws.read(cx).shown()).is_some());
 }
 
 #[gpui::test]

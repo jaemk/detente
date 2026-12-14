@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The file tree, or the strip it folds to, stays on the window's left when the focused pane shows no view or every tab is closed, listing the repository shown last; before, it disappeared with no way to show it.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

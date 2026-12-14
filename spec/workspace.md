@@ -192,7 +192,9 @@ directory opens or closes it; clicking a file shows it in a code view of the foc
 tree's revision. Expand and Collapse open or close every directory, Refresh lists the files again
 (they are listed when the repository or revision shown changes), and the tree's width is as its
 right edge is dragged to, from 140 pixels to half the window, 240 until then. `<` or
-secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it.
+secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it. The tree or its
+strip is always there: with no view shown in the focused pane it lists the repository of another
+pane's view, else the one it listed last, and before any view is shown it says to open one.
 
 Built: `Repo::files` and `detente_core::filetree` (rows from paths and the open directories),
 `Workspace::sync_file_tree`, `Workspace::toggle_file_tree`, and the panel in
