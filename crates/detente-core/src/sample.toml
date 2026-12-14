@@ -12,6 +12,18 @@
 # token = "auto"        # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"
 
+## Language servers, started for a work tree when one of its files is shown. Each language
+## uses its default server when it is installed: rust (rust-analyzer), go (gopls), python
+## (pyright-langserver --stdio), typescript and javascript (typescript-language-server
+## --stdio), c and cpp (clangd). Without one, definitions and references are searched for.
+
+[lsp]
+# enabled = true        # false: start no servers
+
+[lsp.servers]
+# rust = ["rust-analyzer"]
+# python = []           # an empty command: no server for the language
+
 ## Colors in place of a theme's, each #rgb, #rrggbb, or #rrggbbaa.
 
 [colors.light]

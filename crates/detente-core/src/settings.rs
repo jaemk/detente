@@ -68,6 +68,42 @@ impl Default for GitHub {
     }
 }
 
+/// Language servers (ARCH-4): started for the work tree when one of its files is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lsp {
+    /// Whether servers are started; when not, definitions and references are searched for
+    /// with `git grep`.
+    pub enabled: bool,
+    /// The command of each language's server, by the language's name, in place of its
+    /// default ([`crate::lsp::LANGUAGES`]); an empty command starts none.
+    pub servers: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for Lsp {
+    fn default() -> Self {
+        Lsp {
+            enabled: true,
+            servers: BTreeMap::new(),
+        }
+    }
+}
+
+impl Lsp {
+    fn check(&self) -> Result<(), String> {
+        for name in self.servers.keys() {
+            if !crate::lsp::LANGUAGES.iter().any(|l| l.name == name) {
+                let known: Vec<&str> = crate::lsp::LANGUAGES.iter().map(|l| l.name).collect();
+                return Err(format!(
+                    "lsp.servers: unknown language `{name}`; one of {}",
+                    known.join(", ")
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The settings. A key missing from the file has its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -85,6 +121,8 @@ pub struct Settings {
     pub display: DisplayChoice,
     /// Where the GitHub token comes from.
     pub github: GitHub,
+    /// Language servers (ARCH-4).
+    pub lsp: Lsp,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
     pub colors: Colors,
     /// Key bindings added to or removed from the defaults: by key context (`global` for
@@ -102,6 +140,7 @@ impl Default for Settings {
             vim: false,
             display: DisplayChoice::Auto,
             github: GitHub::default(),
+            lsp: Lsp::default(),
             colors: Colors::default(),
             keys: BTreeMap::new(),
         }
@@ -255,6 +294,7 @@ impl Settings {
         let settings: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
         settings.colors.light.check("light")?;
         settings.colors.dark.check("dark")?;
+        settings.lsp.check()?;
         Ok(settings)
     }
 
@@ -304,6 +344,10 @@ mod tests {
             Settings {
                 colors: Colors::default(),
                 keys: BTreeMap::new(),
+                lsp: Lsp {
+                    servers: BTreeMap::new(),
+                    ..all.lsp.clone()
+                },
                 ..all.clone()
             },
             defaults
@@ -355,6 +399,25 @@ mod tests {
         let error = Settings::parse("rasie = false").unwrap_err();
         assert!(error.contains("rasie"), "{error}");
         assert!(Settings::parse("theme = \"blue\"").is_err());
+    }
+
+    #[test]
+    fn language_servers_are_read_and_their_languages_checked() {
+        let lsp = Settings::parse("[lsp.servers]\nrust = [\"ra\", \"--x\"]\ngo = []\n")
+            .unwrap()
+            .lsp;
+        assert!(lsp.enabled);
+        assert_eq!(lsp.servers["rust"], ["ra", "--x"]);
+        assert!(lsp.servers["go"].is_empty());
+        assert!(
+            !Settings::parse("[lsp]\nenabled = false")
+                .unwrap()
+                .lsp
+                .enabled
+        );
+        let error = Settings::parse("[lsp.servers]\nrsut = []").unwrap_err();
+        assert!(error.contains("unknown language `rsut`"), "{error}");
+        assert!(error.contains("rust, go, python"), "{error}");
     }
 
     #[test]

@@ -1,0 +1,736 @@
+//! Language servers (ARCH-4): a client of the Language Server Protocol over a server's
+//! standard input and output, and the servers of each work tree and language.
+//!
+//! A server answers go to definition, references, and hover for the work tree's files
+//! (NAVIGA-1, NAVIGA-2, NAVIGA-7). Other revisions, and a server that cannot answer, are
+//! searched with `git grep` instead ([`crate::git::Repo::definitions`]).
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::time::Duration;
+
+use lsp_types::{GotoDefinitionResponse, Hover, Uri};
+use serde_json::{Value, json};
+
+use crate::navigate::Location;
+use crate::settings;
+
+/// A language with a server: its name in the settings, its files' extensions with the
+/// language id each is opened as, and the command of its default server.
+pub struct Language {
+    pub name: &'static str,
+    pub extensions: &'static [(&'static str, &'static str)],
+    pub command: &'static [&'static str],
+}
+
+/// The languages with servers, and the servers started for them by default when found.
+pub const LANGUAGES: &[Language] = &[
+    Language {
+        name: "rust",
+        extensions: &[("rs", "rust")],
+        command: &["rust-analyzer"],
+    },
+    Language {
+        name: "go",
+        extensions: &[("go", "go")],
+        command: &["gopls"],
+    },
+    Language {
+        name: "python",
+        extensions: &[("py", "python"), ("pyi", "python")],
+        command: &["pyright-langserver", "--stdio"],
+    },
+    Language {
+        name: "typescript",
+        extensions: &[
+            ("ts", "typescript"),
+            ("mts", "typescript"),
+            ("cts", "typescript"),
+            ("tsx", "typescriptreact"),
+        ],
+        command: &["typescript-language-server", "--stdio"],
+    },
+    Language {
+        name: "javascript",
+        extensions: &[
+            ("js", "javascript"),
+            ("mjs", "javascript"),
+            ("cjs", "javascript"),
+            ("jsx", "javascriptreact"),
+        ],
+        command: &["typescript-language-server", "--stdio"],
+    },
+    Language {
+        name: "c",
+        extensions: &[("c", "c"), ("h", "c")],
+        command: &["clangd"],
+    },
+    Language {
+        name: "cpp",
+        extensions: &[
+            ("cc", "cpp"),
+            ("cpp", "cpp"),
+            ("cxx", "cpp"),
+            ("hh", "cpp"),
+            ("hpp", "cpp"),
+            ("hxx", "cpp"),
+        ],
+        command: &["clangd"],
+    },
+];
+
+/// The language of `path`, by its extension, and the id it is opened as.
+pub fn language_of(path: &Path) -> Option<(&'static Language, &'static str)> {
+    let extension = path.extension()?.to_str()?;
+    LANGUAGES.iter().find_map(|language| {
+        let (_, id) = language
+            .extensions
+            .iter()
+            .find(|(e, _)| e.eq_ignore_ascii_case(extension))?;
+        Some((language, *id))
+    })
+}
+
+/// How long a server has to answer `initialize`.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long `shutdown` is waited for when a client is dropped.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// What a request is answered with: its result, or the error the server answered with.
+type Reply = Result<Value, String>;
+
+/// The half of a client the thread reading the server's messages shares.
+struct Shared {
+    writer: Mutex<Box<dyn Write + Send>>,
+    /// Requests waiting for their answer, by id.
+    pending: Mutex<HashMap<i64, mpsc::Sender<Reply>>>,
+    /// Set once the server's output ends: it stopped.
+    closed: AtomicBool,
+    /// The workspace folders, for `workspace/workspaceFolders`.
+    folders: Value,
+}
+
+impl Shared {
+    fn send(&self, message: &Value) -> Result<(), String> {
+        let body = message.to_string();
+        let mut writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())
+            .and_then(|()| writer.flush())
+            .map_err(|e| format!("could not write to the language server: {e}"))
+    }
+
+    /// Answers a request the server made of the client.
+    fn answer(&self, id: &Value, method: &str, params: Option<&Value>) {
+        let result = match method {
+            // No settings: each server uses its defaults.
+            "workspace/configuration" => {
+                let items = params
+                    .and_then(|p| p.get("items"))
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                Ok(Value::Array(vec![Value::Null; items]))
+            }
+            "workspace/workspaceFolders" => Ok(self.folders.clone()),
+            "client/registerCapability"
+            | "client/unregisterCapability"
+            | "window/workDoneProgress/create"
+            | "window/showMessageRequest" => Ok(Value::Null),
+            _ => Err(json!({"code": -32601, "message": format!("{method} is not supported")})),
+        };
+        let message = match result {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+        };
+        let _ = self.send(&message);
+    }
+}
+
+/// Reads one message: `None` at the end of the output, `Some(Value::Null)` for a message that
+/// is not JSON.
+fn read_message(reader: &mut impl BufRead) -> Option<Value> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length?];
+    reader.read_exact(&mut body).ok()?;
+    Some(serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// Hands the server's answers to the requests waiting for them and answers its requests,
+/// until its output ends.
+fn read_loop(reader: impl Read, shared: Arc<Shared>) {
+    let mut reader = BufReader::new(reader);
+    while let Some(message) = read_message(&mut reader) {
+        let method = message.get("method").and_then(Value::as_str);
+        match (message.get("id"), method) {
+            (Some(id), Some(method)) => shared.answer(id, method, message.get("params")),
+            (Some(id), None) => {
+                let waiting = id.as_i64().and_then(|id| {
+                    let mut pending = shared.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    pending.remove(&id)
+                });
+                if let Some(waiting) = waiting {
+                    let reply = match message.get("error") {
+                        Some(error) => Err(error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("the language server answered with an error")
+                            .to_owned()),
+                        None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+                    };
+                    let _ = waiting.send(reply);
+                }
+            }
+            // Notifications (diagnostics, progress, log messages) are not shown yet.
+            _ => {}
+        }
+    }
+    shared.closed.store(true, Ordering::SeqCst);
+    let mut pending = shared.pending.lock().unwrap_or_else(|e| e.into_inner());
+    for (_, waiting) in pending.drain() {
+        let _ = waiting.send(Err(STOPPED.into()));
+    }
+}
+
+const STOPPED: &str = "the language server stopped";
+
+/// A position in a text document, as the protocol counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub line: u32,
+    /// In UTF-8 bytes or UTF-16 code units, whichever the server chose.
+    pub character: u32,
+}
+
+/// A connection to one language server, for the files of one work tree.
+pub struct Client {
+    shared: Arc<Shared>,
+    next_id: AtomicI64,
+    /// The work tree, as given and as the file system resolves it: servers report either.
+    root: PathBuf,
+    canonical_root: PathBuf,
+    /// Whether positions count UTF-8 bytes; else UTF-16 code units, the protocol's default.
+    utf8: bool,
+    /// The version and text hash of each file opened in the server, by path in the work tree.
+    documents: Mutex<HashMap<PathBuf, (i32, u64)>>,
+    /// The server's process, ended when the client is dropped.
+    child: Mutex<Option<Child>>,
+}
+
+impl Client {
+    /// Starts `command` in the work tree at `root` and initializes it.
+    pub fn spawn(command: &[String], root: &Path) -> Result<Client, String> {
+        let (program, args) = command
+            .split_first()
+            .ok_or("the language server's command is empty")?;
+        let mut child = Command::new(program)
+            .args(args)
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("could not start {program}: {e}"))?;
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            let _ = child.kill();
+            return Err(format!("could not connect to {program}"));
+        };
+        // Its log is read so the pipe never fills, keeping the last line to say why it
+        // stopped, if it does.
+        let last = Arc::new(Mutex::new(String::new()));
+        let logged = last.clone();
+        let _ = std::thread::Builder::new()
+            .name("lsp-stderr".into())
+            .spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if !line.trim().is_empty() {
+                        *logged.lock().unwrap_or_else(|e| e.into_inner()) = line;
+                    }
+                }
+            });
+        Client::connect(stdout, stdin, root, Some(child), START_TIMEOUT).map_err(|e| {
+            // The log is read to its end once the process exits.
+            std::thread::sleep(Duration::from_millis(100));
+            let last = last.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_empty() {
+                format!("{program}: {e}")
+            } else {
+                format!("{program}: {e}: {}", last.trim())
+            }
+        })
+    }
+
+    /// Initializes the server reading from `reader` and writing to `writer`, for the work
+    /// tree at `root`, waiting `timeout` for its answer. `child` is its process, if any.
+    pub fn connect(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+        root: &Path,
+        child: Option<Child>,
+        timeout: Duration,
+    ) -> Result<Client, String> {
+        let root = &std::path::absolute(root).map_err(|e| e.to_string())?;
+        let root_uri = file_uri(root);
+        let name = root
+            .file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let folders = json!([{"uri": root_uri, "name": name}]);
+        let shared = Arc::new(Shared {
+            writer: Mutex::new(Box::new(writer)),
+            pending: Mutex::default(),
+            closed: AtomicBool::new(false),
+            folders: folders.clone(),
+        });
+        let reading = shared.clone();
+        std::thread::Builder::new()
+            .name("lsp-reader".into())
+            .spawn(move || read_loop(reader, reading))
+            .map_err(|e| e.to_string())?;
+        let mut client = Client {
+            shared,
+            next_id: AtomicI64::new(1),
+            root: root.to_owned(),
+            canonical_root: root.canonicalize().unwrap_or_else(|_| root.to_owned()),
+            utf8: false,
+            documents: Mutex::default(),
+            child: Mutex::new(child),
+        };
+        let params = json!({
+            "processId": std::process::id(),
+            "clientInfo": {"name": "detente", "version": env!("CARGO_PKG_VERSION")},
+            "rootUri": root_uri,
+            "rootPath": root,
+            "workspaceFolders": folders,
+            "capabilities": {
+                "general": {"positionEncodings": ["utf-8", "utf-16"]},
+                "textDocument": {
+                    "synchronization": {"dynamicRegistration": false},
+                    "definition": {"linkSupport": true},
+                    "references": {},
+                    "hover": {"contentFormat": ["markdown", "plaintext"]},
+                },
+                "workspace": {"workspaceFolders": true, "configuration": true},
+                "window": {"workDoneProgress": true},
+            },
+        });
+        let result = client.call("initialize", params, timeout)?;
+        client.utf8 = result
+            .pointer("/capabilities/positionEncoding")
+            .and_then(Value::as_str)
+            == Some("utf-8");
+        client.notify("initialized", json!({}))?;
+        Ok(client)
+    }
+
+    /// Whether the server stopped.
+    pub fn stopped(&self) -> bool {
+        self.shared.closed.load(Ordering::SeqCst)
+    }
+
+    /// Sends request `method` and waits up to `timeout` for its result.
+    pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        let pending = || {
+            self.shared
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+        };
+        pending().insert(id, tx);
+        // Checked after waiting is noted, so a server stopping meanwhile is not missed.
+        if self.stopped() {
+            pending().remove(&id);
+            return Err(STOPPED.into());
+        }
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        if let Err(error) = self.shared.send(&message) {
+            pending().remove(&id);
+            return Err(error);
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(reply) => reply,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                pending().remove(&id);
+                let _ = self.notify("$/cancelRequest", json!({"id": id}));
+                Err(format!(
+                    "the language server did not answer {method} in time"
+                ))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(STOPPED.into()),
+        }
+    }
+
+    /// Sends notification `method`.
+    pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {
+        self.shared
+            .send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    /// Gives the server `text` as the contents of `path` (in the work tree): opens it the
+    /// first time, and sends it again when it changed since.
+    pub fn sync(&self, path: &Path, text: &str) -> Result<(), String> {
+        let Some((_, language_id)) = language_of(path) else {
+            return Ok(());
+        };
+        let uri = file_uri(&self.root.join(path));
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        let hash = hasher.finish();
+        let mut documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());
+        match documents.get_mut(path) {
+            None => {
+                self.notify(
+                    "textDocument/didOpen",
+                    json!({"textDocument": {
+                        "uri": uri, "languageId": language_id, "version": 1, "text": text,
+                    }}),
+                )?;
+                documents.insert(path.to_owned(), (1, hash));
+            }
+            Some((version, known)) if *known != hash => {
+                *version += 1;
+                *known = hash;
+                self.notify(
+                    "textDocument/didChange",
+                    json!({
+                        "textDocument": {"uri": uri, "version": *version},
+                        "contentChanges": [{"text": text}],
+                    }),
+                )?;
+            }
+            Some(_) => {}
+        }
+        Ok(())
+    }
+
+    /// The position of byte `offset` of `text`, in the server's encoding.
+    pub fn position(&self, text: &str, offset: usize) -> Position {
+        let offset = text.floor_char_boundary(offset.min(text.len()));
+        let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+        let line = text.as_bytes()[..start]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count();
+        let before = &text[start..offset];
+        let character = if self.utf8 {
+            before.len()
+        } else {
+            before.encode_utf16().count()
+        };
+        Position {
+            line: line as u32,
+            character: character as u32,
+        }
+    }
+
+    /// The parameters of a request about byte `offset` of `path` holding `text`.
+    fn at(&self, path: &Path, text: &str, offset: usize) -> Result<Value, String> {
+        self.sync(path, text)?;
+        let at = self.position(text, offset);
+        Ok(json!({
+            "textDocument": {"uri": file_uri(&self.root.join(path))},
+            "position": {"line": at.line, "character": at.character},
+        }))
+    }
+
+    /// Where the symbol at byte `offset` of `path` (holding `text`) is defined, in the work
+    /// tree. A definition outside it, such as a library's, is left out.
+    pub fn definitions(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<Vec<Location>, String> {
+        let params = self.at(path, text, offset)?;
+        let answer = self.call("textDocument/definition", params, timeout)?;
+        let answer: Option<GotoDefinitionResponse> =
+            serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        let targets = match answer {
+            None => Vec::new(),
+            Some(GotoDefinitionResponse::Scalar(l)) => vec![(l.uri, l.range.start)],
+            Some(GotoDefinitionResponse::Array(ls)) => {
+                ls.into_iter().map(|l| (l.uri, l.range.start)).collect()
+            }
+            Some(GotoDefinitionResponse::Link(ls)) => ls
+                .into_iter()
+                .map(|l| (l.target_uri, l.target_selection_range.start))
+                .collect(),
+        };
+        Ok(self.locations(path, text, targets))
+    }
+
+    /// The references to the symbol at byte `offset` of `path` (holding `text`), its
+    /// declaration included, in the work tree, by path and position.
+    pub fn references(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<Vec<Location>, String> {
+        let mut params = self.at(path, text, offset)?;
+        params["context"] = json!({"includeDeclaration": true});
+        let answer = self.call("textDocument/references", params, timeout)?;
+        let answer: Option<Vec<lsp_types::Location>> =
+            serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        let targets = answer
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| (l.uri, l.range.start))
+            .collect();
+        let mut found = self.locations(path, text, targets);
+        found.sort();
+        found.dedup();
+        Ok(found)
+    }
+
+    /// What the server says about the symbol at byte `offset` of `path` (holding `text`).
+    pub fn hover(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<Option<Hover>, String> {
+        let params = self.at(path, text, offset)?;
+        let answer = self.call("textDocument/hover", params, timeout)?;
+        serde_json::from_value(answer).map_err(|e| e.to_string())
+    }
+
+    /// `targets` as places in the work tree, their columns in characters, reading the files
+    /// other than `path` (holding `text`) from the work tree; those outside it are left out.
+    fn locations(
+        &self,
+        path: &Path,
+        text: &str,
+        targets: Vec<(Uri, lsp_types::Position)>,
+    ) -> Vec<Location> {
+        let mut read: HashMap<PathBuf, Option<String>> = HashMap::new();
+        targets
+            .into_iter()
+            .filter_map(|(uri, at)| {
+                let file = path_of(uri.as_str())?;
+                let relative = file
+                    .strip_prefix(&self.root)
+                    .or_else(|_| file.strip_prefix(&self.canonical_root))
+                    .ok()?
+                    .to_owned();
+                let contents = if relative == path {
+                    Some(text)
+                } else {
+                    read.entry(relative.clone())
+                        .or_insert_with(|| std::fs::read_to_string(&file).ok())
+                        .as_deref()
+                };
+                let line = contents.and_then(|t| t.split('\n').nth(at.line as usize));
+                let column = line.map_or(at.character as usize, |line| {
+                    self.column(line, at.character)
+                });
+                Some(Location {
+                    path: relative,
+                    line: at.line as usize,
+                    column,
+                })
+            })
+            .collect()
+    }
+
+    /// The character `character` (in the server's encoding) of `line` is at.
+    fn column(&self, line: &str, character: u32) -> usize {
+        let mut units = 0;
+        for (i, c) in line.chars().enumerate() {
+            if units >= character as usize {
+                return i;
+            }
+            units += if self.utf8 {
+                c.len_utf8()
+            } else {
+                c.len_utf16()
+            };
+        }
+        line.chars().count()
+    }
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("root", &self.root)
+            .field("utf8", &self.utf8)
+            .field("stopped", &self.stopped())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        if !self.stopped() {
+            let _ = self.call("shutdown", Value::Null, SHUTDOWN_TIMEOUT);
+            let _ = self.notify("exit", Value::Null);
+        }
+        let child = self.child.get_mut().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut child) = child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The bytes a path keeps unescaped in a `file` URI.
+fn unreserved(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"-._~/".contains(&b)
+}
+
+/// The `file` URI of absolute path `path`.
+pub fn file_uri(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let mut uri = String::from("file://");
+    if !text.starts_with('/') {
+        // A Windows path: `file:///C:/...`.
+        uri.push('/');
+    }
+    for b in text.bytes() {
+        if unreserved(b) || b == b':' {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
+}
+
+/// The path of a `file` URI.
+pub fn path_of(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    // A host, which local files do not have, ends at the path's slash.
+    let rest = &rest[rest.find('/')?..];
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut it = rest.bytes();
+    while let Some(b) = it.next() {
+        if b == b'%' {
+            let hex = [it.next()?, it.next()?];
+            bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+        } else {
+            bytes.push(b);
+        }
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    // `/C:/...` on Windows.
+    let windows = text.len() > 2 && text.as_bytes()[2] == b':';
+    Some(PathBuf::from(if windows { &text[1..] } else { &text }))
+}
+
+/// Starts a server: its command, and the work tree it serves.
+pub type Starter = dyn Fn(&[String], &Path) -> Result<Client, String> + Send + Sync;
+
+/// A server once it started, or why it did not.
+type Slot = Arc<OnceLock<Result<Arc<Client>, String>>>;
+
+/// The language servers of the work trees: one for each work tree and command, started the
+/// first time a file of its language asks for it.
+pub struct Servers {
+    settings: Mutex<settings::Lsp>,
+    running: Mutex<HashMap<(PathBuf, Vec<String>), Slot>>,
+    start: Box<Starter>,
+}
+
+impl Servers {
+    /// Servers started as their commands say.
+    pub fn new(settings: settings::Lsp) -> Servers {
+        Servers::with_starter(settings, Box::new(Client::spawn))
+    }
+
+    /// Servers started by `start`, in place of running their commands.
+    pub fn with_starter(settings: settings::Lsp, start: Box<Starter>) -> Servers {
+        Servers {
+            settings: Mutex::new(settings),
+            running: Mutex::default(),
+            start,
+        }
+    }
+
+    /// Uses `settings` for the servers started from now on.
+    pub fn set_settings(&self, settings: settings::Lsp) {
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    }
+
+    /// The command of the server for `path`'s language: the settings', else the default;
+    /// none when servers are off or the language has none.
+    pub fn command(&self, path: &Path) -> Option<Vec<String>> {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        if !settings.enabled {
+            return None;
+        }
+        let (language, _) = language_of(path)?;
+        let command = match settings.servers.get(language.name) {
+            Some(command) => command.clone(),
+            None => language.command.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        (!command.is_empty()).then_some(command)
+    }
+
+    fn slot(&self, root: &Path, command: Vec<String>) -> Slot {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = running.entry((root.to_owned(), command)).or_default();
+        // A server that stopped is started again.
+        if slot
+            .get()
+            .is_some_and(|s| s.as_ref().is_ok_and(|c| c.stopped()))
+        {
+            *slot = Slot::default();
+        }
+        slot.clone()
+    }
+
+    /// The server for `path` in the work tree at `root`, started if it is not running,
+    /// waiting while it starts: none when its language has no server, and an error when it
+    /// did not start, which is remembered rather than tried again.
+    pub fn get(&self, root: &Path, path: &Path) -> Result<Option<Arc<Client>>, String> {
+        let Some(command) = self.command(path) else {
+            return Ok(None);
+        };
+        let slot = self.slot(root, command.clone());
+        slot.get_or_init(|| (self.start)(&command, root).map(Arc::new))
+            .clone()
+            .map(Some)
+    }
+
+    /// The server for `path` in the work tree at `root` if it is running, without starting
+    /// one or waiting for one to start.
+    pub fn running(&self, root: &Path, path: &Path) -> Option<Arc<Client>> {
+        let command = self.command(path)?;
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let client = running
+            .get(&(root.to_owned(), command))?
+            .get()?
+            .as_ref()
+            .ok()?;
+        (!client.stopped()).then(|| client.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests;

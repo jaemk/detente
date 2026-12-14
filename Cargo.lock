@@ -1707,6 +1707,7 @@ name = "detente-core"
 version = "0.5.0-dev"
 dependencies = [
  "keyring",
+ "lsp-types",
  "rcgen",
  "regex",
  "rustls",
