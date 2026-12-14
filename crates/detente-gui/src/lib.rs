@@ -13,6 +13,7 @@
 
 pub mod activity;
 pub mod assets;
+pub mod chrome;
 pub mod code;
 pub mod conflicts;
 pub mod diff;
