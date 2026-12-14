@@ -8,7 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The window uses one monospace font, the code's, at 13px (was a 16px proportional font), and the panels' own actions are icon buttons with tooltips instead of words: the file tree's show, hide, open all, close all, and refresh; the side panel's show and hide; the activity's previous, next, and clear; refresh and close in the pull request list; refresh and GitHub in a pull request's or issue's header; and closing a tab. Directories in the file tree have a chevron and no trailing `/`.
+- The window uses one monospace font, the code's, at 13px (was a 16px proportional font), and the panels' own actions are icon buttons with tooltips instead of words: the file tree's show, hide, open all, close all, and refresh; the side panel's show and hide; the activity's previous, next, and clear; refresh and close in the pull request list; refresh and GitHub in a pull request's or issue's header; and closing a tab. The file tree lists each directory with a folder icon, open or closed, and each file with an icon of its kind (code, shell script, text, JSON, configuration, lock file, image), with a guide line down each level of nesting, rounded hover and selection fills, and its header's buttons shown while the mouse is over it; directories have no trailing `/`.
 
 ### Fixed
 

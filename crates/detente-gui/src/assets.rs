@@ -5,7 +5,20 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString};
 
-gpui::assets::icon_assets!(Extra, [ChevronsDownUp, Eraser, X]);
+gpui::assets::icon_assets!(
+    Extra,
+    [
+        ChevronsDownUp,
+        Eraser,
+        FileBraces,
+        FileCode,
+        FileCog,
+        FileImage,
+        FileLock,
+        FileTerminal,
+        X
+    ]
+);
 
 /// The kit's assets, with [`Extra`]'s icons.
 pub struct Assets;
@@ -43,6 +56,16 @@ mod tests {
             IconName::ChevronsUpDown,
             IconName::Eraser,
             IconName::ExternalLink,
+            IconName::File,
+            IconName::FileBraces,
+            IconName::FileCode,
+            IconName::FileCog,
+            IconName::FileImage,
+            IconName::FileLock,
+            IconName::FileTerminal,
+            IconName::FileText,
+            IconName::Folder,
+            IconName::FolderOpen,
             IconName::PanelLeftClose,
             IconName::PanelLeftOpen,
             IconName::PanelRightClose,

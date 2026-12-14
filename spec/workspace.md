@@ -192,7 +192,11 @@ directory opens or closes it; clicking a file shows it in a code view of the foc
 tree's revision. The header's icon buttons (each with a tooltip) open or close every directory, list the files again
 (they are listed when the repository or revision shown changes), and the tree's width is as its
 right edge is dragged to, from 140 pixels to half the window, 240 until then. Its hide button or
-secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it. The tree or its
+secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it. A directory
+shows a folder icon, open or closed, and a file an icon of its kind (`tree::file_icon`: code,
+shell script, text, JSON, configuration, lock file, image, else a plain file); a guide line runs
+down each level of nesting, rows fill on hover, and the header's buttons show while the mouse is
+over the tree. The tree or its
 strip is always there: with no view shown in the focused pane it lists the repository of another
 pane's view, else the one it listed last, and before any view is shown it says to open one.
 
