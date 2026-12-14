@@ -473,12 +473,23 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(Icon::from(if collapsed {
-                        IconName::ChevronRight
-                    } else {
-                        IconName::ChevronDown
-                    }))
-                    .child(format!("Activity ({})", self.activity.len()))
+                    .child(
+                        Icon::from(if collapsed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .xsmall()
+                        .text_color(muted),
+                    )
+                    .child("Activity")
+                    .child(
+                        div()
+                            .font_normal()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(self.activity.len().to_string()),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.activity_collapsed = !this.activity_collapsed;
                         cx.notify();

@@ -10,6 +10,7 @@ gpui::assets::icon_assets!(
     [
         ChevronsDownUp,
         Circle,
+        CircleDot,
         ListTree,
         MessageSquare,
         MessagesSquare,
@@ -65,6 +66,7 @@ mod tests {
             IconName::ChevronsDownUp,
             IconName::ChevronsUpDown,
             IconName::Circle,
+            IconName::CircleDot,
             IconName::ListTree,
             IconName::EyeOff,
             IconName::Search,
