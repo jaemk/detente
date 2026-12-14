@@ -155,13 +155,34 @@ fn a_shown_work_tree_file_starts_its_server_which_answers_first(cx: &mut TestApp
         assert_eq!(v.status, "3 references to helper");
     });
 
-    // Hovers ask the server.
+    // Hovers ask the server: from a key, the cursor's symbol.
+    let hovers = || received.method("textDocument/hover");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(&format!("{0}-k {0}-i", detente_gui::SECONDARY));
+    cx.run_until_parked();
+    assert_eq!(hovers().len(), 1);
+    assert_eq!(
+        hovers()[0]["params"]["position"],
+        json!({"line": 1, "character": 6})
+    );
+    // And with vim's `K` in normal mode, at another place.
     view.update_in(cx, |v, window, cx| {
-        v.editor
-            .update(cx, |state, cx| state.show_hover(window, cx));
+        v.editor.update(cx, |state, cx| {
+            state.set_cursor_position(gpui::component::input::Position::new(1, 5), window, cx);
+        });
+    });
+    cx.update(|_, cx| {
+        let settings = Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
     });
     cx.run_until_parked();
-    assert_eq!(received.method("textDocument/hover").len(), 1);
+    cx.simulate_keystrokes("shift-k");
+    cx.run_until_parked();
+    assert_eq!(hovers().len(), 2);
+    assert_eq!(
+        hovers()[1]["params"]["position"],
+        json!({"line": 1, "character": 5})
+    );
     assert_eq!(
         started.lock().unwrap().len(),
         1,

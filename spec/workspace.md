@@ -394,7 +394,7 @@ and in `crates/detente-gui/tests/code.rs`): with `vim = true` a code view is in 
 where keys type nothing, and its status line names the mode. Normal mode has `h j k l`,
 `w b e`, `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u` (half the lines in view, or the count),
 and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work tree file, and escape returns.
-`gd` goes to the definition; `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
+`gd` goes to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
