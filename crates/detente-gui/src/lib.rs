@@ -12,6 +12,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod activity;
+pub mod assets;
 pub mod code;
 pub mod conflicts;
 pub mod diff;
@@ -613,7 +614,7 @@ fn serve_socket(_cx: &mut App) -> anyhow::Result<bool> {
 
 fn application() -> gpui::Application {
     let application = gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed);
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let application = match x11_environment() {

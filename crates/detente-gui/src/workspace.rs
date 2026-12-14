@@ -7,6 +7,8 @@ use detente_core::command::{self, Direction, Layout, Lines, Owner, Style, ViewIn
 use detente_core::git::Repo;
 use detente_core::github::PullRequest;
 use detente_core::navigate::Location;
+use gpui::assets::IconName;
+use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
@@ -1719,7 +1721,7 @@ impl Workspace {
                         .px_1()
                         .text_color(muted)
                         .hover(|d| d.text_color(fg))
-                        .child("x")
+                        .child(Icon::from(IconName::X).xsmall())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             if let Err(error) = this.close(view, window, cx) {
@@ -1989,7 +1991,7 @@ impl Render for Workspace {
                     Button::new("show-side")
                         .ghost()
                         .xsmall()
-                        .label("<")
+                        .icon(IconName::PanelRightOpen)
                         .tooltip("Show the side panel")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
                 );
@@ -2025,7 +2027,7 @@ impl Render for Workspace {
                             Button::new("hide-side")
                                 .ghost()
                                 .xsmall()
-                                .label(">")
+                                .icon(IconName::PanelRightClose)
                                 .tooltip("Hide the side panel")
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
                         ),

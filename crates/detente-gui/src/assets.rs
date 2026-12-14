@@ -1,0 +1,58 @@
+//! The app's assets: the kit's default icons, and the others it draws, which the kit leaves out
+//! unless named.
+
+use std::borrow::Cow;
+
+use gpui::{AssetSource, SharedString};
+
+gpui::assets::icon_assets!(Extra, [ChevronsDownUp, Eraser, X]);
+
+/// The kit's assets, with [`Extra`]'s icons.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = Extra.load(path)? {
+            return Ok(Some(bytes));
+        }
+        gpui::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        let mut paths = gpui::assets::Assets.list(path)?;
+        paths.extend(Extra.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::assets::IconName;
+
+    use super::*;
+
+    #[test]
+    fn every_icon_drawn_loads() {
+        let drawn = [
+            IconName::ChevronDown,
+            IconName::ChevronRight,
+            IconName::ChevronUp,
+            IconName::ChevronsDownUp,
+            IconName::ChevronsUpDown,
+            IconName::Eraser,
+            IconName::ExternalLink,
+            IconName::PanelLeftClose,
+            IconName::PanelLeftOpen,
+            IconName::PanelRightClose,
+            IconName::PanelRightOpen,
+            IconName::RefreshCw,
+            IconName::X,
+        ];
+        for icon in drawn {
+            let path = icon.path();
+            assert!(Assets.load(&path).unwrap().is_some(), "{path}");
+        }
+    }
+}

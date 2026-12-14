@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use detente_core::command::{Lines, Owner, Style};
 use detente_core::navigate::Location;
+use gpui::assets::IconName;
+use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, uniform_list};
@@ -454,8 +456,9 @@ impl Workspace {
             .flex_1()
             .min_h_0()
         });
-        let button =
-            |id: &'static str, label: &'static str| Button::new(id).ghost().xsmall().label(label);
+        let button = |id: &'static str, icon: IconName, tooltip: &'static str| {
+            Button::new(id).ghost().xsmall().icon(icon).tooltip(tooltip)
+        };
         let header = h_flex()
             .gap_1()
             .text_sm()
@@ -467,34 +470,46 @@ impl Workspace {
                     .cursor_pointer()
                     .font_semibold()
                     .text_color(fg)
-                    .child(format!(
-                        "{} Activity ({})",
-                        if collapsed { ">" } else { "v" },
-                        self.activity.len()
-                    ))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(Icon::from(if collapsed {
+                        IconName::ChevronRight
+                    } else {
+                        IconName::ChevronDown
+                    }))
+                    .child(format!("Activity ({})", self.activity.len()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.activity_collapsed = !this.activity_collapsed;
                         cx.notify();
                     })),
             )
             .child(
-                button("activity-previous", "Previous").on_click(cx.listener(
-                    |this, _, window, cx| {
-                        if let Err(error) = this.step_activity(false, window, cx) {
-                            log::info!("{error}");
-                        }
-                    },
-                )),
+                button(
+                    "activity-previous",
+                    IconName::ChevronUp,
+                    "Show the previous entry",
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if let Err(error) = this.step_activity(false, window, cx) {
+                        log::info!("{error}");
+                    }
+                })),
             )
             .child(
-                button("activity-next", "Next").on_click(cx.listener(|this, _, window, cx| {
+                button(
+                    "activity-next",
+                    IconName::ChevronDown,
+                    "Show the next entry",
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
                     if let Err(error) = this.step_activity(true, window, cx) {
                         log::info!("{error}");
                     }
                 })),
             )
             .child(
-                button("activity-clear", "Clear")
+                button("activity-clear", IconName::Eraser, "Clear the list")
                     .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
             );
         Some(

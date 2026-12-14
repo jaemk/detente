@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use detente_core::git::Repo;
 use detente_core::github::{self, Item, Kind, Open, PullLists, PullSummary, Repository};
+use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Selectable, Sizable, h_flex, v_flex};
@@ -443,7 +444,9 @@ impl Workspace {
                         Button::new("refresh-pulls")
                             .ghost()
                             .xsmall()
-                            .label(if list.loading { "Reading" } else { "Refresh" })
+                            .icon(IconName::RefreshCw)
+                            .loading(list.loading)
+                            .tooltip("Read the lists again")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let Err(error) = this.refresh_list(window, cx) {
                                     log::info!("{error}");
@@ -454,7 +457,8 @@ impl Workspace {
                         Button::new("close-pulls")
                             .ghost()
                             .xsmall()
-                            .label("Close")
+                            .icon(IconName::X)
+                            .tooltip("Close the list")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.close_pull_list(window, cx)),
                             ),
