@@ -2175,7 +2175,7 @@ impl Render for Workspace {
                 }
             }))
             .child(
-                body.children(tree)
+                body.child(tree)
                     .child(
                         div()
                             .flex_1()

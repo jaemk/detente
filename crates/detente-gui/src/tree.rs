@@ -184,10 +184,19 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The repository, revision, and path of the view shown in the focused pane.
+    /// The repository, revision, and path of the view shown in the focused pane, else in another
+    /// pane; with none shown, the repository listed last and no path.
     fn tree_subject(&self, cx: &gpui::App) -> Option<(PathBuf, Option<String>, PathBuf)> {
-        let pane = self.panes().into_iter().find(|p| p.id == self.focused)?;
-        let tab = pane.tabs.get(pane.active)?;
+        let panes = self.panes();
+        let shown = |p: &crate::workspace::Pane| p.tabs.get(p.active).is_some();
+        let pane = panes
+            .iter()
+            .find(|p| p.id == self.focused && shown(p))
+            .or_else(|| panes.iter().find(|p| shown(p)));
+        let Some(tab) = pane.and_then(|p| p.tabs.get(p.active)) else {
+            let (root, rev) = self.tree.shown.clone()?;
+            return Some((root, rev, PathBuf::new()));
+        };
         let info = self.info(tab, cx);
         // A diff or a pull request is of the work tree here; only a code view of a revision
         // lists that revision's files.
@@ -196,6 +205,11 @@ impl Workspace {
             _ => None,
         };
         Some((info.repo, rev, info.path))
+    }
+
+    /// The repository the tree lists: the shown view's, else the one listed last.
+    pub fn tree_repository(&self, cx: &gpui::App) -> Option<PathBuf> {
+        self.tree_subject(cx).map(|(root, _, _)| root)
     }
 
     /// Lists the files of the shown view's repository when that changed, and opens the
@@ -430,13 +444,14 @@ impl Workspace {
         }
     }
 
-    /// The tree, or the strip it is collapsed to; `None` before any view is shown.
+    /// The tree, or the strip it is collapsed to: always there, so the tree can be shown (before
+    /// any view is, it says what lists files).
     pub(crate) fn file_tree_panel(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.tree_subject(cx)?;
+    ) -> AnyElement {
+        let subject = self.tree_subject(cx);
         let focus = self.tree_focus(cx);
         let focused = focus.is_focused(window);
         let theme = cx.theme();
@@ -450,19 +465,17 @@ impl Workspace {
             .border_r_1()
             .border_color(border);
         if self.tree.hidden {
-            return Some(
-                column
-                    .w(px(28.))
-                    .child(
-                        Button::new("show-tree")
-                            .ghost()
-                            .xsmall()
-                            .label(">")
-                            .tooltip("Show the file tree")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_file_tree(cx))),
-                    )
-                    .into_any_element(),
-            );
+            return column
+                .w(px(28.))
+                .child(
+                    Button::new("show-tree")
+                        .ghost()
+                        .xsmall()
+                        .label(">")
+                        .tooltip("Show the file tree")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_file_tree(cx))),
+                )
+                .into_any_element();
         }
         let shown = self.tree_subject(cx).map(|(_, _, path)| path);
         let rows = self.tree.rows.clone();
@@ -472,6 +485,13 @@ impl Workspace {
                 .text_sm()
                 .text_color(muted)
                 .child(error.clone())
+                .into_any_element()
+        } else if subject.is_none() {
+            div()
+                .p_2()
+                .text_sm()
+                .text_color(muted)
+                .child("Open a file or a diff to list its repository's files.")
                 .into_any_element()
         } else {
             uniform_list(
@@ -489,97 +509,87 @@ impl Workspace {
             .py_1()
             .into_any_element()
         };
-        Some(
-            column
-                .track_focus(&focus)
-                .key_context(crate::TREE_CONTEXT)
-                .on_action(cx.listener(|this, _: &crate::SelectNext, _, cx| this.tree_move(1, cx)))
-                .on_action(
-                    cx.listener(|this, _: &crate::SelectPrevious, _, cx| this.tree_move(-1, cx)),
-                )
-                .on_action(cx.listener(|this, _: &crate::OpenDirectory, _, cx| this.tree_right(cx)))
-                .on_action(cx.listener(|this, _: &crate::CloseDirectory, _, cx| this.tree_left(cx)))
-                .on_action(
-                    cx.listener(|this, _: &crate::Confirm, window, cx| {
-                        this.tree_confirm(window, cx)
-                    }),
-                )
-                .on_action(
-                    cx.listener(|this, _: &crate::Cancel, window, cx| {
-                        this.focus_pane(0, window, cx)
-                    }),
-                )
-                .w(px(self.tree.width))
-                .child(
-                    div()
-                        .id("tree-resize")
-                        .absolute()
-                        .top_0()
-                        .right(px(-3.))
-                        .h_full()
-                        .w(px(6.))
-                        .cursor_col_resize()
-                        .hover(|d| d.bg(muted.opacity(0.3)))
-                        .on_drag(DraggedTree, |tree, _, _, cx| cx.new(|_| tree.clone())),
-                )
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .px_2()
-                        .pt_1()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("Files")
-                        .child(
-                            h_flex()
-                                .gap_1()
-                                .child(
-                                    Button::new("expand-tree")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Expand")
-                                        .tooltip("Open every directory")
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.expand_file_tree(cx)),
-                                        ),
-                                )
-                                .child(
-                                    Button::new("collapse-tree")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Collapse")
-                                        .tooltip("Close every directory")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.collapse_file_tree(cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("refresh-tree")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Refresh")
-                                        .tooltip("List the files again")
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.refresh_file_tree(cx)
-                                            }),
-                                        ),
-                                )
-                                .child(
-                                    Button::new("hide-tree")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("<")
-                                        .tooltip("Collapse the file tree")
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.toggle_file_tree(cx)),
-                                        ),
-                                ),
-                        ),
-                )
-                .child(list)
-                .into_any_element(),
-        )
+        column
+            .track_focus(&focus)
+            .key_context(crate::TREE_CONTEXT)
+            .on_action(cx.listener(|this, _: &crate::SelectNext, _, cx| this.tree_move(1, cx)))
+            .on_action(cx.listener(|this, _: &crate::SelectPrevious, _, cx| this.tree_move(-1, cx)))
+            .on_action(cx.listener(|this, _: &crate::OpenDirectory, _, cx| this.tree_right(cx)))
+            .on_action(cx.listener(|this, _: &crate::CloseDirectory, _, cx| this.tree_left(cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::Confirm, window, cx| this.tree_confirm(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::Cancel, window, cx| this.focus_pane(0, window, cx)),
+            )
+            .w(px(self.tree.width))
+            .child(
+                div()
+                    .id("tree-resize")
+                    .absolute()
+                    .top_0()
+                    .right(px(-3.))
+                    .h_full()
+                    .w(px(6.))
+                    .cursor_col_resize()
+                    .hover(|d| d.bg(muted.opacity(0.3)))
+                    .on_drag(DraggedTree, |tree, _, _, cx| cx.new(|_| tree.clone())),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .px_2()
+                    .pt_1()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("Files")
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("expand-tree")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Expand")
+                                    .tooltip("Open every directory")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.expand_file_tree(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("collapse-tree")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Collapse")
+                                    .tooltip("Close every directory")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.collapse_file_tree(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("refresh-tree")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Refresh")
+                                    .tooltip("List the files again")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.refresh_file_tree(cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("hide-tree")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("<")
+                                    .tooltip("Collapse the file tree")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_file_tree(cx)),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(list)
+            .into_any_element()
     }
 
     fn tree_row(
