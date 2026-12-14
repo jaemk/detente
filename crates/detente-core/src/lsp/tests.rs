@@ -312,6 +312,58 @@ fn published_diagnostics_are_kept_in_characters() {
 }
 
 #[test]
+fn problems_list_the_work_tree_after_a_save() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("lib.rs");
+    let b = root.join("b.rs");
+    // Opening a file reports an error outside the work tree; saving it, a warning in b.rs
+    // (after a character of two UTF-16 units).
+    let (client, log) = fake(&root, "utf-16", move |method, _| {
+        let (file, severity, message) = match method {
+            "textDocument/didOpen" => (&outside, 1, "elsewhere"),
+            "textDocument/didSave" => (&b, 2, "unused"),
+            _ => return Some(Value::Null),
+        };
+        let at = |line: u32, character: u32| json!({"line": line, "character": character});
+        let diagnostic = json!({
+            "range": {"start": at(1, 13), "end": at(1, 19)},
+            "severity": severity, "source": "check", "message": message,
+        });
+        Some(json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(file), "diagnostics": [diagnostic]},
+        }))
+    });
+    let path = Path::new("a.rs");
+    // A file not opened is not saved.
+    client.saved(path).unwrap();
+    client.sync(path, A).unwrap();
+    client.saved(path).unwrap();
+    wait_published(&client, 2);
+    assert_eq!(received(&log, "textDocument/didSave").len(), 1);
+    assert_eq!(
+        received(&log, "textDocument/didSave")[0]["params"]["textDocument"]["uri"],
+        json!(file_uri(&root.join("a.rs")))
+    );
+    let problems = client.problems();
+    assert_eq!(
+        problems,
+        vec![Problem {
+            location: Location {
+                path: "b.rs".into(),
+                line: 1,
+                column: 12,
+            },
+            severity: Some(lsp_types::DiagnosticSeverity::WARNING),
+            message: "unused".into(),
+            source: Some("check".into()),
+        }]
+    );
+}
+
+#[test]
 fn uris_escape_and_read_back_paths() {
     for path in ["/w/a b/ü.rs", "/w/100%/x#y?.rs", "/w/plain.rs"] {
         let uri = file_uri(Path::new(path));
@@ -381,6 +433,8 @@ fn servers_start_once_from_the_settings_and_remember_failures() {
     let ts = servers.get(&root, Path::new("x.ts")).unwrap().unwrap();
     let js = servers.get(&root, Path::new("x.js")).unwrap().unwrap();
     assert!(Arc::ptr_eq(&ts, &js));
+    assert_eq!(servers.clients(&root).len(), 2, "rust's and typescript's");
+    assert!(servers.clients(Path::new("/elsewhere")).is_empty());
 
     // Settings name other commands, or none.
     let mut settings = settings::Lsp::default();

@@ -8,10 +8,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use detente_core::lsp::{Client, Servers};
+use detente_core::lsp::{Client, Problem, Servers};
 use detente_core::navigate::Location;
 use gpui::component::input::{HoverProvider, Rope};
 use gpui::{App, AppContext, Global, Task, Window};
+use lsp_types::DiagnosticSeverity;
 
 /// How long a definition or reference request waits for the server before searching instead.
 pub const WAIT: Duration = Duration::from_secs(5);
@@ -50,6 +51,68 @@ pub fn start(root: &Path, path: &Path, cx: &App) {
 /// The running server for `path` in the work tree at `root`.
 pub fn running(root: &Path, path: &Path, cx: &App) -> Option<Arc<Client>> {
     servers(cx)?.running(root, path)
+}
+
+/// The diagnostics the running servers of the work tree at `root` published, sorted by place;
+/// none when no server runs (NAVIGA-10).
+pub fn problems(root: &Path, cx: &App) -> Option<Vec<Problem>> {
+    let clients = servers(cx)?.clients(root);
+    if clients.is_empty() {
+        return None;
+    }
+    let mut problems: Vec<Problem> = clients.iter().flat_map(|c| c.problems()).collect();
+    problems.sort_by(|a, b| a.location.cmp(&b.location));
+    Some(problems)
+}
+
+/// A problem as the picker lists it: its severity and the first line of its message.
+pub fn problem_label(problem: &Problem) -> String {
+    let message = problem.message.lines().next().unwrap_or_default();
+    format!("{}: {message}", severity_name(problem.severity))
+}
+
+/// How a severity is named.
+pub fn severity_name(severity: Option<DiagnosticSeverity>) -> &'static str {
+    match severity {
+        Some(DiagnosticSeverity::ERROR) => "error",
+        Some(DiagnosticSeverity::WARNING) => "warning",
+        Some(DiagnosticSeverity::HINT) => "hint",
+        _ => "info",
+    }
+}
+
+/// How many problems there are, and of them errors and warnings: `3 problems: 1 error, 2
+/// warnings`.
+pub fn problem_counts(problems: &[Problem]) -> String {
+    let count = |severity| {
+        problems
+            .iter()
+            .filter(|p| p.severity == Some(severity))
+            .count()
+    };
+    let plural = |n: usize, what: &str| match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    };
+    let (errors, warnings) = (
+        count(DiagnosticSeverity::ERROR),
+        count(DiagnosticSeverity::WARNING),
+    );
+    let mut parts = Vec::new();
+    if errors > 0 {
+        parts.push(plural(errors, "error"));
+    }
+    if warnings > 0 {
+        parts.push(plural(warnings, "warning"));
+    }
+    match parts.is_empty() {
+        true => plural(problems.len(), "problem"),
+        false => format!(
+            "{}: {}",
+            plural(problems.len(), "problem"),
+            parts.join(", ")
+        ),
+    }
 }
 
 /// What to ask a server about a symbol.

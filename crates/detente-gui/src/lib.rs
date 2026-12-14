@@ -91,6 +91,7 @@ actions!(
         /// Show the definition of the identifier at the cursor below its line, without leaving the
         /// view (NAVIGA-4).
         PeekDefinition,
+        Problems,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
         FindEverywhere,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
@@ -297,6 +298,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-f12", PeekDefinition, Some(CODE_CONTEXT)),
         KeyBinding::new(
+            secondary("cmd-shift-m", "ctrl-shift-m"),
+            Problems,
+            Some(CODE_CONTEXT),
+        ),
+        KeyBinding::new(
             secondary("cmd-k cmd-i", "ctrl-k ctrl-i"),
             ShowHover,
             Some(CODE_CONTEXT),
@@ -355,6 +361,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
         KeyBinding::new(secondary("cmd-alt-f", "ctrl-shift-f"), FindEverywhere, w),
+        KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), Problems, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
@@ -497,6 +504,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Peek Definition", PeekDefinition),
                 MenuItem::action("Show Hover", ShowHover),
+                MenuItem::action("Problems", Problems),
                 MenuItem::separator(),
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Issues", ListIssues),

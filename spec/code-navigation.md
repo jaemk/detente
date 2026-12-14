@@ -134,8 +134,15 @@ and shows what the server last published for the file (`textDocument/publishDiag
 edit clears them until the server publishes again. The line above the status bar names the
 diagnostic under the mouse, else the one at the cursor (its severity, message, and source),
 and the status bar counts the file's errors and warnings (`CodeView::check_diagnostics`,
-`crates/detente-gui/tests/lsp.rs`). Not yet: diagnostics in diff views, or a list of the work
-tree's.
+`crates/detente-gui/tests/lsp.rs`). Saving a work tree file tells its server
+(`textDocument/didSave`), which some check the work tree on (rust-analyzer runs `cargo check`).
+
+Secondary-shift-m (`Problems`, Go > Problems) lists every diagnostic the work tree's running
+servers published, in the definition picker by file and place, each as its severity and the
+first line of its message, titled with their count (`2 problems: 1 error, 1 warning`); enter
+goes to one. From a diff view it opens a code view at the first with the list. Without a
+running server, or with nothing published, the status bar says so (`detente_core::lsp::Client::problems`,
+`crates/detente-gui/tests/lsp.rs`). Not yet: diagnostics in diff views.
 
 ## NAVIGA-9 Basic editing
 

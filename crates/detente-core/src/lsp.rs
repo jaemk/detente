@@ -232,6 +232,17 @@ fn read_loop(reader: impl Read, shared: Arc<Shared>) {
 
 const STOPPED: &str = "the language server stopped";
 
+/// A diagnostic a server published for a file of the work tree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Problem {
+    /// Where it starts, its column in characters.
+    pub location: Location,
+    pub severity: Option<lsp_types::DiagnosticSeverity>,
+    pub message: String,
+    /// What reported it (`rustc`, `clippy`).
+    pub source: Option<String>,
+}
+
 /// A position in a text document, as the protocol counts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
@@ -346,7 +357,7 @@ impl Client {
             "capabilities": {
                 "general": {"positionEncodings": ["utf-8", "utf-16"]},
                 "textDocument": {
-                    "synchronization": {"dynamicRegistration": false},
+                    "synchronization": {"dynamicRegistration": false, "didSave": true},
                     "definition": {"linkSupport": true},
                     "references": {},
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
@@ -368,6 +379,68 @@ impl Client {
     /// How many times the server published diagnostics, to tell when they changed.
     pub fn published(&self) -> u64 {
         self.shared.published.load(Ordering::SeqCst)
+    }
+
+    /// Every diagnostic the server last published for the work tree's files, at its start in
+    /// characters (the files read from disk), sorted by place.
+    pub fn problems(&self) -> Vec<Problem> {
+        let published: Vec<(PathBuf, Vec<lsp_types::Diagnostic>)> = {
+            let diagnostics = self
+                .shared
+                .diagnostics
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            diagnostics
+                .iter()
+                .filter(|(_, d)| !d.is_empty())
+                .filter_map(|(file, d)| {
+                    let relative = file
+                        .strip_prefix(&self.root)
+                        .or_else(|_| file.strip_prefix(&self.canonical_root))
+                        .ok()?;
+                    Some((relative.to_owned(), d.clone()))
+                })
+                .collect()
+        };
+        let mut problems = Vec::new();
+        for (path, diagnostics) in published {
+            let text = std::fs::read_to_string(self.root.join(&path)).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            for mut diagnostic in diagnostics {
+                self.in_characters(&lines, &mut diagnostic.range);
+                let at = diagnostic.range.start;
+                problems.push(Problem {
+                    location: Location {
+                        path: path.clone(),
+                        line: at.line as usize,
+                        column: at.character as usize,
+                    },
+                    severity: diagnostic.severity,
+                    message: diagnostic.message,
+                    source: diagnostic.source,
+                });
+            }
+        }
+        problems.sort_by(|a, b| a.location.cmp(&b.location));
+        problems
+    }
+
+    /// Tells the server `path` (opened with [`Client::sync`]) was saved, which some servers
+    /// check the work tree on (rust-analyzer runs `cargo check`).
+    pub fn saved(&self, path: &Path) -> Result<(), String> {
+        let opened = self
+            .documents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(path);
+        if !opened {
+            return Ok(());
+        }
+        let uri = file_uri(&self.root.join(path));
+        self.notify(
+            "textDocument/didSave",
+            json!({"textDocument": {"uri": uri}}),
+        )
     }
 
     /// The diagnostics the server last published for `path` (holding `text`), their ranges
@@ -833,6 +906,17 @@ impl Servers {
     fn not_starting(&self, key: &(PathBuf, Vec<String>)) {
         let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
         starting.remove(key);
+    }
+
+    /// The running servers of the work tree at `root`.
+    pub fn clients(&self, root: &Path) -> Vec<Arc<Client>> {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        running
+            .iter()
+            .filter(|((r, _), _)| r == root)
+            .filter_map(|(_, slot)| slot.get()?.as_ref().ok().cloned())
+            .filter(|client| !client.stopped())
+            .collect()
     }
 
     /// The server for `path` in the work tree at `root` if it is running, without starting
