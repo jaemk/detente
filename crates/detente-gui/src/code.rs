@@ -629,6 +629,37 @@ impl CodeView {
         window.focus(&self.picker, cx);
     }
 
+    /// Lists the diagnostics the work tree's language servers published in the picker, each
+    /// with its severity and message (NAVIGA-10).
+    pub fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rev.is_some() {
+            self.status = "problems are listed for the work tree".into();
+            cx.notify();
+            return;
+        }
+        let Some(problems) = crate::lsp::problems(self.repo.root(), cx) else {
+            self.status = "no language server is running".into();
+            cx.notify();
+            return;
+        };
+        if problems.is_empty() {
+            self.status = "no problems".into();
+            cx.notify();
+            return;
+        }
+        let labels: Vec<String> = problems.iter().map(crate::lsp::problem_label).collect();
+        let title = crate::lsp::problem_counts(&problems);
+        self.choose(
+            problems.into_iter().map(|p| p.location).collect(),
+            window,
+            cx,
+        );
+        self.previews = labels;
+        self.status = title.clone();
+        self.choices_title = title;
+        cx.notify();
+    }
+
     /// The identifier at the editor's cursor.
     pub fn word_at_cursor(&self, cx: &App) -> Option<String> {
         let editor = self.editor.read(cx);
@@ -1859,6 +1890,18 @@ impl CodeView {
         match std::fs::write(&file, &text) {
             Ok(()) => {
                 self.overwrite = None;
+                // The server checks the saved file (NAVIGA-10).
+                if let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) {
+                    self.lsp_synced = true;
+                    let (text, path) = (text.clone(), path.clone());
+                    cx.background_spawn(async move {
+                        let saved = client.sync(&path, &text).and_then(|()| client.saved(&path));
+                        if let Err(error) = saved {
+                            log::debug!("language server: {error}");
+                        }
+                    })
+                    .detach();
+                }
                 self.saved = text;
                 self.status = format!("saved {}", path.display());
             }
@@ -2143,6 +2186,9 @@ impl Render for CodeView {
             }))
             .on_action(cx.listener(|this, _: &crate::PeekDefinition, window, cx| {
                 this.peek_definition(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
+                this.show_problems(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
                 this.find_start(window, cx);

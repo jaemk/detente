@@ -911,6 +911,35 @@ impl Workspace {
         }
     }
 
+    /// Lists the work tree's problems (NAVIGA-10) in a code view of the focused pane at the
+    /// first, from a diff view; its status bar says when there are none.
+    fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(View::Diff(diff)) = self.active_view().cloned() else {
+            return;
+        };
+        let repo = diff.read(cx).repo().clone();
+        let status = match crate::lsp::problems(repo.root(), cx) {
+            None => "no language server is running".to_owned(),
+            Some(problems) if problems.is_empty() => "no problems".to_owned(),
+            Some(problems) => {
+                let first = problems[0].location.clone();
+                match self.show(repo, None, first, None, window, cx) {
+                    Ok(view) => {
+                        if let Some(code) = self.view(view).cloned() {
+                            code.update(cx, |code, cx| code.show_problems(window, cx));
+                        }
+                        return;
+                    }
+                    Err(error) => error,
+                }
+            }
+        };
+        diff.update(cx, |diff, cx| {
+            diff.status = Some(status);
+            cx.notify();
+        });
+    }
+
     /// Searches for the definitions a diff view asks for off the UI thread, then shows them in
     /// a code view tab of the focused pane, with the picker when there are several; the diff's
     /// status bar says what was found (REVIEW-8).
@@ -2046,6 +2075,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::FocusFileTree, window, cx| {
                 this.focus_file_tree(window, cx)
             }))
+            // A code view lists them itself; from a diff, one opens at the first.
+            .on_action(
+                cx.listener(|this, _: &crate::Problems, window, cx| this.show_problems(window, cx)),
+            )
             // A code view handles this itself; a diff opens its line in one first.
             .on_action(cx.listener(|this, _: &crate::FindEverywhere, _, cx| {
                 if let Some(View::Diff(diff)) = this.active_view().cloned() {

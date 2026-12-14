@@ -10,7 +10,7 @@ use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::git::Repo;
 use detente_core::lsp::fake::{self, Received};
-use detente_core::lsp::{Servers, file_uri};
+use detente_core::lsp::{Client, Servers, file_uri};
 use detente_core::navigate::Location;
 use detente_core::settings::{Lsp, Settings};
 use detente_gui::code::{self, CodeView};
@@ -261,20 +261,7 @@ fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
     let client = servers.running(&root, Path::new("main.rs")).unwrap();
     let received = started.lock().unwrap()[0].clone();
     let changes = || received.method("textDocument/didChange");
-    // Each poll gives the server the text when it changed, then shows what it published.
-    let poll = |cx: &mut VisualTestContext, published: u64| {
-        cx.executor().advance_clock(Duration::from_millis(300));
-        cx.run_until_parked();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while client.published() < published {
-            assert!(Instant::now() < deadline, "not published");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        cx.executor().advance_clock(Duration::from_millis(300));
-        cx.run_until_parked();
-    };
-
-    poll(cx, 1);
+    poll(cx, &client, 1);
     view.read_with(cx, |v, cx| {
         assert_eq!(v.problem_counts(cx), (1, 1));
         let problem = v.problem(cx).expect("the cursor is on one");
@@ -284,7 +271,7 @@ fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
 
     // An edit goes to the server, whose diagnostics replace the old ones.
     cx.simulate_keystrokes("x");
-    poll(cx, 2);
+    poll(cx, &client, 2);
     view.read_with(cx, |v, cx| {
         assert_eq!(v.problem_counts(cx), (0, 0));
         assert!(v.problem(cx).is_none());
@@ -297,9 +284,92 @@ fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
     std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
     cx.executor().advance_clock(Duration::from_millis(1100));
     cx.run_until_parked();
-    poll(cx, 3);
+    poll(cx, &client, 3);
     let text = &changes()[1]["params"]["contentChanges"][0]["text"];
     assert_eq!(*text, "fn main() {}\n");
+}
+
+/// Lets the code views poll, waits for `client`'s `published`th publication, and lets them
+/// poll again to show it.
+fn poll(cx: &mut VisualTestContext, client: &Client, published: u64) {
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.published() < published {
+        assert!(Instant::now() < deadline, "not published");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+}
+
+/// A diagnostic at line `line` and characters `from..to`, as published.
+fn diagnostic(line: u32, from: u32, to: u32, severity: u32, message: &str) -> Value {
+    json!({
+        "range": {"start": {"line": line, "character": from},
+                  "end": {"line": line, "character": to}},
+        "severity": severity, "message": message,
+    })
+}
+
+#[gpui::test]
+fn problems_list_what_the_servers_published(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // Opening main.rs reports an error in it; saving it, a warning in lib.rs.
+    let (servers, _) = fakes(|root, method| {
+        let (file, diagnostics) = match method {
+            "textDocument/didOpen" => (
+                "main.rs",
+                json!([diagnostic(1, 4, 10, 1, "no `helper`\nmore")]),
+            ),
+            "textDocument/didSave" => ("lib.rs", json!([diagnostic(0, 7, 13, 2, "unused")])),
+            _ => return Value::Null,
+        };
+        json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join(file)), "diagnostics": diagnostics},
+        })
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 0, 0));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+
+    let keys = format!("{}-shift-m", detente_gui::SECONDARY);
+    cx.simulate_keystrokes(&keys);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices, vec![at("main.rs", 1, 4)]);
+        assert_eq!(v.previews, ["error: no `helper`"]);
+        assert_eq!(v.status, "1 problem: 1 error");
+    });
+    cx.simulate_keystrokes("escape");
+
+    // Saving runs the server's check of the work tree.
+    view.update(cx, |v, cx| v.save(cx));
+    poll(cx, &client, 2);
+    cx.simulate_keystrokes(&keys);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices, vec![at("lib.rs", 0, 7), at("main.rs", 1, 4)]);
+        assert_eq!(v.previews, ["warning: unused", "error: no `helper`"]);
+        assert_eq!(v.status, "2 problems: 1 error, 1 warning");
+    });
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
+}
+
+#[gpui::test]
+fn problems_need_a_running_server(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("README"), "notes\n").unwrap();
+    let (servers, _) = fakes(|_, _| Value::Null);
+    // A file of no language with a server starts none.
+    let (view, cx) = open(cx, &servers, repo, None, at("README", 0, 0));
+    cx.simulate_keystrokes(&format!("{}-shift-m", detente_gui::SECONDARY));
+    view.read_with(cx, |v, _| {
+        assert!(v.choices.is_empty());
+        assert_eq!(v.status, "no language server is running");
+    });
 }
 
 fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
@@ -395,4 +465,14 @@ fn work_tree_diffs_ask_the_server_first(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(received.method("textDocument/definition").len(), 1);
+
+    // The problems list, from a diff, says when the server published none.
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.focus_view(Some(1), None, window, cx).unwrap();
+        })
+    });
+    vcx.simulate_keystrokes(&format!("{}-shift-m", detente_gui::SECONDARY));
+    let status = vcx.update(|_, cx| view.read(cx).status.clone().unwrap_or_default());
+    assert_eq!(status, "no problems");
 }
