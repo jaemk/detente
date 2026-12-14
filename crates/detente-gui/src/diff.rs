@@ -18,7 +18,7 @@ use gpui::component::checkbox::Checkbox;
 use gpui::component::highlighter::SyntaxHighlighter;
 use gpui::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveText, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
@@ -3478,36 +3478,46 @@ impl Render for DiffView {
             .h_full()
             .child(
                 h_flex()
+                    .h(px(28.))
                     .gap_2()
-                    .px_2()
-                    .py_1()
+                    .px_3()
                     .border_b_1()
                     .border_color(border)
                     .text_color(muted)
-                    .child(div().min_w_0().truncate().child(format!(
-                        "{} {}",
-                        self.heading(),
-                        self.revs()
-                    )))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(red)
-                            .child(format!("-{removed}")),
+                    // A renamed file shows where it came from before its path.
+                    .children(
+                        (self.files.get(self.selected).and_then(|f| f.from.as_ref())).map(|from| {
+                            div()
+                                .flex_none()
+                                .text_color(muted)
+                                .child(format!("{} ->", from.display()))
+                        }),
                     )
+                    .child(crate::chrome::breadcrumb(self.path(), cx))
                     .child(
                         div()
                             .flex_none()
+                            .text_xs()
                             .text_color(green)
                             .child(format!("+{added}")),
                     )
-                    .child(div().flex_1())
                     .child(
-                        Checkbox::new("split")
-                            .label("Side by side")
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(red)
+                            .child(format!("-{removed}")),
+                    )
+                    .child(div().flex_1())
+                    .child(crate::chrome::chip(self.revs(), muted))
+                    .child(
+                        Button::new("split")
+                            .ghost()
                             .xsmall()
-                            .checked(self.split)
-                            .on_click(cx.listener(|this, _: &bool, _, cx| this.toggle_split(cx))),
+                            .icon(IconName::Columns2)
+                            .selected(self.split)
+                            .tooltip("Side by side")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
                     ),
             )
             .children(error)

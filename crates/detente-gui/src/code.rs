@@ -2209,13 +2209,33 @@ impl Render for CodeView {
             }))
             .child(
                 h_flex()
-                    .px_2()
-                    .py_1()
+                    .h(px(28.))
+                    .gap_2()
+                    .px_3()
                     .border_b_1()
                     .border_color(border)
-                    .text_color(muted)
-                    .child(self.title())
-                    .when(modified, |d| d.child(" (modified)")),
+                    .child(crate::chrome::breadcrumb(&self.location.path, cx))
+                    .when(modified, |d| {
+                        d.child(
+                            div()
+                                .id("modified")
+                                .flex_none()
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(muted)
+                                .tooltip(|window, cx| {
+                                    gpui::component::tooltip::Tooltip::new("Unsaved edits")
+                                        .build(window, cx)
+                                }),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(crate::chrome::chip(
+                        self.rev
+                            .as_deref()
+                            .map_or("work tree".into(), crate::short_rev),
+                        muted,
+                    )),
             )
             .when(!self.choices.is_empty() || self.finding, |d| {
                 d.child(self.picker(cx))

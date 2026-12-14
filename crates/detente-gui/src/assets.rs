@@ -16,6 +16,9 @@ gpui::assets::icon_assets!(
         FileImage,
         FileLock,
         FileTerminal,
+        Columns2,
+        GitCompare,
+        GitPullRequest,
         X
     ]
 );
@@ -54,6 +57,7 @@ mod tests {
             IconName::ChevronUp,
             IconName::ChevronsDownUp,
             IconName::ChevronsUpDown,
+            IconName::Columns2,
             IconName::Eraser,
             IconName::ExternalLink,
             IconName::File,
@@ -66,6 +70,8 @@ mod tests {
             IconName::FileText,
             IconName::Folder,
             IconName::FolderOpen,
+            IconName::GitCompare,
+            IconName::GitPullRequest,
             IconName::PanelLeftClose,
             IconName::PanelLeftOpen,
             IconName::PanelRightClose,

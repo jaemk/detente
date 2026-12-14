@@ -1672,19 +1672,42 @@ impl Workspace {
         );
         let marked = pane.id == self.focused && matches!(self.root, Node::Split { .. });
         let id = pane.id;
+        let (tab_bar, tab_bg, tab_fg) = (theme.tab_bar, theme.background, theme.tab_foreground);
         let tabs = pane.tabs.iter().enumerate().map(|(i, tab)| {
             let shown = i == pane.active;
             let view = tab.id;
+            let group = gpui::SharedString::from(format!("tab-{view}"));
             h_flex()
                 .id(("tab", view))
-                .gap_2()
+                .group(group.clone())
+                .relative()
+                .h(px(TAB_HEIGHT))
+                .gap_1p5()
                 .pl_3()
-                .pr_2()
-                .py_1()
+                .pr_1()
                 .border_r_1()
                 .border_color(border)
-                .when(shown, |d| d.bg(active))
-                .when(!shown, |d| d.text_color(muted))
+                .when(shown, |d| {
+                    // The shown tab joins the view under it, marked by a line along its top.
+                    d.bg(tab_bg).text_color(fg).child(
+                        div().absolute().top_0().left_0().right_0().h(px(2.)).bg(
+                            if pane.id == self.focused {
+                                info
+                            } else {
+                                muted.opacity(0.5)
+                            },
+                        ),
+                    )
+                })
+                .when(!shown, |d| {
+                    d.text_color(tab_fg.opacity(0.7))
+                        .hover(|d| d.text_color(tab_fg).bg(active.opacity(0.5)))
+                })
+                .child(
+                    Icon::from(tab_icon(&tab.view, cx))
+                        .xsmall()
+                        .text_color(muted),
+                )
                 .when(self.by_agent(view), |d| {
                     d.child(
                         div()
@@ -1699,7 +1722,13 @@ impl Workspace {
                             }),
                     )
                 })
-                .child(label(&tab.view, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(220.))
+                        .truncate()
+                        .child(label(&tab.view, cx)),
+                )
                 .on_drag(
                     DraggedTab {
                         view,
@@ -1718,9 +1747,17 @@ impl Workspace {
                 .child(
                     div()
                         .id(("close", view))
-                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.))
+                        .rounded_sm()
                         .text_color(muted)
-                        .hover(|d| d.text_color(fg))
+                        .hover(|d| d.text_color(fg).bg(active))
+                        // Only the shown tab, or the one under the mouse, shows its close button.
+                        .when(!shown, |d| {
+                            d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
+                        })
                         .child(Icon::from(IconName::X).xsmall())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -1768,6 +1805,7 @@ impl Workspace {
                     h_flex()
                         .id(("tabs", id))
                         .overflow_x_scroll()
+                        .bg(tab_bar)
                         .border_b_1()
                         .border_color(border)
                         .children(tabs),
@@ -1775,6 +1813,25 @@ impl Workspace {
             })
             .child(body)
             .into_any_element()
+    }
+}
+
+/// A tab's height.
+const TAB_HEIGHT: f32 = 30.;
+
+/// The icon a tab shows: its file's kind for a code view, else a pull request's or a diff's.
+fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
+    match view {
+        View::Code(code) => {
+            let path = &code.read(cx).location.path;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default();
+            crate::tree::file_icon(&name)
+        }
+        View::Diff(diff) if diff.read(cx).pull.is_some() => IconName::GitPullRequest,
+        View::Diff(_) => IconName::GitCompare,
     }
 }
 

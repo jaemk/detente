@@ -329,6 +329,10 @@ color, `added` the success color, and `removed` the red.
 The window's font is the theme's monospace family at 13px (`settings::compact`), and the icons
 are Lucide's from gpui-kit, with those outside its default set embedded by
 `crates/detente-gui/src/assets.rs`, whose test loads every icon drawn.
+Tabs show an icon of what they hold (`workspace::tab_icon`), mark the shown tab with a line
+along its top, and show their close button only on the shown tab or under the mouse; code and
+diff views head with their path as a breadcrumb and their revision as a chip
+(`crates/detente-gui/src/chrome.rs`).
 
 ## WORKSP-12 Settings and key bindings
 

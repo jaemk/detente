@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Tabs show an icon of what they hold (the file's kind, a pull request, or a diff), cut long titles short, mark the shown tab with a line along its top (blue in the focused pane), and show their close button only on the shown tab or under the mouse. Code and diff views head with their path as a breadcrumb and their revision as a chip; the diff's Side by side is an icon button, and a code view with unsaved edits shows a dot instead of `(modified)`.
 - The window uses one monospace font, the code's, at 13px (was a 16px proportional font), and the panels' own actions are icon buttons with tooltips instead of words: the file tree's show, hide, open all, close all, and refresh; the side panel's show and hide; the activity's previous, next, and clear; refresh and close in the pull request list; refresh and GitHub in a pull request's or issue's header; and closing a tab. The file tree lists each directory with a folder icon, open or closed, and each file with an icon of its kind (code, shell script, text, JSON, configuration, lock file, image), with a guide line down each level of nesting, rounded hover and selection fills, and its header's buttons shown while the mouse is over it; directories have no trailing `/`.
 
 ### Fixed
