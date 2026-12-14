@@ -19,6 +19,7 @@ pub mod git;
 pub mod github;
 #[cfg(unix)]
 pub mod ipc;
+pub mod lsp;
 pub mod mcp;
 pub mod merge;
 pub mod navigate;
