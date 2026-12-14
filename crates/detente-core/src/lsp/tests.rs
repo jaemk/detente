@@ -253,6 +253,64 @@ fn a_stopped_server_fails_its_requests() {
     );
 }
 
+/// Waits until `client` has had `count` publications of diagnostics.
+fn wait_published(client: &Client, count: u64) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while client.published() < count {
+        assert!(std::time::Instant::now() < deadline, "not published");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn published_diagnostics_are_kept_in_characters() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let (client, log) = fake(&root, "utf-16", move |method, params| {
+        // An error at `target` when the file is opened, none once it changes.
+        let diagnostics = match method {
+            "textDocument/didOpen" => json!([{
+                "range": {"start": {"line": 1, "character": 13},
+                          "end": {"line": 1, "character": 19}},
+                "severity": 1, "source": "fake", "message": "no `target`",
+            }]),
+            "textDocument/didChange" => json!([]),
+            _ => return Some(Value::Null),
+        };
+        let uri = params["textDocument"]["uri"].clone();
+        Some(json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": uri, "diagnostics": diagnostics},
+        }))
+    });
+    let path = Path::new("a.rs");
+    assert!(client.diagnostics(path, A).is_empty());
+    assert_eq!(client.published(), 0);
+
+    client.sync(path, A).unwrap();
+    wait_published(&client, 1);
+    let found = client.diagnostics(path, A);
+    assert_eq!(found.len(), 1);
+    let range = found[0].range;
+    assert_eq!((range.start.line, range.start.character), (1, 12));
+    assert_eq!((range.end.line, range.end.character), (1, 18));
+    assert_eq!(found[0].message, "no `target`");
+    assert_eq!(
+        found[0].severity,
+        Some(lsp_types::DiagnosticSeverity::ERROR)
+    );
+    assert!(client.diagnostics(Path::new("b.rs"), A).is_empty());
+    assert_eq!(
+        received(&log, "initialize")[0]["params"]["capabilities"]["textDocument"]["publishDiagnostics"]
+            ["tagSupport"],
+        json!({"valueSet": [1, 2]})
+    );
+
+    client.sync(path, "fn main() {}\n").unwrap();
+    wait_published(&client, 2);
+    assert!(client.diagnostics(path, "fn main() {}\n").is_empty());
+}
+
 #[test]
 fn uris_escape_and_read_back_paths() {
     for path in ["/w/a b/ü.rs", "/w/100%/x#y?.rs", "/w/plain.rs"] {

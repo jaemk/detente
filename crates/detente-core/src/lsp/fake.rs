@@ -32,7 +32,9 @@ impl Received {
 /// Connects a client for the work tree at `root` to a fake server on pipes, its positions in
 /// `encoding` (`utf-8` or `utf-16`). The fake answers `initialize`, asks the client for its
 /// configuration once initialized, and answers other requests with `answer` given the method
-/// and parameters, or not at all when it gives `None`; `exit` or a closed pipe ends it.
+/// and parameters, or not at all when it gives `None`; `exit` or a closed pipe ends it. It
+/// gives `answer` the client's notifications too: an answer to one that names a `method` is
+/// sent as a notification of the server's (`publishDiagnostics`).
 pub fn client(
     root: &Path,
     encoding: &'static str,
@@ -74,6 +76,14 @@ pub fn client(
                     (method, Some(id)) if !method.is_empty() => {
                         if let Some(result) = answer(method, &params) {
                             send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+                        }
+                    }
+                    (method, None) if !method.is_empty() => {
+                        if let Some(mut notification) = answer(method, &params)
+                            && notification.get("method").is_some()
+                        {
+                            notification["jsonrpc"] = json!("2.0");
+                            send(notification);
                         }
                     }
                     _ => {}

@@ -123,6 +123,20 @@ the server's UTF-8 or UTF-16 units (`detente_core::lsp::Client`, tests in
 `crates/detente-core/src/lsp/tests.rs` and `crates/detente-gui/tests/lsp.rs`). The servers
 and their commands are WORKSP-12's `[lsp]` settings.
 
+## NAVIGA-10 Diagnostics
+
+A work tree file shows the errors and warnings its language server reports.
+
+Built: every 250 ms a code view of a work tree file whose server runs (NAVIGA-8) gives it the
+shown text when it changed (opened, edited, or read again from disk), unsaved edits included,
+and shows what the server last published for the file (`textDocument/publishDiagnostics`,
+`detente_core::lsp::Client::diagnostics`) as the editor's squiggles, colored by severity. An
+edit clears them until the server publishes again. The line above the status bar names the
+diagnostic under the mouse, else the one at the cursor (its severity, message, and source),
+and the status bar counts the file's errors and warnings (`CodeView::check_diagnostics`,
+`crates/detente-gui/tests/lsp.rs`). Not yet: diagnostics in diff views, or a list of the work
+tree's.
+
 ## NAVIGA-9 Basic editing
 
 Typing, selection, cut/copy/paste, undo/redo, find/replace in the file, and save. No

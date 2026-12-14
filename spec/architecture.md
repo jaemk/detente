@@ -51,7 +51,8 @@ token comes from without printing it (`detente_core::github::find_token`, tests 
 - Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Outlines from them
   *(planned)*: NAVIGA-6 reads declarations by indentation.
 - Go to definition, references, and hover from language servers (LSP) when one is installed
-  for the language, started per work tree when one of its files is shown (NAVIGA-8).
+  for the language, started per work tree when one of its files is shown (NAVIGA-8), and their
+  diagnostics in the code view (NAVIGA-10).
 - Without a language server, a symbol index of the work tree answers definition and reference
   queries by name. Built as a search of the revision (`git grep`, NAVIGA-1 and NAVIGA-2); a
   tree-sitter index *(planned)*.
