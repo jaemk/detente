@@ -31,7 +31,7 @@ Showing a work tree file starts its language's server for the work tree, if it i
 | TypeScript, JavaScript | `typescript-language-server --stdio` |
 | C, C++ | `clangd` |
 
-The server runs until the app quits and sees unsaved edits. While it starts or indexes, or when it finds nothing within 5 seconds, definitions and references are searched for by name. Other revisions are always searched by name. `[lsp]` in the settings turns servers off or names other commands (see [Settings](settings.md)).
+The server runs until the app quits and sees unsaved edits. While it starts or indexes, or when it finds nothing within 5 seconds, definitions and references are searched for by name. In a diff of the work tree, identifiers in rows of the work tree's file ask the server too. Other revisions are always searched by name. `[lsp]` in the settings turns servers off or names other commands (see [Settings](settings.md)).
 
 ## Diff view
 

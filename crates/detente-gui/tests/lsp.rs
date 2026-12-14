@@ -2,23 +2,26 @@
 //! NAVIGA-1, NAVIGA-2, NAVIGA-7, NAVIGA-8).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::diff::Row;
 use detente_core::git::Repo;
 use detente_core::lsp::fake::{self, Received};
 use detente_core::lsp::{Servers, file_uri};
 use detente_core::navigate::Location;
 use detente_core::settings::{Lsp, Settings};
 use detente_gui::code::{self, CodeView};
+use detente_gui::instance::Instance;
 use detente_gui::lsp::LanguageServers;
 use gpui::component::input::GoToDefinition;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) {
-    let ok = Command::new("git")
+    let ok = Std::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(["-c", "init.defaultBranch=main"])
         .args(args)
@@ -227,4 +230,99 @@ fn without_an_answer_or_in_other_revisions_names_are_searched(cx: &mut TestAppCo
     };
     cx.update(|_, cx| detente_gui::settings::set(settings, cx));
     assert_eq!(servers.command(Path::new("main.rs")), None);
+}
+
+fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        command,
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
+    cx.run_until_parked();
+    result
+}
+
+#[gpui::test]
+fn work_tree_diffs_ask_the_server_first(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    std::fs::write(
+        d.join("main.rs"),
+        "fn main() {\n    helper();\n    helper();\n}\n",
+    )
+    .unwrap();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/definition" => json!([place(&root.join("lib.rs"), 0, 4)]),
+        "textDocument/references" => json!([place(&root.join("main.rs"), 2, 4)]),
+        _ => Value::Null,
+    });
+    cx.update(detente_gui::init);
+    let global = LanguageServers(servers.clone());
+    cx.update(|cx| cx.set_global(global));
+    let open = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: Some("main.rs".into()),
+        base: None,
+        rev: None,
+        pane: None,
+    };
+    assert!(run(cx, open).is_ok());
+    // Showing the work tree's file started its server.
+    wait_running(&servers, &root, "main.rs");
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let rows = cx.update(|cx| view.read(cx).diff.rows.clone());
+    let added = rows
+        .iter()
+        .position(|r| matches!(r, Row::Added { .. }))
+        .unwrap();
+    let status =
+        |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).status.clone().unwrap_or_default());
+
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.open_definition(added, "helper".into(), Some(4), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(status(cx), "helper: lib.rs:1 in the work tree");
+    let shown = cx.update(|cx| {
+        let ws = w.workspace.read(cx);
+        let code = ws.active_view().unwrap().code().unwrap().read(cx);
+        code.location.clone()
+    });
+    assert_eq!(shown, at("lib.rs", 0, 4), "the server's answer");
+    let received = started.lock().unwrap()[0].clone();
+    let asked = &received.method("textDocument/definition")[0]["params"];
+    assert_eq!(asked["position"], json!({"line": 2, "character": 4}));
+    assert_eq!(
+        asked["textDocument"]["uri"],
+        json!(file_uri(&root.join("main.rs")))
+    );
+
+    // References at the caret.
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_caret(added, 6, window, cx);
+            v.find_references(cx);
+        })
+    });
+    vcx.run_until_parked();
+    let status = vcx.update(|_, cx| view.read(cx).status.clone().unwrap_or_default());
+    assert_eq!(status, "helper: 1 references in the work tree");
+
+    // A name without a place, as from other revisions, is searched for.
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.open_definition(added, "helper".into(), None, cx)
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(received.method("textDocument/definition").len(), 1);
 }

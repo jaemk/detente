@@ -23,6 +23,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `secondary-alt-o` (Go > Issues) opens the list panel on Issues, and the list opens on the tab shown last.
 - `detente issues [--closed | --all] [QUERY...]` prints the repository's issues.
 - An issue in the list panel can be closed, reopened, and labeled there: each label is a button that removes it, and `+ Label` lists the repository's labels to add.
+- In diffs of the work tree, go to definition and references on the work tree's rows ask its language server first.
 - `secondary-k secondary-i` (Go > Show Hover), and `K` in vim's normal mode, show the hover at the cursor.
 - Language servers: showing a work tree file starts its language's server for the work tree when one is installed (rust-analyzer, gopls, pyright, typescript-language-server, clangd). Go to definition, references, and peek ask it first and search by name when it gives nothing within 5 seconds; hovering an identifier shows its type and docs. The `[lsp]` settings table turns servers off or names other commands. Other revisions are searched by name as before.
 

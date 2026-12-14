@@ -927,7 +927,26 @@ impl Workspace {
         };
         let (rev, name, references) = (event.rev.clone(), event.name.clone(), event.references);
         let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
+        // The work tree's language server answers first (NAVIGA-8).
+        let asked = event.at.clone().and_then(|(path, line, byte)| {
+            crate::lsp::start(repo.root(), &path, cx);
+            let client = crate::lsp::running(repo.root(), &path, cx)?;
+            Some((client, repo.root().join(&path), path, line, byte))
+        });
         let found = cx.background_spawn(async move {
+            if let Some((client, file, path, line, byte)) = asked
+                && let Ok(text) = std::fs::read_to_string(&file)
+            {
+                let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
+                let ask = match references {
+                    true => crate::lsp::Ask::References,
+                    false => crate::lsp::Ask::Definitions,
+                };
+                if let Some(found) = crate::lsp::ask(Some(client), ask, &path, &text, start + byte)
+                {
+                    return Ok(found);
+                }
+            }
             if references {
                 search.references(wanted.as_deref(), &query)
             } else {

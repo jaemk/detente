@@ -194,4 +194,6 @@ renamed file for a removed row), where definitions and references are a key away
 a row's text places a caret there, drawn under its character, and left and right move it in the
 cursor's line; escape removes it. With the caret on an identifier, F12 searches for its
 definitions instead, and shift-F12 (`FindReferences`) for its references (NAVIGA-2), in the
-row's revision, listed in a code view's picker. Not yet: Checkout.
+row's revision, listed in a code view's picker. In a diff of the work tree, an identifier in a row of the work
+tree's file asks its language server first (NAVIGA-8), at its place in the file on disk, and
+showing such a file starts the server (`crates/detente-gui/tests/lsp.rs`). Not yet: Checkout.
