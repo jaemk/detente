@@ -182,13 +182,21 @@ fn references_are_sorted_and_hover_ranges_count_characters() {
 fn requests_from_the_server_are_answered() {
     let dir = work_tree();
     let (client, log) = fake(dir.path(), "utf-16", |_, _| Some(Value::Null));
-    // A request after `initialized` is answered after the configuration request.
+    // The fake asks for the configuration once initialized; the reader thread answers it, so
+    // the answer may arrive after the client's own requests.
     client.hover(Path::new("a.rs"), A, 0, WAIT).unwrap();
-    let answers: Vec<Value> = log
-        .all()
-        .into_iter()
-        .filter(|m| m["id"] == "config")
-        .collect();
+    let answered = || -> Vec<Value> {
+        log.all()
+            .into_iter()
+            .filter(|m| m["id"] == "config")
+            .collect()
+    };
+    let deadline = std::time::Instant::now() + WAIT;
+    while answered().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "not answered");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let answers = answered();
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0]["result"], json!([null, null]));
     let initialize = &received(&log, "initialize")[0]["params"];
