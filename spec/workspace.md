@@ -359,6 +359,13 @@ display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME whil
 token = "auto"    # or "gh", "env", "keychain" (`detente auth set-token`); ARCH-3
 token_env = "GITHUB_TOKEN"
 
+[lsp]             # language servers (NAVIGA-8)
+enabled = true    # false: none; definitions and references are searched for by name
+
+[lsp.servers]     # by language (`detente_core::lsp::LANGUAGES`) in place of its default
+rust = ["rust-analyzer"]
+python = []       # an empty command: no server
+
 [colors.dark]     # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa
 background = "#1e1e2e"
 foreground = "#cdd6f4"
@@ -375,7 +382,9 @@ k = "LineUp"
 down = ""         # removes the bindings of these keys in this context
 ```
 
-A color that is not a color, or a token kind that is not one, is an error like an unknown key.
+A color that is not a color, a token kind that is not one, or a language without a server in
+`LANGUAGES`, is an error like an unknown key. Server settings apply to servers started after
+they change.
 A key binding that cannot be made (an unknown action, keystroke, or context) is logged and
 skipped; the others apply. Key bindings from the file take precedence over the defaults in the
 same context, and when the file changes they replace the ones it made before.

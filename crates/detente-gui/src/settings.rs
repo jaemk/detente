@@ -38,6 +38,9 @@ pub fn settings(cx: &App) -> Settings {
 
 /// Puts `settings` in effect.
 pub fn set(settings: Settings, cx: &mut App) {
+    if let Some(servers) = crate::lsp::servers(cx) {
+        servers.set_settings(settings.lsp.clone());
+    }
     cx.default_global::<AppSettings>().settings = settings;
     apply_theme(None, cx);
     apply_keys(cx);

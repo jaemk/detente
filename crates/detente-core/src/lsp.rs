@@ -5,7 +5,7 @@
 //! (NAVIGA-1, NAVIGA-2, NAVIGA-7). Other revisions, and a server that cannot answer, are
 //! searched with `git grep` instead ([`crate::git::Repo::definitions`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -507,7 +507,8 @@ impl Client {
         Ok(found)
     }
 
-    /// What the server says about the symbol at byte `offset` of `path` (holding `text`).
+    /// What the server says about the symbol at byte `offset` of `path` (holding `text`), its
+    /// range counting characters.
     pub fn hover(
         &self,
         path: &Path,
@@ -517,7 +518,17 @@ impl Client {
     ) -> Result<Option<Hover>, String> {
         let params = self.at(path, text, offset)?;
         let answer = self.call("textDocument/hover", params, timeout)?;
-        serde_json::from_value(answer).map_err(|e| e.to_string())
+        let hover: Option<Hover> = serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        Ok(hover.map(|mut hover| {
+            if let Some(range) = hover.range.as_mut() {
+                let lines: Vec<&str> = text.lines().collect();
+                for at in [&mut range.start, &mut range.end] {
+                    let line = lines.get(at.line as usize).copied().unwrap_or("");
+                    at.character = self.column(line, at.character) as u32;
+                }
+            }
+            hover
+        }))
     }
 
     /// `targets` as places in the work tree, their columns in characters, reading the files
@@ -654,6 +665,8 @@ type Slot = Arc<OnceLock<Result<Arc<Client>, String>>>;
 pub struct Servers {
     settings: Mutex<settings::Lsp>,
     running: Mutex<HashMap<(PathBuf, Vec<String>), Slot>>,
+    /// The servers [`Servers::start`] is starting.
+    starting: Mutex<HashSet<(PathBuf, Vec<String>)>>,
     start: Box<Starter>,
 }
 
@@ -668,6 +681,7 @@ impl Servers {
         Servers {
             settings: Mutex::new(settings),
             running: Mutex::default(),
+            starting: Mutex::default(),
             start,
         }
     }
@@ -718,6 +732,55 @@ impl Servers {
             .map(Some)
     }
 
+    /// Starts the server for `path` in the work tree at `root` on another thread, then calls
+    /// `done` with what [`Servers::get`] gives, unless the server is running, starting, or
+    /// failed to start, or its language has none. Returns whether it starts one.
+    pub fn start(
+        self: &Arc<Self>,
+        root: &Path,
+        path: &Path,
+        done: impl FnOnce(Result<Option<Arc<Client>>, String>) + Send + 'static,
+    ) -> bool {
+        let Some(command) = self.command(path) else {
+            return false;
+        };
+        let key = (root.to_owned(), command);
+        let started = self
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .and_then(|slot| {
+                slot.get()
+                    .map(|s| s.as_ref().map_or(true, |c| !c.stopped()))
+            })
+            .unwrap_or(false);
+        let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+        if started || !starting.insert(key.clone()) {
+            return false;
+        }
+        drop(starting);
+        let (servers, root, path) = (self.clone(), root.to_owned(), path.to_owned());
+        let started_key = key.clone();
+        let spawned = std::thread::Builder::new()
+            .name("lsp-start".into())
+            .spawn(move || {
+                let started = servers.get(&root, &path);
+                servers.not_starting(&started_key);
+                done(started);
+            });
+        if spawned.is_err() {
+            self.not_starting(&key);
+            return false;
+        }
+        true
+    }
+
+    fn not_starting(&self, key: &(PathBuf, Vec<String>)) {
+        let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+        starting.remove(key);
+    }
+
     /// The server for `path` in the work tree at `root` if it is running, without starting
     /// one or waiting for one to start.
     pub fn running(&self, root: &Path, path: &Path) -> Option<Arc<Client>> {
@@ -732,5 +795,7 @@ impl Servers {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake;
 #[cfg(test)]
 mod tests;

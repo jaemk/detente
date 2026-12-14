@@ -21,6 +21,7 @@ pub mod guard;
 pub mod highlights;
 pub mod instance;
 pub mod issue;
+pub mod lsp;
 pub mod messages;
 pub mod proposals;
 pub mod pulls;
@@ -639,6 +640,7 @@ pub fn serve() -> anyhow::Result<()> {
     application().run(move |cx| {
         init(cx);
         watch_settings(cx);
+        lsp::init(cx);
         match serve_socket(cx) {
             Ok(true) => {}
             Ok(false) => cx.quit(),
@@ -688,6 +690,7 @@ pub fn run(path: &Path) {
     application().run(move |cx| {
         init(cx);
         watch_settings(cx);
+        lsp::init(cx);
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");
         }

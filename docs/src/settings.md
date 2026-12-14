@@ -15,6 +15,13 @@ display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME w
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"
 
+[lsp]
+enabled = true       # false: no language servers; definitions are searched for by name
+
+[lsp.servers]        # by language: rust, go, python, typescript, javascript, c, cpp
+rust = ["rust-analyzer"]
+python = []          # no server for the language
+
 [colors.dark]        # or colors.light; each color is #rgb, #rrggbb, or #rrggbbaa
 background = "#1e1e2e"
 foreground = "#cdd6f4"
@@ -41,6 +48,10 @@ down = ""            # removes the bindings of this key in this context
 `[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimInsert`, `VimSearch`, and `VimDiff`, or `global`.
 
 An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is logged and skipped, and the others apply.
+
+## Language servers
+
+Showing a work tree file starts its language's server (see [Code and diff views](views.md#language-servers)). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is logged and not tried again until the app restarts; one that stops is started again with the next file shown. Changes apply to servers started after them.
 
 ## Agent behavior
 
