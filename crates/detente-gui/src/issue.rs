@@ -2,6 +2,7 @@
 //! box to comment, so it needs no browser.
 
 use detente_core::github::{self, Event, Issue};
+use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::text::TextView;
@@ -358,14 +359,17 @@ impl Workspace {
                         Button::new("issue-refresh")
                             .ghost()
                             .xsmall()
-                            .label(if shown.loading { "Reading" } else { "Refresh" })
+                            .icon(IconName::RefreshCw)
+                            .loading(shown.loading)
+                            .tooltip("Read the issue again")
                             .on_click(cx.listener(|this, _, _, cx| this.read_issue(cx))),
                     )
                     .children(url.map(|url| {
                         Button::new("issue-github")
                             .ghost()
                             .xsmall()
-                            .label("GitHub")
+                            .icon(IconName::ExternalLink)
+                            .tooltip("Open it on GitHub")
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     })),
             );

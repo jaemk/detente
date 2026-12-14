@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The window uses one monospace font, the code's, at 13px (was a 16px proportional font), and the panels' own actions are icon buttons with tooltips instead of words: the file tree's show, hide, open all, close all, and refresh; the side panel's show and hide; the activity's previous, next, and clear; refresh and close in the pull request list; refresh and GitHub in a pull request's or issue's header; and closing a tab. Directories in the file tree have a chevron and no trailing `/`.
+
 ### Fixed
 
 - Choosing a pull request in the list shows it is opening (its row selected, and a line saying whether it is being read from GitHub or its commits fetched, and for how long), and a second click on it (a double click) no longer fails; a pull request's commits are fetched in one or two `git fetch` runs instead of one per commit. Before, nothing showed while it opened.

@@ -182,9 +182,19 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         theme.light_theme = light;
         theme.dark_theme = dark;
         Theme::change(mode, window, cx);
+        compact(cx);
     } else if Theme::global(cx).mode != mode {
         Theme::change(mode, window, cx);
+        compact(cx);
     }
+}
+
+/// The UI's text: the code font, at 13px.
+fn compact(cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    theme.font_family = theme.mono_font_family.clone();
+    theme.font_size = gpui::px(13.);
+    theme.mono_font_size = gpui::px(13.);
 }
 
 /// `config` with the colors of `palette` in place of its own.

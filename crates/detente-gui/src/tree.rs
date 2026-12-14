@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use detente_core::filetree::{self, Row};
 use detente_core::git::Repo;
+use gpui::assets::IconName;
+use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui::{
@@ -471,7 +473,7 @@ impl Workspace {
                     Button::new("show-tree")
                         .ghost()
                         .xsmall()
-                        .label(">")
+                        .icon(IconName::PanelLeftOpen)
                         .tooltip("Show the file tree")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_file_tree(cx))),
                 )
@@ -550,7 +552,7 @@ impl Workspace {
                                 Button::new("expand-tree")
                                     .ghost()
                                     .xsmall()
-                                    .label("Expand")
+                                    .icon(IconName::ChevronsUpDown)
                                     .tooltip("Open every directory")
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.expand_file_tree(cx)),
@@ -560,7 +562,7 @@ impl Workspace {
                                 Button::new("collapse-tree")
                                     .ghost()
                                     .xsmall()
-                                    .label("Collapse")
+                                    .icon(IconName::ChevronsDownUp)
                                     .tooltip("Close every directory")
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.collapse_file_tree(cx)),
@@ -570,7 +572,7 @@ impl Workspace {
                                 Button::new("refresh-tree")
                                     .ghost()
                                     .xsmall()
-                                    .label("Refresh")
+                                    .icon(IconName::RefreshCw)
                                     .tooltip("List the files again")
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.refresh_file_tree(cx)),
@@ -580,8 +582,8 @@ impl Workspace {
                                 Button::new("hide-tree")
                                     .ghost()
                                     .xsmall()
-                                    .label("<")
-                                    .tooltip("Collapse the file tree")
+                                    .icon(IconName::PanelLeftClose)
+                                    .tooltip("Hide the file tree")
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.toggle_file_tree(cx)),
                                     ),
@@ -640,18 +642,18 @@ impl Workspace {
             .whitespace_nowrap()
             .text_ellipsis()
             .when_some(changed, |d, color| d.text_color(color))
-            .child(if row.dir {
-                format!("{}/", row.name)
-            } else {
-                row.name.clone()
-            });
+            .child(row.name.clone());
         if row.dir {
             base.text_color(muted)
                 .child(
-                    div()
-                        .flex_none()
-                        .w(px(10.))
-                        .child(if row.open { "v" } else { ">" }),
+                    div().flex_none().w(px(14.)).child(
+                        Icon::from(if row.open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .xsmall(),
+                    ),
                 )
                 .child(name)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -661,7 +663,7 @@ impl Workspace {
                 }))
                 .into_any_element()
         } else {
-            base.child(div().flex_none().w(px(10.)))
+            base.child(div().flex_none().w(px(14.)))
                 .child(name)
                 .children(mark)
                 .on_click(cx.listener(move |this, _, window, cx| {

@@ -164,7 +164,7 @@ dimmed, until the panel is cleared.
 
 Built: the panel lists each `open`, `open_diff`, `open_pr`, `highlight`, and `annotate` (with
 the note's first line) with its file or scope, lines, a bar in the highlight's style, and its
-age; Previous, Next, and Clear buttons, alt-`]` and
+age; previous, next, and clear icon buttons, alt-`]` and
 alt-`[` (and `]a` and `[a` in a code view in vim mode), and a collapsible header. Stepping skips entries whose view was closed or whose
 highlight was cleared; those stay listed, dimmed (`crates/detente-gui/tests/workspace.rs`). The
 list is virtualized, keeps the latest 1,000 entries (`ACTIVITY_LIMIT`), and is drawn again every
@@ -189,9 +189,9 @@ diff or pull request view lists the work tree. Directories sort before files, ea
 are closed until opened, except those holding the shown file, which open once when the shown
 file changes (a directory the user closed stays closed while that file stays shown). Clicking a
 directory opens or closes it; clicking a file shows it in a code view of the focused pane, in the
-tree's revision. Expand and Collapse open or close every directory, Refresh lists the files again
+tree's revision. The header's icon buttons (each with a tooltip) open or close every directory, list the files again
 (they are listed when the repository or revision shown changes), and the tree's width is as its
-right edge is dragged to, from 140 pixels to half the window, 240 until then. `<` or
+right edge is dragged to, from 140 pixels to half the window, 240 until then. Its hide button or
 secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it. The tree or its
 strip is always there: with no view shown in the focused pane it lists the repository of another
 pane's view, else the one it listed last, and before any view is shown it says to open one.
@@ -311,6 +311,10 @@ shown view's repository and lists it in the activity list.
   pins one.
 - Color overrides in the settings file (WORKSP-12): theme colors (background, foreground,
   highlight styles of WORKSP-4) and syntax colors by token kind.
+- One monospace font for the whole window at 13px, the code's, and icon buttons (each with a
+  tooltip) in place of words for the panels' own actions: showing and hiding the file tree and
+  side panel, opening and closing every directory, refreshing, stepping through and clearing the
+  activity, closing a tab or the list, and opening on GitHub.
 
 Built: syntax highlighting, and the light and dark themes (gpui-component's defaults) chosen by
 the `theme` setting, following each window's appearance when it is `system`
@@ -318,6 +322,9 @@ the `theme` setting, following each window's appearance when it is `system`
 `[colors.dark]`; WORKSP-12) laid over gpui-component's theme files. The highlight styles share
 their colors with the rest of the window: `focus` is the primary color, `error` the danger
 color, `added` the success color, and `removed` the red.
+The window's font is the theme's monospace family at 13px (`settings::compact`), and the icons
+are Lucide's from gpui-kit, with those outside its default set embedded by
+`crates/detente-gui/src/assets.rs`, whose test loads every icon drawn.
 
 ## WORKSP-12 Settings and key bindings
 

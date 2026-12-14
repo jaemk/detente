@@ -12,6 +12,7 @@ use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::{NOT_TEXT, Repo};
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
+use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -2336,16 +2337,13 @@ impl DiffView {
         let url = pull.url.clone();
         let github = Button::new("open-on-github")
             .ghost()
-            .label("GitHub")
+            .icon(IconName::ExternalLink)
             .tooltip(format!("Open {url}"))
             .on_click(move |_, _, cx| cx.open_url(&url));
         let refresh = Button::new("refresh-pull")
             .ghost()
-            .label(if self.refreshing {
-                "Refreshing..."
-            } else {
-                "Refresh"
-            })
+            .icon(IconName::RefreshCw)
+            .loading(self.refreshing)
             .disabled(self.refreshing)
             .tooltip("Read the pull request again (F5)")
             .on_click(cx.listener(|this, _, window, cx| {
