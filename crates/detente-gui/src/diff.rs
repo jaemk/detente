@@ -120,6 +120,9 @@ pub struct OpenDefinition {
     pub rev: Option<String>,
     pub name: String,
     pub references: bool,
+    /// Where the identifier is in the work tree's file, for its language server: the path, the
+    /// 0-based line, and the byte in the line; `None` in other revisions.
+    pub at: Option<(PathBuf, usize, usize)>,
 }
 
 impl gpui::EventEmitter<OpenDefinition> for DiffView {}
@@ -1028,6 +1031,10 @@ impl DiffView {
         }
         self.selected = index;
         self.loading = None;
+        // A work tree file's language server answers its definitions and references (NAVIGA-8).
+        if self.rev.is_none() {
+            crate::lsp::start(self.repo.root(), &self.files[index].path, cx);
+        }
         self.skipped = matches!(computed, Ok(None));
         let (prepared, error) = match computed {
             Ok(prepared) => (prepared, None),
@@ -1568,17 +1575,50 @@ impl DiffView {
     }
 
     /// Asks for `name`'s definitions in the revision row `row` is from: `base` for a removed
-    /// row, else `rev` (REVIEW-8).
-    pub fn open_definition(&mut self, row: usize, name: String, cx: &mut Context<Self>) {
+    /// row, else `rev` (REVIEW-8). `at` is the byte of the row's line the name starts at.
+    pub fn open_definition(
+        &mut self,
+        row: usize,
+        name: String,
+        at: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_definitions(row, name, at, false, cx);
+    }
+
+    fn ask_definitions(
+        &mut self,
+        row: usize,
+        name: String,
+        at: Option<usize>,
+        references: bool,
+        cx: &mut Context<Self>,
+    ) {
         let rev = match self.diff.rows.get(row) {
             Some(Row::Removed { .. }) => Some(self.base.clone()),
             _ => self.rev.clone(),
         };
+        let at = at.and_then(|at| self.work_tree_place(row, at));
         cx.emit(OpenDefinition {
             rev,
             name,
-            references: false,
+            references,
+            at,
         });
+    }
+
+    /// Where byte `at` of row `row`'s line is in the work tree's file, when the row is the
+    /// work tree's: its path, 0-based line, and the byte.
+    fn work_tree_place(&self, row: usize, at: usize) -> Option<(PathBuf, usize, usize)> {
+        if self.rev.is_some() {
+            return None;
+        }
+        let new = match self.diff.rows.get(row)? {
+            Row::Same { new, .. } | Row::Added { new } => *new,
+            Row::Removed { .. } => return None,
+        };
+        let file = self.files.get(self.selected)?;
+        Some((file.path.clone(), new.checked_sub(1)?, at))
     }
 
     /// Places the caret at byte `at` of row `row`'s line, moving the cursor there.
@@ -1615,6 +1655,12 @@ impl DiffView {
         cx.notify();
     }
 
+    /// The byte of the cursor's line the identifier at the caret starts at.
+    fn caret_start(&self) -> Option<usize> {
+        let (line, at) = self.caret()?;
+        detente_core::navigate::word_at(line, at).map(|(range, _)| range.start)
+    }
+
     /// The identifier at the caret.
     fn caret_word(&self) -> Option<String> {
         let (line, at) = self.caret()?;
@@ -1625,7 +1671,10 @@ impl DiffView {
     /// on none, for the cursor's line in a code view.
     pub fn go_to_definition(&mut self, cx: &mut Context<Self>) {
         match self.caret_word() {
-            Some(name) => self.open_definition(self.cursor, name, cx),
+            Some(name) => {
+                let at = self.caret_start();
+                self.open_definition(self.cursor, name, at, cx)
+            }
             None => self.open_in_code(cx),
         }
     }
@@ -1638,15 +1687,8 @@ impl DiffView {
             cx.notify();
             return;
         };
-        let rev = match self.diff.rows.get(self.cursor) {
-            Some(Row::Removed { .. }) => Some(self.base.clone()),
-            _ => self.rev.clone(),
-        };
-        cx.emit(OpenDefinition {
-            rev,
-            name,
-            references: true,
-        });
+        let at = self.caret_start();
+        self.ask_definitions(self.cursor, name, at, true, cx);
     }
 
     /// Asks the window to show the cursor's line in a code view: of the old version, at the
@@ -2776,6 +2818,7 @@ impl DiffView {
             None => styles,
         };
         let ranges = crate::conflicts::identifiers(&text);
+        let starts: Vec<usize> = ranges.iter().map(|r| r.start).collect();
         let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
         let view = cx.entity().downgrade();
         let text = StyledText::new(text).with_highlights(styles);
@@ -2785,7 +2828,9 @@ impl DiffView {
                 return;
             }
             if let Some(name) = names.get(ix).cloned() {
-                let _ = view.update(cx, |view, cx| view.open_definition(row, name, cx));
+                let _ = view.update(cx, |view, cx| {
+                    view.open_definition(row, name, starts.get(ix).copied(), cx)
+                });
             }
         });
         (text, layout)

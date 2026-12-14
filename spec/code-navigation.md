@@ -115,7 +115,7 @@ work tree's tracked files, and the code view keeps its revision while navigating
 Showing a work tree file of a language with a server starts it for the work tree, off the UI
 thread, unless it runs, is starting, or failed to start (`detente_core::lsp::Servers::start`):
 one server per work tree and command, ended when the app quits. Definitions (NAVIGA-1, NAVIGA-4)
-and references (NAVIGA-2) ask the running server first, sending the shown text (unsaved edits
+and references (NAVIGA-2) ask the running server first (in a diff of the work tree too, REVIEW-8), sending the shown text (unsaved edits
 included) when it changed; an empty answer, an error, or none within 5 seconds falls back to the
 search, as does a server still starting. Locations outside the work tree (a dependency's, the
 standard library's) are left out. Positions are converted between the editor's characters and

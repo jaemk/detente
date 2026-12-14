@@ -901,7 +901,7 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
         .unwrap();
     let base = cx.update(|cx| view.read(cx).base.clone());
     let definition = |cx: &mut TestAppContext, row, name: &str| {
-        cx.update(|cx| view.update(cx, |v, cx| v.open_definition(row, name.into(), cx)));
+        cx.update(|cx| view.update(cx, |v, cx| v.open_definition(row, name.into(), None, cx)));
         cx.run_until_parked();
         cx.update(|cx| {
             let ws = w.workspace.read(cx);
