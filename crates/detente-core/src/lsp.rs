@@ -10,11 +10,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
-use lsp_types::{GotoDefinitionResponse, Hover, Uri};
+use lsp_types::{GotoDefinitionResponse, Hover, PublishDiagnosticsParams, Uri};
 use serde_json::{Value, json};
 
 use crate::navigate::Location;
@@ -114,6 +114,10 @@ struct Shared {
     closed: AtomicBool,
     /// The workspace folders, for `workspace/workspaceFolders`.
     folders: Value,
+    /// The diagnostics the server last published for each file, by its path as published.
+    diagnostics: Mutex<HashMap<PathBuf, Vec<lsp_types::Diagnostic>>>,
+    /// How many times the server published diagnostics.
+    published: AtomicU64,
 }
 
 impl Shared {
@@ -200,7 +204,22 @@ fn read_loop(reader: impl Read, shared: Arc<Shared>) {
                     let _ = waiting.send(reply);
                 }
             }
-            // Notifications (diagnostics, progress, log messages) are not shown yet.
+            (None, Some("textDocument/publishDiagnostics")) => {
+                let published = message
+                    .get("params")
+                    .cloned()
+                    .and_then(|p| serde_json::from_value::<PublishDiagnosticsParams>(p).ok());
+                if let Some(published) = published
+                    && let Some(path) = path_of(published.uri.as_str())
+                {
+                    let mut diagnostics =
+                        shared.diagnostics.lock().unwrap_or_else(|e| e.into_inner());
+                    diagnostics.insert(path, published.diagnostics);
+                    drop(diagnostics);
+                    shared.published.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            // Other notifications (progress, log messages) are not shown.
             _ => {}
         }
     }
@@ -301,6 +320,8 @@ impl Client {
             pending: Mutex::default(),
             closed: AtomicBool::new(false),
             folders: folders.clone(),
+            diagnostics: Mutex::default(),
+            published: AtomicU64::new(0),
         });
         let reading = shared.clone();
         std::thread::Builder::new()
@@ -329,6 +350,7 @@ impl Client {
                     "definition": {"linkSupport": true},
                     "references": {},
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
+                    "publishDiagnostics": {"tagSupport": {"valueSet": [1, 2]}},
                 },
                 "workspace": {"workspaceFolders": true, "configuration": true},
                 "window": {"workDoneProgress": true},
@@ -341,6 +363,41 @@ impl Client {
             == Some("utf-8");
         client.notify("initialized", json!({}))?;
         Ok(client)
+    }
+
+    /// How many times the server published diagnostics, to tell when they changed.
+    pub fn published(&self) -> u64 {
+        self.shared.published.load(Ordering::SeqCst)
+    }
+
+    /// The diagnostics the server last published for `path` (holding `text`), their ranges
+    /// counting characters.
+    pub fn diagnostics(&self, path: &Path, text: &str) -> Vec<lsp_types::Diagnostic> {
+        let mut found = {
+            let diagnostics = self
+                .shared
+                .diagnostics
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            [&self.root, &self.canonical_root]
+                .iter()
+                .find_map(|root| diagnostics.get(&root.join(path)))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        for diagnostic in &mut found {
+            self.in_characters(&lines, &mut diagnostic.range);
+        }
+        found
+    }
+
+    /// Makes `range`, in the text of `lines`, count characters rather than the server's units.
+    fn in_characters(&self, lines: &[&str], range: &mut lsp_types::Range) {
+        for at in [&mut range.start, &mut range.end] {
+            let line = lines.get(at.line as usize).copied().unwrap_or("");
+            at.character = self.column(line, at.character) as u32;
+        }
     }
 
     /// Whether the server stopped.
@@ -522,10 +579,7 @@ impl Client {
         Ok(hover.map(|mut hover| {
             if let Some(range) = hover.range.as_mut() {
                 let lines: Vec<&str> = text.lines().collect();
-                for at in [&mut range.start, &mut range.end] {
-                    let line = lines.get(at.line as usize).copied().unwrap_or("");
-                    at.character = self.column(line, at.character) as u32;
-                }
+                self.in_characters(&lines, range);
             }
             hover
         }))

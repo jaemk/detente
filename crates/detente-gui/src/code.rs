@@ -13,6 +13,7 @@ use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
 
+use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input,
@@ -215,6 +216,10 @@ impl gpui::Global for LastFind {}
 /// How often a work tree file is checked for a change made on disk.
 const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// How often a work tree file's edits go to its language server and its diagnostics are read
+/// (NAVIGA-10).
+const LSP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// How long after a file last changed its size and time are trusted to show a new change: a
 /// second write in the same clock tick keeps both.
 const DISK_SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
@@ -375,6 +380,10 @@ pub struct CodeView {
     /// The definition being peeked at, while one is.
     pub peek: Option<Peek>,
     peek_focus: FocusHandle,
+    /// Whether the language server has the shown text as it is (NAVIGA-10).
+    lsp_synced: bool,
+    /// The file and the server's count of publications whose diagnostics are shown.
+    diagnostics_shown: Option<(PathBuf, u64)>,
 }
 
 impl CodeView {
@@ -415,6 +424,7 @@ impl CodeView {
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.lsp_synced = false;
                 this.follow_edits(cx);
             }
         })
@@ -476,6 +486,8 @@ impl CodeView {
             vim_search: crate::vim::search_box(window, cx),
             peek: None,
             peek_focus: cx.focus_handle(),
+            lsp_synced: false,
+            diagnostics_shown: None,
         };
         // A file that cannot be read says so in the status.
         let _ = code.show(location, window, cx);
@@ -490,8 +502,84 @@ impl CodeView {
                 }
             })
             .detach();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(LSP_POLL).await;
+                    if this
+                        .update(cx, |this, cx| this.check_diagnostics(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
         }
         code
+    }
+
+    /// Gives the work tree's language server the shown text when it changed, and shows the
+    /// diagnostics it last published for the file when they are new (NAVIGA-10).
+    pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let path = self.shown.borrow().clone();
+        let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) else {
+            return;
+        };
+        if !self.lsp_synced {
+            self.lsp_synced = true;
+            let text = self.editor.read(cx).text().to_string();
+            let (client, path) = (client.clone(), path.clone());
+            cx.background_spawn(async move {
+                if let Err(error) = client.sync(&path, &text) {
+                    log::debug!("language server: {error}");
+                }
+            })
+            .detach();
+        }
+        let shown = Some((path.clone(), client.published()));
+        if self.diagnostics_shown == shown {
+            return;
+        }
+        self.diagnostics_shown = shown;
+        let text = self.editor.read(cx).text().to_string();
+        let found = client.diagnostics(&path, &text);
+        self.editor.update(cx, |state, cx| {
+            let text = state.text().clone();
+            if let Some(diagnostics) = state.diagnostics_mut() {
+                diagnostics.reset(&text);
+                diagnostics.extend(found);
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// The diagnostic under the mouse, else the one at the cursor.
+    pub fn problem(&self, cx: &App) -> Option<DiagnosticEntry> {
+        let editor = self.editor.read(cx);
+        if let Some(hovered) = editor.diagnostic_popover() {
+            return Some((*hovered).clone());
+        }
+        let cursor = editor.cursor();
+        editor
+            .diagnostics()?
+            .iter()
+            .find(|d| d.range.contains(&cursor) || d.range.end == cursor)
+            .cloned()
+    }
+
+    /// The shown file's errors and warnings.
+    pub fn problem_counts(&self, cx: &App) -> (usize, usize) {
+        let Some(diagnostics) = self.editor.read(cx).diagnostics() else {
+            return (0, 0);
+        };
+        diagnostics
+            .iter()
+            .fold((0, 0), |(e, w), d| match d.severity {
+                DiagnosticSeverity::Error => (e + 1, w),
+                DiagnosticSeverity::Warning => (e, w + 1),
+                _ => (e, w),
+            })
     }
 
     /// Lists `choices` in the picker with each one's line and the lines around it, highlighting
@@ -1822,6 +1910,8 @@ impl CodeView {
             state.set_value(disk, window, cx);
             state.set_cursor_position(at, window, cx);
         });
+        // `set_value` is not an edit the editor reports.
+        self.lsp_synced = false;
         self.decorate(cx);
         self.status = format!("{} changed on disk; reloaded", path.display());
         cx.notify();
@@ -1861,6 +1951,8 @@ impl CodeView {
                         state.set_value(shown, window, cx);
                     });
                     *self.shown.borrow_mut() = to.path.clone();
+                    self.lsp_synced = false;
+                    self.diagnostics_shown = None;
                     self.decorate(cx);
                     if self.rev.is_none() {
                         crate::lsp::start(self.repo.root(), &to.path, cx);
@@ -2011,6 +2103,8 @@ impl Render for CodeView {
         let normal = self.vim_normal(cx);
         let block = self.vim_block(cx);
         let mode = self.vim_mode(cx);
+        let problem = self.problem(cx);
+        let (errors, warnings) = self.problem_counts(cx);
         let contexts = self.key_contexts(cx);
         crate::vim::handlers(v_flex(), cx)
             .size_full()
@@ -2100,6 +2194,28 @@ impl Render for CodeView {
                 self.vim_search_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
+            .children(problem.map(|problem| {
+                let (label, color) = severity(problem.severity, cx);
+                let source = problem
+                    .source
+                    .as_ref()
+                    .map(|s| format!(" ({s})"))
+                    .unwrap_or_default();
+                h_flex()
+                    .px_2()
+                    .py_1()
+                    .gap_2()
+                    .items_start()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(div().flex_none().text_color(color).child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(format!("{}{source}", problem.message)),
+                    )
+            }))
             .child(
                 h_flex()
                     .px_2()
@@ -2115,8 +2231,41 @@ impl Render for CodeView {
                             .ml_3()
                             .text_color(info)
                             .child(format!("searching for {name}..."))
-                    })),
+                    }))
+                    .when(errors + warnings > 0, |d| {
+                        let plural = |n: usize, what: &str| match n {
+                            1 => format!("1 {what}"),
+                            n => format!("{n} {what}s"),
+                        };
+                        let (danger, warning) = (cx.theme().danger, cx.theme().warning);
+                        d.child(
+                            h_flex()
+                                .ml_auto()
+                                .gap_3()
+                                .when(errors > 0, |d| {
+                                    d.child(div().text_color(danger).child(plural(errors, "error")))
+                                })
+                                .when(warnings > 0, |d| {
+                                    d.child(
+                                        div()
+                                            .text_color(warning)
+                                            .child(plural(warnings, "warning")),
+                                    )
+                                }),
+                        )
+                    }),
             )
+    }
+}
+
+/// How a diagnostic's severity is named and colored.
+fn severity(severity: DiagnosticSeverity, cx: &App) -> (&'static str, Hsla) {
+    let theme = cx.theme();
+    match severity {
+        DiagnosticSeverity::Error => ("error", theme.danger),
+        DiagnosticSeverity::Warning => ("warning", theme.warning),
+        DiagnosticSeverity::Info => ("info", theme.info),
+        DiagnosticSeverity::Hint => ("hint", theme.muted_foreground),
     }
 }
 

@@ -1,5 +1,5 @@
 //! Language servers in the code view, with a fake server in the test's process (ARCH-4,
-//! NAVIGA-1, NAVIGA-2, NAVIGA-7, NAVIGA-8).
+//! NAVIGA-1, NAVIGA-2, NAVIGA-7, NAVIGA-8, NAVIGA-10).
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Std;
@@ -230,6 +230,76 @@ fn without_an_answer_or_in_other_revisions_names_are_searched(cx: &mut TestAppCo
     };
     cx.update(|_, cx| detente_gui::settings::set(settings, cx));
     assert_eq!(servers.command(Path::new("main.rs")), None);
+}
+
+#[gpui::test]
+fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // An error at `helper` in main.rs when it is opened, none once it changes.
+    let (servers, started) = fakes(|root, method| {
+        let diagnostics = match method {
+            "textDocument/didOpen" => json!([{
+                "range": {"start": {"line": 1, "character": 4},
+                          "end": {"line": 1, "character": 10}},
+                "severity": 1, "source": "fake", "message": "cannot find `helper`",
+            }, {
+                "range": {"start": {"line": 0, "character": 3},
+                          "end": {"line": 0, "character": 7}},
+                "severity": 2, "message": "unused",
+            }]),
+            "textDocument/didChange" => json!([]),
+            _ => return Value::Null,
+        };
+        json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join("main.rs")), "diagnostics": diagnostics},
+        })
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    let received = started.lock().unwrap()[0].clone();
+    let changes = || received.method("textDocument/didChange");
+    // Each poll gives the server the text when it changed, then shows what it published.
+    let poll = |cx: &mut VisualTestContext, published: u64| {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while client.published() < published {
+            assert!(Instant::now() < deadline, "not published");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+    };
+
+    poll(cx, 1);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.problem_counts(cx), (1, 1));
+        let problem = v.problem(cx).expect("the cursor is on one");
+        assert_eq!(problem.message.as_str(), "cannot find `helper`");
+        assert_eq!(problem.range, 16..22);
+    });
+
+    // An edit goes to the server, whose diagnostics replace the old ones.
+    cx.simulate_keystrokes("x");
+    poll(cx, 2);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.problem_counts(cx), (0, 0));
+        assert!(v.problem(cx).is_none());
+    });
+    let text = &changes()[0]["params"]["contentChanges"][0]["text"];
+    assert_eq!(*text, "fn main() {\n    hexlper();\n}\n");
+
+    // So does the file read again after it changed on disk.
+    view.update(cx, |v, cx| v.save(cx));
+    std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    cx.run_until_parked();
+    poll(cx, 3);
+    let text = &changes()[1]["params"]["contentChanges"][0]["text"];
+    assert_eq!(*text, "fn main() {}\n");
 }
 
 fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
