@@ -2,10 +2,11 @@
 //! of events, with a box for a top-level comment (REVIEW-2).
 
 use detente_core::github::{Event, PullRequest};
+use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use std::path::PathBuf;
 
 use gpui::{
@@ -340,28 +341,37 @@ impl DiffView {
     /// The header's Conversation button.
     pub(super) fn conversation_button(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Button {
         let open = self.conversation;
-        let label = if open {
-            "Hide conversation".to_owned()
-        } else {
-            format!("Conversation ({})", pull.timeline.len())
-        };
-        Button::new("conversation").ghost().label(label).on_click(
-            cx.listener(move |this, _, window, cx| this.show_conversation(!open, window, cx)),
-        )
+        Button::new("conversation")
+            .ghost()
+            .small()
+            .icon(IconName::MessagesSquare)
+            .label(pull.timeline.len().to_string())
+            .selected(open)
+            .tooltip(if open {
+                "Hide the conversation"
+            } else {
+                "Conversation"
+            })
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.show_conversation(!open, window, cx)),
+            )
     }
 
     /// The header's Threads button.
     pub(super) fn threads_button(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Button {
         let open = self.threads_open;
-        let label = if open {
-            "Hide threads".to_owned()
-        } else {
-            let unresolved = pull.threads.iter().filter(|t| !t.resolved).count();
-            format!("Threads ({unresolved}/{})", pull.threads.len())
-        };
+        let unresolved = pull.threads.iter().filter(|t| !t.resolved).count();
         Button::new("threads")
             .ghost()
-            .label(label)
+            .small()
+            .icon(IconName::MessageSquare)
+            .label(format!("{unresolved}/{}", pull.threads.len()))
+            .selected(open)
+            .tooltip(if open {
+                "Hide the threads"
+            } else {
+                "Threads: unresolved / all"
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.show_threads(!open, window, cx)))
     }
 

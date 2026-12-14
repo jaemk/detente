@@ -2294,21 +2294,40 @@ impl DiffView {
         let threads_button = self.threads_button(pull, cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
-        let (state, color) = match (pull.state, pull.draft) {
-            (PullState::Open, true) => ("draft", muted),
-            (PullState::Open, false) => ("open", theme.success),
-            (PullState::Merged, _) => ("merged", theme.info),
-            (PullState::Closed, _) => ("closed", theme.red),
+        let (state, color, state_icon) = match (pull.state, pull.draft) {
+            (PullState::Open, true) => ("draft", muted, IconName::GitPullRequestDraft),
+            (PullState::Open, false) => ("open", theme.success, IconName::GitPullRequest),
+            (PullState::Merged, _) => ("merged", theme.info, IconName::GitMerge),
+            (PullState::Closed, _) => ("closed", theme.red, IconName::GitPullRequestClosed),
         };
         let author = pull.author.as_deref().unwrap_or("ghost");
-        let summary = format!(
-            "{author} wants {} into {}: {} files, +{} -{}",
-            pull.head_ref,
-            pull.base_ref,
-            pull.files.len(),
-            pull.additions,
-            pull.deletions
-        );
+        let (success, red, fg) = (theme.success, theme.red, theme.foreground);
+        // `author  head -> base  N files +a -d`
+        let summary = h_flex()
+            .min_w_0()
+            .gap_2()
+            .overflow_hidden()
+            .child(div().flex_none().text_color(fg).child(author.to_owned()))
+            .child(crate::chrome::chip(pull.head_ref.clone(), muted))
+            .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
+            .child(crate::chrome::chip(pull.base_ref.clone(), muted))
+            .child(
+                div()
+                    .flex_none()
+                    .child(format!("{} files", pull.files.len())),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(success)
+                    .child(format!("+{}", pull.additions)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(red)
+                    .child(format!("-{}", pull.deletions)),
+            );
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
         let range = if self.full_range.is_some() {
@@ -2353,11 +2372,13 @@ impl DiffView {
         let url = pull.url.clone();
         let github = Button::new("open-on-github")
             .ghost()
+            .small()
             .icon(IconName::ExternalLink)
             .tooltip(format!("Open {url}"))
             .on_click(move |_, _, cx| cx.open_url(&url));
         let refresh = Button::new("refresh-pull")
             .ghost()
+            .small()
             .icon(IconName::RefreshCw)
             .loading(self.refreshing)
             .disabled(self.refreshing)
@@ -2370,8 +2391,11 @@ impl DiffView {
         let toggle = has_body.then(|| {
             Button::new("description")
                 .ghost()
-                .label(if self.description {
-                    "Hide description"
+                .small()
+                .icon(IconName::FileText)
+                .selected(self.description)
+                .tooltip(if self.description {
+                    "Hide the description"
                 } else {
                     "Description"
                 })
@@ -2406,14 +2430,37 @@ impl DiffView {
                     .px_3()
                     .pt_2()
                     .pb_1()
-                    .child(div().flex_none().text_color(color).child(state))
                     .child(
-                        div()
+                        h_flex()
+                            .flex_none()
+                            .gap_1()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(color.opacity(0.15))
+                            .text_color(color)
+                            .text_xs()
+                            .child(Icon::from(state_icon).xsmall())
+                            .child(state),
+                    )
+                    .child(
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_semibold()
-                            .child(format!("#{} {}", pull.number, pull.title)),
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child(format!("#{}", pull.number)),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_semibold()
+                                    .child(pull.title.clone()),
+                            ),
                     ),
             )
             .child(
@@ -2427,13 +2474,14 @@ impl DiffView {
                             .flex_1()
                             .min_w(px(200.))
                             .gap_2()
-                            .text_sm()
+                            .text_xs()
                             .text_color(muted)
-                            .child(div().min_w_0().truncate().child(summary)),
+                            .child(summary),
                     )
                     .child(
                         h_flex()
                             .flex_none()
+                            .gap_0p5()
                             .children(toggle)
                             .child(threads_button)
                             .child(conversation)

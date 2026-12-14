@@ -214,7 +214,7 @@ scenario_pull() {
   r=$(gui send '{"command":"get_layout"}')
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
-  shot overview "header: 'open #7 Fix f3 and f20, add new', then under it 'someone wants fix into main: 2 files, +5 -2' (cut short with ... beside the buttons) and the buttons, description with bold and a list; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) +2 -2 with a green check, new.rs (src) +3 with a dot for changed since viewed; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (description shown as selected, threads '2/3', conversation '5', refresh, GitHub) and a filled Review, description with bold and a list; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) +2 -2 with a green check, new.rs (src) +3 with a dot for changed since viewed; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 775 554
   sleep 0.5
   shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled, with Reply and Resolve buttons"
@@ -245,7 +245,7 @@ scenario_pull() {
   sleep 0.3
   gui click 868 159
   sleep 0.5
-  shot conversation "the header's 'Conversation (5)' (now Hide conversation, beside Refresh and GitHub) opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in green; reviewer: Why multiply here?, without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in yellow; ghost: Typo.); the Timeline below them, scrolled; a comment box with Comment at the bottom"
+  shot conversation "the header's conversation button (now selected, beside refresh and GitHub) opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in green; reviewer: Why multiply here?, without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in yellow; ghost: Typo.); the Timeline below them, scrolled; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
   gui click 760 383
   key F7
@@ -272,7 +272,7 @@ scenario_pull() {
   # The header's Threads button, left of Conversation (which is open and takes its place).
   gui click 745 159
   sleep 0.5
-  shot threads "the header's Threads button (now Hide threads) replaced the conversation with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Unresolved only, then the three threads (src/lib.rs:12 open, src/lib.rs:80 resolved and still open in a card from the earlier click, src/lib.rs:5 outdated); no checks, reviewers, or timeline"
+  shot threads "the header's threads button (now selected) replaced the conversation with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Unresolved only, then the three threads (src/lib.rs:12 open, src/lib.rs:80 resolved and still open in a card from the earlier click, src/lib.rs:5 outdated); no checks, reviewers, or timeline"
 }
 
 scenario_question() {
