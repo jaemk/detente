@@ -14,11 +14,12 @@ use detente_core::git::{NOT_TEXT, Repo};
 use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::checkbox::Checkbox;
 use gpui::component::highlighter::SyntaxHighlighter;
 use gpui::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{
+    ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
+};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveText, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
@@ -309,6 +310,21 @@ fn source_offset(line: &str, shown: usize) -> usize {
 /// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
 /// match: `*.ext` by the file's extension, anything else as a substring of the path; a word
 /// starting with `!` must not match.
+/// A row of the file list: full width, indented `depth` levels, rounded, filled under the mouse.
+fn list_row(id: impl Into<gpui::ElementId>, depth: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let hover = cx.theme().list_hover;
+    h_flex()
+        .id(id)
+        .w_full()
+        .h(px(24.))
+        .gap_1p5()
+        .pl(px(8. + 14. * depth as f32))
+        .pr_1()
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+}
+
 pub fn filter_matches(filter: &str, path: &Path) -> bool {
     let path = path.to_string_lossy().to_lowercase();
     filter.to_lowercase().split_whitespace().all(|word| {
@@ -3000,30 +3016,25 @@ impl DiffView {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let dir = path.to_path_buf();
-        h_flex()
-            .id(SharedString::from(format!("dir-{}", path.display())))
-            .w_full()
-            .gap_1()
-            .px_2()
-            .pl(px(8. + 12. * depth as f32))
-            .text_color(theme.muted_foreground)
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(10.))
-                    .child(if collapsed { ">" } else { "v" }),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(format!("{name}/")),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_dir(&dir, cx)))
-            .into_any_element()
+        let muted = theme.muted_foreground;
+        list_row(
+            SharedString::from(format!("dir-{}", path.display())),
+            depth,
+            cx,
+        )
+        .text_color(muted)
+        .child(
+            Icon::from(if collapsed {
+                IconName::Folder
+            } else {
+                IconName::FolderOpen
+            })
+            .xsmall()
+            .text_color(muted),
+        )
+        .child(div().min_w_0().truncate().child(name))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_dir(&dir, cx)))
+        .into_any_element()
     }
 
     fn file_row(&self, i: usize, depth: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -3033,33 +3044,54 @@ impl DiffView {
             .path
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        // In the list, the directory: cut short before the name is.
+        // In the list, the directory after the name, cut short first.
         let dir = (!self.tree)
             .then(|| file.path.parent())
             .flatten()
             .filter(|dir| !dir.as_os_str().is_empty())
-            .map(|dir| format!("{}/", dir.display()));
-        let (mark, color) = match file.status {
-            Status::Added => ("A", theme.success),
-            Status::Modified => ("M", theme.muted_foreground),
-            Status::Deleted => ("D", theme.red),
-            Status::Renamed => ("R", theme.info),
+            .map(|dir| dir.display().to_string());
+        let (color, change) = match file.status {
+            Status::Added => (theme.success, "added"),
+            Status::Modified => (theme.warning, "modified"),
+            Status::Deleted => (theme.red, "deleted"),
+            Status::Renamed => (theme.info, "renamed"),
         };
         let state = self.viewed(&file.path);
-        let changed = (state == Some(Viewed::Dismissed)).then_some("changed");
+        let viewed = state == Some(Viewed::Viewed);
         let path = file.path.clone();
-        let check = state.map(|state| {
-            Checkbox::new(("viewed", i))
-                .checked(state == Viewed::Viewed)
-                .tooltip("Viewed")
-                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                    if let Err(error) = this.set_viewed(&path, *checked, cx) {
+        let muted = theme.muted_foreground;
+        let group = SharedString::from(format!("file-row-{i}"));
+        // Viewed is a check; not viewed, a faint circle that shows under the mouse.
+        let check = state.map(|_| {
+            Button::new(("viewed", i))
+                .ghost()
+                .xsmall()
+                .icon(if viewed {
+                    Icon::from(IconName::CircleCheck).text_color(theme.success)
+                } else {
+                    Icon::from(IconName::Circle).text_color(muted)
+                })
+                .tooltip(if viewed { "Viewed" } else { "Mark viewed" })
+                .when(!viewed, |b| b.opacity(0.4))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Err(error) = this.set_viewed(&path, !viewed, cx) {
                         this.sync_error = Some(error);
                         cx.notify();
                     }
                 }))
         });
-        let muted = theme.muted_foreground;
+        let changed = (state == Some(Viewed::Dismissed)).then(|| {
+            div()
+                .id(("changed", i))
+                .flex_none()
+                .size(px(6.))
+                .rounded_full()
+                .bg(theme.warning)
+                .tooltip(|window, cx| {
+                    gpui::component::tooltip::Tooltip::new("Changed since viewed").build(window, cx)
+                })
+        });
         let counts = h_flex()
             .flex_none()
             .gap_1()
@@ -3078,35 +3110,59 @@ impl DiffView {
                         .child(format!("-{}", file.deletions)),
                 )
             });
-        h_flex()
-            .id(("file", i))
-            .w_full()
-            .gap_2()
-            .px_2()
-            .pl(px(8. + 12. * depth as f32))
+        let icon = div()
+            .id(("change", i))
+            .flex_none()
+            .child(
+                Icon::from(crate::tree::file_icon(&name))
+                    .xsmall()
+                    .text_color(color),
+            )
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(change).build(window, cx)
+            });
+        list_row(("file", i), depth, cx)
+            .group(group.clone())
             .when(i == self.selected, |d| d.bg(theme.list_active))
             .when(self.loading == Some(i), |d| d.bg(theme.list_hover))
-            .child(div().flex_none().text_color(color).child(mark))
+            .child(icon)
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w_full()
+                            .truncate()
+                            .when(viewed, |d| d.text_color(muted))
+                            .when(file.status == Status::Deleted, |d| d.line_through())
+                            .child(name),
+                    )
                     .children(dir.map(|dir| {
                         div()
                             .min_w_0()
                             .flex_shrink(1000.)
                             .truncate()
-                            .text_color(muted)
+                            .text_xs()
+                            .text_color(muted.opacity(0.8))
                             .child(dir)
-                    }))
-                    .child(div().min_w_0().truncate().child(name)),
+                    })),
             )
-            .child(counts)
-            .children(changed.map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
+            .children(changed)
             .when(file.generated, |d| {
-                d.child(div().flex_none().text_xs().text_color(muted).child("gen"))
+                d.child(crate::chrome::chip("gen", muted))
             })
-            .children(check.map(|c| div().flex_none().child(c)))
+            .child(counts)
+            .children(check.map(|c| {
+                div()
+                    .flex_none()
+                    .when(!viewed, |d| {
+                        d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
+                    })
+                    .child(c)
+            }))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.select_later(i, false, window, cx)),
             )
@@ -3574,56 +3630,88 @@ impl Render for DiffView {
         let conversation = self
             .conversation_panel(cx)
             .or_else(|| self.threads_panel(cx));
-        let summary = match self.progress() {
-            Some(p) => format!(
-                "{} of {} files viewed, {} of {} lines",
-                p.viewed_files, p.files, p.viewed_lines, p.lines
-            ),
+        let progress = self.progress();
+        let summary = match &progress {
+            Some(p) => format!("{} / {} viewed", p.viewed_files, p.files),
             None => format!("{count} files"),
         };
-        let progress = h_flex()
-            .justify_between()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(border)
-            .text_xs()
-            .text_color(muted)
-            .child(div().min_w_0().truncate().child(summary))
-            .child(
-                Checkbox::new("tree")
-                    .label("Tree")
-                    .xsmall()
-                    .checked(self.tree)
-                    .on_click(
-                        cx.listener(|this, checked: &bool, _, cx| this.set_tree(*checked, cx)),
-                    ),
-            );
-        let listed = self.list_rows(cx);
-        let unviewed = self.pull.is_some().then(|| {
-            Checkbox::new("unviewed-only")
-                .label("Unviewed")
-                .small()
-                .checked(self.unviewed_only)
-                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                    this.unviewed_only = *checked;
-                    cx.notify();
-                }))
+        let lines = progress
+            .as_ref()
+            .map(|p| format!("{} of {} lines viewed", p.viewed_lines, p.lines));
+        // Lines viewed of the lines changed, as a bar under the header.
+        let fraction = progress.as_ref().map(|p| {
+            if p.lines == 0 {
+                1.
+            } else {
+                p.viewed_lines as f32 / p.lines as f32
+            }
         });
-        let filters = h_flex()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(border)
+        let (success, track) = (cx.theme().success, cx.theme().border);
+        let tree = self.tree;
+        let unviewed_only = self.unviewed_only;
+        let progress = v_flex()
+            .child(
+                h_flex()
+                    .h(px(28.))
+                    .gap_1()
+                    .pl_3()
+                    .pr_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(
+                        div()
+                            .id("progress")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(summary)
+                            .when_some(lines, |d, lines| {
+                                d.tooltip(move |window, cx| {
+                                    gpui::component::tooltip::Tooltip::new(lines.clone())
+                                        .build(window, cx)
+                                })
+                            }),
+                    )
+                    .when(self.pull.is_some(), |d| {
+                        d.child(
+                            Button::new("unviewed-only")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::EyeOff)
+                                .selected(unviewed_only)
+                                .tooltip("Only files not viewed")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.unviewed_only = !this.unviewed_only;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("tree")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ListTree)
+                            .selected(tree)
+                            .tooltip("Group by directory")
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_tree(!tree, cx))),
+                    ),
+            )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.filter).small().cleanable(true)),
-            )
-            .children(unviewed);
+                    .h(px(2.))
+                    .w_full()
+                    .bg(track.opacity(0.5))
+                    .when_some(fraction, |d, fraction| {
+                        d.child(div().h_full().w(gpui::relative(fraction)).bg(success))
+                    }),
+            );
+        let listed = self.list_rows(cx);
+        let filters = div().px_2().py_1p5().child(
+            Input::new(&self.filter)
+                .small()
+                .cleanable(true)
+                .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
+        );
         let files = (count > 1 || self.pull.is_some()).then(|| {
             v_flex()
                 .w(px(260.))
@@ -3656,7 +3744,8 @@ impl Render for DiffView {
                     )
                     .track_scroll(&self.list)
                     .flex_1()
-                    .py_1(),
+                    .py_1()
+                    .px_1(),
                 )
         });
         // Vim's keys only while no box in the view is being typed in (WORKSP-12).
