@@ -24,6 +24,39 @@ pub const TREE_WIDTH: f32 = 240.;
 /// The narrowest the tree is dragged to.
 pub const MIN_TREE_WIDTH: f32 = 140.;
 
+/// A row's height, and the width each level of nesting indents it by.
+const ROW_HEIGHT: f32 = 22.;
+const INDENT: f32 = 14.;
+
+/// The icon a file is listed with, by its name: code, a shell script, text, JSON, configuration,
+/// a lock file, an image, or any other file.
+pub fn file_icon(name: &str) -> IconName {
+    let lower = name.to_ascii_lowercase();
+    let extension = lower.rsplit_once('.').map_or("", |(_, e)| e);
+    match (lower.as_str(), extension) {
+        (_, "lock") | ("package-lock.json", _) => IconName::FileLock,
+        (_, "sh" | "bash" | "zsh" | "fish" | "ps1") => IconName::FileTerminal,
+        (_, "json" | "jsonc") => IconName::FileBraces,
+        (_, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" | "bmp") => IconName::FileImage,
+        (_, "md" | "markdown" | "txt" | "rst" | "adoc" | "org")
+        | ("license" | "licence" | "copying" | "notice" | "authors", _) => IconName::FileText,
+        (_, "toml" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "env" | "xml" | "plist")
+        | ("makefile" | "dockerfile" | "justfile" | "cmakelists.txt", _) => IconName::FileCog,
+        (name, _) if name.starts_with('.') => IconName::FileCog,
+        (name, _) if name.starts_with("license") || name.starts_with("readme") => {
+            IconName::FileText
+        }
+        (
+            _,
+            "rs" | "go" | "py" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "c" | "h" | "cc"
+            | "cpp" | "hpp" | "cxx" | "java" | "kt" | "swift" | "rb" | "php" | "cs" | "scala"
+            | "hs" | "ml" | "ex" | "exs" | "erl" | "clj" | "lua" | "zig" | "nim" | "dart" | "vue"
+            | "svelte" | "html" | "css" | "scss" | "sql" | "proto" | "nix",
+        ) => IconName::FileCode,
+        _ => IconName::File,
+    }
+}
+
 /// The tree's edge, being dragged to resize it.
 #[derive(Clone)]
 pub struct DraggedTree;
@@ -460,6 +493,7 @@ impl Workspace {
         let (border, sidebar, muted) = (theme.border, theme.sidebar, theme.muted_foreground);
         let column = v_flex()
             .id("file-tree")
+            .group("file-tree")
             .relative()
             .h_full()
             .flex_none()
@@ -509,6 +543,7 @@ impl Workspace {
             .track_scroll(&self.tree.scroll)
             .flex_1()
             .py_1()
+            .px_1()
             .into_any_element()
         };
         column
@@ -548,6 +583,9 @@ impl Workspace {
                     .child(
                         h_flex()
                             .gap_1()
+                            // Shown while the mouse is over the tree, so the header stays quiet.
+                            .opacity(0.)
+                            .group_hover("file-tree", |s| s.opacity(1.))
                             .child(
                                 Button::new("expand-tree")
                                     .ghost()
@@ -603,6 +641,7 @@ impl Workspace {
     ) -> AnyElement {
         let theme = cx.theme();
         let (muted, active, ring) = (theme.muted_foreground, theme.list_active, theme.ring);
+        let hover = theme.list_hover;
         let at_cursor = focused && self.tree.cursor.as_deref() == Some(row.path.as_path());
         // Changed files are colored by their mark, and directories holding one like a change.
         let mark = self.tree.marks.get(&row.path).copied();
@@ -625,17 +664,40 @@ impl Workspace {
         });
         let path = row.path.clone();
         let current = !row.dir && shown == Some(row.path.as_path());
+        // A guide line down each level the row is nested in, under its parent's icon.
+        let guide = theme.border.opacity(0.6);
+        let guides = (0..row.depth).map(|_| {
+            div().flex_none().w(px(INDENT)).h_full().child(
+                div()
+                    .ml(px(INDENT / 2.))
+                    .h_full()
+                    .border_l_1()
+                    .border_color(guide),
+            )
+        });
+        let icon = Icon::from(match row.dir {
+            true if row.open => IconName::FolderOpen,
+            true => IconName::Folder,
+            false => file_icon(&row.name),
+        })
+        .xsmall()
+        .text_color(muted);
         let base = h_flex()
             .id(SharedString::from(format!("tree-{}", row.path.display())))
+            .h(px(ROW_HEIGHT))
             .w_full()
-            .gap_1()
-            .px_2()
-            .pl(px(8. + 12. * row.depth as f32))
+            .pl_1()
+            .pr_2()
+            .rounded_sm()
             .cursor_pointer()
             .border_1()
             .border_color(gpui::transparent_black())
+            .hover(|d| d.bg(hover))
             .when(current, |d| d.bg(active))
-            .when(at_cursor, |d| d.border_color(ring));
+            .when(at_cursor, |d| d.border_color(ring))
+            .children(guides)
+            .child(div().flex_none().w(px(INDENT)).child(icon))
+            .child(div().flex_none().w(px(4.)));
         let name = div()
             .min_w_0()
             .overflow_hidden()
@@ -644,18 +706,7 @@ impl Workspace {
             .when_some(changed, |d, color| d.text_color(color))
             .child(row.name.clone());
         if row.dir {
-            base.text_color(muted)
-                .child(
-                    div().flex_none().w(px(14.)).child(
-                        Icon::from(if row.open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .xsmall(),
-                    ),
-                )
-                .child(name)
+            base.child(name)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.tree.cursor = Some(path.clone());
                     window.focus(&this.tree_focus(cx), cx);
@@ -663,13 +714,41 @@ impl Workspace {
                 }))
                 .into_any_element()
         } else {
-            base.child(div().flex_none().w(px(14.)))
-                .child(name)
+            base.child(name)
                 .children(mark)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_from_tree(path.clone(), window, cx)
                 }))
                 .into_any_element()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_listed_with_the_icon_of_their_kind() {
+        let icon = |name| file_icon(name).path();
+        let cases = [
+            ("lib.rs", IconName::FileCode),
+            ("App.TSX", IconName::FileCode),
+            ("acceptance.sh", IconName::FileTerminal),
+            ("README.md", IconName::FileText),
+            ("LICENSE-APACHE", IconName::FileText),
+            ("Cargo.toml", IconName::FileCog),
+            (".gitignore", IconName::FileCog),
+            ("Makefile", IconName::FileCog),
+            ("Cargo.lock", IconName::FileLock),
+            ("package-lock.json", IconName::FileLock),
+            ("tsconfig.json", IconName::FileBraces),
+            ("logo.png", IconName::FileImage),
+            ("data.bin", IconName::File),
+            ("NOTES", IconName::File),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(icon(name), expected.path(), "{name}");
         }
     }
 }
