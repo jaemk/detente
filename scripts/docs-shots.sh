@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
-# Regenerates the screenshots in docs/src/images: runs the acceptance suite (scripts/acceptance.sh,
-# on a virtual X display; see .claude/skills/gui/SKILL.md for the packages) and crops each shot
-# the docs use to the app's window. Nothing reaches GitHub.
+# Regenerates the screenshots in docs/src/images and the landing page's
+# docs/landing/screenshot.png: runs the acceptance suite (scripts/acceptance.sh, on a virtual X
+# display; see .claude/skills/gui/SKILL.md for the packages) and crops each shot the docs use to
+# the app's window. Nothing reaches GitHub.
 #
 # Usage: scripts/docs-shots.sh
 #
@@ -18,9 +19,10 @@ dest="docs/src/images"
 mkdir -p "$dest"
 
 # The window is 1400x860 at (102, 70) on the suite's 1600x1000 display.
-crop() { # crop SHOT NAME
-  convert "$shots/$1.png" -crop 1400x860+102+70 +repage -strip "$dest/$2.png"
-  echo "$dest/$2.png"
+crop() { # crop SHOT NAME [DIR]
+  local to="${3:-$dest}/$2.png"
+  convert "$shots/$1.png" -crop 1400x860+102+70 +repage -strip "$to"
+  echo "$to"
 }
 
 crop open-annotate code
@@ -35,3 +37,4 @@ crop docs-vim vim
 crop docs-conflicts conflicts
 crop docs-wand conflicts-wand
 crop settings-dark dark
+crop pull-overview screenshot docs/landing

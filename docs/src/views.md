@@ -43,7 +43,7 @@ The files changed between two revisions, or a revision and the work tree, in a l
 ![A diff with removed lines in red, added lines in green, and the changed words filled more](images/diff.png)
 
 - Removed lines are red and added lines green, with word-level changes filled more.
-- `alt-s` (or the Side by side checkbox) puts the old version beside the new.
+- `alt-s` (or the side-by-side button over the diff) puts the old version beside the new.
 - Unchanged rows more than 3 rows from a change are folded; click a fold to open it.
 - Select rows with `shift-down` and `shift-up` or `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line.
 - `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files.
