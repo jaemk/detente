@@ -339,7 +339,9 @@ fn problems_list_the_work_tree_after_a_save() {
     let path = Path::new("a.rs");
     // A file not opened is not saved.
     client.saved(path).unwrap();
+    assert!(!client.is_open(path));
     client.sync(path, A).unwrap();
+    assert!(client.is_open(path));
     client.saved(path).unwrap();
     wait_published(&client, 2);
     assert_eq!(received(&log, "textDocument/didSave").len(), 1);
