@@ -49,10 +49,10 @@ fn rows_name_the_pull_request() {
         updated_at: String::new(),
         url: "u".into(),
     };
-    assert_eq!(row_label(&pull, true), "#12 Fix (me) draft (opening)");
+    assert_eq!(row_label(&pull), "#12 Fix (me) draft");
     pull.author = None;
     pull.draft = false;
-    assert_eq!(row_label(&pull, false), "#12 Fix");
+    assert_eq!(row_label(&pull), "#12 Fix");
 }
 
 #[gpui::test]
@@ -186,12 +186,39 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
         .unwrap();
     assert_eq!(listed(vcx).3, Some(12));
+    // A second click on it (a double click) changes nothing; another waits for it.
+    assert_eq!(
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx))),
+        Ok(())
+    );
     assert_eq!(
         vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx))),
-        Err("a pull request is being opened".into())
+        Err("#12 is being opened".into())
     );
+    assert!(vcx.update(|_, cx| {
+        ws.read(cx)
+            .pull_list
+            .as_ref()
+            .unwrap()
+            .opening_since
+            .is_some()
+    }));
     vcx.run_until_parked();
     assert_eq!((listed(vcx).3, listed(vcx).4), (None, None));
+    let stage = vcx.update(|_, cx| {
+        *ws.read(cx)
+            .pull_list
+            .as_ref()
+            .unwrap()
+            .opening_stage
+            .lock()
+            .unwrap()
+    });
+    assert_eq!(
+        stage,
+        Some(detente_core::github::Loading::Fetching),
+        "it said what it did"
+    );
     let shown = vcx.update(|_, cx| {
         let view = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
         (
@@ -242,18 +269,12 @@ fn search_results_name_labels_comments_and_state() {
         updated_at: String::new(),
         url: "u".into(),
     };
-    assert_eq!(
-        item_label(&item, false),
-        "#4 Crash (ann) [bug] [ui] 2 comments"
-    );
+    assert_eq!(item_label(&item), "#4 Crash (ann) [bug] [ui] 2 comments");
     item.state = "merged".into();
     item.draft = true;
     item.labels.clear();
     item.comments = 0;
-    assert_eq!(
-        item_label(&item, true),
-        "#4 Crash (ann) merged draft (opening)"
-    );
+    assert_eq!(item_label(&item), "#4 Crash (ann) merged draft");
 }
 
 #[gpui::test]

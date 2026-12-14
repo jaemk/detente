@@ -3,6 +3,8 @@
 //! opened from the list.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use detente_core::git::Repo;
 use detente_core::github::{self, Item, Kind, Open, PullLists, PullSummary, Repository};
@@ -81,6 +83,9 @@ pub struct PullList {
     pub loading: bool,
     /// The number of the pull request being opened.
     pub opening: Option<u64>,
+    /// What opening it is doing, and since when.
+    pub opening_stage: Arc<Mutex<Option<github::Loading>>>,
+    pub opening_since: Option<Instant>,
     /// Why the lists could not be read, or a pull request not opened.
     pub error: Option<String>,
 }
@@ -139,6 +144,8 @@ impl Workspace {
             lists,
             loading: true,
             opening: None,
+            opening_stage: Default::default(),
+            opening_since: None,
             error: None,
         });
         cx.notify();
@@ -336,7 +343,8 @@ impl Workspace {
     }
 
     /// Reads pull request `number` of the listed repository, fetches its commits, and shows it
-    /// in the focused pane, recording it as viewed.
+    /// in the focused pane, recording it as viewed. The list says what it is doing meanwhile; a
+    /// second click on it (a double click) changes nothing.
     pub fn open_listed(
         &mut self,
         number: u64,
@@ -347,17 +355,41 @@ impl Workspace {
             .pull_list
             .as_mut()
             .ok_or("no pull requests are listed")?;
-        if list.opening.is_some() {
-            return Err("a pull request is being opened".into());
+        match list.opening {
+            Some(opening) if opening == number => return Ok(()),
+            Some(opening) => return Err(format!("#{opening} is being opened")),
+            None => {}
         }
         list.opening = Some(number);
+        list.opening_since = Some(Instant::now());
         list.error = None;
+        let stage = Arc::new(Mutex::new(None));
+        list.opening_stage = stage.clone();
         let root = list.repo.root().to_path_buf();
         cx.notify();
+        // The elapsed time moves while it opens.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let opening = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.pull_list.as_ref().and_then(|l| l.opening) == Some(number)
+                });
+                if !opening.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         let connect = cx.default_global::<GitHub>().clone();
         let recent = cx.default_global::<Recent>().0.clone();
         let loaded = cx.background_spawn(async move {
-            let loaded = github::load(&root, &number.to_string(), &mut connect.0()?)?;
+            let started = Instant::now();
+            let report = |now| *stage.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+            let loaded =
+                github::load_reporting(&root, &number.to_string(), &mut connect.0()?, &report);
+            log::info!("#{number}: read and fetched in {:?}", started.elapsed());
+            let loaded = loaded?;
             if let Some(recent) = recent {
                 // Best effort: the pull request still opens when the file cannot be written.
                 let _ = detente_core::recent::record(&recent, &loaded.pull);
@@ -372,6 +404,7 @@ impl Workspace {
                 });
                 if let Some(list) = this.pull_list.as_mut() {
                     list.opening = None;
+                    list.opening_since = None;
                     list.error = opened.err().map(|error| format!("#{number}: {error}"));
                 }
                 cx.notify();
@@ -379,6 +412,14 @@ impl Workspace {
         })
         .detach();
         Ok(())
+    }
+
+    /// Shows why the list could not do what was asked.
+    fn list_failed(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        if let (Err(error), Some(list)) = (result, self.pull_list.as_mut()) {
+            list.error = Some(error);
+            cx.notify();
+        }
     }
 
     /// The panel listing pull requests, while they are listed.
@@ -420,6 +461,20 @@ impl Workspace {
                     ),
             );
         let opening = list.opening;
+        let opening_line = opening.map(|number| {
+            let stage = *list.opening_stage.lock().unwrap_or_else(|e| e.into_inner());
+            let doing = match stage {
+                Some(github::Loading::Fetching) => "fetching its commits",
+                _ => "reading it from GitHub",
+            };
+            let seconds = list
+                .opening_since
+                .map_or(0, |since| since.elapsed().as_secs());
+            div()
+                .text_xs()
+                .text_color(cx.theme().info)
+                .child(format!("opening #{number}: {doing} ({seconds}s)"))
+        });
         let tabs = h_flex().gap_1().children(
             [
                 (ListTab::Yours, "tab-yours", "Yours"),
@@ -478,13 +533,15 @@ impl Workspace {
                     .small()
                     .w_full()
                     .justify_start()
-                    .label(item_label(item, opening == Some(number)))
+                    .label(item_label(item))
+                    .selected(!issues && opening == Some(number))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // A pull request opens in a pane; an issue in this panel.
                         if issues {
                             this.open_issue(number, window, cx);
-                        } else if let Err(error) = this.open_listed(number, window, cx) {
-                            log::info!("{error}");
+                        } else {
+                            let result = this.open_listed(number, window, cx);
+                            this.list_failed(result, cx);
                         }
                     }))
             });
@@ -517,11 +574,11 @@ impl Workspace {
                     .small()
                     .w_full()
                     .justify_start()
-                    .label(row_label(pull, opening == Some(number)))
+                    .label(row_label(pull))
+                    .selected(opening == Some(number))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Err(error) = this.open_listed(number, window, cx) {
-                            log::info!("{error}");
-                        }
+                        let result = this.open_listed(number, window, cx);
+                        this.list_failed(result, cx);
                     }))
             });
             body = body.child(
@@ -547,6 +604,7 @@ impl Workspace {
             panel
                 .child(header)
                 .child(tabs)
+                .children(opening_line)
                 .children(
                     list.error
                         .clone()
@@ -559,26 +617,19 @@ impl Workspace {
 }
 
 /// A search result's line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment
-/// count, and `closed`, `merged`, `draft`, or `opening` when so.
-pub fn item_label(item: &Item, opening: bool) -> String {
-    let mut label = item.line();
-    if opening {
-        label.push_str(" (opening)");
-    }
-    label
+/// count, and `closed`, `merged`, or `draft` when so.
+pub fn item_label(item: &Item) -> String {
+    item.line()
 }
 
-/// A pull request's line in the list: `#N TITLE (AUTHOR)`, with `draft` and `opening` marked.
-pub fn row_label(pull: &PullSummary, opening: bool) -> String {
+/// A pull request's line in the list: `#N TITLE (AUTHOR)`, with `draft` marked.
+pub fn row_label(pull: &PullSummary) -> String {
     let mut label = format!("#{} {}", pull.number, pull.title);
     if let Some(author) = &pull.author {
         label.push_str(&format!(" ({author})"));
     }
     if pull.draft {
         label.push_str(" draft");
-    }
-    if opening {
-        label.push_str(" (opening)");
     }
     label
 }
