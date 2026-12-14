@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
 ### Changed
 
 - Tabs show an icon of what they hold (the file's kind, a pull request, or a diff), cut long titles short, mark the shown tab with a line along its top (blue in the focused pane), and show their close button only on the shown tab or under the mouse. Code and diff views head with their path as a breadcrumb and their revision as a chip; the diff's Side by side is an icon button, and a code view with unsaved edits shows a dot instead of `(modified)`.
