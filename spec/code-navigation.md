@@ -22,7 +22,8 @@ that finds nothing says `no definition of NAME`. Escape while one runs cancels i
 (`CodeView::cancel_search`), and a search that is not the latest started shows nothing when it
 finishes (`crates/detente-gui/tests/code.rs`).
 
-Definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/navigate.rs`):
+In the work tree, the language server answers first (NAVIGA-8). Otherwise, or when it gives
+none, definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/navigate.rs`):
 `git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,
 `def`, `func`, `const`, ...), optionally past a generic list or a Go receiver.
 
@@ -30,7 +31,8 @@ Definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/n
 
 Shift-F12 lists the references to the symbol under the cursor, grouped by file, with a preview.
 
-In the code view the list is the definition picker: every whole-word occurrence of the name
+In the code view the list is the definition picker: the language server's references in the
+work tree (NAVIGA-8), declaration included, else every whole-word occurrence of the name
 in the view's revision (`Repo::references`, `git grep -w -F`), sorted by path and position,
 each with its line: each file's under its path with their count, beside a pane previewing the
 lines around the chosen one (`crates/detente-gui/tests/code.rs`).
@@ -92,9 +94,13 @@ depth, at the last one starting at or before the cursor. Typing filters them by 
 characters in order, ignoring case; enter goes to one and closes the picker, and escape closes
 it (`crates/detente-gui/tests/code.rs`).
 
-## NAVIGA-7 Hover *(planned)*
+## NAVIGA-7 Hover
 
 Hovering an identifier shows its type and docs from the language server.
+
+Built for the work tree's files: the editor's hover popover, filled from the server's
+`textDocument/hover` (`detente_gui::lsp::Hovers`, `crates/detente-gui/tests/lsp.rs`). Other
+revisions show none.
 
 ## NAVIGA-8 Revisions
 
@@ -103,8 +109,18 @@ base or head) by reading files from git objects. The current revision is shown i
 Language servers run against the work tree; other revisions use the symbol index.
 
 `Repo::read(rev, path)` and `Repo::definitions(rev, name)` take any tree-ish, or `None` for the
-work tree's tracked files, and the code view keeps its revision while navigating. Language
-servers *(planned)*.
+work tree's tracked files, and the code view keeps its revision while navigating.
+
+Showing a work tree file of a language with a server starts it for the work tree, off the UI
+thread, unless it runs, is starting, or failed to start (`detente_core::lsp::Servers::start`):
+one server per work tree and command, ended when the app quits. Definitions (NAVIGA-1, NAVIGA-4)
+and references (NAVIGA-2) ask the running server first, sending the shown text (unsaved edits
+included) when it changed; an empty answer, an error, or none within 5 seconds falls back to the
+search, as does a server still starting. Locations outside the work tree (a dependency's, the
+standard library's) are left out. Positions are converted between the editor's characters and
+the server's UTF-8 or UTF-16 units (`detente_core::lsp::Client`, tests in
+`crates/detente-core/src/lsp/tests.rs` and `crates/detente-gui/tests/lsp.rs`). The servers
+and their commands are WORKSP-12's `[lsp]` settings.
 
 ## NAVIGA-9 Basic editing
 

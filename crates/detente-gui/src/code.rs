@@ -7,10 +7,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
+
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input,
@@ -27,6 +29,7 @@ use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
 mod notes;
 
+use crate::lsp::Ask;
 use crate::{
     Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, Save, SelectNext,
     SelectPrevious,
@@ -74,8 +77,19 @@ impl DefinitionProvider for Definitions {
             self.rev.clone(),
             self.path.borrow().clone(),
         );
+        // The work tree's language server answers first (NAVIGA-8).
+        let client = rev
+            .is_none()
+            .then(|| crate::lsp::running(repo.root(), &here, cx))
+            .flatten();
+        let file = here.clone();
         let query = name.clone();
-        let search = cx.background_spawn(async move { repo.definitions(rev.as_deref(), &query) });
+        let search = cx.background_spawn(async move {
+            match crate::lsp::ask(client, Ask::Definitions, &file, &text, offset) {
+                Some(found) => Ok(found),
+                None => repo.definitions(rev.as_deref(), &query),
+            }
+        });
         let shared = self.found.clone();
         let view = self.view.clone();
         cx.spawn(async move |cx| {
@@ -385,6 +399,12 @@ impl CodeView {
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx);
             state.lsp_mut().definition_provider = Some(provider);
+            if rev.is_none() {
+                state.lsp_mut().hover_provider = Some(Rc::new(crate::lsp::Hovers {
+                    root: repo.root().to_owned(),
+                    path: shown.clone(),
+                }));
+            }
             state.lsp_mut().show_document = Some(Rc::new(
                 move |params: &ShowDocumentParams, window: &mut Window, cx: &mut App| {
                     follow(view.clone(), &found.borrow(), params, window, cx)
@@ -552,6 +572,28 @@ impl CodeView {
         (!selected.is_empty() && !selected.contains('\n')).then(|| selected.to_owned())
     }
 
+    /// What a language server is asked about the cursor's symbol: the work tree's server for
+    /// the shown file, if it runs and this is the work tree, the file, its text, and the
+    /// cursor's byte offset.
+    fn at_cursor(
+        &self,
+        cx: &App,
+    ) -> (
+        Option<Arc<detente_core::lsp::Client>>,
+        PathBuf,
+        String,
+        usize,
+    ) {
+        let path = self.shown.borrow().clone();
+        let client = self
+            .rev
+            .is_none()
+            .then(|| crate::lsp::running(self.repo.root(), &path, cx))
+            .flatten();
+        let editor = self.editor.read(cx);
+        (client, path, editor.text().to_string(), editor.cursor())
+    }
+
     /// Lists the references to the identifier at the cursor in the picker (NAVIGA-2). The
     /// search runs off the UI thread.
     pub fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -560,7 +602,13 @@ impl CodeView {
             return;
         };
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
-        let found = cx.background_spawn(async move { repo.references(rev.as_deref(), &query) });
+        let (client, path, text, offset) = self.at_cursor(cx);
+        let found = cx.background_spawn(async move {
+            match crate::lsp::ask(client, Ask::References, &path, &text, offset) {
+                Some(found) => Ok(found),
+                None => repo.references(rev.as_deref(), &query),
+            }
+        });
         self.search_id += 1;
         let id = self.search_id;
         self.searching = Some(name.clone());
@@ -601,7 +649,13 @@ impl CodeView {
             return;
         };
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
-        let found = cx.background_spawn(async move { repo.definitions(rev.as_deref(), &query) });
+        let (client, path, text, offset) = self.at_cursor(cx);
+        let found = cx.background_spawn(async move {
+            match crate::lsp::ask(client, Ask::Definitions, &path, &text, offset) {
+                Some(found) => Ok(found),
+                None => repo.definitions(rev.as_deref(), &query),
+            }
+        });
         self.search_id += 1;
         let id = self.search_id;
         self.searching = Some(name.clone());
@@ -1808,6 +1862,9 @@ impl CodeView {
                     });
                     *self.shown.borrow_mut() = to.path.clone();
                     self.decorate(cx);
+                    if self.rev.is_none() {
+                        crate::lsp::start(self.repo.root(), &to.path, cx);
+                    }
                 }
                 Err(error) => {
                     self.status = error.to_string();

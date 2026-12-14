@@ -1,70 +1,20 @@
-use std::io::BufReader;
 use std::sync::atomic::AtomicUsize;
 
+use super::fake::Received;
 use super::*;
 
-/// The messages a fake server received, in order.
-type Log = Arc<Mutex<Vec<Value>>>;
-
-/// Connects a client to a fake server on pipes, its positions in `encoding`. The fake answers
-/// `initialize`, asks the client for its configuration once initialized, and answers other
-/// requests with `answer`, or not at all when it gives `None`; `exit` or a closed pipe ends
-/// it. Returns the client and what the fake received.
+/// A client of a fake server: see [`fake::client`].
 fn fake(
     root: &Path,
     encoding: &'static str,
     answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static,
-) -> (Client, Log) {
-    let (client_reads, server_writes) = std::io::pipe().unwrap();
-    let (server_reads, client_writes) = std::io::pipe().unwrap();
-    let log = Log::default();
-    let logged = log.clone();
-    std::thread::spawn(move || {
-        let mut reader = BufReader::new(server_reads);
-        let mut writer = server_writes;
-        let mut send = |message: Value| {
-            let body = message.to_string();
-            let _ = write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len());
-            let _ = writer.flush();
-        };
-        while let Some(message) = read_message(&mut reader) {
-            logged.lock().unwrap().push(message.clone());
-            let method = message.get("method").and_then(Value::as_str).unwrap_or("");
-            let params = message.get("params").cloned().unwrap_or(Value::Null);
-            match (method, message.get("id").cloned()) {
-                ("exit", _) => break,
-                ("initialize", Some(id)) => send(json!({
-                    "jsonrpc": "2.0", "id": id,
-                    "result": {"capabilities": {"positionEncoding": encoding}},
-                })),
-                ("initialized", None) => send(json!({
-                    "jsonrpc": "2.0", "id": "config", "method": "workspace/configuration",
-                    "params": {"items": [{"section": "a"}, {"section": "b"}]},
-                })),
-                ("shutdown", Some(id)) => {
-                    send(json!({"jsonrpc": "2.0", "id": id, "result": null}));
-                }
-                (method, Some(id)) if !method.is_empty() => {
-                    if let Some(result) = answer(method, &params) {
-                        send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
-                    }
-                }
-                _ => {}
-            }
-        }
-    });
-    let client = Client::connect(client_reads, client_writes, root, None, WAIT).unwrap();
-    (client, log)
+) -> (Client, Received) {
+    fake::client(root, encoding, answer).unwrap()
 }
 
 /// The messages the fake received with `method`.
-fn received(log: &Log, method: &str) -> Vec<Value> {
-    log.lock()
-        .unwrap()
-        .iter()
-        .filter(|m| m.get("method").and_then(Value::as_str) == Some(method))
-        .cloned()
-        .collect()
+fn received(log: &Received, method: &str) -> Vec<Value> {
+    log.method(method)
 }
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -184,7 +134,7 @@ fn a_file_is_opened_once_and_sent_again_only_when_changed() {
 }
 
 #[test]
-fn references_are_sorted_and_hover_is_passed_on() {
+fn references_are_sorted_and_hover_ranges_count_characters() {
     let dir = work_tree();
     let root = dir.path().to_owned();
     let (a, b) = (root.join("a.rs"), root.join("b.rs"));
@@ -194,7 +144,11 @@ fn references_are_sorted_and_hover_is_passed_on() {
                 json!([place(&b, 1, 13), place(&a, 1, 13), place(&b, 1, 13)])
             }
             "textDocument/hover" => {
-                json!({"contents": {"kind": "markdown", "value": "`fn target()`"}})
+                json!({
+                    "contents": {"kind": "markdown", "value": "`fn target()`"},
+                    "range": {"start": {"line": 1, "character": 13},
+                              "end": {"line": 1, "character": 19}},
+                })
             }
             _ => Value::Null,
         })
@@ -214,7 +168,11 @@ fn references_are_sorted_and_hover_is_passed_on() {
     let hover = client
         .hover(Path::new("a.rs"), A, at_target(), WAIT)
         .unwrap();
-    let lsp_types::HoverContents::Markup(markup) = hover.unwrap().contents else {
+    let hover = hover.unwrap();
+    let range = hover.range.unwrap();
+    assert_eq!((range.start.line, range.start.character), (1, 12));
+    assert_eq!((range.end.line, range.end.character), (1, 18));
+    let lsp_types::HoverContents::Markup(markup) = hover.contents else {
         panic!("not markup");
     };
     assert_eq!(markup.value, "`fn target()`");
@@ -224,15 +182,21 @@ fn references_are_sorted_and_hover_is_passed_on() {
 fn requests_from_the_server_are_answered() {
     let dir = work_tree();
     let (client, log) = fake(dir.path(), "utf-16", |_, _| Some(Value::Null));
-    // A request after `initialized` is answered after the configuration request.
+    // The fake asks for the configuration once initialized; the reader thread answers it, so
+    // the answer may arrive after the client's own requests.
     client.hover(Path::new("a.rs"), A, 0, WAIT).unwrap();
-    let answers: Vec<Value> = log
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|m| m["id"] == "config")
-        .cloned()
-        .collect();
+    let answered = || -> Vec<Value> {
+        log.all()
+            .into_iter()
+            .filter(|m| m["id"] == "config")
+            .collect()
+    };
+    let deadline = std::time::Instant::now() + WAIT;
+    while answered().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "not answered");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let answers = answered();
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0]["result"], json!([null, null]));
     let initialize = &received(&log, "initialize")[0]["params"];
@@ -392,4 +356,54 @@ fn servers_start_once_from_the_settings_and_remember_failures() {
         ..settings::Lsp::default()
     });
     assert!(servers.get(&root, a).unwrap().is_none());
+}
+
+#[test]
+fn servers_start_in_the_background_once() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let (release, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let starts = Arc::new(AtomicUsize::new(0));
+    let counted = starts.clone();
+    let servers = Arc::new(Servers::with_starter(
+        settings::Lsp::default(),
+        Box::new(move |command: &[String], root: &Path| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            // Each start waits to be let go.
+            wait.lock().unwrap().recv().unwrap();
+            if command[0] == "gopls" {
+                return Err("could not start gopls".into());
+            }
+            let (client, _) = fake(root, "utf-16", |_, _| Some(Value::Null));
+            Ok(client)
+        }),
+    ));
+    let (done, finished) = mpsc::channel();
+    let report = move || {
+        let done = done.clone();
+        move |started: Result<Option<Arc<Client>>, String>| {
+            done.send(started.map(|c| c.is_some())).unwrap();
+        }
+    };
+    let a = Path::new("a.rs");
+    assert!(servers.start(&root, a, report()));
+    assert!(
+        !servers.start(&root, Path::new("b.rs"), report()),
+        "starting"
+    );
+    assert!(servers.running(&root, a).is_none());
+    release.send(()).unwrap();
+    assert_eq!(finished.recv_timeout(WAIT).unwrap(), Ok(true));
+    assert!(servers.running(&root, a).is_some());
+    assert!(!servers.start(&root, a, report()), "running");
+    assert!(!servers.start(&root, Path::new("notes.txt"), report()));
+
+    let go = Path::new("main.go");
+    assert!(servers.start(&root, go, report()));
+    release.send(()).unwrap();
+    let failed = finished.recv_timeout(WAIT).unwrap();
+    assert!(failed.unwrap_err().contains("could not start gopls"));
+    assert!(!servers.start(&root, go, report()), "failed");
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
 }

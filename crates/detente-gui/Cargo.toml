@@ -46,6 +46,7 @@ async-channel = "2.5.0"
 serde_json = "1.0.154"
 
 [dev-dependencies]
+detente-core = { workspace = true, features = ["test-support"] }
 gpui = { package = "gpui-kit", version = "=0.13.0", features = ["test-support"] }
 tempfile = "3.27.0"
 
