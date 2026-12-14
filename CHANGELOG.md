@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 
 - Back from a code view opened from the conflicts window, past its first location, returns to the conflict it was opened from; forward there shows the code view again.
