@@ -25,6 +25,7 @@
 #   GUI_DISPLAY  X display (default :99)
 #   GUI_SCREEN   screen of an Xvfb this starts (default 1600x1000x24; windows are 1400x860)
 #   GUI_OFFLINE  when 1, the app gets no GitHub token, so nothing reaches GitHub
+#   GUI_PROFILE  the cargo profile to build and run: debug (default) or release, for timing
 #
 set -euo pipefail
 
@@ -39,7 +40,8 @@ export DETENTE_SOCKET="$state/detente.sock"
 # No GPU under Xvfb: gpui draws with Mesa's software Vulkan driver (lavapipe).
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
 export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp
-bin="$root/target/debug/detente"
+profile=${GUI_PROFILE:-debug}
+bin="$root/target/$profile/detente"
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
@@ -51,7 +53,7 @@ start() {
     }
   done
   [ -f "$lvp" ] || { echo "missing $lvp: install mesa-vulkan-drivers" >&2; exit 1; }
-  cargo build -q -p detente
+  if [ "$profile" = release ]; then cargo build -q -j 4 --release -p detente; else cargo build -q -p detente; fi
   if ! xdpyinfo >/dev/null 2>&1; then
     Xvfb "$DISPLAY" -screen 0 "${GUI_SCREEN:-1600x1000x24}" -nolisten tcp >"$state/xvfb.log" 2>&1 &
     echo $! >"$state/xvfb.pid"

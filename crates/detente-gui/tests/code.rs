@@ -68,6 +68,37 @@ fn text(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
 }
 
 #[gpui::test]
+fn large_files_are_shown_unwrapped_until_wrapped(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let many: String = (0..5_001).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(dir.path().join("many.txt"), many).unwrap();
+    std::fs::write(dir.path().join("wide.json"), "[1,".repeat(350_000) + "1]\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    let wrapped =
+        |view: &Entity<CodeView>, cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.wrapped);
+    assert!(wrapped(&view, cx), "a small file is wrapped");
+
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("many.txt", 0, 0), window, cx)
+    });
+    assert!(!wrapped(&view, cx), "over 5,000 lines");
+    view.update_in(cx, |v, window, cx| v.toggle_wrap(window, cx));
+    assert!(wrapped(&view, cx), "wrapped when asked");
+    view.update_in(cx, |v, window, cx| v.toggle_wrap(window, cx));
+    assert!(!wrapped(&view, cx));
+
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("main.rs", 0, 0), window, cx)
+    });
+    assert!(wrapped(&view, cx), "the next file goes by its own size");
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("wide.json", 0, 0), window, cx)
+    });
+    assert!(!wrapped(&view, cx), "over 1 MiB in one line");
+    assert_eq!(text(&view, cx).len(), 1_050_003, "and shown whole");
+}
+
+#[gpui::test]
 fn a_location_that_cannot_be_shown_leaves_the_history(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
