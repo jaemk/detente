@@ -146,7 +146,10 @@ Built: the panel lists the review threads (where, the first author and comment l
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
 count open), and Unresolved only leaves out resolved ones. Checks, reviewers, labels, threads,
 and the timeline are cards under bold headings on a tinted panel, and the description is a
-tinted block under the header, so the areas tell apart. A user shows as `login (Display
+tinted block under the header, so the areas tell apart. Checks lead with an icon for their
+state; states and thread states are chips; reviewers, thread authors, comments, and reviews
+lead with the author's avatar, and other timeline events with an icon for their kind, with the
+date on the right. A user shows as `login (Display
 Name)` wherever GitHub gives a name different from the login (`timeline::handle`). The header's
 Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under
 its path, then by line (`DiffView::threads_order`), with the same rows

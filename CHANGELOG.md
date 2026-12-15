@@ -19,6 +19,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The conflict window highlights the code in its three columns by the file's language.
 - The conflict window's ours and theirs columns name their branch, or the commit (e.g. the one a rebase is replaying).
+- The pull request conversation shows check states as icons, states as chips, and avatars for reviewers, thread authors, comments, and reviews; other timeline events get an icon for their kind, and dates move to the right.
 - The diff's status bar colors the cursor's line by its change, gives Comment an icon and a tooltip with its key, and puts previous and next file buttons around the file count.
 - Review threads in a pull request's diff show each commenter with an avatar and a bold name, a rule between comments, chips for outdated, resolved, and pending, an icon button to show or hide the thread, and icons on Reply and Resolve.
 - Problems and Outline moved to the View menu, Toggle File Tree to View > File Tree, and Pull Requests, Issues, and Mark Reviewed to the Review menu.
