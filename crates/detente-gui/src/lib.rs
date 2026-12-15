@@ -186,6 +186,9 @@ actions!(
         ToggleSidePanel,
         /// Collapse the file tree to a strip, or show it again (WORKSP-13).
         ToggleFileTree,
+        /// Show the focused view's file in the file tree, opening the directories above it
+        /// (WORKSP-13).
+        RevealInTree,
         /// Give the file tree the keys, at the shown file.
         FocusFileTree,
         /// Open the file tree's directory at the cursor, or go into it when open.
@@ -242,6 +245,22 @@ actions!(
         ReportIssue,
     ]
 );
+
+/// Show `path` (from the repository root) in the file tree, opening it when it is a directory
+/// (WORKSP-13): a path bar segment's click.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct RevealPath {
+    pub path: std::path::PathBuf,
+    pub dir: bool,
+}
+
+/// Put `text` on the clipboard: a path bar's Copy Path and Copy Relative Path.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct CopyText {
+    pub text: String,
+}
 
 /// Key context of the diff view.
 pub const DIFF_CONTEXT: &str = "Diff";
@@ -571,6 +590,7 @@ pub fn menus() -> Vec<Menu> {
             "View",
             vec![
                 MenuItem::action("File Tree", ToggleFileTree),
+                MenuItem::action("Reveal in File Tree", RevealInTree),
                 MenuItem::action("Side Panel", ToggleSidePanel),
                 MenuItem::separator(),
                 MenuItem::action("Side by Side", ToggleSplit),
@@ -678,6 +698,9 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(key_bindings());
     cx.set_menus(menus());
     cx.on_action(|_: &OpenDocs, cx| cx.open_url(DOCS_URL));
+    cx.on_action(|copy: &CopyText, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.text.clone()))
+    });
     cx.on_action(
         |_: &OpenSettings, cx| match detente_core::settings::path() {
             Some(path) => match detente_core::settings::start_file(&path) {

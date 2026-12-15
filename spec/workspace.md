@@ -205,8 +205,8 @@ diff or pull request view lists the work tree. Directories sort before files, ea
 are closed until opened, except those holding the shown file, which open once when the shown
 file changes (a directory the user closed stays closed while that file stays shown). Clicking a
 directory opens or closes it; clicking a file shows it in a code view of the focused pane, in the
-tree's revision. The header's icon buttons (each with a tooltip) open or close every directory, list the files again
-(they are listed when the repository or revision shown changes), and the tree's width is as its
+tree's revision. The header's icon buttons (each with a tooltip) show the shown file (RevealInTree, also View > Reveal in File Tree: the directories above it open, the cursor goes to it, and the tree takes the keys; `Workspace::reveal_in_tree`), open or close every directory, list the files again
+(they are listed when the repository or revision shown changes), a click on a part of the path above a code or diff view (`chrome::breadcrumb`) reveals that directory, opened, or the file the same way (RevealPath), and a right-click there offers Copy Path, Copy Relative Path, and Reveal in File Tree; and the tree's width is as its
 right edge is dragged to, from 140 pixels to half the window, 240 until then. Its hide button or
 secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it. A directory
 shows a folder icon, open or closed, and a file an icon of its kind (`tree::file_icon`: code,

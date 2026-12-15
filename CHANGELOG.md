@@ -12,6 +12,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The setting `relative_line_numbers` numbers code view lines from the cursor's, as vim's `relativenumber`.
 - Open in GitHub (`cmd-ctrl-b` on macOS, `ctrl-shift-b` elsewhere, the code view's right-click menu, Go > Open in GitHub): opens a permalink to the selected lines at the shown commit.
 - Findings have checkboxes to choose the ones to act on, with All and None, and "Ask the agent to fix N" sends the agent the chosen ones with your notes.
+- The file tree's header shows the open file (View > Reveal in File Tree), and the path above a view reveals a directory or the file in the tree when clicked, or copies the path from a right-click.
 - Edit > Replace in File.
 - Go to line: `ctrl-g` (Go > Go to Line...), or `:` in vim mode, asks for `LINE` or `LINE:COLUMN` and goes there.
 - Vim mode: `ctrl-e` and `ctrl-y` scroll the view a line without moving the cursor.

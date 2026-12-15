@@ -2232,6 +2232,12 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::ToggleFileTree, _, cx| this.toggle_file_tree(cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::RevealInTree, window, cx| {
+                this.reveal_in_tree(None, false, window, cx)
+            }))
+            .on_action(cx.listener(|this, reveal: &crate::RevealPath, window, cx| {
+                this.reveal_in_tree(Some(reveal.path.clone()), reveal.dir, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::FocusFileTree, window, cx| {
                 this.focus_file_tree(window, cx)
             }))
