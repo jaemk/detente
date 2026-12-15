@@ -11,7 +11,7 @@ use detente_core::github::{self, Item, Kind, Open, PullLists, PullSummary, Repos
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
-use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Global, Window, div, prelude::*, px};
 
 use crate::diff::GitHub;
@@ -428,7 +428,7 @@ impl Workspace {
         let list = self.pull_list.as_ref()?;
         let theme = cx.theme();
         let (muted, danger, success) = (theme.muted_foreground, theme.danger, theme.success);
-        let (segment_bg, segment_border) = (theme.muted, theme.border);
+        let (segment_bg, segment_border, fg) = (theme.muted, theme.border, theme.foreground);
         let name = list.repository.as_ref().map_or_else(
             || "Pull requests".to_string(),
             |repository| repository.to_string(),
@@ -489,9 +489,9 @@ impl Workspace {
             .p(px(2.))
             .gap(px(2.))
             .rounded_md()
-            .bg(segment_bg.opacity(0.5))
             .border_1()
             .border_color(segment_border)
+            .text_xs()
             .children(
                 [
                     (ListTab::Yours, "tab-yours", "Yours"),
@@ -499,12 +499,20 @@ impl Workspace {
                     (ListTab::Issues, "tab-issues", "Issues"),
                 ]
                 .map(|(tab, id, label)| {
-                    Button::new(id)
-                        .ghost()
-                        .xsmall()
-                        .label(label)
-                        .selected(list.tab == tab)
+                    // The chosen one is filled, the others muted until the mouse is over them.
+                    let chosen = list.tab == tab;
+                    div()
+                        .id(id)
                         .flex_1()
+                        .py(px(3.))
+                        .rounded_sm()
+                        .text_center()
+                        .cursor_pointer()
+                        .when(chosen, |d| d.bg(segment_bg).text_color(fg).font_semibold())
+                        .when(!chosen, |d| {
+                            d.text_color(muted).hover(move |d| d.text_color(fg))
+                        })
+                        .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.set_list_tab(tab, window, cx)
                         }))
