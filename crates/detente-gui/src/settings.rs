@@ -21,6 +21,8 @@ pub struct AppSettings {
     modified: Option<SystemTime>,
     /// The colors the themes were last given.
     colors: Option<Colors>,
+    /// The theme's monospace family before the settings changed it.
+    system_mono: Option<gpui::SharedString>,
     /// The key bindings before the settings changed any, and the settings' changes in effect.
     keys: Option<(Vec<KeyBinding>, Keys)>,
 }
@@ -182,19 +184,47 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         theme.light_theme = light;
         theme.dark_theme = dark;
         Theme::change(mode, window, cx);
-        compact(cx);
     } else if Theme::global(cx).mode != mode {
         Theme::change(mode, window, cx);
-        compact(cx);
     }
+    apply_fonts(cx);
 }
 
-/// The UI's text: the code font, at 13px.
-fn compact(cx: &mut App) {
+/// Sets the fonts the settings give (WORKSP-11): the code's family (the system's monospace one
+/// when empty) and size, and the window's (the code's family when empty). A family that is not
+/// installed is logged and kept in [`AppSettings::error`]; the text system then picks one.
+fn apply_fonts(cx: &mut App) {
+    let font = settings(cx).font;
+    let system_mono = {
+        let current = Theme::global(cx).mono_font_family.clone();
+        cx.default_global::<AppSettings>()
+            .system_mono
+            .get_or_insert(current)
+            .clone()
+    };
+    let missing: Vec<String> = [("family", &font.family), ("code_family", &font.code_family)]
+        .into_iter()
+        .filter(|(_, family)| !family.is_empty())
+        .filter(|(_, family)| !cx.text_system().all_font_names().contains(family))
+        .map(|(name, family)| format!("font.{name}: `{family}` is not installed"))
+        .collect();
+    if !missing.is_empty() {
+        let error = missing.join("; ");
+        log::error!("{error}");
+        cx.default_global::<AppSettings>().error = Some(error);
+    }
+    let code: gpui::SharedString = match font.code_family.as_str() {
+        "" => system_mono,
+        family => family.to_string().into(),
+    };
     let theme = Theme::global_mut(cx);
-    theme.font_family = theme.mono_font_family.clone();
-    theme.font_size = gpui::px(13.);
-    theme.mono_font_size = gpui::px(13.);
+    theme.font_family = match font.family.as_str() {
+        "" => code.clone(),
+        family => family.to_string().into(),
+    };
+    theme.mono_font_family = code;
+    theme.font_size = gpui::px(f32::from(font.size));
+    theme.mono_font_size = gpui::px(f32::from(font.code_size));
 }
 
 /// `config` with the colors of `palette` in place of its own.

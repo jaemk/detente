@@ -125,6 +125,8 @@ pub struct Settings {
     pub github: GitHub,
     /// Language servers (ARCH-4).
     pub lsp: Lsp,
+    /// The window's and the code's fonts (WORKSP-11).
+    pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
     pub colors: Colors,
     /// Key bindings added to or removed from the defaults: by key context (`global` for
@@ -143,9 +145,53 @@ impl Default for Settings {
             display: DisplayChoice::Auto,
             github: GitHub::default(),
             lsp: Lsp::default(),
+            font: Font::default(),
             colors: Colors::default(),
             keys: BTreeMap::new(),
         }
+    }
+}
+
+/// The fonts (WORKSP-11): families by name, sizes in pixels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Font {
+    /// The window's font; empty: the code's.
+    pub family: String,
+    /// The window's text size.
+    pub size: u16,
+    /// The code's font; empty: the system's monospace font.
+    pub code_family: String,
+    /// The code's text size.
+    pub code_size: u16,
+}
+
+impl Default for Font {
+    fn default() -> Self {
+        Font {
+            family: String::new(),
+            size: 13,
+            code_family: String::new(),
+            code_size: 13,
+        }
+    }
+}
+
+/// The smallest and largest font sizes the settings take, in pixels.
+pub const FONT_SIZES: std::ops::RangeInclusive<u16> = 6..=72;
+
+impl Font {
+    fn check(&self) -> Result<(), String> {
+        for (name, size) in [("size", self.size), ("code_size", self.code_size)] {
+            if !FONT_SIZES.contains(&size) {
+                return Err(format!(
+                    "font.{name}: {size} is not from {} to {} pixels",
+                    FONT_SIZES.start(),
+                    FONT_SIZES.end()
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -322,6 +368,7 @@ impl Settings {
         settings.colors.light.check("light")?;
         settings.colors.dark.check("dark")?;
         settings.lsp.check()?;
+        settings.font.check()?;
         Ok(settings)
     }
 

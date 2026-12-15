@@ -11,6 +11,12 @@ follow_agent = true  # false: the agent's moves wait while you are using the win
 vim = false          # true: code views are modal, with vim's keys
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 
+[font]               # see "Fonts"
+family = ""          # the window's font; "": the code font
+size = 13
+code_family = ""     # the code's font; "": the system's monospace font
+code_size = 13
+
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"
@@ -51,6 +57,18 @@ down = ""            # removes the bindings of this key in this context
 | `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `monokai`, `nord`, `one-dark`, `solarized-dark`, `tokyo-night` | `catppuccin-latte`, `github-light`, `gruvbox-light`, `one-light`, `solarized-light` |
 
 `default` (or no `syntax_scheme`) keeps the theme's own. Any scheme works in either theme, but each is made for its background; set `background` too to match it.
+
+## Fonts
+
+```toml
+[font]
+family = "Inter"              # the window's font; "" (the default): the code font
+size = 14                     # pixels; 13 by default
+code_family = "JetBrains Mono" # the code's font; "" (the default): the system's monospace font
+code_size = 14
+```
+
+Families are names as the system lists them (`fc-list : family` on Linux). A family that is not installed is logged, and the system picks a font in its place. Changes apply when the file is saved.
 
 ## Key bindings
 

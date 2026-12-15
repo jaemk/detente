@@ -8,6 +8,14 @@
 # vim = false           # true: code views are modal, with vim's keys
 # display = "auto"      # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 
+## Fonts, by family name; sizes in pixels.
+
+[font]
+# family = ""          # the window's font; "": the code font
+# size = 13
+# code_family = ""     # the code's font; "": the system's monospace font
+# code_size = 13
+
 [github]
 # token = "auto"        # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"

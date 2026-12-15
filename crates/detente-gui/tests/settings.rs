@@ -245,3 +245,58 @@ fn colors_replace_the_theme_s_own(cx: &mut TestAppContext) {
     );
     assert_eq!(keyword(cx), default_keyword);
 }
+
+#[gpui::test]
+fn fonts_are_the_settings_or_the_code_font(cx: &mut TestAppContext) {
+    use gpui::px;
+    cx.update(detente_gui::init);
+    let fonts = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let theme = Theme::global(cx);
+            (
+                theme.font_family.to_string(),
+                theme.font_size,
+                theme.mono_font_family.to_string(),
+                theme.mono_font_size,
+            )
+        })
+    };
+    cx.update(|cx| settings::set(Settings::default(), cx));
+    let (family, size, mono, mono_size) = fonts(cx);
+    assert_eq!(
+        family, mono,
+        "the window's text is the code font by default"
+    );
+    assert_eq!((size, mono_size), (px(13.), px(13.)));
+
+    let set = |cx: &mut TestAppContext, text: &str| {
+        let settings = Settings::parse(text).unwrap();
+        cx.update(|cx| settings::set(settings, cx));
+    };
+    set(
+        cx,
+        "[font]\nfamily = \"Sans Test\"\nsize = 15\ncode_family = \"Mono Test\"\ncode_size = 16\n",
+    );
+    assert_eq!(
+        fonts(cx),
+        ("Sans Test".into(), px(15.), "Mono Test".into(), px(16.))
+    );
+    let error = cx.update(|cx| cx.global::<settings::AppSettings>().error.clone());
+    assert!(
+        error.is_some_and(|e| e.contains("font.code_family: `Mono Test` is not installed")),
+        "a family that is not installed is said"
+    );
+
+    set(cx, "[font]\ncode_family = \"Mono Test\"\n");
+    assert_eq!(
+        fonts(cx),
+        ("Mono Test".into(), px(13.), "Mono Test".into(), px(13.)),
+        "the window's text follows the code font"
+    );
+    set(cx, "");
+    assert_eq!(
+        fonts(cx),
+        (mono.clone(), px(13.), mono, px(13.)),
+        "and back"
+    );
+}
