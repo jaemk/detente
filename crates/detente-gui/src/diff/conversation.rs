@@ -6,7 +6,9 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{
+    ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
+};
 use std::path::PathBuf;
 
 use gpui::{
@@ -23,6 +25,52 @@ fn state_color(state: &str, cx: &App) -> Hsla {
         "failure" | "error" | "changes_requested" | "cancelled" | "timed_out" => theme.red,
         "pending" | "expected" => theme.warning,
         _ => theme.muted_foreground,
+    }
+}
+
+/// The icon of check state `state`.
+fn check_icon(state: &str) -> IconName {
+    match state {
+        "success" => IconName::CircleCheck,
+        "failure" | "error" | "cancelled" | "timed_out" => IconName::CircleX,
+        "pending" | "expected" | "queued" | "in_progress" => IconName::Clock,
+        _ => IconName::CircleDashed,
+    }
+}
+
+/// The icon of a timeline event that is not a comment or review (those show who wrote them).
+fn event_icon(event: &Event) -> IconName {
+    match event {
+        Event::Commit { .. } => IconName::GitCommitHorizontal,
+        Event::ForcePushed { .. } => IconName::GitCompare,
+        Event::ReviewRequested { .. } => IconName::UserPlus,
+        Event::ReviewRequestRemoved { .. } => IconName::UserMinus,
+        Event::Labeled { .. } | Event::Unlabeled { .. } => IconName::Tag,
+        Event::Closed => IconName::GitPullRequestClosed,
+        Event::Reopened => IconName::GitPullRequest,
+        Event::Merged { .. } => IconName::GitMerge,
+        Event::ReadyForReview => IconName::Eye,
+        Event::ConvertedToDraft => IconName::GitPullRequestDraft,
+        Event::Renamed { .. } => IconName::Pencil,
+        Event::ReviewDismissed { .. } => IconName::X,
+        Event::Review { .. } | Event::Comment { .. } => IconName::MessageSquare,
+    }
+}
+
+/// An avatar, or an icon in the same space, leading a row.
+fn lead(event: &Event, actor: &str, color: Hsla) -> AnyElement {
+    match event {
+        Event::Review { .. } | Event::Comment { .. } => {
+            crate::chrome::avatar(actor).into_any_element()
+        }
+        event => div()
+            .flex_none()
+            .size(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(event_icon(event)).xsmall().text_color(color))
+            .into_any_element(),
     }
 }
 
@@ -215,12 +263,13 @@ impl DiffView {
             return None;
         }
         let theme = cx.theme();
-        let (muted, border, hover, warning, success) = (
+        let (muted, border, hover, warning, success, fg) = (
             theme.muted_foreground,
             theme.border,
             theme.list_hover,
             theme.warning,
             theme.success,
+            theme.foreground,
         );
         let at = match thread.line.or(thread.original_line) {
             Some(line) => format!("{}:{line}", thread.path),
@@ -265,21 +314,21 @@ impl DiffView {
                             .text_color(muted)
                             .child(at),
                     )
-                    .when(pending, |d| {
-                        d.child(div().flex_none().text_color(warning).child("pending"))
-                    })
                     .child(div().flex_none().text_color(muted).child(count))
-                    .child(div().flex_none().text_color(color).child(state)),
+                    .when(pending, |d| {
+                        d.child(crate::chrome::chip("pending", warning))
+                    })
+                    .child(crate::chrome::chip(state, color)),
             )
             .when(!open, |d| {
                 d.child(
-                    div()
+                    h_flex()
+                        .gap_2()
+                        .py_0p5()
                         .text_sm()
-                        .when(thread.resolved, |d| d.text_color(muted))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(format!("{author}: {excerpt}")),
+                        .when(thread.resolved, |d| d.opacity(0.6))
+                        .child(crate::chrome::avatar(&author))
+                        .child(div().flex_1().min_w_0().truncate().child(excerpt)),
                 )
             })
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -290,23 +339,29 @@ impl DiffView {
             return Some(head.into_any_element());
         }
         let comments = thread.comments.iter().enumerate().map(|(j, comment)| {
+            let author = comment.author.clone().unwrap_or("ghost".into());
             v_flex()
                 .gap_1()
+                .when(j > 0, |d| d.pt_2().border_t_1().border_color(border))
                 .child(
                     h_flex()
                         .gap_2()
                         .text_xs()
-                        .text_color(muted)
-                        .child(comment.author.clone().unwrap_or("ghost".into()))
-                        .child(comment.created_at.get(..10).unwrap_or("").to_owned())
+                        .child(crate::chrome::avatar(&author))
+                        .child(div().font_semibold().text_color(fg).child(author))
+                        .child(
+                            div()
+                                .text_color(muted)
+                                .child(comment.created_at.get(..10).unwrap_or("").to_owned()),
+                        )
                         .when(comment.pending, |d| {
-                            d.child(div().text_color(warning).child("pending"))
+                            d.child(crate::chrome::chip("pending", warning))
                         }),
                 )
-                .child(TextView::markdown(
+                .child(div().pl(px(26.)).child(TextView::markdown(
                     ("panel-comment", i * 1000 + j),
                     super::review::shown_body(&comment.body),
-                ))
+                )))
         });
         let go = Button::new(("go-to-thread", i))
             .ghost()
@@ -534,25 +589,35 @@ impl DiffView {
             card(v_flex())
                 .gap_1()
                 .child(
-                    h_flex().gap_2().child(heading("Checks")).child(
-                        div()
-                            .text_xs()
-                            .text_color(state_color(&state, cx))
-                            .child(state.clone()),
-                    ),
+                    h_flex()
+                        .gap_2()
+                        .child(heading("Checks"))
+                        .child(crate::chrome::chip(state.clone(), state_color(&state, cx))),
                 )
                 .children(pull.checks.iter().map(|check| {
+                    let color = state_color(&check.state, cx);
                     h_flex()
                         .gap_2()
                         .text_sm()
                         .child(
-                            div()
-                                .w(px(64.))
-                                .flex_none()
-                                .text_color(state_color(&check.state, cx))
-                                .child(check.state.clone()),
+                            Icon::new(check_icon(&check.state))
+                                .small()
+                                .text_color(color),
                         )
-                        .child(check.name.clone())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(check.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(color)
+                                .child(check.state.replace('_', " ")),
+                        )
                 }))
         });
         let reviewers = (!pull.reviewers.is_empty()).then(|| {
@@ -564,13 +629,18 @@ impl DiffView {
                     h_flex()
                         .gap_2()
                         .text_sm()
-                        .child(reviewer.name.clone())
+                        .child(crate::chrome::avatar(&reviewer.name))
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(state_color(&state, cx))
-                                .child(state.replace('_', " ")),
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(reviewer.name.clone()),
                         )
+                        .child(crate::chrome::chip(
+                            state.replace('_', " "),
+                            state_color(&state, cx),
+                        ))
                 }))
         });
         let labels = (!pull.labels.is_empty()).then(|| {
@@ -693,6 +763,18 @@ impl DiffView {
                         .items_start()
                         .gap_2()
                         .text_sm()
+                        .child(lead(
+                            &item.event,
+                            item.actor.as_deref().unwrap_or("ghost"),
+                            muted,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(color)
+                                .child(item.summary()),
+                        )
                         .child(
                             div()
                                 .flex_none()
@@ -700,14 +782,14 @@ impl DiffView {
                                 .text_xs()
                                 .text_color(muted)
                                 .child(date),
-                        )
-                        .child(div().min_w_0().text_color(color).child(item.summary())),
+                        ),
                 )
-                .children(
-                    item.body()
-                        .map(|body| TextView::markdown(("timeline", i), body.to_owned())),
-                )
-                .children(quote.map(|q| h_flex().child(q)))
+                .children(item.body().map(|body| {
+                    div()
+                        .pl(px(26.))
+                        .child(TextView::markdown(("timeline", i), body.to_owned()))
+                }))
+                .children(quote.map(|q| h_flex().pl(px(20.)).child(q)))
         });
         let sending = self.sending;
         let post = Button::new("post-comment")

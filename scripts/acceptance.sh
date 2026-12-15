@@ -245,7 +245,7 @@ scenario_pull() {
   sleep 0.3
   gui click 1017 168
   sleep 0.5
-  shot conversation "the header's conversation button (now selected, beside refresh and GitHub) opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in green; reviewer: Why multiply here?, without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in yellow; ghost: Typo.); the Timeline below them, scrolled; a comment box with Comment at the bottom"
+  shot conversation "the header's conversation button (now selected, beside refresh and GitHub) opened a panel right of the diff: Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip) and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
   gui click 680 432
   key F7
@@ -262,7 +262,7 @@ scenario_pull() {
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
   gui click 1080 362
   sleep 0.5
-  shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'ghost: Typo.') in Threads, still '2 open of 3'"
+  shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads, still '2 open of 3'"
   gui click 510 311
   sleep 0.5
   shot unviewed "with Unviewed checked (beside the 'Filter: path, *.rs, !test' box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
