@@ -936,11 +936,7 @@ fn describe_tools(tool: Option<&str>) -> ExitCode {
         for tool in &tools {
             let name = tool["name"].as_str().unwrap_or_default();
             let description = tool["description"].as_str().unwrap_or_default();
-            let first = description
-                .split_once(". ")
-                .map_or(description, |(first, _)| first)
-                .trim_end_matches('.');
-            println!("{name:<20} {first}.");
+            println!("{name:<20} {}", first_sentence(description));
         }
         println!(
             "{:<20} Marks the session's window disconnected, until its next call.",
@@ -960,6 +956,20 @@ fn describe_tools(tool: Option<&str>) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The first sentence of `text`: up to the first period before a space (not that of an
+/// abbreviation such as "e.g."), or all of it.
+fn first_sentence(text: &str) -> &str {
+    let mut from = 0;
+    while let Some(at) = text[from..].find(". ").map(|at| from + at) {
+        let before = &text[..at];
+        if !(before.ends_with("e.g") || before.ends_with("i.e")) {
+            return &text[..=at];
+        }
+        from = at + 2;
+    }
+    text
 }
 
 /// Runs `detente agent TOOL [ARGS]` (CLI-12) as named session `session` (AGENT-10).
@@ -1213,6 +1223,20 @@ fn open_gui(_path: Option<PathBuf>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_sentences_skip_abbreviations() {
+        assert_eq!(first_sentence("Show a file. Then more."), "Show a file.");
+        assert_eq!(
+            first_sentence("Walk through, e.g. a review. More."),
+            "Walk through, e.g. a review."
+        );
+        assert_eq!(
+            first_sentence("Add findings (e.g. a review)"),
+            "Add findings (e.g. a review)"
+        );
+        assert_eq!(first_sentence("No period at all"), "No period at all");
+    }
 
     #[test]
     fn a_path_opens_the_gui_and_commands_still_parse() {
