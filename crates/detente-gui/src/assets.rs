@@ -8,6 +8,7 @@ use gpui::{AssetSource, SharedString};
 gpui::assets::icon_assets!(
     Extra,
     [
+        CheckCheck,
         ChevronsDownUp,
         Circle,
         CircleDot,
@@ -22,6 +23,9 @@ gpui::assets::icon_assets!(
         FileLock,
         FileTerminal,
         Columns2,
+        Pencil,
+        SkipForward,
+        WandSparkles,
         GitMerge,
         GitPullRequestClosed,
         GitPullRequestDraft,
@@ -98,6 +102,15 @@ mod tests {
             IconName::PanelRightClose,
             IconName::PanelRightOpen,
             IconName::RefreshCw,
+            IconName::Ban,
+            IconName::Check,
+            IconName::CheckCheck,
+            IconName::Pencil,
+            IconName::Play,
+            IconName::SkipForward,
+            IconName::TriangleAlert,
+            IconName::Undo2,
+            IconName::WandSparkles,
             IconName::X,
         ];
         for icon in drawn {

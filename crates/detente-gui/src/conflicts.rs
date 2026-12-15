@@ -7,9 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use detente_core::git::{self, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, Region, Session, State};
+use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Editor, EditorState, Escape};
-use gpui::component::{ActiveTheme, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use std::ops::Range;
 
 use detente_core::navigate::{Location, is_word};
@@ -690,92 +691,282 @@ impl ConflictView {
         self.go(cursor);
     }
 
-    fn toolbar(&self) -> impl IntoElement {
-        let button = |id: &'static str, label: &'static str, action: Box<dyn gpui::Action>| {
+    /// The actions, grouped: the magic wand, stepping through conflicts, what to take for the
+    /// current one, editing and marking the file, and the operation's own steps on the right.
+    /// Each button's tooltip shows its key.
+    fn toolbar(&self, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let context = Some(crate::CONFLICTS_CONTEXT);
+        let button = |id: &'static str, tip: &'static str, action: Box<dyn gpui::Action>| {
             Button::new(id)
                 .ghost()
-                .label(label)
+                .small()
+                .tooltip_with_action(tip, &*action, context)
                 .on_click(move |_, window, cx| {
                     window.dispatch_action(action.boxed_clone(), cx);
                 })
         };
+        let separator = || div().flex_none().w(px(1.)).h(px(16.)).mx_1().bg(border);
+        // The current conflict's choice, shown chosen in the control.
+        let chosen = self.cursor.and_then(|c| {
+            match self.session.files.get(c.file)?.regions.get(c.region)? {
+                Region::Conflict {
+                    state: State::Chosen(choice),
+                    ..
+                } => Some(choice.clone()),
+                _ => None,
+            }
+        });
+        // Marking is the next step once the shown file has nothing open.
+        let ready = !self.staged.contains(&self.file)
+            && self
+                .session
+                .files
+                .get(self.file)
+                .is_some_and(|f| f.open().count() == 0);
+        // What the result takes for the current conflict, as one segmented control.
+        let take = h_flex()
+            .gap(px(2.))
+            .p(px(1.))
+            .rounded_md()
+            .border_1()
+            .border_color(border)
+            .children(
+                [
+                    (
+                        "ours",
+                        "Ours",
+                        "Take ours",
+                        Choice::Ours,
+                        Box::new(AcceptOurs) as Box<dyn gpui::Action>,
+                    ),
+                    (
+                        "theirs",
+                        "Theirs",
+                        "Take theirs",
+                        Choice::Theirs,
+                        Box::new(AcceptTheirs),
+                    ),
+                    (
+                        "ours-theirs",
+                        "Ours + theirs",
+                        "Take ours, then theirs",
+                        Choice::OursThenTheirs,
+                        Box::new(AcceptOursThenTheirs),
+                    ),
+                    (
+                        "theirs-ours",
+                        "Theirs + ours",
+                        "Take theirs, then ours",
+                        Choice::TheirsThenOurs,
+                        Box::new(AcceptTheirsThenOurs),
+                    ),
+                    (
+                        "base",
+                        "Base",
+                        "Take the base",
+                        Choice::Base,
+                        Box::new(AcceptBase),
+                    ),
+                ]
+                .map(|(id, label, tip, choice, action)| {
+                    button(id, tip, action)
+                        .xsmall()
+                        .label(label)
+                        .selected(chosen.as_ref() == Some(&choice))
+                }),
+            );
         h_flex()
+            .h(px(36.))
             .gap_1()
-            .p_1()
-            .child(button("wand", "Magic wand", Box::new(MagicWand)))
-            .child(button("previous", "Previous", Box::new(PreviousConflict)))
-            .child(button("next", "Next", Box::new(NextConflict)))
-            .child(button("ours", "Ours", Box::new(AcceptOurs)))
-            .child(button("theirs", "Theirs", Box::new(AcceptTheirs)))
-            .child(button(
-                "ours-theirs",
-                "Ours + theirs",
-                Box::new(AcceptOursThenTheirs),
-            ))
-            .child(button(
-                "theirs-ours",
-                "Theirs + ours",
-                Box::new(AcceptTheirsThenOurs),
-            ))
-            .child(button("base", "Base", Box::new(AcceptBase)))
-            .child(button("reopen", "Reopen", Box::new(Reopen)))
-            .child(button("edit", "Edit", Box::new(EditResult)))
-            .child(button("resolved", "Mark resolved", Box::new(MarkResolved)))
+            .px_2()
+            .child(
+                button(
+                    "wand",
+                    "Apply every obvious resolution",
+                    Box::new(MagicWand),
+                )
+                .icon(IconName::WandSparkles)
+                .label("Magic wand"),
+            )
+            .child(separator())
+            .child(
+                button("previous", "Previous conflict", Box::new(PreviousConflict))
+                    .icon(IconName::ChevronUp),
+            )
+            .child(
+                button("next", "Next conflict", Box::new(NextConflict)).icon(IconName::ChevronDown),
+            )
+            .child(separator())
+            .child(div().text_xs().text_color(muted).child("Take"))
+            .child(take)
+            .child(button("reopen", "Reopen the conflict", Box::new(Reopen)).icon(IconName::Undo2))
+            .child(separator())
+            .child(button("edit", "Edit the result", Box::new(EditResult)).icon(IconName::Pencil))
+            .child(
+                button("resolved", "Mark the file resolved", Box::new(MarkResolved))
+                    .when(ready, |b| b.primary())
+                    .icon(IconName::Check)
+                    .label("Mark resolved"),
+            )
             .when_some(self.operation, |bar, op| {
                 bar.child(div().flex_1())
-                    .child(button("continue", "Continue", Box::new(ContinueOperation)))
+                    .child(crate::chrome::chip(
+                        format!("{} in progress", op.command()),
+                        theme.info,
+                    ))
+                    .child(
+                        button(
+                            "continue",
+                            "Continue the operation",
+                            Box::new(ContinueOperation),
+                        )
+                        .primary()
+                        .icon(IconName::Play)
+                        .label("Continue"),
+                    )
                     .when(op.can_skip(), |bar| {
-                        bar.child(button("skip", "Skip", Box::new(SkipOperation)))
+                        bar.child(
+                            button("skip", "Skip this commit", Box::new(SkipOperation))
+                                .icon(IconName::SkipForward)
+                                .label("Skip"),
+                        )
                     })
-                    .child(button("abort", "Abort", Box::new(AbortOperation)))
+                    .child(
+                        button("abort", "Abort the operation", Box::new(AbortOperation))
+                            .icon(IconName::Ban)
+                            .label("Abort"),
+                    )
             })
     }
 
+    /// The unmerged files: each with its kind's icon, its name and directory, and how many
+    /// conflicts it has open, or a check once resolved (two once staged).
     fn file_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (active, muted, border) = (theme.list_active, theme.muted_foreground, theme.border);
+        let (active, hover, muted, border) = (
+            theme.list_active,
+            theme.list_hover,
+            theme.muted_foreground,
+            theme.border,
+        );
+        let (danger, success, warning) = (theme.danger, theme.success, theme.warning);
+        let row = |id: gpui::ElementId, path: &std::path::Path, icon: IconName| {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into(),
+            );
+            let dir = path
+                .parent()
+                .map(|p| p.display().to_string())
+                .filter(|d| !d.is_empty());
+            h_flex()
+                .id(id)
+                .h(px(24.))
+                .w_full()
+                .gap_2()
+                .px_2()
+                .rounded_sm()
+                .child(Icon::new(icon).xsmall().text_color(muted))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(div().flex_none().child(name))
+                        .children(dir.map(|d| {
+                            div()
+                                .min_w_0()
+                                .text_ellipsis()
+                                .overflow_hidden()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(d)
+                        })),
+                )
+        };
+        let open_total: usize = self.session.files.iter().map(|f| f.open().count()).sum();
         let files = self.session.files.iter().enumerate().map(|(i, f)| {
             let open = f.open().count();
             let state = if self.staged.contains(&i) {
-                "staged".to_owned()
+                Icon::new(IconName::CheckCheck)
+                    .xsmall()
+                    .text_color(success)
+                    .into_any_element()
             } else if open == 0 {
-                "resolved".to_owned()
+                Icon::new(IconName::Check)
+                    .xsmall()
+                    .text_color(success)
+                    .into_any_element()
             } else {
-                open.to_string()
+                crate::chrome::chip(open.to_string(), danger).into_any_element()
             };
-            div()
-                .id(("file", i))
-                .px_2()
-                .py_1()
+            let name = f
+                .path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            row(("file", i).into(), &f.path, crate::tree::file_icon(&name))
+                .cursor_pointer()
+                .hover(|d| d.bg(hover))
                 .when(i == self.file, |d| d.bg(active))
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .gap_2()
-                        .child(f.path.display().to_string())
-                        .child(div().text_color(muted).child(state)),
-                )
+                .child(div().flex_none().child(state))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select_file(i);
                     cx.notify();
                 }))
         });
-        let other = self.session.other.iter().map(|(path, _)| {
-            div()
-                .px_2()
-                .py_1()
-                .text_color(muted)
-                .child(format!("{} (not text)", path.display()))
-        });
+        let other = self
+            .session
+            .other
+            .iter()
+            .enumerate()
+            .map(|(i, (path, error))| {
+                row(("other", i).into(), path, IconName::TriangleAlert)
+                    .text_color(muted)
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .xsmall()
+                            .text_color(warning),
+                    )
+                    .tooltip({
+                        let error = format!("Not a text merge: {error}");
+                        move |window, cx| {
+                            gpui::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
+                        }
+                    })
+            });
+        let header = h_flex()
+            .justify_between()
+            .px_2()
+            .pt_1()
+            .pb_1()
+            .text_sm()
+            .text_color(muted)
+            .child("Conflicts")
+            .child(div().text_xs().child(match open_total {
+                0 => "all resolved".to_owned(),
+                1 => "1 open".to_owned(),
+                n => format!("{n} open"),
+            }));
         v_flex()
-            .id("files")
             .w(px(260.0))
             .h_full()
-            .overflow_y_scroll()
             .border_r_1()
             .border_color(border)
-            .children(files)
-            .children(other)
+            .child(header)
+            .child(
+                v_flex()
+                    .id("files")
+                    .flex_1()
+                    .min_h_0()
+                    .px_1()
+                    .overflow_y_scroll()
+                    .children(files)
+                    .children(other),
+            )
     }
 
     /// Row `i` of the shown file: region `i`'s ours, result, and theirs cells.
@@ -790,7 +981,8 @@ impl ConflictView {
             return div().into_any_element();
         };
         let theme = cx.theme();
-        let accent = theme.accent;
+        // The conflict acted on is outlined like the focused pane's tab.
+        let accent = theme.info;
         let (open_bg, auto_bg, chosen_bg, merged_bg) = (
             theme.danger.opacity(0.15),
             theme.success.opacity(0.15),
@@ -829,8 +1021,9 @@ impl ConflictView {
         let row = h_flex()
             .id(("region", i))
             .w_full()
-            .items_start()
-            .border_1()
+            // Each cell as tall as the row, so its color fills it.
+            .items_stretch()
+            .border_l_2()
             .border_color(if current {
                 accent
             } else {
@@ -992,7 +1185,7 @@ impl Render for ConflictView {
                         div()
                             .border_b_1()
                             .border_color(border)
-                            .child(self.toolbar()),
+                            .child(self.toolbar(cx)),
                     )
                     .child(
                         h_flex()
