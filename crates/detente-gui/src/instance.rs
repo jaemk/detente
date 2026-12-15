@@ -158,6 +158,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Proposed { window, .. }
         | Outcome::Layout { window, .. } => Some(*window),
         Outcome::Pong { .. }
+        | Outcome::Starting
         | Outcome::Snapshot { .. }
         | Outcome::Highlighted { .. }
         | Outcome::Cleared { .. }
@@ -183,6 +184,15 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         Command::Ping => Ok(Outcome::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
         }),
+        Command::Start { path } => {
+            let opening = crate::Start::for_path(&path).open(cx);
+            cx.spawn(async move |cx| match opening.await {
+                Ok(()) => cx.update(|cx| cx.activate(true)),
+                Err(error) => log::error!("could not open a window: {error:#}"),
+            })
+            .detach();
+            Ok(Outcome::Starting)
+        }
         Command::MarkReviewed { repo } => {
             let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
             let previous = repo.last_reviewed();

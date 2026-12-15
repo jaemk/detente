@@ -798,45 +798,43 @@ pub fn serve() -> anyhow::Result<()> {
     }
 }
 
-/// Runs the app on the repository containing `path` (a directory, or a file to show) until its
-/// window is closed.
-pub fn run(path: &Path) {
-    let (dir, file) = match path.parent() {
-        Some(parent) if path.is_file() => (parent, Some(path)),
-        _ => (path, None),
-    };
-    // `Path::parent` of a bare file name is empty.
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
-    // Conflicts show in their view; without any, a repository opens as a workspace showing
-    // its current state. A session that can't be read is said, not passed over.
-    enum Start {
-        Conflicts(Session, Repo),
-        Workspace(Repo, Option<std::path::PathBuf>),
-        Message(String),
-    }
-    let start = match Repo::discover(dir) {
-        Err(error) => Start::Message(error.to_string()),
-        Ok(repo) => match Session::load(&repo) {
+/// What `detente PATH` opens for the repository containing `path` (a directory, or a file to
+/// show): conflicts show in their view; without any, the repository opens as a workspace
+/// showing its current state. A session that can't be read is said, not passed over.
+pub enum Start {
+    Conflicts(Session, Repo),
+    Workspace(Repo, Option<std::path::PathBuf>),
+    Message(String),
+}
+
+impl Start {
+    pub fn for_path(path: &Path) -> Self {
+        let (dir, file) = match path.parent() {
+            Some(parent) if path.is_file() => (parent, Some(path)),
+            _ => (path, None),
+        };
+        // `Path::parent` of a bare file name is empty.
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        match Repo::discover(dir) {
             Err(error) => Start::Message(error.to_string()),
-            Ok(session) if session.files.is_empty() && session.other.is_empty() => {
-                let file = file.and_then(|file| start::within(&repo, file));
-                Start::Workspace(repo, file)
-            }
-            Ok(session) => Start::Conflicts(session, repo),
-        },
-    };
-    application().run(move |cx| {
-        init(cx);
-        watch_settings(cx);
-        lsp::init(cx);
-        if let Err(error) = serve_socket(cx) {
-            log::error!("not serving the socket: {error:#}");
+            Ok(repo) => match Session::load(&repo) {
+                Err(error) => Start::Message(error.to_string()),
+                Ok(session) if session.files.is_empty() && session.other.is_empty() => {
+                    let file = file.and_then(|file| start::within(&repo, file));
+                    Start::Workspace(repo, file)
+                }
+                Ok(session) => Start::Conflicts(session, repo),
+            },
         }
-        let opening: Task<anyhow::Result<()>> = match start {
+    }
+
+    /// Opens its window.
+    pub fn open(self, cx: &mut App) -> Task<anyhow::Result<()>> {
+        match self {
             Start::Conflicts(session, repo) => {
                 let opening = conflicts::open(session, Some(repo), cx);
                 cx.spawn(async move |_| opening.await.map(drop))
@@ -851,7 +849,22 @@ pub fn run(path: &Path) {
                 });
                 cx.spawn(async move |_| opening.await.map(drop))
             }
-        };
+        }
+    }
+}
+
+/// Runs the app on the repository containing `path` (a directory, or a file to show) until its
+/// window is closed.
+pub fn run(path: &Path) {
+    let start = Start::for_path(path);
+    application().run(move |cx| {
+        init(cx);
+        watch_settings(cx);
+        lsp::init(cx);
+        if let Err(error) = serve_socket(cx) {
+            log::error!("not serving the socket: {error:#}");
+        }
+        let opening = start.open(cx);
         cx.spawn(async move |cx| {
             let opened = opening.await;
             cx.update(|cx| match opened {

@@ -508,6 +508,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<u64>,
     },
+    /// Opens the repository containing `path` (a directory, or a file to show) as `detente PATH`
+    /// does (CLI-1): its conflicts in a conflict window, else a new window showing its work tree.
+    Start { path: PathBuf },
     /// Brings the window to the foreground, or, when the settings turn that off (WORKSP-7),
     /// asks for the user's attention instead.
     Raise,
@@ -679,6 +682,8 @@ pub enum Outcome {
     Pong {
         version: String,
     },
+    /// A window is opening for `start`.
+    Starting,
     /// The review snapshot recorded, and the one before it.
     Snapshot {
         commit: String,

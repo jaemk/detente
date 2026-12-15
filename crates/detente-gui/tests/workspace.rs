@@ -205,6 +205,21 @@ fn new_windows_and_window_ids(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn start_opens_a_repository_as_detente_path_does(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let repo = repo();
+    let file = repo.path().join("b.rs");
+    let started = run(cx, Target::Focused, Command::Start { path: file });
+    assert_eq!(started, Ok(Outcome::Starting));
+    cx.run_until_parked();
+    let shown = tabs(cx);
+    assert_eq!(shown.len(), 1, "a window opened");
+    let (tabs, active) = &shown[0];
+    let tab = tabs.get(*active);
+    assert_eq!(tab.map(|t| t.1.clone()), Some(PathBuf::from("b.rs")));
+}
+
+#[gpui::test]
 fn bad_paths_are_refused(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
