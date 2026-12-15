@@ -118,14 +118,16 @@ marked. Selecting a line or range adds a comment; a comment can include a sugges
 Built: the review threads are read with the pull request (`detente_core::github::ReviewThread`:
 side, lines, resolved, outdated, and the first 100 comments of each). The shown file's threads
 show under the last line each is on (outdated ones after the last line), each with its lines,
-its comments as Markdown, and whether it is resolved or outdated. The thread at the cursor is
+its comments as Markdown under each author's avatar and name, and chips for resolved,
+outdated, and pending comments. The thread at the cursor is
 outlined, and clicking one goes to its first line. Each thread has Resolve (or Unresolve),
 which changes it at once and then on GitHub, going back with the error shown when GitHub
 refuses, and Reply, which opens a box under its comments: Reply now posts the reply right away
 and Add to review adds it to the pending review (REVIEW-6); either adds it to the thread once
 GitHub has it, and when GitHub refuses, the box keeps the text and the error is shown
 (`crates/detente-gui/tests/pulls.rs`). Resolved threads show one line (where, the first
-author, and the comment count) with Show, which expands them, and Hide collapses them again;
+author, and the comment count) with a show button, which expands them, and a hide button
+collapses them again;
 a thread resolved here collapses, and one being replied to shows in full. New comments are
 REVIEW-6; the new comment box's Suggest adds the new lines it is on in a `suggestion` block
 (refused when the last line is removed), and comments show such blocks headed "Suggested

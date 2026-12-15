@@ -143,10 +143,10 @@ scenario_open() {
   shot find "above the editor, a picker titled '1 file, 1 line for new' with a box holding 'new' under it; a 'Files' heading with src/new.rs, then a heading for src/new.rs with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines"
   key Escape
   # The side panel's '>', in a strip down its left edge beside the Activity heading.
-  gui click 1156 88
+  gui click 1151 112
   sleep 0.3
   shot side-hidden "the side panel is only a narrow strip on the right with a '<' button at its top, level with where '>' was; the code view is wider"
-  gui click 1486 88
+  gui click 1486 112
   sleep 0.3
   shot side-shown "the side panel is back: a '>' at the top of a strip down its left edge, level with 'Activity 3', the panel's lines to its right"
 }
@@ -168,7 +168,7 @@ scenario_diff() {
   r=$(gui send '{"command":"get_layout"}')
   check "F8 shows the next file" "$r" '.views[0].path == "src/new.rs"'
   shot new "diff of src/new.rs, all added; src/new.rs selected in the file list"
-  gui click 553 118
+  gui click 588 142
   sleep 0.5
   shot tree "Tree checked: the file list shows 'v src/' with lib.rs and new.rs indented under it, new.rs selected"
 }
@@ -217,13 +217,13 @@ scenario_pull() {
   shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (description shown as selected, threads '2/3', conversation '5', refresh, GitHub) and a filled Review, description with bold and a list; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) +2 -2 with a green check, new.rs (src) +3 with a dot for changed since viewed; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 775 554
   sleep 0.5
-  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled, with Reply and Resolve buttons"
-  gui click 732 644
+  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar and bold name, a rule between them, and Reply and Resolve with icons"
+  gui click 740 592
   sleep 0.5
   gui type "Scaling is the point."
   sleep 0.5
   shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Reply now (primary), Add to review, Cancel, and Resolve"
-  gui click 747 750
+  gui click 740 680
   sleep 1
   shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token: ...' in red"
   focus
@@ -236,41 +236,41 @@ scenario_pull() {
   gui type "Is 3 right?"
   sleep 0.5
   shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; status bar has a Comment button"
-  gui click 1096 159
+  gui click 1104 168
   sleep 0.5
   gui type "Mostly fine."
   sleep 0.5
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
-  gui click 683 312
+  gui click 635 289
   sleep 0.3
-  gui click 868 159
+  gui click 1017 168
   sleep 0.5
   shot conversation "the header's conversation button (now selected, beside refresh and GitHub) opened a panel right of the diff: Checks 'failure' in red with test (failure, red) and lint (success, green); Reviewers reviewer 'changes requested' (red) and core 'requested'; Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in green; reviewer: Why multiply here?, without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in yellow; ghost: Typo.); the Timeline below them, scrolled; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
-  gui click 760 383
+  gui click 680 432
   key F7
   sleep 0.5
-  shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and Show"
-  gui click 930 718
+  shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
+  gui click 940 606
   sleep 0.5
   shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
   # Go to code is below the panel's fold.
   gui scroll 1000 600 3
   sleep 0.3
-  gui click 944 575
+  gui click 960 490
   sleep 0.5
-  shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with Hide and Unresolve)"
-  gui click 1077 412
+  shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
+  gui click 1080 362
   sleep 0.5
   shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'ghost: Typo.') in Threads, still '2 open of 3'"
-  gui click 455 370
+  gui click 510 311
   sleep 0.5
   shot unviewed "with Unviewed checked (beside the 'Filter: path, *.rs, !test' box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
-  gui click 1050 600
+  gui click 1000 522
   sleep 0.5
   shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
   # The header's Threads button, left of Conversation (which is open and takes its place).
-  gui click 745 159
+  gui click 975 168
   sleep 0.5
   shot threads "the header's threads button (now selected) replaced the conversation with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Unresolved only, then the three threads (src/lib.rs:12 open, src/lib.rs:80 resolved and still open in a card from the earlier click, src/lib.rs:5 outdated); no checks, reviewers, or timeline"
 }

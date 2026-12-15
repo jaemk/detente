@@ -3245,21 +3245,35 @@ impl DiffView {
                 (_, Some(end)) => format!("{side}line {end}"),
                 (_, None) => format!("was {side}line {}", line(thread.original_line)),
             };
-            let tags = [
-                thread.outdated.then_some("outdated"),
-                thread.resolved.then_some("resolved"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", ");
+            let (success, fg) = (theme.success, theme.foreground);
+            let tags = || {
+                [
+                    thread
+                        .outdated
+                        .then(|| crate::chrome::chip("outdated", warning)),
+                    thread
+                        .resolved
+                        .then(|| crate::chrome::chip("resolved", success)),
+                ]
+                .into_iter()
+                .flatten()
+            };
             let here = rows.as_ref().is_some_and(|r| r.contains(&at));
             let toggle = thread.resolved.then(|| {
                 let collapsed = self.collapsed(i);
                 Button::new(("toggle-thread", i))
                     .ghost()
                     .xsmall()
-                    .label(if collapsed { "Show" } else { "Hide" })
+                    .icon(if collapsed {
+                        IconName::ChevronsUpDown
+                    } else {
+                        IconName::ChevronsDownUp
+                    })
+                    .tooltip(if collapsed {
+                        "Show the thread"
+                    } else {
+                        "Hide the thread"
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         let result = this.toggle_thread(i, cx);
@@ -3289,8 +3303,13 @@ impl DiffView {
                     .border_color(if here { info } else { border })
                     .when(here, |d| d.bg(active))
                     .opacity(0.7)
+                    .items_center()
                     .text_xs()
                     .text_color(muted)
+                    .child(Icon::new(IconName::MessageSquare).xsmall())
+                    .child(div().flex_none().child(lines))
+                    .children(tags())
+                    .child(crate::chrome::avatar(&author))
                     .child(
                         div()
                             .flex_1()
@@ -3298,7 +3317,7 @@ impl DiffView {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(format!("{lines}   {tags}   {author}   {count}")),
+                            .child(format!("{author}   {count}")),
                     )
                     .children(toggle.map(|t| div().flex_none().child(t)))
                     .when(rows.is_some(), |d| {
@@ -3316,23 +3335,31 @@ impl DiffView {
                     let commit = self
                         .suggestion(i, j)
                         .map(|_| self.commit_button(i, j, &comment.id, cx));
+                    let author = comment.author.clone().unwrap_or("ghost".into());
                     v_flex()
                         .gap_1()
+                        .when(j > 0, |d| d.pt_2().border_t_1().border_color(border))
                         .child(
                             h_flex()
                                 .gap_2()
+                                .items_center()
                                 .text_xs()
-                                .text_color(muted)
-                                .child(comment.author.clone().unwrap_or("ghost".into()))
+                                .child(crate::chrome::avatar(&author))
+                                .child(div().font_semibold().text_color(fg).child(author))
                                 .when(comment.pending, |d| {
-                                    d.child(div().text_color(warning).child("pending"))
+                                    d.child(crate::chrome::chip("pending", warning))
                                 }),
                         )
-                        .child(TextView::markdown(
-                            ("thread-comment", i * 1000 + j),
-                            review::shown_body(&comment.body),
-                        ))
-                        .children(commit)
+                        .child(
+                            v_flex()
+                                .pl(px(26.))
+                                .gap_1()
+                                .child(TextView::markdown(
+                                    ("thread-comment", i * 1000 + j),
+                                    review::shown_body(&comment.body),
+                                ))
+                                .children(commit),
+                        )
                 })
                 .collect();
             v_flex()
@@ -3350,10 +3377,13 @@ impl DiffView {
                 .child(
                     h_flex()
                         .gap_2()
+                        .items_center()
                         .text_xs()
                         .text_color(muted)
+                        .child(Icon::new(IconName::MessageSquare).xsmall())
                         .child(lines)
-                        .child(div().flex_1().child(tags))
+                        .children(tags())
+                        .child(div().flex_1())
                         .children(toggle),
                 )
                 .children(comments)
@@ -3404,6 +3434,11 @@ impl DiffView {
         let resolve = Button::new(("resolve", i))
             .ghost()
             .small()
+            .icon(if resolved {
+                IconName::Undo2
+            } else {
+                IconName::Check
+            })
             .label(if resolved { "Unresolve" } else { "Resolve" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -3416,6 +3451,7 @@ impl DiffView {
             let reply = Button::new(("reply", i))
                 .ghost()
                 .small()
+                .icon(IconName::Reply)
                 .label("Reply")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -3428,7 +3464,7 @@ impl DiffView {
                 }));
             return h_flex()
                 .flex_wrap()
-                .gap_2()
+                .gap_1()
                 .child(reply)
                 .child(resolve)
                 .into_any_element();
