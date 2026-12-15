@@ -6,10 +6,10 @@ use std::process::Command;
 use detente_core::git::Repo;
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
-use detente_gui::conflicts::{self, ConflictView, Side};
+use detente_gui::conflicts::{self, ConflictView, Side, display, display_styles};
 use detente_gui::{
-    AbortOperation, AcceptOurs, ContinueOperation, EditResult, GoBack, GoForward, MagicWand,
-    MarkResolved, SkipOperation,
+    AbortOperation, AcceptOurs, AcceptTheirs, ContinueOperation, EditResult, GoBack, GoForward,
+    MagicWand, MarkResolved, SkipOperation,
 };
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 
@@ -58,6 +58,57 @@ fn opens_at_the_first_conflict(cx: &mut TestAppContext) {
         assert_eq!((v.file, v.cursor), (0, at(0, 0)));
         assert_eq!(v.status, "4 conflicts left");
     });
+}
+
+#[gpui::test]
+fn cells_are_highlighted_by_the_file_s_language(cx: &mut TestAppContext) {
+    let file = |name: &str| {
+        FileResolution::new(name.into(), "let x = 1;\n", "let x = 2;\n", "let x = 3;\n")
+    };
+    let session = Session {
+        files: vec![file("a.rs")],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    let styled = |v: &ConflictView, side: Side, text: &str| -> Vec<String> {
+        v.cell_styles(0, 0, side, text, false)
+            .into_iter()
+            .map(|(r, _)| text[r].to_owned())
+            .collect()
+    };
+    view.update(cx, |v, cx| {
+        v.highlight(0, Side::Ours, cx);
+        let ours = styled(v, Side::Ours, "let x = 2;\n");
+        assert!(ours.contains(&"let".to_owned()), "{ours:?}");
+        assert!(ours.contains(&"2".to_owned()), "{ours:?}");
+        // Text that is not the cell's gets none.
+        assert!(styled(v, Side::Ours, "fn f() {}").is_empty());
+    });
+    // A changed column is highlighted again when the view draws.
+    cx.dispatch_action(AcceptTheirs);
+    cx.run_until_parked();
+    view.update(cx, |v, _| {
+        let result = styled(v, Side::Result, "let x = 3;\n");
+        assert!(result.contains(&"3".to_owned()), "{result:?}");
+    });
+}
+
+#[test]
+fn collapsed_text_keeps_the_styles_of_the_lines_it_shows() {
+    let text: String = (0..10).map(|i| format!("let a = {i};\n")).collect();
+    // "let" on each line, with the text at 5 in a larger one.
+    let styles: Vec<_> = (0..10)
+        .map(|i| (5 + 11 * i..5 + 11 * i + 3, gpui::HighlightStyle::default()))
+        .collect();
+    let shown = display(&text, true);
+    let styled: Vec<_> = display_styles(&text, true, 5, &styles)
+        .into_iter()
+        .map(|(r, _)| r)
+        .collect();
+    assert_eq!(styled.len(), 6, "{shown:?} {styled:?}");
+    let lines: Vec<usize> = shown.match_indices("let").map(|(at, _)| at).collect();
+    assert_eq!(styled.iter().map(|r| r.start).collect::<Vec<_>>(), lines);
+    assert!(styled.iter().all(|r| &shown[r.clone()] == "let"));
 }
 
 #[gpui::test]
