@@ -21,12 +21,21 @@ use crate::navigate::Location;
 use crate::settings;
 
 /// A language with a server: its name in the settings, its files' extensions with the
-/// language id each is opened as, and the command of its default server.
+/// language id each is opened as, the command of its default server, and how that server is
+/// installed: a command that installs it (empty when the system's package manager does), and
+/// what to tell the user.
 pub struct Language {
     pub name: &'static str,
     pub extensions: &'static [(&'static str, &'static str)],
     pub command: &'static [&'static str],
+    pub install: &'static [&'static str],
+    pub how: &'static str,
 }
+
+/// How clangd is installed: with the system's package manager.
+const CLANGD: &str = "Install it with your package manager: `xcode-select --install` on macOS, \
+                      `apt install clangd` on Debian and Ubuntu, `dnf install clang-tools-extra` \
+                      on Fedora.";
 
 /// The languages with servers, and the servers started for them by default when found.
 pub const LANGUAGES: &[Language] = &[
@@ -34,16 +43,22 @@ pub const LANGUAGES: &[Language] = &[
         name: "rust",
         extensions: &[("rs", "rust")],
         command: &["rust-analyzer"],
+        install: &["rustup", "component", "add", "rust-analyzer"],
+        how: "Install it with `rustup component add rust-analyzer`.",
     },
     Language {
         name: "go",
         extensions: &[("go", "go")],
         command: &["gopls"],
+        install: &["go", "install", "golang.org/x/tools/gopls@latest"],
+        how: "Install it with `go install golang.org/x/tools/gopls@latest`.",
     },
     Language {
         name: "python",
         extensions: &[("py", "python"), ("pyi", "python")],
         command: &["pyright-langserver", "--stdio"],
+        install: &["npm", "install", "-g", "pyright"],
+        how: "Install it with `npm install -g pyright`.",
     },
     Language {
         name: "typescript",
@@ -54,6 +69,14 @@ pub const LANGUAGES: &[Language] = &[
             ("tsx", "typescriptreact"),
         ],
         command: &["typescript-language-server", "--stdio"],
+        install: &[
+            "npm",
+            "install",
+            "-g",
+            "typescript-language-server",
+            "typescript",
+        ],
+        how: "Install it with `npm install -g typescript-language-server typescript`.",
     },
     Language {
         name: "javascript",
@@ -64,11 +87,21 @@ pub const LANGUAGES: &[Language] = &[
             ("jsx", "javascriptreact"),
         ],
         command: &["typescript-language-server", "--stdio"],
+        install: &[
+            "npm",
+            "install",
+            "-g",
+            "typescript-language-server",
+            "typescript",
+        ],
+        how: "Install it with `npm install -g typescript-language-server typescript`.",
     },
     Language {
         name: "c",
         extensions: &[("c", "c"), ("h", "c")],
         command: &["clangd"],
+        install: &[],
+        how: CLANGD,
     },
     Language {
         name: "cpp",
@@ -81,6 +114,8 @@ pub const LANGUAGES: &[Language] = &[
             ("hxx", "cpp"),
         ],
         command: &["clangd"],
+        install: &[],
+        how: CLANGD,
     },
 ];
 
@@ -94,6 +129,15 @@ pub fn language_of(path: &Path) -> Option<(&'static Language, &'static str)> {
             .find(|(e, _)| e.eq_ignore_ascii_case(extension))?;
         Some((language, *id))
     })
+}
+
+/// Whether `program` can be run: a path to a file, or a name found in a `PATH` directory.
+pub fn on_path(program: &str) -> bool {
+    if Path::new(program).components().count() > 1 {
+        return Path::new(program).is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 /// How long a server has to answer `initialize`.
@@ -907,6 +951,13 @@ impl Servers {
     fn not_starting(&self, key: &(PathBuf, Vec<String>)) {
         let mut starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
         starting.remove(key);
+    }
+
+    /// Forgets that the servers run by `command` failed to start, so they are tried again (once
+    /// the server is installed).
+    pub fn forget_failed(&self, command: &[String]) {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        running.retain(|(_, c), slot| c != command || !slot.get().is_some_and(|s| s.is_err()));
     }
 
     /// The running servers of the work tree at `root`.

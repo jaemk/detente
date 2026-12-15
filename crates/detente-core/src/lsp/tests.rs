@@ -464,6 +464,10 @@ fn servers_start_once_from_the_settings_and_remember_failures() {
         ],
         "each started once, a failure not tried again"
     );
+    // Until the failure is forgotten (the server was installed).
+    servers.forget_failed(&["missing".to_owned()]);
+    assert!(servers.get(&root, go).is_err());
+    assert_eq!(started.lock().unwrap().len(), 4, "tried again");
 
     servers.set_settings(settings::Lsp {
         enabled: false,
@@ -520,4 +524,23 @@ fn servers_start_in_the_background_once() {
     assert!(failed.unwrap_err().contains("could not start gopls"));
     assert!(!servers.start(&root, go, report()), "failed");
     assert_eq!(starts.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn every_language_says_how_its_server_is_installed() {
+    for language in LANGUAGES {
+        assert!(language.how.starts_with("Install it "), "{}", language.name);
+        if !language.install.is_empty() {
+            let install = language.install.join(" ");
+            assert!(
+                language.how.contains(&format!("`{install}`")),
+                "{}",
+                language.name
+            );
+        }
+    }
+    assert!(on_path("sh"), "found on PATH");
+    assert!(on_path("/bin/sh"), "a path to a file");
+    assert!(!on_path("detente-no-such-server"));
+    assert!(!on_path("/bin/detente-no-such-server"));
 }

@@ -558,3 +558,102 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
     let problem = vcx.update(|_, cx| view.read(cx).problem().cloned());
     assert_eq!(problem.map(|p| p.message), Some("no `hélper`".to_owned()));
 }
+
+/// Servers whose command for rust is a program that is not installed, started by `start`.
+fn not_installed(start: Box<detente_core::lsp::Starter>) -> Arc<Servers> {
+    let settings = Lsp {
+        servers: [("rust".into(), vec!["detente-no-such-server".into()])].into(),
+        ..Lsp::default()
+    };
+    Arc::new(Servers::with_starter(settings, start))
+}
+
+/// Waits until a missing server is listed.
+fn wait_missing(vcx: &mut VisualTestContext) -> detente_gui::lsp::Missing {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        vcx.run_until_parked();
+        if let Some(missing) = vcx.update(|_, cx| detente_gui::lsp::first_missing(cx)) {
+            return missing;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the missing server was not listed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn a_server_that_is_not_installed_is_offered_to_install(cx: &mut TestAppContext) {
+    use detente_gui::lsp::{Install, MissingServers, first_missing};
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let starts = Arc::new(Mutex::new(0));
+    let counted = starts.clone();
+    let servers = not_installed(Box::new(move |command: &[String], root: &Path| {
+        let mut starts = counted.lock().unwrap();
+        *starts += 1;
+        if *starts == 1 {
+            return Err(format!("could not start {}", command[0]));
+        }
+        let (client, _) = fake::client(root, "utf-16", |_, _| Some(Value::Null))?;
+        Ok(client)
+    }));
+    let (_view, vcx) = open(cx, &servers, repo, None, at("main.rs", 1, 4));
+
+    // A server from the settings is not installed for the user; they are told how.
+    let missing = wait_missing(vcx);
+    assert_eq!(missing.program(), "detente-no-such-server");
+    assert_eq!(missing.install, None);
+    assert_eq!(missing.state, Install::Asking);
+    assert!(missing.how.contains("lsp.servers.rust"), "{}", missing.how);
+
+    // An install that fails says why.
+    let command = missing.command.clone();
+    let install = |vcx: &mut VisualTestContext, with: &[&str]| {
+        let with: Vec<String> = with.iter().map(|s| s.to_string()).collect();
+        vcx.update(|_, cx| {
+            cx.global_mut::<MissingServers>().missing[0].install = Some(with);
+            detente_gui::lsp::install(&command, cx);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            vcx.run_until_parked();
+            let state = vcx.update(|_, cx| first_missing(cx).map(|m| m.state));
+            if state != Some(Install::Installing) {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "the install did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let failed = install(vcx, &["sh", "-c", "echo nope >&2; exit 1"]);
+    assert_eq!(failed, Some(Install::Failed("nope".into())));
+
+    // An install that works starts the server again for the file.
+    assert_eq!(install(vcx, &["true"]), None, "no longer missing");
+    wait_running(&servers, &root, "main.rs");
+    assert_eq!(*starts.lock().unwrap(), 2);
+}
+
+#[gpui::test]
+fn a_missing_server_the_user_dismissed_is_not_offered_again(cx: &mut TestAppContext) {
+    use detente_gui::lsp::{dismiss_missing, first_missing};
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let servers = not_installed(Box::new(|command: &[String], _: &Path| {
+        Err(format!("could not start {}", command[0]))
+    }));
+    let (_view, vcx) = open(cx, &servers, repo, None, at("main.rs", 1, 4));
+    let command = wait_missing(vcx).command;
+    vcx.update(|_, cx| dismiss_missing(&command, cx));
+    assert!(vcx.update(|_, cx| first_missing(cx)).is_none());
+
+    // Failing to start again does not offer it again.
+    servers.forget_failed(&command);
+    vcx.update(|_, cx| detente_gui::lsp::start(&root, Path::new("main.rs"), cx));
+    std::thread::sleep(Duration::from_millis(100));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| first_missing(cx)).is_none());
+}

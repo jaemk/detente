@@ -52,7 +52,12 @@ token comes from without printing it (`detente_core::github::find_token`, tests 
   *(planned)*: NAVIGA-6 reads declarations by indentation.
 - Go to definition, references, and hover from language servers (LSP) when one is installed
   for the language, started per work tree when one of its files is shown (NAVIGA-8), and their
-  diagnostics in the code view (NAVIGA-10).
+  diagnostics in the code view (NAVIGA-10). A server whose program is not on `PATH` is offered
+  to install in a bar over each window (`lsp::Missing`): the default server's install command
+  (`Language::install`), run on Install, which then starts the server for the file that asked
+  for it, or says why it failed; Copy Command copies it; the close button stops asking until
+  the app restarts. A server the system's package manager installs (clangd), or a command from
+  the settings, is described (`Language::how`) without an Install button.
 - Without a language server, a symbol index of the work tree answers definition and reference
   queries by name. Built as a search of the revision (`git grep`, NAVIGA-1 and NAVIGA-2); a
   tree-sitter index *(planned)*.
