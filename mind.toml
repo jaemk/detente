@@ -1,0 +1,9 @@
+# The repository as a mind source (AGENT-10): `mind meld jaemk/detente` installs the detente
+# skill (skills/detente), which drives the app with `detente agent`. Consumers follow the vX.Y.Z
+# releases, so the skill matches the released binary, and take each new release (new 0.x minors
+# included).
+[source]
+description = "detente: the skill for driving the detente code review window with `detente agent`"
+release-tags = "v{version}"
+pin-version = "*"
+min-mind-version = "0.33"
