@@ -6,8 +6,8 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
+use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{AnyElement, Context, Entity, Hsla, SharedString, Window, div, prelude::*, px};
 
 use crate::diff::GitHub;
 use crate::workspace::Workspace;
@@ -333,12 +333,13 @@ impl Workspace {
     /// The list panel's view of the shown issue.
     pub(crate) fn issue_panel(&self, shown: &ShownIssue, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger, success, tint, border) = (
+        let (muted, danger, success, tint, border, fg) = (
             theme.muted_foreground,
             theme.danger,
             theme.success,
             theme.sidebar,
             theme.border,
+            theme.foreground,
         );
         let url = shown.issue.as_ref().map(|issue| issue.url.clone());
         let header = h_flex()
@@ -349,7 +350,9 @@ impl Workspace {
                 Button::new("issue-back")
                     .ghost()
                     .xsmall()
-                    .label("< Issues")
+                    .icon(IconName::ChevronLeft)
+                    .label("Issues")
+                    .tooltip("Back to the issues")
                     .on_click(cx.listener(|this, _, window, cx| this.close_issue(window, cx))),
             )
             .child(
@@ -375,23 +378,26 @@ impl Workspace {
             );
         let mut body = v_flex().gap_2().child(header);
         if let Some(issue) = &shown.issue {
-            let state = div()
-                .text_color(if issue.state == "open" {
-                    success
-                } else {
-                    muted
-                })
-                .child(issue.state.clone());
-            let mut about = format!(
-                "#{} opened by {} on {}",
-                issue.number,
-                issue.author.as_deref().unwrap_or("someone"),
-                date(&issue.created_at)
-            );
-            if !issue.assignees.is_empty() {
-                about.push_str(&format!(", assigned to {}", issue.assignees.join(", ")));
-            }
-            let card = |id: (&'static str, usize), who: String, text: String| {
+            let open = issue.state == "open";
+            let state =
+                crate::chrome::chip(issue.state.clone(), if open { success } else { muted });
+            let author = issue.author.clone().unwrap_or("someone".into());
+            let about = (!issue.assignees.is_empty()).then(|| {
+                h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("assigned to")
+                    .children(issue.assignees.iter().map(|name| {
+                        h_flex()
+                            .gap_1()
+                            .child(crate::chrome::avatar(name))
+                            .child(div().text_color(fg).child(name.clone()))
+                    }))
+            });
+            // Who wrote it and when, over what they wrote.
+            let card = |id: (&'static str, usize), who: String, when: String, text: String| {
                 v_flex()
                     .gap_1()
                     .p_2()
@@ -399,22 +405,43 @@ impl Workspace {
                     .border_1()
                     .border_color(border)
                     .rounded_md()
-                    .child(div().text_xs().text_color(muted).child(who))
-                    .child(TextView::markdown(id, text))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_xs()
+                            .child(crate::chrome::avatar(&who))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_semibold()
+                                    .text_color(fg)
+                                    .child(who),
+                            )
+                            .child(div().flex_none().text_color(muted).child(when)),
+                    )
+                    .child(div().pl(px(26.)).child(TextView::markdown(id, text)))
             };
             body = body
                 .child(
                     h_flex()
+                        .items_start()
                         .gap_2()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .child(state)
-                        .child(issue.title.clone()),
+                        .child(div().pt(px(2.)).child(state))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_semibold()
+                                .child(format!("#{} {}", issue.number, issue.title)),
+                        ),
                 )
-                .child(div().text_xs().text_color(muted).child(about))
+                .children(about)
                 .child(self.issue_labels(shown, issue, cx))
                 .child(card(
                     ("issue-body", issue.number as usize),
-                    "Description".into(),
+                    author,
+                    format!("opened {}", date(&issue.created_at)),
                     if issue.body.is_empty() {
                         "_No description._".into()
                     } else {
@@ -425,16 +452,16 @@ impl Workspace {
                     let Event::Comment { body, .. } = &item.event else {
                         return None;
                     };
-                    let who = format!(
-                        "{} on {}",
-                        item.actor.as_deref().unwrap_or("someone"),
-                        date(&item.at)
-                    );
-                    Some(card(("issue-comment", i), who, body.clone()))
+                    let who = item.actor.clone().unwrap_or("someone".into());
+                    Some(card(
+                        ("issue-comment", i),
+                        who,
+                        date(&item.at).into(),
+                        body.clone(),
+                    ))
                 }))
                 .child(Textarea::new(&shown.reply))
                 .child({
-                    let open = issue.state == "open";
                     h_flex()
                         .justify_end()
                         .gap_2()
@@ -442,6 +469,11 @@ impl Workspace {
                             Button::new("issue-state")
                                 .small()
                                 .ghost()
+                                .icon(if open {
+                                    IconName::CircleX
+                                } else {
+                                    IconName::CircleDot
+                                })
                                 .label(match (shown.changing, open) {
                                     (true, _) => "Changing",
                                     (false, true) => "Close issue",
@@ -454,6 +486,7 @@ impl Workspace {
                         .child(
                             Button::new("issue-comment")
                                 .small()
+                                .primary()
                                 .label(if shown.posting { "Posting" } else { "Comment" })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.post_issue_comment(window, cx)
@@ -487,23 +520,55 @@ impl Workspace {
         issue: &Issue,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let applied = issue.labels.iter().enumerate().map(|(i, name)| {
+        let theme = cx.theme();
+        let (muted, fg, hover): (Hsla, Hsla, Hsla) =
+            (theme.muted_foreground, theme.foreground, theme.list_hover);
+        // A label as a pill that adds or removes it, with `icon` after its name.
+        let pill = |id: (&'static str, usize), name: &String, icon: IconName, tip: &'static str| {
+            let shown_name = SharedString::from(name.clone());
             let name = name.clone();
-            Button::new(("issue-label", i))
-                .xsmall()
-                .outline()
-                .label(format!("{name} x"))
-                .tooltip("Remove the label")
+            h_flex()
+                .id(id)
+                .gap_1()
+                .px(px(6.))
+                .rounded_sm()
+                .text_xs()
+                .bg(muted.opacity(0.15))
+                .text_color(fg)
+                .cursor_pointer()
+                .hover(move |d| d.bg(hover))
+                .child(shown_name)
+                .child(Icon::new(icon).xsmall().text_color(muted))
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(tip).build(window, cx)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_issue_label(&name, cx)))
-        });
-        let row = h_flex().flex_wrap().gap_1().children(applied).child(
-            Button::new("issue-add-label")
-                .xsmall()
-                .ghost()
-                .label(if shown.picking { "- Label" } else { "+ Label" })
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_label_picker(cx))),
-        );
+        };
+        let applied: Vec<_> = issue
+            .labels
+            .iter()
+            .enumerate()
+            .map(|(i, name)| pill(("issue-label", i), name, IconName::X, "Remove the label"))
+            .collect();
+        let row = h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .children(applied)
+            .child(
+                Button::new("issue-add-label")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .label("Label")
+                    .selected(shown.picking)
+                    .tooltip(if shown.picking {
+                        "Hide the labels to add"
+                    } else {
+                        "Add a label"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_label_picker(cx))),
+            );
         let others: Vec<&String> = shown
             .repo_labels
             .iter()
@@ -515,14 +580,12 @@ impl Workspace {
                 .flex_wrap()
                 .gap_1()
                 .children(others.iter().enumerate().map(|(i, name)| {
-                    let name = (*name).clone();
-                    Button::new(("issue-pick-label", i))
-                        .xsmall()
-                        .ghost()
-                        .label(name.clone())
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.toggle_issue_label(&name, cx)),
-                        )
+                    pill(
+                        ("issue-pick-label", i),
+                        name,
+                        IconName::Plus,
+                        "Add the label",
+                    )
                 }))
                 .when(others.is_empty(), |d| {
                     d.child(div().text_xs().text_color(muted).child("no other labels"))

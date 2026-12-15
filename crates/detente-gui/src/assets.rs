@@ -118,6 +118,8 @@ mod tests {
             IconName::Pencil,
             IconName::Reply,
             IconName::MessageSquarePlus,
+            IconName::ChevronLeft,
+            IconName::Plus,
             IconName::Clock,
             IconName::CircleDashed,
             IconName::CircleX,
