@@ -38,6 +38,16 @@ mind meld jaemk/detente
 
 or copy [`skills/detente`](https://github.com/jaemk/detente/tree/main/skills/detente) into the agent's skills directory (for Claude Code, `~/.claude/skills/detente`). The skill follows detente's releases.
 
+Run the skill with an argument for a common step:
+
+| Command | The agent |
+| --- | --- |
+| `/detente inbox` (or `answers`) | reads what you did in the window: messages you sent, answers to its questions, tours, and patches, and the findings you ticked or noted, then acts on them |
+| `/detente fix` | fixes the findings you ticked, with your notes |
+| `/detente review [BASE \| #PULL]` | reviews the changes against `BASE` (default `main`) or a pull request, and adds findings for you to tick |
+| `/detente show PATH[:LINES]` | opens the file in the window |
+| `/detente end` | ends its session |
+
 ## In a sandbox
 
 An agent's sandbox may block shell commands from connecting to the app's socket. That affects `detente agent`, and the `detente wait` commands agents run in the background, also with `detente mcp` (which itself runs outside the sandbox). To allow it, fix the socket's path in the [settings file](settings.md#socket):

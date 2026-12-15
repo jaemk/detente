@@ -10,6 +10,29 @@ calls one of its tools: ARGS is a JSON object, and the result prints as one line
 status 1 means the tool failed (the error is on standard error); 2 means a bad call (an unknown
 tool, or arguments that are not a JSON object).
 
+## Shortcuts
+
+When the skill is run with an argument (`/detente inbox`), do what it names, with the session
+of the task in progress (else start one), then report briefly:
+
+- `inbox` (also `answers`, `answer`, `replies`): pick up what the user did in the window. Read
+  `get_messages`, then each question, tour, or patch you left pending with `await_answer`,
+  `await_tour`, or `await_patch` and `"timeout_seconds": 0`, which returns at once (still
+  `pending` when the user has not decided), and `list_findings`. Act on what they answered,
+  sent, ticked, or noted.
+- `fix`: fix the findings the user ticked (`accepted` in `list_findings` and not yet in the review),
+  taking their `comment` notes into account, and leave the rest alone.
+- `review [BASE | #PULL]`: review the changes (the work tree against BASE, default `main`, or the
+  pull request with `open_pr`), add what you find with `add_findings`, and tell the user to tick
+  the ones to act on.
+- `show PATH[:LINES]`: open it in the window.
+- `end`: end the session.
+
+```sh
+detente agent --session S get_messages '{}'
+detente agent --session S await_answer '{"question": 1, "timeout_seconds": 0}'
+```
+
 ## Setup
 
 - Check it is installed with `detente --version`. If it is not, tell the user and stop; it
