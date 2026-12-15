@@ -323,7 +323,8 @@ shown view's repository and lists it in the activity list.
 - Color overrides in the settings file (WORKSP-12): theme colors (background, foreground,
   highlight styles of WORKSP-4) and syntax colors by token kind, over a built-in syntax color
   scheme the settings name per theme.
-- One monospace font for the whole window at 13px, the code's, and icon buttons (each with a
+- One monospace font for the whole window at 13px, the code's, unless the settings name the
+  window's and the code's fonts and sizes; and icon buttons (each with a
   tooltip) in place of words for the panels' own actions: showing and hiding the file tree and
   side panel, opening and closing every directory, refreshing, stepping through and clearing the
   activity, closing a tab or the list, and opening on GitHub.
@@ -336,7 +337,9 @@ their colors with the rest of the window: `focus` is the primary color, `error` 
 color, `added` the success color, and `removed` the red.
 `syntax_scheme` names one of `detente_core::settings::schemes::SCHEMES` (`default`: the theme's
 own), which colors every token kind by a fixed role table; `.syntax` colors lie over it.
-The window's font is the theme's monospace family at 13px (`settings::compact`), and the icons
+The fonts are the `[font]` settings (`settings::apply_fonts`): `code_family` (the theme's
+monospace family when empty) at `code_size` for code, and `family` (`code_family` when empty)
+at `size` for the rest, both 13px by default; a family that is not installed is logged. The icons
 are Lucide's from gpui-kit, with those outside its default set embedded by
 `crates/detente-gui/src/assets.rs`, whose test loads every icon drawn.
 Tabs show an icon of what they hold (`workspace::tab_icon`), mark the shown tab with a line
