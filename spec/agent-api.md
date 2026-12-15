@@ -30,7 +30,7 @@ user focused last), and `ask`, `await_answer`, and
 `await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. Each request carries the session's label (the repository's directory name, else the
-working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection,
+working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
 (`crates/detente-gui/tests/workspace.rs`).

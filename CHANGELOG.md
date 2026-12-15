@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- An agent session reading the selection or messages before opening a window of its own no longer takes the window you focused: it was titled with the session's label and marked disconnected when the session ended.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

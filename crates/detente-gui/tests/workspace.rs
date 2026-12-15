@@ -1440,6 +1440,10 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
     // A command without a session (`detente open`) leaves the window to nobody.
     on(cx, 1, None, Target::New, open(d, "a.rs", None, None)).unwrap();
     assert_eq!(session(cx, 0), None);
+    // Nor does a session reading the window the user focused, before it has one of its own.
+    let selection = Command::GetSelection { view: None };
+    on(cx, 9, Some("repo"), Target::Focused, selection).unwrap();
+    assert_eq!(session(cx, 0), None);
     // An agent session takes the window it makes, and the one it targets.
     on(
         cx,

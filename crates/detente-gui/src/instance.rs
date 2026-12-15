@@ -87,7 +87,8 @@ fn opens_window(request: &Request, cx: &mut App) -> bool {
 }
 
 /// Runs `request`, which came on app connection `connection`, and when it is an agent
-/// session's, gives the window it ran in to the session (AGENT-1).
+/// session's, gives the window it ran in to the session (AGENT-1), unless it reached the
+/// window as the focused one.
 pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Outcome, String> {
     let session = request.session.clone();
     let link = match request.named {
@@ -108,7 +109,10 @@ pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Out
         _ => Vec::new(),
     };
     let result = execute(request, cx);
-    if let (Some(label), Ok(outcome)) = (session, &result) {
+    // A request that reached the window the user focused (e.g. reading the selection before
+    // the session made a window) leaves it to the user.
+    let claims = !matches!(target, Target::Focused);
+    if let (Some(label), Ok(outcome), true) = (session, &result, claims) {
         let id = outcome_window(outcome).or(match target {
             Target::Window(id) => Some(id),
             _ => None,
