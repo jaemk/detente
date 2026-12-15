@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A pending `ask`, `tour`, `tour_findings`, or `propose_patch` result carries `next`, which tells the agent to run `wait` in the background rather than in the foreground, by polling, or with an `await_` tool, and to cancel when you answer in the chat. The `await_` tools' descriptions, the MCP server's instructions, and the `detente` skill say the same more plainly.
+
 ## [0.7.0] - 2026-12-15
 
 ### Added
