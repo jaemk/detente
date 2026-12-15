@@ -47,9 +47,14 @@ accept base, or edit the result directly. Each choice is undoable, and a settled
 The model is `resolution::Session` (files, regions, `State`, `Choice`, `next_open`/
 `previous_open`), tested in `crates/detente-core/src/resolution.rs`. The view is
 `detente_gui::conflicts::ConflictView` (tests: `crates/detente-gui/tests/conflicts.rs`): a
-toolbar, the file list (open count, `resolved`, or `staged`), and the shown file's regions as
-rows of three aligned cells (ours, result, theirs) in one scroll. Unchanged text longer than 8
-lines shows its first and last 3. Clicking a conflict row makes it current.
+toolbar, the file list, and the shown file's regions as rows of three aligned cells (ours,
+result, theirs) in one scroll. The toolbar groups the magic wand, previous and next, a Take
+control (ours, theirs, both orders, base) marking the current conflict's choice, Reopen, Edit,
+and Mark resolved (the primary action once the shown file has nothing open), with the operation
+and its steps on the right; each tooltip shows its key. The file list shows each file's icon,
+name, and directory, with its open count, a check once resolved, or two once staged, under a
+count of the conflicts open in all. Unchanged text longer than 8 lines shows its first and last
+3. Clicking a conflict row makes it current, marked by a bar on its left.
 
 | Action | Keys |
 |--------|------|
@@ -97,7 +102,7 @@ peek, and find *(planned)*.
 
 Delete/modify, rename/rename, binary, and submodule conflicts offer a choice of side (and,
 for delete/modify, the modified content) instead of a three-way view. They are listed as
-"not text" in the file list (CONFLI-1).
+"not text" in the file list (CONFLI-1): a warning icon, with the reason in its tooltip.
 
 ## CONFLI-8 Conflict markers
 
