@@ -30,7 +30,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `y y`, `Y` | copy the cursor's line |
 | `~` | swap the case of the cursor's character and move past it |
 
-Counts work (`3w`, `12G`). `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
+Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
 
 ## Visual modes
 

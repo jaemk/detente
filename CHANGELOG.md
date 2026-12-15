@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - View > Wrap Lines (`alt-z`) wraps the shown file's lines or stops wrapping them.
+- The setting `relative_line_numbers` numbers code view lines from the cursor's, as vim's `relativenumber`.
 - Edit > Replace in File.
 - Go to line: `ctrl-g` (Go > Go to Line...), or `:` in vim mode, asks for `LINE` or `LINE:COLUMN` and goes there.
 - Vim mode: `ctrl-e` and `ctrl-y` scroll the view a line without moving the cursor.

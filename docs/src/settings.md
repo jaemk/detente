@@ -9,6 +9,7 @@ theme = "system"     # or "light", "dark"
 raise = true         # false: the agent's windows ask for attention instead of coming forward
 follow_agent = true  # false: the agent's moves wait while you are using the window
 vim = false          # true: code views are modal, with vim's keys
+relative_line_numbers = false  # true: lines are numbered from the cursor's
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""          # the app's socket, e.g. "~/.detente/detente.sock"; "": the default place
 
@@ -85,6 +86,10 @@ Showing a work tree file starts its language's server (see [Code and diff views]
 
 - `raise = false`: an agent's `raise` marks the window as wanting attention (the urgency hint or dock bounce) without taking focus.
 - `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the top says where it moved. `alt-g` goes there.
+
+## Line numbers
+
+`relative_line_numbers = true` numbers the lines of code views by their distance from the cursor's line, which shows its own number, as vim's `number` with `relativenumber`. It works with or without `vim`, and counts such as `5j` read straight off it.
 
 ## Socket
 

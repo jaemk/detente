@@ -60,6 +60,9 @@ Every tab is a view with an id unique within its window, a repository root, and 
 (any tree-ish, or the work tree):
 
 - File: one file at a revision, the code view of NAVIGA-*, scrolled to a line range.
+  With the `relative_line_numbers` setting its lines are numbered by their distance from the
+  cursor's line, which shows its own number (`code::relative_number`), painted over the
+  editor's own numbers, which are made clear.
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
 - Conflicts: the conflict view of CONFLI-*.
@@ -398,6 +401,7 @@ theme = "system"  # or "light", "dark"
 raise = true      # false: the agent's windows ask for attention instead of coming forward
 follow_agent = true  # false: the agent's moves wait while you are using the window
 vim = false       # true: code views are modal, with vim's keys
+relative_line_numbers = false  # true: lines are numbered from the cursor's (WORKSP-3)
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""       # the app's socket, read at start; "": the default place (ARCH-6)
 

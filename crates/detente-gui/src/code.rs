@@ -16,10 +16,11 @@ use detente_core::navigate::{Location, word_at};
 use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
-    DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input,
-    InputEvent, InputState, LineDecoration, LineDecorationProvider, OverviewRulerDecoration,
-    OverviewRulerDecorationCollection, OverviewRulerLane, Position, RangeDecoration,
-    RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt, SpacerProvider,
+    DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
+    GutterStyle, Input, InputEvent, InputState, LineDecoration, LineDecorationProvider,
+    OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt,
+    SpacerProvider,
 };
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
@@ -315,6 +316,11 @@ impl LineDecorationProvider for Bands {
 
 /// The width of the gutter strip highlights are marked in, wide enough for a label.
 const GUTTER_WIDTH: f32 = 18.;
+/// The space between the line numbers and the fold icons, gpui-component's default, set so
+/// that relative numbers are painted where the editor's own are.
+const NUMBER_GAP: f32 = 6.;
+/// The fold icons' column, between the line numbers and the text (gpui-base's width).
+const FOLD_WIDTH: f32 = 18.;
 
 /// The gutter label of the user's highlights, drawn as a dot.
 pub const USER_BADGE: &str = "\u{2022}";
@@ -1662,6 +1668,57 @@ impl CodeView {
         .size_full()
     }
 
+    /// The line numbers counted from the cursor's line ([`relative_number`]), painted where
+    /// the editor paints its own, which are made clear.
+    fn paint_relative_numbers(&self, cx: &App) -> impl IntoElement {
+        let editor = self.editor.clone();
+        let (font, size, active, other) = (
+            cx.theme().mono_font_family.clone(),
+            cx.theme().mono_font_size,
+            cx.theme().foreground,
+            cx.theme().muted_foreground,
+        );
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let state = editor.read(cx);
+                let (Some(height), Some(rows)) = (state.line_height(), state.visible_row_range())
+                else {
+                    return;
+                };
+                let cursor = state.cursor_position().line as usize;
+                // From the text outward: the gap, the fold icons, then the numbers.
+                let right = state.input_bounds().left() + state.line_number_width()
+                    - px(NUMBER_GAP)
+                    - px(FOLD_WIDTH);
+                let rows: Vec<_> = rows
+                    .filter_map(|row| Some((row, state.row_bounds(row)?)))
+                    .collect();
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    for (row, at) in rows {
+                        let label: gpui::SharedString =
+                            relative_number(row + 1, cursor + 1).to_string().into();
+                        let run = gpui::TextRun {
+                            len: label.len(),
+                            font: gpui::font(font.clone()),
+                            color: if row == cursor { active } else { other },
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        let line = window.text_system().shape_line(label, size, &[run], None);
+                        let origin = gpui::point(right - line.width, at.origin.y);
+                        let _ = line.paint(origin, height, gpui::TextAlign::Left, None, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
     /// Paints vim's block over the cursor's character in the editor's foreground color, the
     /// character drawn again in the background color (WORKSP-12). Nothing without focus, as
     /// the editor's own bar.
@@ -2257,6 +2314,16 @@ pub fn line_target(typed: &str) -> Option<(usize, usize)> {
     Some((from_one(line)?, column))
 }
 
+/// The number shown beside line `number` (from 1) with the `relative_line_numbers` setting:
+/// its distance from `cursor`'s line (from 1), which shows its own number, as vim's `number`
+/// with `relativenumber`.
+pub fn relative_number(number: usize, cursor: usize) -> usize {
+    match number == cursor {
+        true => number,
+        false => number.abs_diff(cursor),
+    }
+}
+
 impl Render for CodeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -2271,6 +2338,7 @@ impl Render for CodeView {
         self.vim_sync(cx);
         let normal = self.vim_normal(cx);
         let block = self.vim_block(cx);
+        let relative = crate::settings::settings(cx).relative_line_numbers;
         let mode = self.vim_mode(cx);
         let problem = self.problem(cx);
         let (errors, warnings) = self.problem_counts(cx);
@@ -2379,12 +2447,23 @@ impl Render for CodeView {
                     .min_h_0()
                     .child(
                         Editor::new(&self.editor)
+                            // Relative numbers are painted over the editor's own, made clear.
+                            .when(relative, |editor| {
+                                let clear = gpui::transparent_black();
+                                editor.gutter_style(
+                                    GutterStyle::default()
+                                        .with_gap(px(NUMBER_GAP))
+                                        .with_line_number_color(clear)
+                                        .with_active_line_number_color(clear),
+                                )
+                            })
                             .h(gpui::relative(1.0))
                             // In vim's normal mode keys are commands, not text.
                             .readonly(self.rev.is_some() || normal),
                     )
                     .child(self.paint_badges(cx))
                     .child(self.paint_notes(cx))
+                    .when(relative, |d| d.child(self.paint_relative_numbers(cx)))
                     .child(self.paint_block_cursor(block, cx))
                     .children(self.peek_panel(cx)),
             )
