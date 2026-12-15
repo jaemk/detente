@@ -221,7 +221,7 @@ fn themed(config: &Rc<ThemeConfig>, palette: &Palette) -> Rc<ThemeConfig> {
         };
         value["colors"][key] = color.into();
     }
-    for (kind, color) in &palette.syntax {
+    for (kind, color) in &palette.syntax_colors() {
         let style = &mut value["highlight"]["syntax"][kind.as_str()];
         if !style.is_object() {
             *style = serde_json::json!({});

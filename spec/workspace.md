@@ -321,7 +321,8 @@ shown view's repository and lists it in the activity list.
 - Light and dark themes that follow the system setting and switch when it changes; a setting
   pins one.
 - Color overrides in the settings file (WORKSP-12): theme colors (background, foreground,
-  highlight styles of WORKSP-4) and syntax colors by token kind.
+  highlight styles of WORKSP-4) and syntax colors by token kind, over a built-in syntax color
+  scheme the settings name per theme.
 - One monospace font for the whole window at 13px, the code's, and icon buttons (each with a
   tooltip) in place of words for the panels' own actions: showing and hiding the file tree and
   side panel, opening and closing every directory, refreshing, stepping through and clearing the
@@ -333,6 +334,8 @@ the `theme` setting, following each window's appearance when it is `system`
 `[colors.dark]`; WORKSP-12) laid over gpui-component's theme files. The highlight styles share
 their colors with the rest of the window: `focus` is the primary color, `error` the danger
 color, `added` the success color, and `removed` the red.
+`syntax_scheme` names one of `detente_core::settings::schemes::SCHEMES` (`default`: the theme's
+own), which colors every token kind by a fixed role table; `.syntax` colors lie over it.
 The window's font is the theme's monospace family at 13px (`settings::compact`), and the icons
 are Lucide's from gpui-kit, with those outside its default set embedded by
 `crates/detente-gui/src/assets.rs`, whose test loads every icon drawn.

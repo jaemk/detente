@@ -35,6 +35,7 @@
 # error = "#d20f39"
 # added = "#40a02b"
 # removed = "#e64553"
+# syntax_scheme = "default"   # or catppuccin-latte, github-light, gruvbox-light, one-light, solarized-light
 
 [colors.dark]
 # background = "#1e1e2e"
@@ -45,8 +46,10 @@
 # error = "#f38ba8"
 # added = "#a6e3a1"
 # removed = "#eba0ac"
+# syntax_scheme = "default"   # or catppuccin-mocha, dracula, gruvbox-dark, monokai, nord, one-dark,
+                              # solarized-dark, tokyo-night
 
-## Syntax colors, by token kind: attribute, boolean, comment, comment.doc, constant,
+## Syntax colors over the scheme's, by token kind: attribute, boolean, comment, comment.doc, constant,
 ## constructor, embedded, emphasis, emphasis.strong, enum, function, hint, keyword, label,
 ## link_text, link_uri, number, operator, predictive, preproc, primary, property, punctuation,
 ## punctuation.bracket, punctuation.delimiter, punctuation.list_marker, punctuation.special,

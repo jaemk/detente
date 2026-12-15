@@ -26,8 +26,9 @@ python = []          # no server for the language
 background = "#1e1e2e"
 foreground = "#cdd6f4"
 focus = "#89b4fa"    # and info, warning, error, added, removed
+syntax_scheme = "nord"
 
-[colors.dark.syntax] # by token kind
+[colors.dark.syntax] # by token kind, over the scheme's
 keyword = "#cba6f7"
 string = "#a6e3a1"
 
@@ -42,6 +43,14 @@ down = ""            # removes the bindings of this key in this context
 ![A diff in the dark theme](images/dark.png)
 
 `theme = "system"` follows each window's appearance and switches when it changes. `[colors.light]` and `[colors.dark]` override theme colors and, under `.syntax`, syntax colors by token kind. A value that is not a color, or a token kind that does not exist, is an error like an unknown key.
+
+`syntax_scheme` picks the syntax colors of a built-in scheme for that theme, and `.syntax` colors apply over it:
+
+| Dark | Light |
+| --- | --- |
+| `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `monokai`, `nord`, `one-dark`, `solarized-dark`, `tokyo-night` | `catppuccin-latte`, `github-light`, `gruvbox-light`, `one-light`, `solarized-light` |
+
+`default` (or no `syntax_scheme`) keeps the theme's own. Any scheme works in either theme, but each is made for its background; set `background` too to match it.
 
 ## Key bindings
 
