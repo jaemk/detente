@@ -217,7 +217,7 @@ scenario_pull() {
   shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (description shown as selected, threads '2/3', conversation '5', refresh, GitHub) and a filled Review, description with bold and a list; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) +2 -2 with a green check, new.rs (src) +3 with a dot for changed since viewed; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 775 554
   sleep 0.5
-  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status '12 added', row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar and bold name, a rule between them, and Reply and Resolve with icons"
+  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar and bold name, a rule between them, and Reply and Resolve with icons"
   gui click 740 592
   sleep 0.5
   gui type "Scaling is the point."
@@ -235,7 +235,7 @@ scenario_pull() {
   sleep 0.5
   gui type "Is 3 right?"
   sleep 0.5
-  shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; status bar has a Comment button"
+  shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; status bar has a Comment button with an icon, and up and down buttons around 'file 1 of 2'"
   gui click 1104 168
   sleep 0.5
   gui type "Mostly fine."
