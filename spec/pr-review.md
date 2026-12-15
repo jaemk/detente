@@ -48,7 +48,7 @@ by name) to add one; each change is made off the UI thread and then the issue is
 and a failure shows in the panel (`Client::set_issue_open`, `Client::repo_labels`,
 `Client::set_labels`). `< Issues` goes back to the list, Refresh reads it again, and GitHub
 opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
-last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Go > Issues) opens it on
+last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Review > Issues) opens it on
 Issues, or closes it when it shows them, and closing the list focuses the shown view. The
 header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the

@@ -24,6 +24,7 @@ pub mod highlights;
 pub mod instance;
 pub mod issue;
 pub mod lsp;
+pub mod menu_bar;
 pub mod messages;
 pub mod proposals;
 pub mod pulls;
@@ -219,6 +220,10 @@ actions!(
         ChooseOption9,
         /// Answer the open question with the options chosen and the text written.
         AnswerQuestion,
+        /// Open the documentation in the browser.
+        OpenDocs,
+        /// Open the issue tracker in the browser.
+        ReportIssue,
     ]
 );
 
@@ -482,20 +487,57 @@ pub fn menus() -> Vec<Menu> {
         items,
         disabled: false,
     };
+    use gpui::OsAction;
+    use gpui::component::input;
+    let mut app = vec![];
+    if cfg!(target_os = "macos") {
+        app.push(MenuItem::os_submenu(
+            "Services",
+            gpui::SystemMenuType::Services,
+        ));
+        app.push(MenuItem::separator());
+    }
+    app.push(MenuItem::action("Quit detente", Quit));
     vec![
-        menu("detente", vec![MenuItem::action("Quit detente", Quit)]),
+        menu("detente", app),
         menu(
-            "Window",
+            "File",
             vec![
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::separator(),
+                MenuItem::action("Save", Save),
                 MenuItem::action("Close Tab", CloseTab),
-                MenuItem::action("Split Right", SplitRight),
-                MenuItem::action("Split Down", SplitDown),
-                MenuItem::action("Toggle File Tree", ToggleFileTree),
-                MenuItem::action("Focus File Tree", FocusFileTree),
-                MenuItem::action("Next Pane", NextPane),
-                MenuItem::action("Previous Pane", PreviousPane),
+                MenuItem::separator(),
+                MenuItem::action("Quit", Quit),
+            ],
+        ),
+        menu(
+            "Edit",
+            vec![
+                MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Copy Lines", CopyRows),
+                MenuItem::action("Highlight Lines", ToggleHighlight),
+                MenuItem::separator(),
+                MenuItem::action("Find in File", input::Search),
+                MenuItem::action("Find Everywhere", FindEverywhere),
+            ],
+        ),
+        menu(
+            "View",
+            vec![
+                MenuItem::action("File Tree", ToggleFileTree),
+                MenuItem::action("Side Panel", ToggleSidePanel),
+                MenuItem::separator(),
+                MenuItem::action("Side by Side", ToggleSplit),
+                MenuItem::action("Problems", Problems),
+                MenuItem::action("Outline", Outline),
             ],
         ),
         menu(
@@ -503,30 +545,99 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 MenuItem::action("Back", GoBack),
                 MenuItem::action("Forward", GoForward),
-                MenuItem::action("Outline", Outline),
-                MenuItem::action("Peek Definition", PeekDefinition),
-                MenuItem::action("Show Hover", ShowHover),
-                MenuItem::action("Problems", Problems),
                 MenuItem::separator(),
+                MenuItem::action("Peek Definition", PeekDefinition),
+                MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Show Hover", ShowHover),
+                MenuItem::action("Open in Code", OpenInCode),
+                MenuItem::separator(),
+                MenuItem::action("Next Change", NextChange),
+                MenuItem::action("Previous Change", PreviousChange),
+                MenuItem::action("Next File", NextFile),
+                MenuItem::action("Previous File", PreviousFile),
+                MenuItem::separator(),
+                MenuItem::action("Next Activity", NextActivity),
+                MenuItem::action("Previous Activity", PreviousActivity),
+                MenuItem::action("Go to the Agent's Move", GoToAgent),
+            ],
+        ),
+        menu(
+            "Review",
+            vec![
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Issues", ListIssues),
-                MenuItem::action("Mark Reviewed", MarkReviewed),
-                MenuItem::action("Go to the Agent's Move", GoToAgent),
+                MenuItem::separator(),
+                MenuItem::action("Refresh Pull Request", RefreshPull),
+                MenuItem::action("Mark File Viewed", ToggleViewed),
+                MenuItem::action("Comment on Lines", NewComment),
+                MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
+                MenuItem::separator(),
                 MenuItem::action("Next Tour Step", NextStep),
                 MenuItem::action("Previous Tour Step", PreviousStep),
                 MenuItem::action("Next Finding", NextFinding),
                 MenuItem::action("Previous Finding", PreviousFinding),
+                MenuItem::action("Accept Finding", AcceptFinding),
+                MenuItem::action("Dismiss Finding", DismissFinding),
                 MenuItem::action("Message the Agent", MessageAgent),
+            ],
+        ),
+        menu(
+            "Conflicts",
+            vec![
+                MenuItem::action("Magic Wand", MagicWand),
+                MenuItem::action("Next Conflict", NextConflict),
+                MenuItem::action("Previous Conflict", PreviousConflict),
+                MenuItem::separator(),
+                MenuItem::action("Take Ours", AcceptOurs),
+                MenuItem::action("Take Theirs", AcceptTheirs),
+                MenuItem::action("Take Ours, then Theirs", AcceptOursThenTheirs),
+                MenuItem::action("Take Theirs, then Ours", AcceptTheirsThenOurs),
+                MenuItem::action("Take Base", AcceptBase),
+                MenuItem::action("Edit Result", EditResult),
+                MenuItem::action("Reopen", Reopen),
+                MenuItem::action("Mark Resolved", MarkResolved),
+                MenuItem::separator(),
+                MenuItem::action("Continue", ContinueOperation),
+                MenuItem::action("Skip", SkipOperation),
+                MenuItem::action("Abort", AbortOperation),
+            ],
+        ),
+        menu(
+            "Window",
+            vec![
+                MenuItem::action("Split Right", SplitRight),
+                MenuItem::action("Split Down", SplitDown),
+                MenuItem::action("Next Pane", NextPane),
+                MenuItem::action("Previous Pane", PreviousPane),
+                MenuItem::action("Move Tab to Next Pane", MoveTabToNextPane),
+                MenuItem::action("Move Tab to Previous Pane", MoveTabToPreviousPane),
+                MenuItem::separator(),
+                MenuItem::action("Focus File Tree", FocusFileTree),
+            ],
+        ),
+        menu(
+            "Help",
+            vec![
+                MenuItem::action("Documentation", OpenDocs),
+                MenuItem::action("Report an Issue", ReportIssue),
             ],
         ),
     ]
 }
+
+/// The documentation, which Help > Documentation opens.
+pub const DOCS_URL: &str = "https://jaemk.github.io/detente/";
+
+/// The issue tracker, which Help > Report an Issue opens.
+pub const ISSUES_URL: &str = "https://github.com/jaemk/detente/issues";
 
 /// Initializes GPUI Kit and registers key bindings, the menus, and app-wide actions.
 pub fn init(cx: &mut App) {
     gpui::init(cx);
     cx.bind_keys(key_bindings());
     cx.set_menus(menus());
+    cx.on_action(|_: &OpenDocs, cx| cx.open_url(DOCS_URL));
+    cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
     cx.on_action(|_: &Quit, cx| guard::quit(cx));
     cx.on_action(|_: &NewWindow, cx| {
         cx.spawn(async move |cx| {

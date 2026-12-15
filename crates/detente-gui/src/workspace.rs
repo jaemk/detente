@@ -192,6 +192,8 @@ pub struct Workspace {
     /// The window's own focus, so its key bindings work when no view or box has the focus;
     /// made on the first render.
     pub(crate) focus: Option<gpui::FocusHandle>,
+    /// The menus along the window's top, where the platform has no menu bar.
+    menu_bar: crate::menu_bar::MenuBar,
     /// When the user last pressed a key or button in the window.
     pub(crate) last_input: Option<std::time::Instant>,
     /// Whether an agent's command is running with its moves held (WORKSP-7).
@@ -255,6 +257,7 @@ impl Workspace {
             proposals: Vec::new(),
             next_proposal: 1,
             focus: None,
+            menu_bar: Default::default(),
             last_input: None,
             holding: false,
             held: false,
@@ -2094,6 +2097,7 @@ impl Render for Workspace {
         });
         let bar = self.disconnected_bar(cx);
         let pending = self.pending_bar(cx);
+        let menus = self.menu_bar.render(&["Conflicts"], cx);
         let body = h_flex().flex_1().min_h_0().w_full();
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         v_flex()
@@ -2102,6 +2106,7 @@ impl Render for Workspace {
             .size_full()
             .bg(bg)
             .text_color(fg)
+            .children(menus)
             .children(bar)
             .children(pending)
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touched()))

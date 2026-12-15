@@ -86,7 +86,7 @@ symbol search (secondary-t) and regular expressions.
 
 A collapsible file tree of the current tree and an outline of the current file's symbols.
 
-Built: the file tree is WORKSP-13. Secondary-shift-o (`Outline`, and Go > Outline) opens the
+Built: the file tree is WORKSP-13. Secondary-shift-o (`Outline`, and View > Outline) opens the
 picker on the shown file's declarations (`detente_core::navigate::outline`: lines starting,
 after modifiers such as `pub` or `export`, with a declaration keyword of NAVIGA-1 other than
 `let`, `var`, and `val`, nested by indentation), each as its keyword and name indented by its
@@ -137,7 +137,7 @@ and the status bar counts the file's errors and warnings (`CodeView::check_diagn
 `crates/detente-gui/tests/lsp.rs`). Saving a work tree file tells its server
 (`textDocument/didSave`), which some check the work tree on (rust-analyzer runs `cargo check`).
 
-Secondary-shift-m (`Problems`, Go > Problems) lists every diagnostic the work tree's running
+Secondary-shift-m (`Problems`, View > Problems) lists every diagnostic the work tree's running
 servers published, in the definition picker by file and place, each as its severity and the
 first line of its message, titled with their count (`2 problems: 1 error, 1 warning`); enter
 goes to one. From a diff view it opens a code view at the first with the list. Without a
