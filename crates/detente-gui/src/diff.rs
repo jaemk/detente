@@ -3673,7 +3673,7 @@ impl Render for DiffView {
                                 .child(format!("{} ->", from.display()))
                         }),
                     )
-                    .child(crate::chrome::breadcrumb(self.path(), cx))
+                    .child(crate::chrome::breadcrumb(self.repo.root(), self.path(), cx))
                     .child(
                         div()
                             .flex_none()

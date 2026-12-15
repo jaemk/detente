@@ -2354,6 +2354,76 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_shown_file_and_path_parts_are_revealed_in_the_tree(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("src/deep")).unwrap();
+    std::fs::write(d.join("src/deep/lib.rs"), "lib\n").unwrap();
+    run(cx, Target::Focused, open(d, "src/deep/lib.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let tree = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let tree = &ws.read(cx).tree;
+            let rows: Vec<String> = (tree.rows().iter())
+                .map(|r| format!("{}{}", "  ".repeat(r.depth), r.name))
+                .collect();
+            (rows, tree.cursor.clone(), tree.hidden)
+        })
+    };
+    tree(vcx);
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.collapse_file_tree(cx);
+            ws.toggle_file_tree(cx);
+        })
+    });
+    assert!(tree(vcx).2, "hidden");
+
+    // The tree is shown, its directories opened, and the cursor put on the file.
+    vcx.dispatch_action(detente_gui::RevealInTree);
+    assert_eq!(
+        tree(vcx),
+        (
+            vec![
+                "src".into(),
+                "  deep".into(),
+                "    lib.rs".into(),
+                "a.rs".into(),
+                "b.rs".into()
+            ],
+            Some(PathBuf::from("src/deep/lib.rs")),
+            false
+        )
+    );
+
+    // A directory of the path bar opens, with the cursor on it; the shown file's other
+    // directories stay closed.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.collapse_file_tree(cx)));
+    let reveal = detente_gui::RevealPath {
+        path: "src".into(),
+        dir: true,
+    };
+    vcx.dispatch_action(reveal);
+    let (rows, cursor, _) = tree(vcx);
+    assert_eq!(rows, ["src", "  deep", "a.rs", "b.rs"]);
+    assert_eq!(cursor, Some(PathBuf::from("src")));
+
+    // Copy Path puts the text on the clipboard.
+    let copy = detente_gui::CopyText {
+        text: "src/deep/lib.rs".into(),
+    };
+    vcx.dispatch_action(copy);
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|c| c.text()),
+        Some("src/deep/lib.rs".into())
+    );
+}
+
+#[gpui::test]
 fn the_file_tree_is_walked_with_keys_and_lists_deleted_files(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

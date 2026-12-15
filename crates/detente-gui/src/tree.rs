@@ -357,6 +357,34 @@ impl Workspace {
         .detach();
     }
 
+    /// Shows `path` (from the repository root; the shown view's file when `None`) in the
+    /// tree: shows the tree, opens the directories above it (and it, when `dir`), and puts the
+    /// cursor on it, scrolled into the middle, and gives the tree the keys.
+    pub fn reveal_in_tree(
+        &mut self,
+        path: Option<PathBuf>,
+        dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tree.hidden = false;
+        let path = path.or_else(|| self.tree_subject(cx).map(|(_, _, path)| path));
+        let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) else {
+            return;
+        };
+        self.tree.expanded.extend(filetree::parents(&path));
+        if dir {
+            self.tree.expanded.insert(path.clone());
+        }
+        self.tree.rebuild();
+        if let Some(at) = self.tree.rows.iter().position(|r| r.path == path) {
+            self.tree.cursor = Some(path);
+            self.tree.scroll.scroll_to_item(at, ScrollStrategy::Center);
+        }
+        window.focus(&self.tree_focus(cx), cx);
+        cx.notify();
+    }
+
     /// The tree's focus handle.
     pub fn tree_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
         self.tree
@@ -586,6 +614,16 @@ impl Workspace {
                             // Shown while the mouse is over the tree, so the header stays quiet.
                             .opacity(0.)
                             .group_hover("file-tree", |s| s.opacity(1.))
+                            .child(
+                                Button::new("reveal-in-tree")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::LocateFixed)
+                                    .tooltip("Show the open file")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.reveal_in_tree(None, false, window, cx)
+                                    })),
+                            )
                             .child(
                                 Button::new("expand-tree")
                                     .ghost()

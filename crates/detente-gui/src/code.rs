@@ -2414,7 +2414,11 @@ impl Render for CodeView {
                     .px_3()
                     .border_b_1()
                     .border_color(border)
-                    .child(crate::chrome::breadcrumb(&self.location.path, cx))
+                    .child(crate::chrome::breadcrumb(
+                        self.repo.root(),
+                        &self.location.path,
+                        cx,
+                    ))
                     .when(modified, |d| {
                         d.child(
                             div()

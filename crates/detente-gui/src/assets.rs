@@ -13,6 +13,7 @@ gpui::assets::icon_assets!(
         Circle,
         CircleDot,
         ListTree,
+        LocateFixed,
         MessageSquare,
         MessageSquarePlus,
         Clock,
