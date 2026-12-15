@@ -5,7 +5,7 @@
 # only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
 #
 # Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
-# Scenarios: open diff pull question tour findings patch settings session docs
+# Scenarios: open diff pull question tour findings patch settings session agent docs
 #
 # Writes local/acceptance/: report.md (each screenshot and what it should show), the
 # screenshots, and each scenario's app log. Exits 1 when a check fails.
@@ -376,6 +376,30 @@ scenario_session() {
     '.messages[0].note == "Why is this public?" and .messages[0].selection.path == "src/lib.rs"'
 }
 
+scenario_agent() {
+  local r window title
+  title() { xdotool search --classname detente getwindowname | tail -1; }
+  # Each `detente agent` call is a process of its own; the named session keeps its window.
+  r=$(gui cli agent --session acceptance-agent open \
+    "$(jq -nc --arg path "$repo/src/lib.rs" '{path:$path, start_line:9, end_line:12}')")
+  check "agent open opens a view in a new window" "$r" '.outcome == "opened" and .view == 1'
+  window=$(jq -r .window <<<"$r")
+  r=$(gui cli agent --session acceptance-agent open "$(jq -nc --arg path "$repo/README.md" '{path:$path}')")
+  check "the next call opens in the same window" "$r" \
+    ".outcome == \"opened\" and .window == $window and .view == 2"
+  r=$(gui cli agent --session acceptance-agent focus '{"view":1}')
+  check "focus shows the first view" "$r" '.outcome == "layout" and .focused == 1'
+  sleep 0.5
+  check "the window stays the session's between calls" "\"$(title)\"" \
+    '. == "acceptance-agent - detente: src/lib.rs @ work tree"'
+  shot open "src/lib.rs with lines 9-12 highlighted, a README.md tab beside it, and no disconnected bar"
+  r=$(gui cli agent --session acceptance-agent end)
+  check "end ends the session's window" "$r" ".outcome == \"session\" and .window == $window"
+  sleep 0.5
+  check "the ended session's window is marked disconnected" "\"$(title)\"" \
+    '. == "acceptance-agent (disconnected) - detente: src/lib.rs @ work tree"'
+}
+
 # Screens for the docs (docs/src), beside what they document: a question and findings over a
 # diff, vim mode, and the conflict view. scripts/docs-shots.sh crops these.
 scenario_docs() {
@@ -450,7 +474,7 @@ scenario_docs() {
   kill "$app" 2>/dev/null || true
 }
 
-all=(open diff pull question tour findings patch settings session docs)
+all=(open diff pull question tour findings patch settings session agent docs)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 

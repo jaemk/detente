@@ -28,6 +28,10 @@ Applies the [magic wand](conflicts.md) to the repository's unmerged files, or th
 
 Runs the [agent API](agents.md) as an MCP server on stdin and stdout.
 
+## `detente agent [--session NAME] TOOL [ARGS]`
+
+Calls one [agent API](agents.md#without-mcp) tool with ARGS, a JSON object (`-` reads it from standard input), and prints its result as JSON. Calls with the same session name share a window. `detente agent tools` lists the tools, `detente agent tools TOOL` prints one's arguments, and `detente agent end` ends the session. Exits 0 with the result, 1 when the tool fails, 2 for an unknown tool or arguments that are not a JSON object.
+
 ## `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`
 
 Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none answers.
@@ -50,4 +54,5 @@ Works on the [settings file](settings.md). `show` (the default) prints it and ex
 |----------|------|
 | `DETENTE_CONFIG` | the [settings](settings.md) file to use |
 | `DETENTE_SOCKET` | the socket the app listens on and commands connect to |
+| `DETENTE_SESSION` | the session name `detente agent` calls as, when there is no `--session` |
 | `DETENTE_RECENT` | the file of recently viewed pull requests (default `$XDG_STATE_HOME/detente/recent.json`) |

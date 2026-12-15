@@ -229,4 +229,4 @@ marks it disconnected as AGENT-1 does when an MCP session's connection closes; i
 takes it back. A window an MCP session holds is never a named session's, whatever its label.
 
 Built: the request field `named` and the commands `session_window` and `end_session`
-(`crates/detente-gui/tests/workspace.rs`). Not yet: `detente agent` and the skill.
+(`crates/detente-gui/tests/workspace.rs`), and `detente agent` (CLI-12). Not yet: the skill.

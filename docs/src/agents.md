@@ -18,6 +18,18 @@ args = ["mcp"]
 
 Any MCP client can run `detente mcp` as a stdio server.
 
+## Without MCP
+
+An agent that can run shell commands but not add an MCP server calls the same tools with `detente agent`. Each call takes the tool's arguments as a JSON object and prints its result as JSON:
+
+```sh
+detente agent open '{"path": "src/lib.rs", "start_line": 40, "end_line": 52}'
+detente agent highlight '{"view": 1, "start_line": 44, "style": "warning"}'
+detente agent end
+```
+
+Calls with the same session name share a window. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
+
 ## Tools
 
 | Tool | Does |
