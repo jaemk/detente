@@ -13,6 +13,8 @@ use crate::code::CodeView;
 
 /// The key context of a code view in normal mode, beside [`crate::CODE_CONTEXT`].
 pub const NORMAL_CONTEXT: &str = "VimNormal";
+/// The editor of a code view in normal mode: for keys the editor binds itself.
+const NORMAL_EDITOR_CONTEXT: &str = "VimNormal > Input";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] in the visual modes.
 pub const VISUAL_CONTEXT: &str = "VimVisual";
 /// The key context a diff view has beside [`crate::DIFF_CONTEXT`] in vim mode, while it has
@@ -212,8 +214,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("%", MatchingBracket, normal),
         KeyBinding::new("ctrl-d", HalfPageDown, normal),
         KeyBinding::new("ctrl-u", HalfPageUp, normal),
-        KeyBinding::new("ctrl-e", ScrollDown, normal),
-        KeyBinding::new("ctrl-y", ScrollUp, normal),
+        // At the editor's depth: its own `ctrl-e` (macOS) and `ctrl-y` (redo elsewhere) would
+        // win from deeper.
+        KeyBinding::new("ctrl-e", ScrollDown, Some(NORMAL_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-y", ScrollUp, Some(NORMAL_EDITOR_CONTEXT)),
         KeyBinding::new("g d", GoToDefinition, normal),
         KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).

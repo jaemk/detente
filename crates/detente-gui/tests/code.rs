@@ -1146,6 +1146,22 @@ fn vim_ctrl_e_and_ctrl_y_scroll_a_line_keeping_the_cursor_in_view(cx: &mut TestA
     std::fs::write(dir.path().join("long.txt"), &source).unwrap();
     let (view, cx) = open(cx, repo, None, at("long.txt", 0, 0));
     vim(cx);
+    // The editor's own bindings of these keys (macOS's `ctrl-e`, redo's `ctrl-y` elsewhere)
+    // are deeper than the view's; vim's must still come first.
+    for (keys, action) in [("ctrl-e", "vim::ScrollDown"), ("ctrl-y", "vim::ScrollUp")] {
+        let first = cx.update(|_, cx| {
+            let stack: Vec<gpui::KeyContext> = ["Workspace", "Code VimNormal", "Input"]
+                .into_iter()
+                .map(|c| gpui::KeyContext::parse(c).unwrap())
+                .collect();
+            let keystroke = gpui::Keystroke::parse(keys).unwrap();
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let (bindings, _) = keymap.bindings_for_input(&[keystroke], &stack);
+            bindings.first().map(|b| b.action().name())
+        });
+        assert_eq!(first, Some(action), "{keys}");
+    }
     let top = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
         cx.run_until_parked();
         view.read_with(cx, |v, cx| {
