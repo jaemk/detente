@@ -40,9 +40,9 @@ Waits for you to answer a question, finish a tour, or decide on a proposed patch
 
 Stores, removes, and checks the [GitHub token](github-token.md).
 
-## `detente config [show | edit | path]`
+## `detente config [show | edit | path | socket]`
 
-Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, creating its directory first, and exits with the editor's status.
+Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `socket` prints the [app's socket](settings.md#socket) path in effect, and exits 2 when the setting `socket` is not a usable path. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, creating its directory first, and exits with the editor's status.
 
 ## `detente completions SHELL`, `detente man [--dir DIR]`
 
@@ -53,6 +53,6 @@ Works on the [settings file](settings.md). `show` (the default) prints it and ex
 | Variable | Does |
 |----------|------|
 | `DETENTE_CONFIG` | the [settings](settings.md) file to use |
-| `DETENTE_SOCKET` | the socket the app listens on and commands connect to |
+| `DETENTE_SOCKET` | the socket the app listens on and commands connect to, over the setting [`socket`](settings.md#socket) |
 | `DETENTE_SESSION` | the session name `detente agent` calls as, when there is no `--session` |
 | `DETENTE_RECENT` | the file of recently viewed pull requests (default `$XDG_STATE_HOME/detente/recent.json`) |

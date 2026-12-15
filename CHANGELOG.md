@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The setting `socket` fixes the app's socket path, e.g. `"~/.detente/detente.sock"`, so an agent's sandbox can allow it, and `detente config socket` prints the path in effect. See "In a sandbox" in the agents docs.
+
+### Changed
+
+- A command the socket refuses (as a sandbox does) fails with an error naming Claude Code's sandbox settings, and no longer starts another app.
+
 ## [0.7.1] - 2026-12-15
 
 ### Changed

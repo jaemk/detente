@@ -393,6 +393,7 @@ raise = true      # false: the agent's windows ask for attention instead of comi
 follow_agent = true  # false: the agent's moves wait while you are using the window
 vim = false       # true: code views are modal, with vim's keys
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
+socket = ""       # the app's socket, read at start; "": the default place (ARCH-6)
 
 [github]
 token = "auto"    # or "gh", "env", "keychain" (`detente auth set-token`); ARCH-3

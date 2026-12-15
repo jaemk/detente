@@ -15,13 +15,32 @@ use crate::command::{Command, Outcome, Request, Response, Target};
 /// Overrides the socket path, e.g. to run an isolated instance in tests.
 pub const SOCKET_ENV: &str = "DETENTE_SOCKET";
 
-/// Where the app listens: `$DETENTE_SOCKET`, else `detente/detente.sock` in
-/// `$XDG_RUNTIME_DIR`, else in a `detente-<uid>` directory in the temporary directory. The
-/// directory is created private to the user, and one that someone else owns or can open is an
-/// error.
+/// Where the app listens: `$DETENTE_SOCKET`, else the settings file's `socket`, else
+/// `detente/detente.sock` in `$XDG_RUNTIME_DIR`, else in a `detente-<uid>` directory in the
+/// temporary directory. Except with `$DETENTE_SOCKET`, the socket's directory is created
+/// private to the user, and one that someone else owns or can open is an error.
 pub fn socket_path() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os(SOCKET_ENV) {
         return Ok(PathBuf::from(path));
+    }
+    let configured = crate::settings::configured_socket()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    if let Some(path) = configured {
+        let dir = path.parent().unwrap_or(Path::new("/"));
+        if let Some(parent) = dir.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        private_dir(dir).map_err(|error| match error.kind() {
+            io::ErrorKind::PermissionDenied => io::Error::new(
+                error.kind(),
+                format!(
+                    "{error}; give the setting `socket` a directory of its own, e.g. \
+                     ~/.detente/detente.sock"
+                ),
+            ),
+            _ => error,
+        })?;
+        return Ok(path);
     }
     let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(runtime) if !runtime.is_empty() => PathBuf::from(runtime).join("detente"),

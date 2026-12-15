@@ -90,7 +90,7 @@ Built so far: the command types (`detente_core::command`); the socket, its serve
 client (`detente_core::ipc`; tests in `crates/detente-core/src/ipc.rs`); and the app serving it
 (`detente_gui::instance`): connection threads hand requests to the app's thread, which runs
 them against workspace windows (WORKSP-1) one at a time. A socket file nobody answers on is
-replaced, and `DETENTE_SOCKET` overrides the path. `detente` with no command serves the socket
+replaced. The setting `socket` (WORKSP-12) fixes the path, as an absolute path or one under `~/` whose directory is made private to the user, so a sandbox can allow it; `DETENTE_SOCKET` overrides both (`detente_core::settings::configured_socket`, `ipc::socket_path`; tests in `crates/detente/tests/socket.rs`). A client the socket refuses (`EPERM` or `EACCES`, as a sandbox gives) does not start an app; its error names Claude Code's `sandbox.network.allowUnixSockets` and `allowAllUnixSockets`. `detente` with no command serves the socket
 unless another app already does, but still opens its own window. A request carries its agent
 session's label, and the window it runs in belongs to that session's connection (AGENT-1). The
 commands are the variants of `detente_core::command::Command` (AGENT-2 to AGENT-9). Events

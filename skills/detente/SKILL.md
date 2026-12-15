@@ -20,6 +20,10 @@ tool, or arguments that are not a JSON object).
   `DETENTE_SESSION`, else the repository's directory name, which other agents in the same
   repository share.
 - The first call starts the app when it is not running.
+- If a call fails with "not allowed to connect to the app's socket", your sandbox blocks it.
+  Do not retry it or work around the sandbox. Tell the user, quoting the error: they allow the
+  socket in the sandbox settings, as https://jaemk.github.io/detente/agents.html#in-a-sandbox
+  describes.
 - `detente agent tools` lists the tools, and `detente agent tools TOOL` prints a tool's
   description and the JSON schema of its arguments. Read it before using a tool not shown here.
 
