@@ -61,6 +61,37 @@ impl Repo {
         .map(|(_, op)| op)
     }
 
+    /// Names for the two sides of the conflicts: the branch checked out, or the commit when
+    /// detached (as in a rebase); and the branch or commit being merged, picked, reverted, or
+    /// rebased, or `None` when nothing is.
+    pub fn side_names(&self) -> (Option<String>, Option<String>) {
+        let ours = self
+            .text(&["symbolic-ref", "--short", "-q", "HEAD"])
+            .or_else(|| self.name_commit("HEAD"));
+        let theirs = self.their_head().and_then(|head| self.name_commit(head));
+        (ours, theirs)
+    }
+
+    /// A local branch at `rev`, or else its short id and subject.
+    fn name_commit(&self, rev: &str) -> Option<String> {
+        let branches = [
+            "for-each-ref",
+            "--points-at",
+            rev,
+            "--format=%(refname:short)",
+        ];
+        self.text(&[&branches[..], &["refs/heads"]].concat())
+            .and_then(|names| names.lines().next().map(str::to_owned))
+            .or_else(|| self.text(&["log", "-1", "--format=%h %s", rev, "--"]))
+    }
+
+    /// The trimmed output of `git ARGS`, when it succeeds with any.
+    fn text(&self, args: &[&str]) -> Option<String> {
+        let out = self.git(args).ok()?;
+        let text = String::from_utf8_lossy(&out).trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
     /// Commits the resolution and goes on, keeping git's commit message. Stops again, with an
     /// error, when a later commit of a rebase or sequence conflicts.
     pub fn continue_operation(&self, op: Operation) -> Result<(), Error> {
@@ -198,6 +229,28 @@ mod tests {
         repo.abort_operation(Operation::Rebase).unwrap();
         assert_eq!(repo.operation(), None);
         assert_eq!(head(d), "topic g");
+    }
+
+    #[test]
+    fn sides_are_named_by_branch_or_commit() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        assert_eq!(repo.side_names(), (Some("main".into()), None));
+
+        assert!(!try_git(d, &["merge", "-q", "topic"]));
+        assert_eq!(
+            repo.side_names(),
+            (Some("main".into()), Some("topic".into()))
+        );
+        repo.abort_operation(Operation::Merge).unwrap();
+
+        // A rebase is detached on `main`, replaying topic's first commit.
+        git(d, &["checkout", "-q", "topic"]);
+        assert!(!try_git(d, &["rebase", "-q", "main"]));
+        let (ours, theirs) = repo.side_names();
+        assert_eq!(ours.as_deref(), Some("main"));
+        let theirs = theirs.unwrap();
+        assert!(theirs.ends_with(" topic f"), "{theirs}");
     }
 
     #[test]

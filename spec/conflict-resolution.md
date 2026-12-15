@@ -18,7 +18,10 @@ highlighted in each. The base can be shown as a fourth pane. The result pane is 
 (NAVIGA-9). Conflicting regions are linked across panes and scroll together.
 
 Built as three aligned columns of one scrolling list, a row per region (CONFLI-4), with each
-conflict's result editable (EditResult). Each column is highlighted by the file's language as
+conflict's result editable (EditResult). The ours and theirs headings name their side
+(`Repo::side_names`): the branch checked out, or the commit when detached as in a rebase; and
+the branch at the commit being merged, picked, reverted, or replayed, or else that commit's short
+id and subject; named again after each step. Each column is highlighted by the file's language as
 one text, an open conflict's result taking our side, so each cell is parsed in the context of
 the whole file (`ConflictView::highlight`, again only when the column's text or the theme
 changes; `conflicts::display_styles` keeps the styles of the lines collapsed unchanged text

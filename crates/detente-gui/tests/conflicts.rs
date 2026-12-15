@@ -606,7 +606,16 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
 
     let (session, repo) = detente_gui::load(d).unwrap();
     let (view, cx) = open(cx, session, Some(repo));
+    let sides = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let (ours, theirs) = v.sides.clone();
+            (ours.unwrap(), theirs.unwrap())
+        })
+    };
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Rebase)));
+    let (ours, theirs) = sides(&view, cx);
+    assert_eq!(ours, "main", "the rebase starts on main");
+    assert!(theirs.ends_with(" topic f"), "{theirs}");
 
     cx.dispatch_action(ContinueOperation);
     assert_eq!(
@@ -627,6 +636,9 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
         assert_eq!((v.file, v.cursor), (0, at(0, 0)));
         assert!(v.staged.is_empty());
     });
+    let (ours, theirs) = sides(&view, cx);
+    assert!(ours.ends_with(" topic f"), "the replayed commit: {ours}");
+    assert_eq!(theirs, "topic", "the commit replayed is topic's last");
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "topic\n");
 
     cx.simulate_keystrokes("alt-right");
