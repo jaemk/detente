@@ -225,6 +225,9 @@ enum Config {
     Edit,
     /// Print the path of the settings file, whether or not it exists.
     Path,
+    /// Print the path of the app's socket (ARCH-6): `DETENTE_SOCKET`, else the setting
+    /// `socket`, else the default place. Exits 2 when it can't be made.
+    Socket,
 }
 
 /// What `detente wait` waits for.
@@ -612,6 +615,26 @@ fn auth(action: Auth) -> ExitCode {
     }
 }
 
+#[cfg(unix)]
+fn socket() -> ExitCode {
+    match detente_core::ipc::socket_path() {
+        Ok(path) => {
+            println!("{}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn socket() -> ExitCode {
+    eprintln!("error: the app has no socket on this platform");
+    ExitCode::from(2)
+}
+
 fn config(action: Config) -> ExitCode {
     let Some(path) = detente_core::settings::path() else {
         eprintln!("error: no settings directory: set HOME, XDG_CONFIG_HOME, or DETENTE_CONFIG");
@@ -622,6 +645,7 @@ fn config(action: Config) -> ExitCode {
             println!("{}", path.display());
             ExitCode::SUCCESS
         }
+        Config::Socket => socket(),
         Config::Show => match std::fs::read_to_string(&path) {
             Ok(text) => {
                 print!("{text}");
@@ -1053,11 +1077,16 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
     };
     if tool == "end" {
         // Nothing to end when no app is running, so this does not start one.
-        if detente_core::ipc::socket_path()
-            .and_then(|path| detente_core::ipc::Client::connect(&path))
-            .is_err()
-        {
-            return print_result(Ok(serde_json::json!({ "outcome": "session" })));
+        let path = match detente_core::ipc::socket_path() {
+            Ok(path) => path,
+            Err(error) => return print_result(Err(error.to_string())),
+        };
+        match detente_core::ipc::Client::connect(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                return print_result(Err(blocked(&path, error).to_string()));
+            }
+            Err(_) => return print_result(Ok(serde_json::json!({ "outcome": "session" }))),
         }
         let ended = reached(call(
             Target::Focused,
@@ -1159,8 +1188,12 @@ fn connect() -> std::io::Result<detente_core::ipc::Client> {
     use std::time::{Duration, Instant};
 
     let path = ipc::socket_path()?;
-    if let Ok(client) = Client::connect(&path) {
-        return Ok(client);
+    match Client::connect(&path) {
+        Ok(client) => return Ok(client),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(blocked(&path, error));
+        }
+        Err(_) => {}
     }
     start_app()?;
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1171,6 +1204,22 @@ fn connect() -> std::io::Result<detente_core::ipc::Client> {
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+}
+
+/// The error for a socket this process may not connect to, as in a sandbox that blocks Unix
+/// sockets.
+#[cfg(unix)]
+fn blocked(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(
+        error.kind(),
+        format!(
+            "not allowed to connect to the app's socket {} ({error}). In a sandbox, allow \
+             it: in Claude Code, `sandbox.network.allowUnixSockets` with this path (macOS) or \
+             `sandbox.network.allowAllUnixSockets` (Linux). The setting `socket` fixes the \
+             path; see https://jaemk.github.io/detente/agents.html#in-a-sandbox",
+            path.display()
+        ),
+    )
 }
 
 #[cfg(all(unix, feature = "gui"))]

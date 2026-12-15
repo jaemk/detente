@@ -38,6 +38,28 @@ mind meld jaemk/detente
 
 or copy [`skills/detente`](https://github.com/jaemk/detente/tree/main/skills/detente) into the agent's skills directory (for Claude Code, `~/.claude/skills/detente`). The skill follows detente's releases.
 
+## In a sandbox
+
+An agent's sandbox may block shell commands from connecting to the app's socket. That affects `detente agent`, and the `detente wait` commands agents run in the background, also with `detente mcp` (which itself runs outside the sandbox). To allow it, fix the socket's path in the [settings file](settings.md#socket):
+
+```toml
+socket = "~/.detente/detente.sock"
+```
+
+Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
+
+```json
+{
+  "sandbox": {
+    "network": {
+      "allowUnixSockets": ["~/.detente/detente.sock"]
+    }
+  }
+}
+```
+
+`allowUnixSockets` applies on macOS. On Linux, Claude Code's sandbox can't allow a single socket, so use `"allowAllUnixSockets": true`, which also allows other sockets, such as Docker's. Then quit and restart the app so it listens there (`detente config socket` prints the path in effect), and keep it running: a command in the sandbox may not be able to start it. A call the sandbox blocks fails with an error naming these settings.
+
 ## Tools
 
 | Tool | Does |

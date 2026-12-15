@@ -7,6 +7,7 @@
 # follow_agent = true   # false: the agent's moves wait while you are using the window
 # vim = false           # true: code views are modal, with vim's keys
 # display = "auto"      # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
+# socket = ""           # the app's socket, read at start, e.g. "~/.detente/detente.sock" for a sandbox
 
 ## Fonts, by family name; sizes in pixels.
 

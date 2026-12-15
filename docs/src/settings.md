@@ -10,6 +10,7 @@ raise = true         # false: the agent's windows ask for attention instead of c
 follow_agent = true  # false: the agent's moves wait while you are using the window
 vim = false          # true: code views are modal, with vim's keys
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
+socket = ""          # the app's socket, e.g. "~/.detente/detente.sock"; "": the default place
 
 [font]               # see "Fonts"
 family = ""          # the window's font; "": the code font
@@ -84,6 +85,10 @@ Showing a work tree file starts its language's server (see [Code and diff views]
 
 - `raise = false`: an agent's `raise` marks the window as wanting attention (the urgency hint or dock bounce) without taking focus.
 - `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the top says where it moved. `alt-g` goes there.
+
+## Socket
+
+The app listens on a Unix socket that `detente open`, `detente agent`, `detente wait`, and `detente mcp` connect to. By default it is `$XDG_RUNTIME_DIR/detente/detente.sock`, or a `detente-UID` directory in the temporary directory without one. `socket` fixes it, as an absolute path or one under `~/`, so a sandbox can allow it (see [In a sandbox](agents.md#in-a-sandbox)). Its directory is created private to you, and one that others can open is refused, so give it a directory of its own. The app reads `socket` when it starts, and each command when it runs; `DETENTE_SOCKET` overrides it. `detente config socket` prints the path in effect.
 
 ## Display (Linux)
 

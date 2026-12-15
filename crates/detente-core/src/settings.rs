@@ -121,6 +121,9 @@ pub struct Settings {
     pub vim: bool,
     /// The display server to connect to on Linux, read when the app starts.
     pub display: DisplayChoice,
+    /// The app's socket (ARCH-6), an absolute path or one under `~/`; empty: the default
+    /// place ([`crate::ipc::socket_path`]). Read when the app starts and by each command.
+    pub socket: String,
     /// Where the GitHub token comes from.
     pub github: GitHub,
     /// Language servers (ARCH-4).
@@ -143,6 +146,7 @@ impl Default for Settings {
             follow_agent: true,
             vim: false,
             display: DisplayChoice::Auto,
+            socket: String::new(),
             github: GitHub::default(),
             lsp: Lsp::default(),
             font: Font::default(),
@@ -369,6 +373,7 @@ impl Settings {
         settings.colors.dark.check("dark")?;
         settings.lsp.check()?;
         settings.font.check()?;
+        socket_path(&settings.socket, Path::new("/"))?;
         Ok(settings)
     }
 
@@ -394,6 +399,53 @@ pub fn path() -> Option<PathBuf> {
     Some(dir.join("detente").join("config.toml"))
 }
 
+/// The socket path the setting `socket` names, with `~/` as `home`: `None` when it is empty.
+pub fn socket_path(socket: &str, home: &Path) -> Result<Option<PathBuf>, String> {
+    if socket.is_empty() {
+        return Ok(None);
+    }
+    let path = match socket.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(socket),
+    };
+    if !path.is_absolute() || path.file_name().is_none() || socket.ends_with('/') {
+        return Err(format!(
+            "socket: `{socket}` is not a file path that is absolute or starts with ~/"
+        ));
+    }
+    Ok(Some(path))
+}
+
+/// The socket path the settings file names (the setting `socket`): `None` when there is no
+/// file, it does not set one, or it is not valid TOML. Only this key is read, so a mistake
+/// elsewhere in the file does not move the socket.
+pub fn configured_socket() -> Result<Option<PathBuf>, String> {
+    let Some(file) = path() else {
+        return Ok(None);
+    };
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Ok(None);
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Ok(None);
+    };
+    let at = |error: String| format!("{}: {error}", file.display());
+    match table.get("socket") {
+        None => Ok(None),
+        Some(toml::Value::String(socket)) => {
+            let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+            match (socket.starts_with("~/"), home) {
+                (true, None) => Err(at("socket: starts with ~/ but HOME is not set".into())),
+                (_, home) => {
+                    let home = home.map(PathBuf::from).unwrap_or_default();
+                    socket_path(socket, &home).map_err(at)
+                }
+            }
+        }
+        Some(_) => Err(at("socket: not a string".into())),
+    }
+}
+
 /// Writes [`SAMPLE`] to `path`, and the directories holding it, when there is no file there; a
 /// file already there is left alone.
 pub fn start_file(path: &Path) -> std::io::Result<()> {
@@ -410,6 +462,26 @@ pub fn start_file(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_socket_setting_is_an_absolute_path_or_one_under_home() {
+        let home = Path::new("/home/me");
+        assert_eq!(socket_path("", home), Ok(None));
+        assert_eq!(
+            socket_path("~/.detente/detente.sock", home),
+            Ok(Some(PathBuf::from("/home/me/.detente/detente.sock")))
+        );
+        assert_eq!(
+            socket_path("/run/detente.sock", home),
+            Ok(Some(PathBuf::from("/run/detente.sock")))
+        );
+        for bad in ["detente.sock", "~", "~/", "/"] {
+            assert!(socket_path(bad, home).is_err(), "{bad}");
+        }
+        assert!(Settings::parse("socket = \"detente.sock\"\n").is_err());
+        let set = Settings::parse("socket = \"~/.detente/detente.sock\"\n").unwrap();
+        assert_eq!(set.socket, "~/.detente/detente.sock");
+    }
 
     #[test]
     fn a_syntax_scheme_colors_every_kind_under_the_colors_given() {
