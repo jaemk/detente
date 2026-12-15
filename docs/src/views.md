@@ -31,13 +31,15 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 
 Showing a work tree file starts its language's server for the work tree, if it is installed and on `PATH`:
 
-| Language | Server |
-| --- | --- |
-| Rust | `rust-analyzer` |
-| Go | `gopls` |
-| Python | `pyright-langserver --stdio` |
-| TypeScript, JavaScript | `typescript-language-server --stdio` |
-| C, C++ | `clangd` |
+| Language | Server | Installed with |
+| --- | --- | --- |
+| Rust | `rust-analyzer` | `rustup component add rust-analyzer` |
+| Go | `gopls` | `go install golang.org/x/tools/gopls@latest` |
+| Python | `pyright-langserver --stdio` | `npm install -g pyright` |
+| TypeScript, JavaScript | `typescript-language-server --stdio` | `npm install -g typescript-language-server typescript` |
+| C, C++ | `clangd` | the system's package manager |
+
+When a server is not installed, a bar over the window says how to install it. Install runs the command and starts the server when it finishes; Copy Command copies it to run yourself; the close button stops asking until detente restarts. To stop asking for a language, set its command to `[]` in `[lsp.servers]`.
 
 The server runs until the app quits and sees unsaved edits. While it starts or indexes, or when it finds nothing within 5 seconds, definitions and references are searched for by name. In a diff of the work tree, identifiers in rows of the work tree's file ask the server too. Other revisions are always searched by name. `[lsp]` in the settings turns servers off or names other commands (see [Settings](settings.md)).
 

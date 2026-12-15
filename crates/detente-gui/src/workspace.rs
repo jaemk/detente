@@ -411,6 +411,72 @@ impl Workspace {
         )
     }
 
+    /// The bar offering to install a language server that is not installed (ARCH-4): the
+    /// command that installs it, with buttons to run it, copy it, or not install it.
+    fn missing_server_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        use crate::lsp::Install;
+        let missing = crate::lsp::first_missing(cx)?;
+        let theme = cx.theme();
+        let program = missing.program().to_owned();
+        let shown = missing.install.as_ref().map(|c| c.join(" "));
+        let text = match &missing.state {
+            Install::Asking => format!(
+                "{program} ({} language server) is not installed, so definitions and references \
+                 are searched for by name. {}",
+                missing.language, missing.how
+            ),
+            Install::Installing => format!(
+                "Installing {program}: {}...",
+                shown.clone().unwrap_or_default()
+            ),
+            Install::Failed(error) => format!(
+                "Could not install {program}: {error}. Run `{}` in a terminal.",
+                shown.clone().unwrap_or_default()
+            ),
+        };
+        let command = missing.command.clone();
+        let asking = missing.state == Install::Asking;
+        let busy = missing.state == Install::Installing;
+        Some(
+            h_flex()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .bg(theme.info.opacity(0.12))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(div().flex_1().min_w_0().child(text))
+                .children((asking && shown.is_some()).then(|| {
+                    let command = command.clone();
+                    Button::new("install-server")
+                        .small()
+                        .primary()
+                        .label("Install")
+                        .tooltip(shown.clone().unwrap_or_default())
+                        .on_click(move |_, _, cx| crate::lsp::install(&command, cx))
+                }))
+                .children(shown.filter(|_| !busy).map(|shown| {
+                    Button::new("copy-install")
+                        .small()
+                        .ghost()
+                        .label("Copy Command")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown.clone()))
+                        })
+                }))
+                .children((!busy).then(|| {
+                    Button::new("dismiss-install")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Not now (until detente restarts)")
+                        .on_click(move |_, _, cx| crate::lsp::dismiss_missing(&command, cx))
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// Whether any tab has unsaved edits, or an issue a comment not posted.
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
         self.panes()
@@ -2185,6 +2251,7 @@ impl Render for Workspace {
         });
         let bar = self.disconnected_bar(cx);
         let notice = self.notice_bar(cx);
+        let missing_server = self.missing_server_bar(cx);
         let pending = self.pending_bar(cx);
         let menus = self.menu_bar.render(&["Conflicts"], cx);
         let body = h_flex().flex_1().min_h_0().w_full();
@@ -2198,6 +2265,7 @@ impl Render for Workspace {
             .children(menus)
             .children(bar)
             .children(notice)
+            .children(missing_server)
             .children(pending)
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touched()))
             .on_action(cx.listener(|this, _: &crate::GoToAgent, window, cx| {

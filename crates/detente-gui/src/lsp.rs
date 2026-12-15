@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use detente_core::lsp::{Client, Problem, Servers};
+use detente_core::lsp::{Client, Problem, Servers, language_of};
 use detente_core::navigate::Location;
 use gpui::component::input::{HoverProvider, Rope};
 use gpui::{App, AppContext, Global, Task, Window};
@@ -37,15 +37,177 @@ pub fn servers(cx: &App) -> Option<Arc<Servers>> {
 }
 
 /// Starts the server for `path` in the work tree at `root` in the background, unless it is
-/// running, starting, or did not start; a failure is logged.
-pub fn start(root: &Path, path: &Path, cx: &App) {
-    if let Some(servers) = servers(cx) {
-        servers.start(root, path, |started| {
-            if let Err(error) = started {
-                log::warn!("language server not started: {error}");
-            }
-        });
+/// running, starting, or did not start; a failure is logged. A server whose program is not on
+/// `PATH` is listed in [`MissingServers`] for the windows to offer to install.
+pub fn start(root: &Path, path: &Path, cx: &mut App) {
+    let Some(servers) = servers(cx) else {
+        return;
+    };
+    let started = servers.start(root, path, |started| {
+        if let Err(error) = started {
+            log::warn!("language server not started: {error}");
+        }
+    });
+    // Checked here, not when the start fails on its thread, which the app's executor may not
+    // be woken from.
+    if started {
+        missing(root.to_owned(), path.to_owned(), cx);
     }
+}
+
+/// A language server that is not installed, offered to be installed (ARCH-4).
+#[derive(Clone, Debug)]
+pub struct Missing {
+    /// The language's name.
+    pub language: &'static str,
+    /// The server's command.
+    pub command: Vec<String>,
+    /// The command that installs it: none for a command from the settings, or a server the
+    /// system's package manager installs.
+    pub install: Option<Vec<String>>,
+    /// How to install it.
+    pub how: String,
+    /// The work tree and file whose server did not start, started again once it is installed.
+    pub root: PathBuf,
+    pub path: PathBuf,
+    pub state: Install,
+}
+
+/// Where installing a missing server is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Install {
+    /// Offered.
+    Asking,
+    /// Its install command is running.
+    Installing,
+    /// Its install command failed, with the last line it printed.
+    Failed(String),
+}
+
+/// The language servers that are not installed, by first noticed, and those the user said not
+/// to install this run.
+#[derive(Default)]
+pub struct MissingServers {
+    pub missing: Vec<Missing>,
+    pub dismissed: Vec<Vec<String>>,
+}
+
+impl Global for MissingServers {}
+
+impl Missing {
+    /// The server's program.
+    pub fn program(&self) -> &str {
+        self.command.first().map_or("", String::as_str)
+    }
+}
+
+/// The server missing first, which a window offers to install.
+pub fn first_missing(cx: &App) -> Option<Missing> {
+    cx.try_global::<MissingServers>()?.missing.first().cloned()
+}
+
+/// Lists the server for `path` as missing when its program is not installed and the user has
+/// not said not to install it.
+fn missing(root: PathBuf, path: PathBuf, cx: &mut App) {
+    let Some(servers) = servers(cx) else {
+        return;
+    };
+    let (Some(command), Some((language, _))) = (servers.command(&path), language_of(&path)) else {
+        return;
+    };
+    if detente_core::lsp::on_path(&command[0]) {
+        return;
+    }
+    let list = cx.default_global::<MissingServers>();
+    if list.dismissed.contains(&command) || list.missing.iter().any(|m| m.command == command) {
+        return;
+    }
+    let default = command.iter().eq(language.command.iter());
+    let install = (default && !language.install.is_empty())
+        .then(|| language.install.iter().map(|s| (*s).to_owned()).collect());
+    let how = match default {
+        true => language.how.to_owned(),
+        false => format!(
+            "Install it, or change `lsp.servers.{}` in the settings.",
+            language.name
+        ),
+    };
+    list.missing.push(Missing {
+        language: language.name,
+        command,
+        install,
+        how,
+        root,
+        path,
+        state: Install::Asking,
+    });
+    cx.refresh_windows();
+}
+
+/// Stops offering to install the server run by `command` until the app starts again.
+pub fn dismiss_missing(command: &[String], cx: &mut App) {
+    let list = cx.default_global::<MissingServers>();
+    list.missing.retain(|m| m.command != command);
+    list.dismissed.push(command.to_vec());
+    cx.refresh_windows();
+}
+
+/// Runs the install command of the missing server run by `command` in the background, then
+/// starts it for the file that asked for it, or says why it could not be installed.
+pub fn install(command: &[String], cx: &mut App) {
+    let list = cx.default_global::<MissingServers>();
+    let Some(missing) = list.missing.iter_mut().find(|m| m.command == command) else {
+        return;
+    };
+    let Some(install) = missing.install.clone() else {
+        return;
+    };
+    missing.state = Install::Installing;
+    let command = command.to_vec();
+    cx.refresh_windows();
+    let installing = cx.background_spawn(async move {
+        let output = std::process::Command::new(&install[0])
+            .args(&install[1..])
+            .stdin(std::process::Stdio::null())
+            .output();
+        match output {
+            Ok(output) if output.status.success() => Ok(()),
+            Ok(output) => {
+                let printed = String::from_utf8_lossy(&output.stderr).into_owned()
+                    + &String::from_utf8_lossy(&output.stdout);
+                let last = printed.lines().rev().find(|l| !l.trim().is_empty());
+                Err(last.map_or_else(|| output.status.to_string(), str::to_owned))
+            }
+            Err(error) => Err(format!("could not run {}: {error}", install[0])),
+        }
+    });
+    cx.spawn(async move |cx| {
+        let installed = installing.await;
+        cx.update(|cx| installed_server(&command, installed, cx));
+    })
+    .detach();
+}
+
+fn installed_server(command: &[String], installed: Result<(), String>, cx: &mut App) {
+    let list = cx.default_global::<MissingServers>();
+    let Some(at) = list.missing.iter().position(|m| m.command == command) else {
+        return;
+    };
+    match installed {
+        Ok(()) if !detente_core::lsp::on_path(&command[0]) => {
+            list.missing[at].state =
+                Install::Failed(format!("it installed, but {} is not on PATH", command[0]));
+        }
+        Ok(()) => {
+            let missing = list.missing.remove(at);
+            if let Some(servers) = servers(cx) {
+                servers.forget_failed(command);
+            }
+            start(&missing.root, &missing.path, cx);
+        }
+        Err(error) => list.missing[at].state = Install::Failed(error),
+    }
+    cx.refresh_windows();
 }
 
 /// The running server for `path` in the work tree at `root`.
