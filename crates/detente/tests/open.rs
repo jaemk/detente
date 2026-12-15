@@ -76,6 +76,7 @@ fn opens_each_path_in_one_window() {
         id: 0,
         target,
         session: None,
+        named: false,
         command: Cmd::Open {
             repo: root.clone(),
             path: path.to_path_buf(),

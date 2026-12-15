@@ -212,3 +212,21 @@ it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-c
 second between requests and sends `notifications/resources/updated` when it differs from the
 last read (a refusal reads as no selection); `resources/unsubscribe` stops that
 (`crates/detente-core/src/mcp.rs`).
+
+## AGENT-10 Without MCP
+
+Where an agent cannot add an MCP server but can run commands, `detente agent TOOL [ARGS]`
+(CLI-12) calls the same tools from the shell: each call is one process, and the session is
+named, so its window carries over from call to call. A skill in the repository
+(`skills/detente`) teaches agents the tools and the workflows, and the repository is a `mind`
+source, so `mind meld jaemk/detente` installs the skill.
+
+A named session's requests carry its name as their session label and say it is named. The app
+gives the window a named session's request ran in to the name rather than the connection, so the
+window is not marked disconnected when the connection closes. `session_window(NAME)` reads the
+window the name holds (the newest open one), whether or not it ended, and `end_session(NAME)`
+marks it disconnected as AGENT-1 does when an MCP session's connection closes; its next command
+takes it back. A window an MCP session holds is never a named session's, whatever its label.
+
+Built: the request field `named` and the commands `session_window` and `end_session`
+(`crates/detente-gui/tests/workspace.rs`). Not yet: `detente agent` and the skill.
