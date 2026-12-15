@@ -227,6 +227,65 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::Low, "b.rs", 1, false),
+        finding(d, Severity::High, "b.rs", 2, false),
+        finding(d, Severity::Medium, "a.rs", 1, false),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let triage = |vcx: &mut VisualTestContext| -> Vec<Triage> {
+        listed(vcx).iter().map(|s| s.status).collect()
+    };
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.triage(3, Triage::Dismissed, cx).unwrap();
+            assert_eq!(ws.ask_to_fix(cx), Err("no findings are chosen".into()));
+            ws.choose_all(true, cx);
+        })
+    });
+    assert_eq!(
+        triage(vcx),
+        [Triage::Accepted, Triage::Accepted, Triage::Dismissed],
+        "all but those not an issue"
+    );
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(false, cx)));
+    assert_eq!(triage(vcx), [Triage::Open, Triage::Open, Triage::Dismissed]);
+
+    // Choose two and note one; the message names them most severe first, with the note.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.triage(1, Triage::Accepted, cx).unwrap();
+            ws.triage(2, Triage::Accepted, cx).unwrap();
+            ws.select_finding(1, window, cx).unwrap();
+            let comment = ws.finding_comment.clone().unwrap();
+            comment.update(cx, |c, cx| c.set_value("only the\nfirst call", window, cx));
+            assert_eq!(ws.ask_to_fix(cx), Ok(2));
+        })
+    });
+    let messages = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].selection, None);
+    let note = &messages[0].note;
+    assert!(
+        note.starts_with("Fix these findings (list_findings has them in full):\n- finding 2: "),
+        "{note}"
+    );
+    assert!(
+        note.contains("\n- finding 1: ") && note.ends_with("\n  my note: only the\n  first call"),
+        "{note}"
+    );
+    assert!(!note.contains("finding 3"), "{note}");
+}
+
+#[gpui::test]
 fn findings_are_stepped_and_triaged_with_keys(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

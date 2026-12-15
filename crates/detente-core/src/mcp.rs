@@ -1473,7 +1473,7 @@ pub fn tools() -> Value {
         {
             "name": "list_findings",
             "title": "Read the findings",
-            "description": "Read this session's findings with the user's triage: status open, accepted, or dismissed, and any comment.",
+            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), or dismissed (not an issue), and comment, the user's note to you about it.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);

@@ -102,11 +102,13 @@ A tour is ordered steps, each a file and lines (or a file in a diff) with highli
 
 ## Findings
 
-A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel lists them by severity, and you Accept or Dismiss each (`secondary-alt-a`, `secondary-alt-d`) and comment on it. "Tour the open findings" walks through them.
+A finding has a severity (`high`, `medium`, `low`), a place, a title, and a Markdown body. The side panel lists them by severity. Tick the ones you want acted on (`secondary-alt-a` ticks the selected one), or All and None above the list. Select a finding to read it, write a note for the agent about it, or mark it "Not an issue" (`secondary-alt-d`), which tells the agent to leave it. The agent reads all of this with `list_findings` (ticked is `accepted`, not an issue is `dismissed`, the note is `comment`). "Tour the open findings" walks through the unticked ones.
+
+"Ask the agent to fix N" sends the agent a message naming the ticked findings with your notes.
 
 ![The findings panel listing a high and a low finding](images/findings.png)
 
-With a pull request shown, "Add N accepted to the review" adds the accepted ones to its pending review. You submit it.
+With a pull request shown, "Add N chosen to the review" adds the ticked ones on its files to its pending review as comments, with your notes. You submit it.
 
 ## Patches
 

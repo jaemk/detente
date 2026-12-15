@@ -4,9 +4,11 @@
 use detente_core::command::{Finding, FindingState, Severity, Triage};
 use detente_core::github::{NewThread, Side};
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
+use gpui::component::{Disableable, Sizable};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
 use crate::diff::DiffView;
@@ -312,7 +314,7 @@ impl Workspace {
             let comment = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(2, 6)
-                    .placeholder("Comment on this finding")
+                    .placeholder("Note for the agent (and the review)")
             });
             cx.observe(&comment, |_, _, cx| cx.notify()).detach();
             self.finding_comment = Some(comment);
@@ -482,6 +484,56 @@ impl Workspace {
         }
     }
 
+    /// Chooses every finding to act on (accepts it), but those dismissed and those already in a
+    /// review; or, when `chosen` is false, chooses none (reopens the accepted ones not in one).
+    pub fn choose_all(&mut self, chosen: bool, cx: &mut Context<Self>) {
+        for found in self.findings.iter_mut().filter(|f| !f.in_review) {
+            match (chosen, found.status) {
+                (true, Triage::Open) => found.status = Triage::Accepted,
+                (false, Triage::Accepted) => found.status = Triage::Open,
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
+    /// The findings chosen to act on: accepted and not yet in a review, in the list's order.
+    fn chosen(&self, cx: &App) -> Vec<FindingState> {
+        let states = self.finding_states(cx);
+        self.listed()
+            .into_iter()
+            .filter(|f| f.status == Triage::Accepted && !f.in_review)
+            .filter_map(|f| states.iter().find(|s| s.id == f.id).cloned())
+            .collect()
+    }
+
+    /// Sends the agent a message (AGENT-9) asking it to fix the chosen findings, each with its
+    /// id, place, title, and the user's comment. Returns how many it names.
+    pub fn ask_to_fix(&mut self, cx: &mut Context<Self>) -> Result<usize, String> {
+        let chosen = self.chosen(cx);
+        if chosen.is_empty() {
+            return Err("no findings are chosen".into());
+        }
+        let mut note = String::from("Fix these findings (list_findings has them in full):");
+        for state in &chosen {
+            note.push_str(&format!(
+                "\n- finding {}: {} ({})",
+                state.id,
+                state.finding.title,
+                state.finding.place.describe()
+            ));
+            if let Some(comment) = &state.comment {
+                note.push_str(&format!("\n  my note: {}", comment.replace('\n', "\n  ")));
+            }
+        }
+        self.messages.push(detente_core::command::Message {
+            note,
+            selection: None,
+        });
+        cx.notify();
+        Ok(chosen.len())
+    }
+
     /// Sets the selected finding's triage as [`Self::triage`] does, when one is selected.
     pub fn triage_selected(&mut self, status: Triage, cx: &mut Context<Self>) {
         if let Some(id) = self.selected_finding {
@@ -503,59 +555,77 @@ impl Workspace {
             .map_or(0, |diff| self.reviewable(&diff, cx).len());
         let order = self.listed();
         let open = order.iter().filter(|f| f.status == Triage::Open).count();
-        let rows = order.into_iter().map(|f| {
-            let id = f.id;
-            let selected = self.selected_finding == Some(id);
-            let (label, color) = match f.finding.severity {
-                Severity::High => ("high", danger),
-                Severity::Medium => ("medium", warning),
-                Severity::Low => ("low", muted),
-            };
-            let status = match f.status {
-                Triage::Open => None,
-                Triage::Accepted if f.in_review => Some("in review"),
-                Triage::Accepted => Some("accepted"),
-                Triage::Dismissed => Some("dismissed"),
-            };
-            let row = h_flex()
-                .id(("finding", id))
-                .gap_2()
-                .items_start()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .when(selected, |d| d.bg(active))
-                .hover(|d| d.bg(active))
-                .when(f.status == Triage::Dismissed, |d| d.opacity(0.6))
-                .child(
-                    div()
-                        .w_12()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(color)
-                        .child(label),
-                )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .child(f.finding.title.clone())
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(f.finding.place.describe()),
-                        ),
-                )
-                .children(status.map(|s| div().text_xs().text_color(muted).child(s)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Err(error) = this.select_finding(id, window, cx) {
-                        log::warn!("{error}");
-                    }
-                }));
-            let detail = selected.then(|| self.finding_detail(f, cx));
-            v_flex().gap_1().child(row).children(detail)
-        });
+        let chosen = self.chosen(cx).len();
+        let rows: Vec<_> = order
+            .into_iter()
+            .map(|f| {
+                let id = f.id;
+                let selected = self.selected_finding == Some(id);
+                let (label, color) = match f.finding.severity {
+                    Severity::High => ("high", danger),
+                    Severity::Medium => ("medium", warning),
+                    Severity::Low => ("low", muted),
+                };
+                let status = match f.status {
+                    Triage::Accepted if f.in_review => Some("in review"),
+                    Triage::Dismissed => Some("not an issue"),
+                    _ => None,
+                };
+                let chosen = f.status == Triage::Accepted;
+                let choose = Checkbox::new(("choose-finding", id))
+                    .checked(chosen)
+                    .disabled(f.in_review)
+                    .tooltip("Act on this finding: fix it, or add it to the review")
+                    .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                        if let Err(error) = this.triage(id, Triage::Accepted, cx) {
+                            log::warn!("{error}");
+                        }
+                    }));
+                let row = h_flex()
+                    .id(("finding", id))
+                    .gap_2()
+                    .items_start()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .when(selected, |d| d.bg(active))
+                    .hover(|d| d.bg(active))
+                    .when(f.status == Triage::Dismissed, |d| d.opacity(0.6))
+                    .child(
+                        div()
+                            .w_12()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(color)
+                            .child(label),
+                    )
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .flex_1()
+                            .child(f.finding.title.clone())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(f.finding.place.describe()),
+                            ),
+                    )
+                    .children(status.map(|s| div().text_xs().text_color(muted).child(s)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Err(error) = this.select_finding(id, window, cx) {
+                            log::warn!("{error}");
+                        }
+                    }));
+                let detail = selected.then(|| self.finding_detail(f, cx));
+                let row = h_flex()
+                    .items_start()
+                    .gap_1()
+                    .child(div().pt_1p5().pl_1().child(choose))
+                    .child(div().flex_1().min_w_0().child(row));
+                v_flex().gap_1().child(row).children(detail)
+            })
+            .collect();
         Some(
             v_flex()
                 .id("findings")
@@ -566,11 +636,26 @@ impl Workspace {
                 .overflow_y_scroll()
                 .child(
                     h_flex()
-                        .justify_between()
+                        .gap_2()
                         .text_sm()
                         .text_color(muted)
-                        .child("Findings")
-                        .child(format!("{open} open of {}", self.findings.len())),
+                        .child(div().flex_1().child("Findings"))
+                        .child(format!("{chosen} chosen of {}", self.findings.len()))
+                        .child(
+                            Button::new("choose-all-findings")
+                                .ghost()
+                                .xsmall()
+                                .label("All")
+                                .tooltip("Choose every finding but those marked not an issue")
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_all(true, cx))),
+                        )
+                        .child(
+                            Button::new("choose-no-findings")
+                                .ghost()
+                                .xsmall()
+                                .label("None")
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_all(false, cx))),
+                        ),
                 )
                 .children(rows)
                 .when(open > 0 && !touring, |d| {
@@ -587,12 +672,28 @@ impl Workspace {
                         ),
                     )
                 })
+                .when(chosen > 0, |d| {
+                    d.child(
+                        h_flex().child(
+                            Button::new("fix-findings")
+                                .ghost()
+                                .label(format!("Ask the agent to fix {chosen}"))
+                                .tooltip("Send the agent the chosen findings and your notes")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Err(error) = this.ask_to_fix(cx) {
+                                        log::warn!("{error}");
+                                    }
+                                })),
+                        ),
+                    )
+                })
                 .when(reviewable > 0, |d| {
                     d.child(
                         h_flex().child(
                             Button::new("review-findings")
                                 .ghost()
-                                .label(format!("Add {reviewable} accepted to the review"))
+                                .label(format!("Add {reviewable} chosen to the review"))
+                                .tooltip("Comment them on the pull request's pending review")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Err(error) = this.review_findings(window, cx) {
                                         log::warn!("{error}");
@@ -624,8 +725,8 @@ impl Workspace {
                 button.ghost()
             }
         };
-        let accept = choose("accept", "Accept", Triage::Accepted);
-        let dismiss = choose("dismiss-finding", "Dismiss", Triage::Dismissed);
+        let dismiss = choose("dismiss-finding", "Not an issue", Triage::Dismissed)
+            .tooltip("Tell the agent this finding is wrong or not worth acting on");
         v_flex()
             .gap_2()
             .px_2()
@@ -636,7 +737,7 @@ impl Workspace {
                     found.finding.body.clone(),
                 ))
             })
-            .child(h_flex().gap_2().child(accept).child(dismiss))
+            .child(h_flex().gap_2().child(dismiss))
             .children(self.finding_comment.as_ref().map(Textarea::new))
             .into_any_element()
     }

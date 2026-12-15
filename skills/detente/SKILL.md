@@ -110,8 +110,11 @@ The pending result repeats this in its `next` field.
 
 - `add_findings`: `{"findings": [{"severity": "high", "title": "...", "body": "...", "path":
   "src/auth.rs", "start_line": 44}]}`. Severities: high, medium, low.
-- `list_findings` reads the user's triage (open, accepted, dismissed, and comments);
+- `list_findings` reads the user's triage: `accepted` is a finding the user ticked to act on,
+  `dismissed` one they marked not an issue, and `comment` their note to you about it.
   `tour_findings` walks the user through the open ones.
+- The panel's "Ask the agent to fix N" sends a `get_messages` note starting "Fix these
+  findings", naming the ticked ones and the user's notes. Fix those, not the others.
 - With a pull request open (`open_pr`), `review_findings` adds the accepted findings to its
   pending GitHub review, and `add_review_comments` adds comments of your own. `get_review` reads
   the pending review back.
