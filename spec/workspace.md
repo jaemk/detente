@@ -12,9 +12,16 @@ or the window menu. A window is not tied to a repository: each view carries its 
 Built: workspace windows (`detente_gui::workspace`) with an id unique within the app and a row
 of tabs of code views, each with an id unique within its window, from any repositories
 (`crates/detente-gui/tests/workspace.rs`), titled with their agent session's label (AGENT-1).
-The app's menus (`detente_gui::menus`; shown where the platform has a menu bar, macOS) hold
-New Window (secondary-shift-n anywhere), which opens an empty workspace window, and the pane,
-navigation, tour, finding, and pull request list actions (`crates/detente-gui/tests/menu.rs`).
+The app's menus (`detente_gui::menus`) are detente, File, Edit, View, Go, Review, Conflicts,
+Window, and Help: File holds New Window (secondary-shift-n anywhere), which opens an empty
+workspace window, Save, and Close Tab; Edit the editor's undo, clipboard, and find; View the
+panels and Side by Side; Go navigation; Review the pull request, tour, finding, and agent
+actions; Conflicts the conflict window's; Window the panes; and Help opens the documentation or
+the issue tracker in the browser. Each action is in one menu (`crates/detente-gui/tests/menu.rs`).
+macOS shows them in its menu bar; elsewhere each window draws them along its top
+(`crates/detente-gui/src/menu_bar.rs`), leaving out Conflicts in a workspace window and Review
+in a conflict window. An item runs where the keyboard focus was when its menu opened, with its
+key shown, and is disabled when nothing there handles it.
 
 ## WORKSP-2 Panes and tabs
 
@@ -304,7 +311,7 @@ and is kept as
 `refs/detente/reviewed/last` with a reflog of the earlier ones. The command `mark_reviewed`
 (and the MCP tool, AGENT-8) records one, and a diff with base `reviewed` (unless a revision has
 that name) is from the last snapshot (`crates/detente-gui/tests/diff.rs`). The window's
-`MarkReviewed` action (secondary-alt-r, and Mark Reviewed in the Go menu) records one for the
+`MarkReviewed` action (secondary-alt-r, and Mark Work Tree Reviewed in the Review menu) records one for the
 shown view's repository and lists it in the activity list.
 
 ## WORKSP-11 Appearance

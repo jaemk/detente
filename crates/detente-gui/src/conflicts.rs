@@ -130,6 +130,8 @@ const OVERDRAW: f32 = 400.0;
 
 pub struct ConflictView {
     pub session: Session,
+    /// The menus along the window's top, where the platform has no menu bar.
+    menu_bar: crate::menu_bar::MenuBar,
     repo: Option<Repo>,
     /// The file shown.
     pub file: usize,
@@ -184,6 +186,7 @@ impl ConflictView {
         let count = session.files.get(file).map_or(0, |f| f.regions.len());
         let operation = repo.as_ref().and_then(Repo::operation);
         let mut view = ConflictView {
+            menu_bar: Default::default(),
             operation,
             window: window.window_handle(),
             forward: None,
@@ -902,6 +905,7 @@ impl ConflictView {
 
 impl Render for ConflictView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menus = self.menu_bar.render(&["Review"], cx);
         let theme = cx.theme();
         let (bg, fg, border) = (theme.background, theme.foreground, theme.border);
         let updated = |cx: &mut Context<Self>| cx.notify();
@@ -909,6 +913,7 @@ impl Render for ConflictView {
             .size_full()
             .bg(bg)
             .text_color(fg)
+            .children(menus)
             .on_action(cx.listener(|this, _: &EditResult, window, cx| {
                 this.edit(window, cx);
                 cx.notify();

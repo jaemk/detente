@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- On Linux and Windows each window draws the app's menus along its top; macOS shows them in its menu bar. The menus are now detente, File, Edit, View, Go, Review, Conflicts, Window, and Help, holding Save, the editor's undo, clipboard, and find, Side by Side, the diff's change and file steps, the pull request actions, and the conflict window's actions as well. An item runs where the focus was when its menu opened, shows its key, and is disabled when nothing there handles it. Help opens the documentation or the issue tracker.
+
+### Changed
+
+- Problems and Outline moved to the View menu, Toggle File Tree to View > File Tree, and Pull Requests, Issues, and Mark Reviewed to the Review menu.
+
 ## [0.5.1] - 2026-12-14
 
 ### Changed
