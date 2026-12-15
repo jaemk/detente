@@ -1,0 +1,106 @@
+---
+name: detente
+description: Drive the detente code review window from the shell with `detente agent`. Show files, diffs, and pull requests beside the terminal, highlight and annotate lines, ask the user questions anchored to code, walk them through tours, list review findings for them to triage, and propose patches for them to accept. Use when the `detente` command is installed and you want to show the user code rather than paste it, or review changes with them. When the detente MCP server's tools are available, call those instead.
+---
+
+# detente
+
+detente is a desktop window for reviewing code that agents drive. `detente agent TOOL [ARGS]`
+calls one of its tools: ARGS is a JSON object, and the result prints as one line of JSON. Exit
+status 1 means the tool failed (the error is on standard error); 2 means a bad call (an unknown
+tool, or arguments that are not a JSON object).
+
+## Setup
+
+- Check it is installed with `detente --version`. If it is not, tell the user and stop; it
+  installs with `brew tap jaemk/detente https://github.com/jaemk/detente && brew install
+  detente`, or `cargo install detente`. Do not install it without asking.
+- Pass `--session NAME` on every call, with one name for the whole task (e.g.
+  `--session review-auth`). Calls with the same name share one window. Without it the name is
+  `DETENTE_SESSION`, else the repository's directory name, which other agents in the same
+  repository share.
+- The first call starts the app when it is not running.
+- `detente agent tools` lists the tools, and `detente agent tools TOOL` prints a tool's
+  description and the JSON schema of its arguments. Read it before using a tool not shown here.
+
+Paths are absolute or relative to the working directory, and `PATH:LINE` and `PATH:START-END`
+also give lines. Lines are 1-based and inclusive: `start_line` and `end_line`.
+
+For arguments with long or multi-line strings (a patch, a Markdown note), build the JSON with
+`jq` and pass `-` to read it from standard input:
+
+```sh
+jq -n --rawfile patch fix.patch '{patch: $patch, title: "Handle the empty list"}' \
+  | detente agent --session S propose_patch -
+```
+
+## Show code
+
+```sh
+detente agent --session S open '{"path": "src/auth.rs", "start_line": 40, "end_line": 52}'
+# {"outcome":"opened","window":1,"view":1,"highlight":1}
+```
+
+Keep the `view` id: later calls name it.
+
+- `open_diff`: `{"base": "main"}` shows the work tree against main, `{"rev": "HEAD"}` the last
+  commit, `{"base": "reviewed"}` what changed since `mark_reviewed`. Add `path` to limit it.
+- `open_pr`: `{"pull": 123}` shows a GitHub pull request and the files it changes.
+- `highlight`: `{"view": 1, "start_line": 44, "end_line": 46, "style": "warning"}`. Styles:
+  focus, info, warning, error, added, removed.
+- `annotate`: `{"view": 1, "start_line": 44, "note": "This retries forever."}` (Markdown).
+- `clear`: `{"owner": "agent"}` removes your highlights and leaves the user's.
+- `layout`, `focus`, `scroll`, `close`, `raise` arrange the window.
+
+A result with `"held": true` means the user was using the window, so it did not move; it shows a
+bar the user can follow. Do not repeat the call.
+
+## Read what the user sees
+
+- `get_selection`: the file, lines, and text the user selected.
+- `get_visible`, `get_layout`: what each pane shows.
+- `get_messages`: notes the user sent from the window, with their selections. Read them when the
+  user says they sent you something.
+
+## Ask, tour, and propose
+
+`ask`, `tour`, `tour_findings`, and `propose_patch` return at once while the user decides:
+
+```sh
+detente agent --session S ask '{"question": "Which fix?", "options": [
+  {"label": "Retry with backoff", "path": "src/auth.rs", "start_line": 44},
+  {"label": "Fail fast"}]}'
+# {"outcome":"answer","question":1,"status":"pending","wait":"detente wait question 1 --window 1"}
+```
+
+Run the `wait` command as a background command, so the user can still talk to you, and act on
+the JSON it prints when it exits. If the user answers in the chat instead, cancel it
+(`cancel_question`, `cancel_tour`, or `cancel_patch` with the id).
+
+- `ask`: `options` each take a `label`, and optionally a place (`path`, lines, `diff`, `base`,
+  `pull`) or a `patch` that choosing the option shows. `multiple` allows several choices,
+  `free_text` a written answer.
+- `tour`: `{"steps": [{"note": "...", "path": "...", "start_line": 10}, ...]}` walks the user
+  through places; with `"diff": true` a step shows the file's changes. The result has the user's
+  reaction to each step.
+- `propose_patch`: a unified diff against the work tree, as `git diff` prints it. The user
+  accepts (detente applies it), edits, or rejects it. Do not apply it yourself as well.
+
+## Findings and pull request reviews
+
+- `add_findings`: `{"findings": [{"severity": "high", "title": "...", "body": "...", "path":
+  "src/auth.rs", "start_line": 44}]}`. Severities: high, medium, low.
+- `list_findings` reads the user's triage (open, accepted, dismissed, and comments);
+  `tour_findings` walks the user through the open ones.
+- With a pull request open (`open_pr`), `review_findings` adds the accepted findings to its
+  pending GitHub review, and `add_review_comments` adds comments of your own. `get_review` reads
+  the pending review back.
+- `submit_review` publishes the review. Call it only when the user asks you to.
+
+## Finish
+
+When the task is done, end the session; the window stays, marked disconnected:
+
+```sh
+detente agent --session S end
+```

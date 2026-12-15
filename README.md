@@ -1,9 +1,9 @@
 # detente
 
 A native GUI for reviewing and exploring code beside a coding agent: the agent drives the window
-over MCP to show files, diffs, and pull requests, ask questions anchored to code, and walk
-through its findings, and the user reviews, resolves conflicts, and works with GitHub pull
-requests across repositories.
+over MCP (or `detente agent` from the shell) to show files, diffs, and pull requests, ask
+questions anchored to code, and walk through its findings, and the user reviews, resolves
+conflicts, and works with GitHub pull requests across repositories.
 
 Early development; nothing usable yet.
 
@@ -32,7 +32,7 @@ detente mcp                 # the MCP server agents drive the window with
 detente agent TOOL ARGS     # the same tools from the shell, for agents without MCP
 ```
 
-For Claude Code: `claude mcp add detente -- detente mcp`.
+For Claude Code: `claude mcp add detente -- detente mcp`. Without MCP, install the `detente` skill (`skills/detente`, or `mind meld jaemk/detente`), which calls the same tools through `detente agent`.
 
 Docs: <https://jaemk.github.io/detente/>. See `spec/` for what is built and planned.
 

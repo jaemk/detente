@@ -1,6 +1,6 @@
 # detente
 
-detente is a native GUI for reviewing and exploring code beside a coding agent. The agent drives the window over MCP to show files, diffs, and pull requests, ask questions anchored to code, and walk through its findings. The user reviews, resolves merge conflicts, and works with GitHub pull requests across repositories.
+detente is a native GUI for reviewing and exploring code beside a coding agent. The agent drives the window over MCP, or with `detente agent` from the shell, to show files, diffs, and pull requests, ask questions anchored to code, and walk through its findings. The user reviews, resolves merge conflicts, and works with GitHub pull requests across repositories.
 
 It is early development. The pages here describe what is built; `spec/` in the repository lists what is planned.
 

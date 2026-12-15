@@ -7,6 +7,7 @@ detente review 12           # show a GitHub pull request
 detente conflicts FILE...   # list the conflict hunks in files with git conflict markers
 detente resolve             # apply every obvious resolution to the unmerged files
 detente mcp                 # the MCP server agents drive the window with
+detente agent TOOL ARGS     # the same tools from the shell, for agents without MCP
 ```
 
 ## Look at some code

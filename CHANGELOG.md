@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `detente agent TOOL [ARGS]` calls the agent API's tools from the shell, for agents that cannot add an MCP server: ARGS is a JSON object and the result prints as JSON. Calls with the same session name (`--session`, else `DETENTE_SESSION`, else the repository's name) share a window, which stays the session's between calls until `detente agent end`. `detente agent tools` lists the tools and their arguments.
+- The `detente` skill (`skills/detente`) teaches agents `detente agent` and its workflows. `mind meld jaemk/detente` installs it.
 
 ### Fixed
 
