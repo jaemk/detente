@@ -18,9 +18,9 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 - **Problems**: `secondary-shift-m` (View > Problems) lists every error and warning the work tree's language servers reported, by file; enter goes to one.
 - **Peek definition**: `alt-f12` shows the definition below the cursor's line without leaving the file. Up and down show the other definitions, enter goes there, escape closes it.
 - **Outline**: `secondary-shift-o` (View > Outline) lists the file's declarations (`fn`, `struct`, `impl`, `class`, `def`, `func`, ...) nested by indentation, starting at the one the cursor is in. Type to filter by name; enter goes there.
-- **Find everywhere**: `ctrl-shift-f` (`cmd-alt-f` on macOS, where `cmd-shift-f` is the editor's replace) opens the picker with a box, starting with the selected text, else your last search, else the word at the cursor. As you type it lists the files whose path has every word, then those with each word's letters in order (`lxr` finds `lexer.rs`), then the lines that contain the text, grouped by file with a preview. Case is ignored unless you type a capital. Up and down choose, enter goes there, escape closes. From a diff it opens the line in a code view first.
+- **Find everywhere**: `secondary-shift-f` (Edit > Find Everywhere) opens the picker with a box, starting with the selected text, else your last search, else the word at the cursor. As you type it lists the files whose path has every word, then those with each word's letters in order (`lxr` finds `lexer.rs`), then the lines that contain the text, grouped by file with a preview. Case is ignored unless you type a capital. Up and down choose, enter goes there, escape closes. From a diff it opens the line in a code view first.
 - **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5.
-- **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace. `secondary-s` saves. Other revisions are read-only. Unsaved edits are kept while you navigate to other files.
+- **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace (`ctrl-h`, `cmd-alt-f` on macOS). `secondary-s` saves. Other revisions are read-only. Unsaved edits are kept while you navigate to other files.
 
 `secondary` is cmd on macOS and ctrl elsewhere.
 
