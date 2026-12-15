@@ -143,15 +143,19 @@ submits.
 Built: the commands `add_findings`, `update_finding`, and `list_findings`, and the MCP tools of
 the same names. A finding's place is as for a tour step (AGENT-5) and is checked when added;
 severities are `high`, `medium` (the default), and `low`. The window lists findings by severity
-in the side column; selecting one shows its code and its body (Markdown), Accept and Dismiss
-toggles, and a comment box (`crates/detente-gui/tests/findings.rs`,
-`crates/detente-core/src/mcp.rs`). F10 and shift-F10 select the next and previous finding in
-the list's order, and secondary-alt-a and secondary-alt-d accept and dismiss the selected one
-(again, reopen it). `tour_findings` (the command and the MCP tool, and the panel's "Tour the
+in the side column, each with a checkbox that chooses it to act on (accepts it; unticked, it
+is open again), and All and None above the list, which choose every finding but the dismissed
+and those in a review, or none (`Workspace::choose_all`). Selecting one shows its code, its body
+(Markdown), a "Not an issue" toggle (dismissed), and a box for a note to the agent (its
+comment) (`crates/detente-gui/tests/findings.rs`, `crates/detente-core/src/mcp.rs`). F10 and
+shift-F10 select the next and previous finding in the list's order, and secondary-alt-a and
+secondary-alt-d accept and dismiss the selected one (again, reopen it). "Ask the agent to fix N"
+queues a message (AGENT-9) naming the chosen findings, most severe first, each with its id,
+place, title, and note (`Workspace::ask_to_fix`). `tour_findings` (the command and the MCP tool, and the panel's "Tour the
 open findings" button) starts a tour with a step per open finding, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
 on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). With a pull
-request shown (the focused pane's, else the first), the panel's "Add N accepted to the review"
+request shown (the focused pane's, else the first), the panel's "Add N chosen to the review"
 adds the accepted findings with lines in files it changes to its pending review, starting one
 when there is none: each a comment on those lines in the new version, of the title, the body,
 and the user's comment. Those GitHub takes are listed as `in_review` and are not added again;

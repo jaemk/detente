@@ -318,7 +318,19 @@ scenario_findings() {
   check "add_findings answers with both" "$r" '.outcome == "findings" and (.findings | length) == 2'
   r=$(gui send '{"command":"list_findings"}')
   check "both are open" "$r" '[.findings[].status] == ["open", "open"]'
-  shot list "findings panel: 'Overflow' (high) above 'Name is vague' (low)"
+  shot list "findings panel: '0 chosen of 2' with All and None, then 'Overflow' (high) above 'Name is vague' (low), each with an unticked checkbox at its left"
+  # Window coordinates of Overflow's checkbox, then of its title.
+  local id
+  id=$(xdotool search --classname detente | tail -1)
+  xdotool mousemove --window "$id" 1087 73 click 1
+  sleep 0.4
+  r=$(gui send '{"command":"list_findings"}')
+  check "ticking Overflow's box chooses it (accepted), oldest first" "$r" '[.findings[].status] == ["open", "accepted"]'
+  xdotool mousemove --window "$id" 1180 75 click 1
+  sleep 0.4
+  r=$(gui send '{"command":"list_findings"}')
+  check "clicking its title selects it, still chosen" "$r" '[.findings[].status] == ["open", "accepted"]'
+  shot chosen "'1 chosen of 2'; Overflow ticked and selected, below it its body ('x + 3' can overflow, bold), a 'Not an issue' button, and a box 'Note for the agent (and the review)'; under the list 'Tour the open findings' and 'Ask the agent to fix 1'; src/lib.rs shown at lines 11-13"
 }
 
 scenario_patch() {

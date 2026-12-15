@@ -11,6 +11,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - View > Wrap Lines (`alt-z`) wraps the shown file's lines or stops wrapping them.
 - The setting `relative_line_numbers` numbers code view lines from the cursor's, as vim's `relativenumber`.
 - Open in GitHub (`cmd-ctrl-b` on macOS, `ctrl-shift-b` elsewhere, the code view's right-click menu, Go > Open in GitHub): opens a permalink to the selected lines at the shown commit.
+- Findings have checkboxes to choose the ones to act on, with All and None, and "Ask the agent to fix N" sends the agent the chosen ones with your notes.
 - Edit > Replace in File.
 - Go to line: `ctrl-g` (Go > Go to Line...), or `:` in vim mode, asks for `LINE` or `LINE:COLUMN` and goes there.
 - Vim mode: `ctrl-e` and `ctrl-y` scroll the view a line without moving the cursor.
@@ -18,6 +19,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- In the findings panel, Accept is the checkbox, Dismiss is "Not an issue", and the comment box is a note for the agent; `list_findings` reports them as before (`accepted`, `dismissed`, `comment`).
 - On macOS, find everywhere is `cmd-shift-f`, as in VS Code, also in the editor, where it was the editor's replace; replace in the file moves to `cmd-alt-f`.
 - A command the socket refuses (as a sandbox does) fails with an error naming Claude Code's sandbox settings, and no longer starts another app.
 
