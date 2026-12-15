@@ -3534,18 +3534,57 @@ impl Render for DiffView {
             theme.success,
         );
         let (removed, added) = self.diff.counts();
+        // Where the cursor is: the line in each version, colored by the change it is in.
+        let line = |text: String, color: gpui::Hsla| div().text_color(color).child(text);
         let at = match self.cursor_row() {
-            Some(Row::Same { old, new }) => format!("{old} -> {new}"),
-            Some(Row::Removed { old }) => format!("{old} removed"),
-            Some(Row::Added { new }) => format!("{new} added"),
-            None => String::new(),
+            Some(Row::Same { old, new }) if old == new => {
+                h_flex().gap_1().child(line(format!("line {new}"), fg))
+            }
+            Some(Row::Same { old, new }) => h_flex()
+                .gap_1()
+                .child(line(format!("line {new}"), fg))
+                .child(line(format!("(was {old})"), muted)),
+            Some(Row::Removed { old }) => h_flex()
+                .gap_1()
+                .child(line(format!("line {old}"), red))
+                .child(line("removed".into(), muted)),
+            Some(Row::Added { new }) => h_flex()
+                .gap_1()
+                .child(line(format!("line {new}"), green))
+                .child(line("added".into(), muted)),
+            None => h_flex(),
         };
         let count = self.files.len();
-        let place = if count > 1 {
-            format!("file {} of {count}", self.selected + 1)
-        } else {
-            String::new()
-        };
+        let context = Some(crate::DIFF_CONTEXT);
+        let place = (count > 1).then(|| {
+            h_flex()
+                .gap_1()
+                .child(
+                    Button::new("previous-file")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ChevronUp)
+                        .tooltip_with_action("Previous file", &crate::PreviousFile, context)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::PreviousFile), cx)
+                        }),
+                )
+                .child(
+                    div()
+                        .text_color(muted)
+                        .child(format!("file {} of {count}", self.selected + 1)),
+                )
+                .child(
+                    Button::new("next-file")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ChevronDown)
+                        .tooltip_with_action("Next file", &crate::NextFile, context)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::NextFile), cx)
+                        }),
+                )
+        });
         let error = self
             .error
             .clone()
@@ -3553,9 +3592,10 @@ impl Render for DiffView {
         let comment = self.pull.is_some().then(|| {
             Button::new("new-comment")
                 .ghost()
-                .xsmall()
+                .small()
+                .icon(IconName::MessageSquarePlus)
                 .label("Comment")
-                .tooltip("Comment on the selected lines (alt-c)")
+                .tooltip_with_action("Comment on the selected lines", &crate::NewComment, context)
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.open_draft(window, cx);
                     this.report(result, cx);
@@ -3664,14 +3704,15 @@ impl Render for DiffView {
             .child(body)
             .child(
                 h_flex()
+                    .h(px(28.))
                     .justify_between()
                     .px_2()
-                    .py_1()
                     .border_t_1()
                     .border_color(border)
                     .child(
                         h_flex()
-                            .gap_2()
+                            .min_w_0()
+                            .gap_3()
                             .child(at)
                             .children(comment)
                             .children(
@@ -3708,7 +3749,7 @@ impl Render for DiffView {
                                     )
                             })),
                     )
-                    .child(div().text_color(muted).child(place)),
+                    .children(place),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
         let conversation = self

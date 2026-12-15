@@ -292,6 +292,9 @@ each pair are filled more (`Diff::words`); pairs with no word in common are not.
 Unchanged rows more than 3 rows from a change, a review thread, or the comment box are folded
 into one row (`Item::Fold`, runs of 4 or more) that says how many; clicking it, or going to one
 of its lines (by key or command), unfolds them until another file is shown.
+The status bar names the cursor's line, in red when removed and green when added (with the old
+number too when an unchanged line moved), and with more than one file, the file's place between
+buttons for PreviousFile and NextFile.
 A file chosen in the window (a click in the list, NextFile, PreviousFile, or a change key past
 the file's ends) is diffed off the UI thread: the shown file stays until it is ready, the file
 being loaded is marked in the list, and a later choice replaces it. A file chosen by a command
