@@ -320,9 +320,36 @@ pub fn path() -> Option<PathBuf> {
     Some(dir.join("detente").join("config.toml"))
 }
 
+/// Writes [`SAMPLE`] to `path`, and the directories holding it, when there is no file there; a
+/// file already there is left alone.
+pub fn start_file(path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    match std::fs::File::create_new(path) {
+        Ok(mut file) => std::io::Write::write_all(&mut file, SAMPLE.as_bytes()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_settings_file_is_started_from_the_sample_and_then_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("detente").join("config.toml");
+        start_file(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SAMPLE);
+        std::fs::write(&path, "theme = \"dark\"\n").unwrap();
+        start_file(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "theme = \"dark\"\n"
+        );
+    }
 
     #[test]
     fn the_sample_shows_every_option_and_changes_nothing_until_edited() {

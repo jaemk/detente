@@ -592,19 +592,8 @@ fn config(action: Config) -> ExitCode {
             let Some(program) = words.next() else {
                 return ExitCode::from(2);
             };
-            if let Some(dir) = path.parent()
-                && let Err(e) = std::fs::create_dir_all(dir)
-            {
-                eprintln!("error: {}: {e}", dir.display());
-                return ExitCode::from(2);
-            }
             // A new file starts as the sample; one already there is left alone.
-            let started = std::fs::File::create_new(&path).and_then(|mut file| {
-                std::io::Write::write_all(&mut file, detente_core::settings::SAMPLE.as_bytes())
-            });
-            if let Err(e) = started
-                && e.kind() != std::io::ErrorKind::AlreadyExists
-            {
+            if let Err(e) = detente_core::settings::start_file(&path) {
                 eprintln!("error: {}: {e}", path.display());
                 return ExitCode::from(2);
             }
