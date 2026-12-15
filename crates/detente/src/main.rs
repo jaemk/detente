@@ -928,6 +928,9 @@ fn agent_tools() -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// What `detente agent end` does.
+const END: &str = "Mark the session's window disconnected, until the session's next call.";
+
 /// Lists `detente agent`'s tools with the first sentence of each description, or with `tool`,
 /// prints that one's description and arguments.
 fn describe_tools(tool: Option<&str>) -> ExitCode {
@@ -938,12 +941,13 @@ fn describe_tools(tool: Option<&str>) -> ExitCode {
             let description = tool["description"].as_str().unwrap_or_default();
             println!("{name:<20} {}", first_sentence(description));
         }
-        println!(
-            "{:<20} Marks the session's window disconnected, until its next call.",
-            "end"
-        );
+        println!("{:<20} {END}", "end");
         return ExitCode::SUCCESS;
     };
+    if name == "end" {
+        println!("{END}\n\nArguments: none.");
+        return ExitCode::SUCCESS;
+    }
     match tools.iter().find(|t| t["name"] == name) {
         Some(tool) => {
             println!("{}\n", tool["description"].as_str().unwrap_or_default());
@@ -1031,11 +1035,30 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
         };
         client.call(target, command)
     };
-    let reached = |result: std::io::Result<Result<Outcome, String>>| match result {
-        Ok(result) => result,
-        Err(error) => Err(format!("could not reach the detente app: {error}")),
+    // An app older than named sessions refuses their commands; say so rather than how.
+    let reached = |result: std::io::Result<Result<Outcome, String>>| {
+        let error = match result {
+            Ok(Ok(outcome)) => return Ok(outcome),
+            Ok(Err(error)) => error,
+            Err(error) => format!("could not reach the detente app: {error}"),
+        };
+        Err(match running_version() {
+            Some(version) if version != env!("CARGO_PKG_VERSION") => format!(
+                "the running detente app is version {version}, older than this command ({}); \
+                 quit it (detente > Quit) and call again to start this version",
+                env!("CARGO_PKG_VERSION")
+            ),
+            _ => error,
+        })
     };
     if tool == "end" {
+        // Nothing to end when no app is running, so this does not start one.
+        if detente_core::ipc::socket_path()
+            .and_then(|path| detente_core::ipc::Client::connect(&path))
+            .is_err()
+        {
+            return print_result(Ok(serde_json::json!({ "outcome": "session" })));
+        }
         let ended = reached(call(
             Target::Focused,
             Cmd::EndSession { name: name.clone() },
@@ -1066,6 +1089,19 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
         server = server.with_exe(&exe);
     }
     print_result(server.call(tool, &args))
+}
+
+/// The version of the app answering on the socket, without starting one.
+#[cfg(unix)]
+fn running_version() -> Option<String> {
+    use detente_core::command::{Command as Cmd, Outcome};
+    use detente_core::ipc::{self, Client};
+
+    let mut client = Client::connect(&ipc::socket_path().ok()?).ok()?;
+    match client.call(Target::Focused, Cmd::Ping) {
+        Ok(Ok(Outcome::Pong { version })) => Some(version),
+        _ => None,
+    }
 }
 
 /// Prints a tool's result as JSON and exits 0, or its error and exits 1.

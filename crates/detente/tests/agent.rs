@@ -244,6 +244,47 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
 }
 
 #[test]
+fn ending_with_no_app_running_starts_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("none.sock");
+    agent(&socket, dir.path(), &["end", "--session", "review"])
+        .assert()
+        .success()
+        .stdout("{\"outcome\":\"session\"}\n");
+    assert!(!socket.exists(), "no app was started");
+}
+
+#[test]
+fn an_older_running_app_is_named_as_the_problem() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let Ok(Bound::Server(server)) = ipc::bind(&socket) else {
+        panic!("bind {}", socket.display());
+    };
+    // An app from before named sessions: it knows ping, and not `session_window`.
+    std::thread::spawn(move || {
+        server.serve(|request| match request.command {
+            Cmd::Ping => Ok(Outcome::Pong {
+                version: "0.1.0".into(),
+            }),
+            _ => Err("not a request: unknown variant `session_window`".into()),
+        })
+    });
+    let repo = repo();
+    let out = agent(&socket, repo.path(), &["open", r#"{"path":"a.rs"}"#])
+        .assert()
+        .code(1)
+        .get_output()
+        .stderr
+        .clone();
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.starts_with("error: the running detente app is version 0.1.0, older than this command"),
+        "{out}"
+    );
+}
+
+#[test]
 fn tools_lists_and_describes_the_tools_without_the_app() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("none.sock");
@@ -279,6 +320,9 @@ fn tools_lists_and_describes_the_tools_without_the_app() {
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("Arguments (JSON schema):"), "{out}");
     assert!(out.contains("\"start_line\""), "{out}");
+    agent(&socket, dir.path(), &["tools", "end"])
+        .assert()
+        .success();
     agent(&socket, dir.path(), &["tools", "nope"])
         .assert()
         .code(2);
