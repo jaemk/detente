@@ -134,7 +134,7 @@ enum Command {
         /// The tool's arguments as a JSON object (default `{}`), `-` to read them from standard
         /// input; after `tools`, a tool to describe.
         args: Option<String>,
-        /// The session's name: `DETENTE_SESSION`, else the repository's directory name.
+        /// The session's name; by default `DETENTE_SESSION`, else the repository's directory name.
         #[arg(long)]
         session: Option<String>,
     },
