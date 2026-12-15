@@ -1,9 +1,9 @@
 # detente
 
 A native GUI for reviewing and exploring code beside a coding agent: the agent drives the window
-over MCP to show files, diffs, and pull requests, ask questions anchored to code, and walk
-through its findings, and the user reviews, resolves conflicts, and works with GitHub pull
-requests across repositories.
+over MCP (or `detente agent` from the shell) to show files, diffs, and pull requests, ask
+questions anchored to code, and walk through its findings, and the user reviews, resolves
+conflicts, and works with GitHub pull requests across repositories.
 
 Early development; nothing usable yet.
 
