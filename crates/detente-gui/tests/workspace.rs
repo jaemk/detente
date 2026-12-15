@@ -746,6 +746,72 @@ fn layouts_split_windows_into_panes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_in_github_opens_the_selected_lines_at_the_commit(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["remote", "add", "origin", "git@github.com:o/n.git"]);
+    let head = Std::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(d)
+        .output()
+        .unwrap();
+    let head = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+    run(
+        cx,
+        Target::Focused,
+        open(d, "a.rs", None, Some(lines(2, 3))),
+    )
+    .unwrap();
+    let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let editor = vcx.update(|_, cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        let view = window.workspace.read(cx).view(1).unwrap().clone();
+        view.read(cx).editor.clone()
+    });
+    // a.rs is "one\ntwo\nthree\nfour\n": lines 2 and 3.
+    vcx.update(|_, cx| editor.update(cx, |e, cx| e.set_selected_range(4..13, cx)));
+
+    let key = match detente_gui::SECONDARY {
+        "cmd" => "cmd-ctrl-b",
+        _ => "ctrl-shift-b",
+    };
+    vcx.simulate_keystrokes(key);
+    assert_eq!(
+        vcx.opened_url(),
+        Some(format!("https://github.com/o/n/blob/{head}/a.rs#L2-L3"))
+    );
+    let notice = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let window = cx.global::<Instance>().windows[0].clone();
+            window.workspace.read(cx).notice.clone()
+        })
+    };
+    assert_eq!(
+        notice(vcx).as_deref(),
+        Some("This commit is on no branch of origin: GitHub may not have it."),
+        "nothing is pushed"
+    );
+
+    // A view of a revision links to that commit; the cursor's line with nothing selected.
+    git(d, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    run(cx, Target::Focused, open(d, "b.rs", Some("HEAD"), None)).unwrap();
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.simulate_keystrokes(key);
+    assert_eq!(
+        vcx.opened_url(),
+        Some(format!("https://github.com/o/n/blob/{head}/b.rs#L1"))
+    );
+    assert_eq!(notice(vcx), None);
+
+    git(d, &["remote", "remove", "origin"]);
+    vcx.simulate_keystrokes(key);
+    assert!(notice(vcx).unwrap().ends_with("has no github.com remote"));
+}
+
+#[gpui::test]
 fn keys_split_and_close_panes(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

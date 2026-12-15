@@ -1,6 +1,7 @@
 //! GitHub access (ARCH-3): finding a work tree's repository on GitHub, the user's token, and
 //! pull requests through the GraphQL API.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -110,7 +111,73 @@ pub fn parse_pull(arg: &str) -> Option<PullRef> {
     }
 }
 
+/// The link to `path` (relative to the root) at `commit` on GitHub, with `lines` (from 1,
+/// inclusive) selected: `https://github.com/OWNER/NAME/blob/COMMIT/PATH#L10-L20`.
+pub fn permalink(
+    repository: &Repository,
+    commit: &str,
+    path: &Path,
+    lines: Option<(usize, usize)>,
+) -> String {
+    // Unreserved characters and `/` as they are; other bytes percent-encoded.
+    let mut encoded = String::new();
+    for byte in path.to_string_lossy().replace('\\', "/").bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    let anchor = match lines {
+        Some((start, end)) if end > start => format!("#L{start}-L{end}"),
+        Some((start, _)) => format!("#L{start}"),
+        None => String::new(),
+    };
+    format!(
+        "https://github.com/{}/{}/blob/{commit}/{encoded}{anchor}",
+        repository.owner, repository.name
+    )
+}
+
+/// A GitHub link to lines of a file ([`Repo::permalink`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Permalink {
+    pub url: String,
+    /// The remote the link is to, when the commit is on none of its branches: GitHub may not
+    /// have it.
+    pub unpushed: Option<String>,
+}
+
 impl Repo {
+    /// The link to `path`'s `lines` (from 1, inclusive) at the commit `rev` names, or `HEAD`'s
+    /// for the work tree, on the repository [`Repo::github`] finds.
+    pub fn permalink(
+        &self,
+        rev: Option<&str>,
+        path: &Path,
+        lines: Option<(usize, usize)>,
+    ) -> Result<Permalink, String> {
+        let (remote, repository) = self.github()?;
+        let rev = self
+            .revision("rev-parse", rev.unwrap_or("HEAD"))
+            .map_err(|e| e.to_string())?;
+        let spec = format!("{rev}^{{commit}}");
+        let out = self
+            .git(&["rev-parse", "--verify", "-q", "--end-of-options", &spec])
+            .map_err(|_| format!("{rev} is not a commit"))?;
+        let commit = String::from_utf8_lossy(&out).trim().to_owned();
+        let pattern = format!("refs/remotes/{remote}/");
+        let on = self
+            .git(&["for-each-ref", "--count=1", "--contains", &commit, &pattern])
+            .map(|out| !out.is_empty())
+            .unwrap_or(false);
+        Ok(Permalink {
+            url: permalink(&repository, &commit, path, lines),
+            unpushed: (!on).then_some(remote),
+        })
+    }
+
     /// The work tree's repository on GitHub and the remote naming it: `upstream` first (where
     /// a fork's pull requests live), then `origin`, then the other remotes in order.
     pub fn github(&self) -> Result<(String, Repository), String> {
@@ -1811,6 +1878,67 @@ mod tests {
         assert_eq!(repo.github(), Ok(("origin".into(), mine)));
         git(&["remote", "add", "upstream", "https://github.com/o/n.git"]);
         assert_eq!(repo.github(), Ok(("upstream".into(), repository())));
+    }
+
+    #[test]
+    fn permalinks_name_the_commit_and_lines() {
+        let path = Path::new("src/a b#.rs");
+        assert_eq!(
+            permalink(&repository(), "abc", path, Some((3, 7))),
+            "https://github.com/o/n/blob/abc/src/a%20b%23.rs#L3-L7"
+        );
+        assert_eq!(
+            permalink(&repository(), "abc", Path::new("x.rs"), Some((3, 3))),
+            "https://github.com/o/n/blob/abc/x.rs#L3"
+        );
+        assert_eq!(
+            permalink(&repository(), "abc", Path::new("x.rs"), None),
+            "https://github.com/o/n/blob/abc/x.rs"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = Std::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["remote", "add", "origin", "https://github.com/o/n.git"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let one = git(&["rev-parse", "HEAD"]);
+        let repo = Repo::discover(dir.path()).unwrap();
+        let link = repo
+            .permalink(None, Path::new("x.rs"), Some((1, 2)))
+            .unwrap();
+        assert_eq!(
+            link,
+            Permalink {
+                url: format!("https://github.com/o/n/blob/{one}/x.rs#L1-L2"),
+                unpushed: Some("origin".into()),
+            }
+        );
+        // On a remote branch: pushed. A revision by name is the commit it names.
+        git(&["update-ref", "refs/remotes/origin/main", &one]);
+        git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        let link = repo
+            .permalink(Some("HEAD~1"), Path::new("x.rs"), None)
+            .unwrap();
+        assert_eq!(link.url, format!("https://github.com/o/n/blob/{one}/x.rs"));
+        assert_eq!(link.unpushed, None);
+        assert_eq!(
+            repo.permalink(Some("-x"), Path::new("x.rs"), None),
+            Err("git rev-parse -x: not a revision".into())
+        );
     }
 
     fn file(path: &str, viewed: &str) -> Value {

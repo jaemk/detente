@@ -2459,7 +2459,16 @@ impl Render for CodeView {
                             })
                             .h(gpui::relative(1.0))
                             // In vim's normal mode keys are commands, not text.
-                            .readonly(self.rev.is_some() || normal),
+                            .readonly(self.rev.is_some() || normal)
+                            .context_menu({
+                                let editor = self.editor.clone();
+                                move |menu, _, cx| {
+                                    let can = editor.read(cx).context_menu_capabilities();
+                                    gpui::component::input::default_context_menu(menu, can)
+                                        .separator()
+                                        .menu("Open in GitHub", Box::new(crate::OpenInGitHub))
+                                }
+                            }),
                     )
                     .child(self.paint_badges(cx))
                     .child(self.paint_notes(cx))
