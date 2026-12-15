@@ -119,6 +119,9 @@ pub struct Settings {
     pub follow_agent: bool,
     /// Whether code views are modal, with vim's keys (WORKSP-12).
     pub vim: bool,
+    /// Whether code views number lines by their distance from the cursor's line, which shows
+    /// its own number (WORKSP-3).
+    pub relative_line_numbers: bool,
     /// The display server to connect to on Linux, read when the app starts.
     pub display: DisplayChoice,
     /// The app's socket (ARCH-6), an absolute path or one under `~/`; empty: the default
@@ -145,6 +148,7 @@ impl Default for Settings {
             raise: true,
             follow_agent: true,
             vim: false,
+            relative_line_numbers: false,
             display: DisplayChoice::Auto,
             socket: String::new(),
             github: GitHub::default(),
@@ -585,6 +589,12 @@ mod tests {
             !Settings::parse("follow_agent = false")
                 .unwrap()
                 .follow_agent
+        );
+        assert!(!settings.relative_line_numbers);
+        assert!(
+            Settings::parse("relative_line_numbers = true")
+                .unwrap()
+                .relative_line_numbers
         );
         assert_eq!(
             Settings::parse("raise = true").unwrap().theme,

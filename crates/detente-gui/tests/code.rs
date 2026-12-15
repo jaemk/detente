@@ -1057,6 +1057,13 @@ fn vim_colon_goes_to_a_line(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
 }
 
+#[test]
+fn relative_numbers_count_from_the_cursors_line() {
+    // The cursor on line 5: its own number, then distances either way.
+    let shown: Vec<usize> = (1..=8).map(|n| code::relative_number(n, 5)).collect();
+    assert_eq!(shown, [4, 3, 2, 1, 5, 1, 2, 3]);
+}
+
 #[gpui::test]
 fn vim_normal_mode_moves_and_insert_mode_types(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
