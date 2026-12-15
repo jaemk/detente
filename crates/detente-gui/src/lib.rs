@@ -102,6 +102,8 @@ actions!(
         /// Soft wrap the shown file's lines, or stop wrapping them. Files over 5,000 lines or
         /// 1 MiB are shown unwrapped.
         ToggleWrap,
+        /// Ask for a line number, or LINE:COLUMN, and go there in the shown file (NAVIGA-3).
+        GoToLine,
         /// Write the shown file to the work tree (NAVIGA-9).
         Save,
         /// Highlight the previous item of a picker.
@@ -349,6 +351,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-z", ToggleWrap, Some(CODE_CONTEXT)),
+        KeyBinding::new("ctrl-g", GoToLine, Some(CODE_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
@@ -578,6 +581,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Back", GoBack),
                 MenuItem::action("Forward", GoForward),
                 MenuItem::separator(),
+                MenuItem::action("Go to Line...", GoToLine),
                 MenuItem::action("Peek Definition", PeekDefinition),
                 MenuItem::action("Find References", FindReferences),
                 MenuItem::action("Show Hover", ShowHover),

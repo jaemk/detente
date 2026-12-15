@@ -19,7 +19,7 @@ use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input,
     InputEvent, InputState, LineDecoration, LineDecorationProvider, OverviewRulerDecoration,
     OverviewRulerDecorationCollection, OverviewRulerLane, Position, RangeDecoration,
-    RangeDecorationCollection, RangeDecorationStyle, Rope, SpacerProvider,
+    RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt, SpacerProvider,
 };
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
@@ -389,6 +389,10 @@ pub struct CodeView {
     pub vim: crate::vim::Vim,
     /// The box a vim search is typed in.
     pub vim_search: Entity<gpui::component::input::InputState>,
+    /// The box a line number is typed in (`GoToLine`).
+    pub line_box: Entity<InputState>,
+    /// Whether the line box is open.
+    pub going_to_line: bool,
     /// The definition being peeked at, while one is.
     pub peek: Option<Peek>,
     peek_focus: FocusHandle,
@@ -499,6 +503,8 @@ impl CodeView {
             notes,
             vim: Default::default(),
             vim_search: crate::vim::search_box(window, cx),
+            line_box: line_box(window, cx),
+            going_to_line: false,
             peek: None,
             peek_focus: cx.focus_handle(),
             lsp_synced: false,
@@ -1880,6 +1886,60 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Opens the box to type a line number in (`GoToLine`).
+    pub fn go_to_line_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        self.vim.operator = None;
+        self.going_to_line = true;
+        self.line_box.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Closes the line box, returning to the text. True when it was open.
+    pub fn go_to_line_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !std::mem::take(&mut self.going_to_line) {
+            return false;
+        }
+        self.editor.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+        true
+    }
+
+    /// Goes to the line typed in the line box, the last line past the end. A jump, so back
+    /// returns.
+    fn go_to_line_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.go_to_line_close(window, cx) {
+            return;
+        }
+        let typed = self.line_box.read(cx).value().to_string();
+        let Some((line, column)) = line_target(&typed) else {
+            if !typed.trim().is_empty() {
+                self.status = format!("not a line number: {}", typed.trim());
+            }
+            return;
+        };
+        let last = self.editor.read(cx).text().lines_len().saturating_sub(1);
+        let to = Location {
+            path: self.location.path.clone(),
+            line: line.min(last),
+            column,
+        };
+        self.navigate(to, window, cx);
+    }
+
+    /// The line box with what it is for, while it is open.
+    fn line_prompt(&self) -> Option<impl IntoElement + use<>> {
+        self.going_to_line.then(|| {
+            h_flex()
+                .gap_1()
+                .child("Go to line")
+                .child(div().flex_1().child(Input::new(&self.line_box).small()))
+        })
+    }
+
     /// Whether the shown file has unsaved edits. Only the work tree is editable.
     pub fn modified(&self, cx: &App) -> bool {
         // The rope is compared in place: this runs on every frame.
@@ -2168,6 +2228,35 @@ fn find_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputStat
     input
 }
 
+/// The box a line number is typed in, entered with enter.
+fn line_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("LINE or LINE:COLUMN"));
+    cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+        if let InputEvent::PressEnter { .. } = event {
+            this.go_to_line_entered(window, cx);
+        }
+    })
+    .detach();
+    input
+}
+
+/// The 0-based line and column `typed` names: `LINE` or `LINE:COLUMN`, counted from 1, after
+/// an optional `:` as vim takes it.
+pub fn line_target(typed: &str) -> Option<(usize, usize)> {
+    let typed = typed.trim();
+    let typed = typed.strip_prefix(':').unwrap_or(typed);
+    let (line, column) = match typed.split_once(':') {
+        Some((line, column)) => (line, Some(column)),
+        None => (typed, None),
+    };
+    let from_one = |n: &str| n.trim().parse::<usize>().ok()?.checked_sub(1);
+    let column = match column {
+        Some(column) => from_one(column)?,
+        None => 0,
+    };
+    Some((from_one(line)?, column))
+}
+
 impl Render for CodeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -2236,6 +2325,9 @@ impl Render for CodeView {
             .on_action(cx.listener(|this, _: &crate::ToggleWrap, window, cx| {
                 this.toggle_wrap(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::GoToLine, window, cx| {
+                this.go_to_line_start(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 if this.forward.is_empty() {
                     cx.propagate();
@@ -2298,6 +2390,10 @@ impl Render for CodeView {
             )
             .children(
                 self.vim_search_prompt()
+                    .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
+            )
+            .children(
+                self.line_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
             .children(problem.map(|problem| {
