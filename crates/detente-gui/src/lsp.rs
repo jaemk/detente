@@ -37,27 +37,21 @@ pub fn servers(cx: &App) -> Option<Arc<Servers>> {
 }
 
 /// Starts the server for `path` in the work tree at `root` in the background, unless it is
-/// running, starting, or did not start; a failure is logged, and a server that is not
-/// installed is listed in [`MissingServers`] for the windows to offer to install.
-pub fn start(root: &Path, path: &Path, cx: &App) {
+/// running, starting, or did not start; a failure is logged. A server whose program is not on
+/// `PATH` is listed in [`MissingServers`] for the windows to offer to install.
+pub fn start(root: &Path, path: &Path, cx: &mut App) {
     let Some(servers) = servers(cx) else {
         return;
     };
-    let (failed, failure) = async_channel::bounded(1);
-    let started = servers.start(root, path, move |started| {
+    let started = servers.start(root, path, |started| {
         if let Err(error) = started {
             log::warn!("language server not started: {error}");
-            let _ = failed.send_blocking(());
         }
     });
+    // Checked here, not when the start fails on its thread, which the app's executor may not
+    // be woken from.
     if started {
-        let (root, path) = (root.to_owned(), path.to_owned());
-        cx.spawn(async move |cx| {
-            if failure.recv().await.is_ok() {
-                cx.update(|cx| missing(root, path, cx));
-            }
-        })
-        .detach();
+        missing(root.to_owned(), path.to_owned(), cx);
     }
 }
 
@@ -200,6 +194,10 @@ fn installed_server(command: &[String], installed: Result<(), String>, cx: &mut 
         return;
     };
     match installed {
+        Ok(()) if !detente_core::lsp::on_path(&command[0]) => {
+            list.missing[at].state =
+                Install::Failed(format!("it installed, but {} is not on PATH", command[0]));
+        }
         Ok(()) => {
             let missing = list.missing.remove(at);
             if let Some(servers) = servers(cx) {
