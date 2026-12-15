@@ -2,6 +2,8 @@
 
 Every tab in a window is a view with a repository and a revision (any tree-ish, or the work tree). A window is a tree of splits, and each pane holds tabs.
 
+File > Open File... (`secondary-o`) and Open Folder... (`secondary-k secondary-o`) open a path chosen in the system's dialog in the current window, as `detente PATH` does.
+
 ## Code view
 
 One file at a revision, scrolled to a line range, with syntax highlighting. Files at other revisions are read from git objects, so nothing is checked out.

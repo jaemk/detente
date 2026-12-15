@@ -232,8 +232,13 @@ the first file listed) in a code view; PATH a file shows that file. A repository
 repository with nothing to show (no files) keeps its window open, saying why in the empty pane.
 Not a repository, or a merge whose state can't be read: a window with the reason.
 
+File > Open File... (secondary-o) and Open Folder... (secondary-k secondary-o) ask for a path in
+the system's dialog and open it the same way, in the window they were chosen in (a repository
+with conflicts in a conflict window). What stops it shows in a bar over the panes, or in the empty
+pane of an empty window, until the next open or a click on its close button.
+
 Built: `Workspace::open_repository` and `start::open_window` in
-`crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`).
+`crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`). `Workspace::open_path` and `Workspace::choose_and_open` take a path from the dialog.
 
 ## WORKSP-8 Diff view
 

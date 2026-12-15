@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `syntax_scheme` in `[colors.light]` and `[colors.dark]` picks a built-in syntax color scheme: catppuccin-latte, catppuccin-mocha, dracula, github-light, gruvbox-dark, gruvbox-light, monokai, nord, one-dark, one-light, solarized-dark, solarized-light, or tokyo-night. `.syntax` colors apply over it.
 - detente > Settings... (`secondary-,`) opens the settings file in the system's editor, starting it with every option commented out when there is none, as `detente config edit` does.
 - `detente completions SHELL` prints a completion script for bash, zsh, fish, elvish, or powershell, and `detente man [--dir DIR]` prints the man page or writes a page per command. The Homebrew formula and cask install both.
+- File > Open File... (`secondary-o`) and Open Folder... (`secondary-k secondary-o`) open a path chosen in the system's dialog in the current window, as `detente PATH` does. What stops it shows in a bar over the panes. An empty window names them.
 
 ### Changed
 

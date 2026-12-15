@@ -223,6 +223,11 @@ actions!(
         /// Open the settings file in the system's editor, first writing one with every option
         /// commented out when there is none (WORKSP-12).
         OpenSettings,
+        /// Choose a file in the system's dialog and show it, in this window (WORKSP-14).
+        OpenFile,
+        /// Choose a folder in the system's dialog and open its repository as `detente PATH` does,
+        /// in this window.
+        OpenFolder,
         /// Open the documentation in the browser.
         OpenDocs,
         /// Open the issue tracker in the browser.
@@ -372,6 +377,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
         KeyBinding::new(secondary("cmd-alt-f", "ctrl-shift-f"), FindEverywhere, w),
+        KeyBinding::new(secondary("cmd-o", "ctrl-o"), OpenFile, w),
+        KeyBinding::new(secondary("cmd-k cmd-o", "ctrl-k ctrl-o"), OpenFolder, w),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), Problems, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
@@ -510,6 +517,8 @@ pub fn menus() -> Vec<Menu> {
             "File",
             vec![
                 MenuItem::action("New Window", NewWindow),
+                MenuItem::action("Open File...", OpenFile),
+                MenuItem::action("Open Folder...", OpenFolder),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Close Tab", CloseTab),
