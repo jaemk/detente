@@ -220,6 +220,9 @@ actions!(
         ChooseOption9,
         /// Answer the open question with the options chosen and the text written.
         AnswerQuestion,
+        /// Open the settings file in the system's editor, first writing one with every option
+        /// commented out when there is none (WORKSP-12).
+        OpenSettings,
         /// Open the documentation in the browser.
         OpenDocs,
         /// Open the issue tracker in the browser.
@@ -261,6 +264,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-n", "ctrl-shift-n"), NewWindow, None),
+        KeyBinding::new(secondary("cmd-,", "ctrl-,"), OpenSettings, None),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, c),
         KeyBinding::new("f7", NextConflict, c),
         KeyBinding::new("alt-down", NextConflict, c),
@@ -497,6 +501,8 @@ pub fn menus() -> Vec<Menu> {
         ));
         app.push(MenuItem::separator());
     }
+    app.push(MenuItem::action("Settings...", OpenSettings));
+    app.push(MenuItem::separator());
     app.push(MenuItem::action("Quit detente", Quit));
     vec![
         menu("detente", app),
@@ -637,6 +643,15 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(key_bindings());
     cx.set_menus(menus());
     cx.on_action(|_: &OpenDocs, cx| cx.open_url(DOCS_URL));
+    cx.on_action(
+        |_: &OpenSettings, cx| match detente_core::settings::path() {
+            Some(path) => match detente_core::settings::start_file(&path) {
+                Ok(()) => cx.open_with_system(&path),
+                Err(error) => log::error!("{}: {error}", path.display()),
+            },
+            None => log::error!("no settings file: neither XDG_CONFIG_HOME nor HOME is set"),
+        },
+    );
     cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
     cx.on_action(|_: &Quit, cx| guard::quit(cx));
     cx.on_action(|_: &NewWindow, cx| {
