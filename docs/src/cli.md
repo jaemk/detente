@@ -40,6 +40,10 @@ Stores, removes, and checks the [GitHub token](github-token.md).
 
 Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, creating its directory first, and exits with the editor's status.
 
+## `detente completions SHELL`, `detente man [--dir DIR]`
+
+`completions` prints a completion script for `bash`, `zsh`, `fish`, `elvish`, or `powershell`. `man` prints the man page, or with `--dir` writes it and a page per command into DIR. Homebrew installs both; see [Install](install.md#completions-and-man-pages) for other installs.
+
 ## Environment
 
 | Variable | Does |

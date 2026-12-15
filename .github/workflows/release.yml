@@ -250,6 +250,7 @@ jobs:
             --url "https://github.com/jaemk/detente/releases/download/v${VERSION}/$zip" \
             --sha256 "$(shasum -a 256 "app/$zip" | cut -d ' ' -f 1)" \
             --homepage "https://github.com/jaemk/detente" \
+            --app target/bundle/Detente.app \
             > app/detente.rb
           cat app/detente.rb
       - name: attest build provenance

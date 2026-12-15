@@ -65,10 +65,14 @@ class Detente < Formula
 
   def install
     bin.install "detente"
+    generate_completions_from_executable(bin/"detente", "completions")
+    system bin/"detente", "man", "--dir", buildpath/"man"
+    man1.install Dir[buildpath/"man/*.1"]
   end
 
   test do
     system "#{bin}/detente", "--version"
+    assert_match "detente", shell_output("#{bin}/detente completions bash")
   end
 end
 EOF

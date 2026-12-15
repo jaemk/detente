@@ -42,7 +42,10 @@ the ten iconset slots (16, 32, 128, 256 and 512 points at 1x and 2x), and to a 1
 zip of the bundle at `URL`: a header saying it is generated, the workspace version, the
 checksum, `app "Detente.app"`, and `binary` linking `detente` on the PATH from inside the
 bundle. A checksum that is not 64 hex digits, or a value containing `"`, `\`, `#`, or a control
-character, is an error.
+character, is an error. With `--app PATH` it also links the bundle's completion scripts (`bash_completion`,
+`zsh_completion`, `fish_completion`) and each of its man pages (`manpage`), which
+`cargo xtask bundle` writes into `Contents/Resources/completions` and `Contents/Resources/man` by
+running the bundled binary's `completions` and `man --dir` (CLI-11).
 
 The repository is its own Homebrew tap: `Casks/detente.rb` is the cask for the latest release,
 byte-for-byte what `cargo xtask cask` prints for that release's zip URL, checksum, and version.

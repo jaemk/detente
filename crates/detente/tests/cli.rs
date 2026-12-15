@@ -47,3 +47,34 @@ fn conflicts_reports_malformed_and_missing_files() {
         ))
         .stderr(predicate::str::contains("missing.txt"));
 }
+
+#[test]
+fn completions_and_man_pages_cover_the_commands() {
+    for shell in ["bash", "zsh", "fish", "elvish", "powershell"] {
+        detente()
+            .args(["completions", shell])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("resolve"));
+    }
+    detente().arg("man").assert().success().stdout(
+        predicate::str::starts_with(".ie").and(predicate::str::contains("detente\\-resolve")),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("man1");
+    detente()
+        .args(["man", "--dir"])
+        .arg(&out)
+        .assert()
+        .success();
+    let mut pages: Vec<String> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    pages.sort();
+    for page in ["detente.1", "detente-resolve.1", "detente-config-edit.1"] {
+        assert!(pages.iter().any(|p| p == page), "{page} in {pages:?}");
+    }
+    // Hidden commands get no page.
+    assert!(!pages.iter().any(|p| p == "detente-serve.1"), "{pages:?}");
+}
