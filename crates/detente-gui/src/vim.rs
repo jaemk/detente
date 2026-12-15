@@ -70,6 +70,11 @@ actions!(
         HalfPageDown,
         /// Move up half the lines in view, or the count (`ctrl-u`).
         HalfPageUp,
+        /// Scroll the view down a line, or the count's, keeping the cursor unless it would
+        /// leave the view (`ctrl-e`).
+        ScrollDown,
+        /// Scroll the view up a line, or the count's, the same way (`ctrl-y`).
+        ScrollUp,
         /// Type a search for the text after the cursor (`/`).
         SearchForward,
         /// Type a search for the text before the cursor (`?`).
@@ -207,6 +212,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("%", MatchingBracket, normal),
         KeyBinding::new("ctrl-d", HalfPageDown, normal),
         KeyBinding::new("ctrl-u", HalfPageUp, normal),
+        KeyBinding::new("ctrl-e", ScrollDown, normal),
+        KeyBinding::new("ctrl-y", ScrollUp, normal),
         KeyBinding::new("g d", GoToDefinition, normal),
         KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).
@@ -541,6 +548,70 @@ impl CodeView {
             true => Motion::Down,
             false => Motion::Up,
         };
+        self.vim_move(motion, window, cx);
+    }
+
+    /// Scrolls the view a line down or up, or the count typed, without moving the cursor,
+    /// unless it would leave the view: then it moves to the first or last line in view, as vim
+    /// does.
+    pub fn vim_scroll(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.operator = None;
+        let lines = self.vim.count.take().unwrap_or(1).max(1);
+        let Some(height) = self.editor.read(cx).line_height() else {
+            return;
+        };
+        let by = f64::from(f32::from(height)) * lines as f64;
+        self.editor.update(cx, |state, cx| {
+            state.scroll_by_y_f64(if down { -by } else { by }, cx);
+        });
+        cx.notify();
+        self.vim_keep_cursor_in_view(window, cx);
+    }
+
+    /// The first and last lines wholly in view, from the scroll offset (applied at once) and
+    /// the view's height in the last layout. `None` before the first layout.
+    fn vim_lines_in_view(&self, cx: &App) -> Option<(usize, usize)> {
+        let editor = self.editor.read(cx);
+        let height = f64::from(f32::from(editor.line_height()?));
+        let viewport = f64::from(f32::from(editor.input_bounds().size.height));
+        let map = editor.display_map();
+        let rows = map.display_row_count();
+        if rows == 0 || height <= 0.0 {
+            return None;
+        }
+        let top = -editor.scroll_y_f64();
+        let first_row = ((top / height).ceil() as usize).min(rows - 1);
+        let last_row = (((top + viewport) / height).floor() as usize)
+            .saturating_sub(1)
+            .clamp(first_row, rows - 1);
+        // A line wrapped onto rows above or below the view is not wholly in it.
+        let mut first = map.display_row_to_buffer_line(first_row);
+        if map.buffer_line_to_display_row(first) < first_row {
+            first += 1;
+        }
+        let mut last = map.display_row_to_buffer_line(last_row);
+        let ends_below = map
+            .buffer_line_to_display_row_range(last)
+            .is_some_and(|range| range.end > last_row + 1);
+        if ends_below && last > first {
+            last -= 1;
+        }
+        Some((first, last.max(first)))
+    }
+
+    /// Moves the cursor to the first or last line wholly in view when it is out of view.
+    fn vim_keep_cursor_in_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((first, last)) = self.vim_lines_in_view(cx) else {
+            return;
+        };
+        let at = self.editor.read(cx).cursor_position().line as usize;
+        // Moved as `j` and `k` move, keeping the column.
+        let (motion, by) = match at {
+            at if at < first => (Motion::Down, first - at),
+            at if at > last => (Motion::Up, at - last),
+            _ => return,
+        };
+        self.vim.count = Some(by);
         self.vim_move(motion, window, cx);
     }
 
@@ -1288,6 +1359,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &HalfPageUp, window, cx| {
             this.vim_half_page(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScrollDown, window, cx| {
+            this.vim_scroll(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScrollUp, window, cx| {
+            this.vim_scroll(false, window, cx);
         }))
         .on_action(cx.listener(|this, _: &SearchForward, window, cx| {
             this.vim_search_start(true, window, cx);
