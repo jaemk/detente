@@ -324,9 +324,20 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             Some(CODE_CONTEXT),
         ),
         KeyBinding::new(
-            secondary("cmd-alt-f", "ctrl-shift-f"),
+            secondary("cmd-shift-f", "ctrl-shift-f"),
             FindEverywhere,
             Some(CODE_CONTEXT),
+        ),
+        // Over the editor's replace on macOS, which moves to cmd-alt-f (as in VS Code).
+        KeyBinding::new(
+            secondary("cmd-shift-f", "ctrl-shift-f"),
+            FindEverywhere,
+            Some(CODE_EDITOR_CONTEXT),
+        ),
+        KeyBinding::new(
+            secondary("cmd-alt-f", "ctrl-h"),
+            gpui::component::input::Replace,
+            Some(CODE_EDITOR_CONTEXT),
         ),
         KeyBinding::new(
             secondary("cmd-shift-o", "ctrl-shift-o"),
@@ -376,7 +387,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("left", CloseDirectory, Some(TREE_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
-        KeyBinding::new(secondary("cmd-alt-f", "ctrl-shift-f"), FindEverywhere, w),
+        KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new(secondary("cmd-o", "ctrl-o"), OpenFile, w),
         KeyBinding::new(secondary("cmd-k cmd-o", "ctrl-k ctrl-o"), OpenFolder, w),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), Problems, w),
@@ -541,6 +552,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Highlight Lines", ToggleHighlight),
                 MenuItem::separator(),
                 MenuItem::action("Find in File", input::Search),
+                MenuItem::action("Replace in File", input::Replace),
                 MenuItem::action("Find Everywhere", FindEverywhere),
             ],
         ),

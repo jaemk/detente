@@ -556,11 +556,27 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
             .advance_clock(std::time::Duration::from_millis(300));
         cx.run_until_parked();
     };
-    let key = if cfg!(target_os = "macos") {
+    let key: &'static str = format!("{}-shift-f", detente_gui::SECONDARY).leak();
+    // In the editor, the key wins over the editor's replace on macOS, which moves to cmd-alt-f.
+    fn action_in_editor(keys: &'static str, cx: &mut VisualTestContext) -> Option<&'static str> {
+        let keys = [gpui::Keystroke::parse(keys).unwrap()];
+        cx.update(move |_, cx| {
+            let stack: Vec<gpui::KeyContext> = ["Workspace", "Code", "Input"]
+                .iter()
+                .map(|context| gpui::KeyContext::parse(context).unwrap())
+                .collect();
+            let keymap = cx.key_bindings();
+            let (bindings, _) = keymap.borrow().bindings_for_input(&keys, &stack);
+            bindings.first().map(|b| b.action().name())
+        })
+    }
+    assert_eq!(action_in_editor(key, cx), Some("detente::FindEverywhere"));
+    let replace = if cfg!(target_os = "macos") {
         "cmd-alt-f"
     } else {
-        "ctrl-shift-f"
+        "ctrl-h"
     };
+    assert_eq!(action_in_editor(replace, cx), Some("input::Replace"));
 
     // It starts with the word at the cursor: files whose path matches, then lines.
     cx.simulate_keystrokes(key);

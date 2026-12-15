@@ -1035,11 +1035,7 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
         })
     });
     vcx.run_until_parked();
-    vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-alt-f"
-    } else {
-        "ctrl-shift-f"
-    });
+    vcx.simulate_keystrokes(&format!("{}-shift-f", detente_gui::SECONDARY));
     vcx.run_until_parked();
     let finding = vcx.update(|_, cx| {
         let ws = w.workspace.read(cx);

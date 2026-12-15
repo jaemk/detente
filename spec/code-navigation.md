@@ -64,7 +64,7 @@ over the lines below the cursor's: the editor cannot make room between lines.
 
 ## NAVIGA-5 Find
 
-Search everywhere (ctrl-shift-f, or cmd-alt-f on macOS where the editor binds cmd-shift-f to replace; `FindEverywhere`) opens the definition picker with a box
+Search everywhere (secondary-shift-f, over the editor's replace on macOS, which moves to cmd-alt-f; `FindEverywhere`) opens the definition picker with a box
 to type in, starting with the selected text (within a line), else the last search in any view,
 else the word at the cursor, and lists as it is typed: the files whose path holds every word
 typed (those whose name does first, then shorter paths), then those holding each word's
