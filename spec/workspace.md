@@ -66,6 +66,12 @@ Every tab is a view with an id unique within its window, a repository root, and 
 - Pull request: the views of REVIEW-*.
 - Findings, tour, and question views (AGENT-4 to AGENT-6).
 
+A file view soft wraps its lines, except a file over 5,000 lines or 1 MiB, which shows at once
+unwrapped: wrapping measures every line before the first frame, about 75 microseconds a
+distinct line (7 seconds for 100,000 lines). `ToggleWrap` (`alt-z`, View > Wrap Lines) wraps
+the shown file or stops, until another file is shown (`code::wraps`; tests in
+`crates/detente-gui/tests/code.rs`).
+
 ## WORKSP-4 Highlights and annotations
 
 A view shows highlights (line or character ranges with a style: focus, info, warning, error,

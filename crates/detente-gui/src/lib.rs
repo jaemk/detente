@@ -99,6 +99,9 @@ actions!(
         FindEverywhere,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
         Outline,
+        /// Soft wrap the shown file's lines, or stop wrapping them. Files over 5,000 lines or
+        /// 1 MiB are shown unwrapped.
+        ToggleWrap,
         /// Write the shown file to the work tree (NAVIGA-9).
         Save,
         /// Highlight the previous item of a picker.
@@ -345,6 +348,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             Some(CODE_CONTEXT),
         ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
+        KeyBinding::new("alt-z", ToggleWrap, Some(CODE_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
@@ -565,6 +569,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Side by Side", ToggleSplit),
                 MenuItem::action("Problems", Problems),
                 MenuItem::action("Outline", Outline),
+                MenuItem::action("Wrap Lines", ToggleWrap),
             ],
         ),
         menu(

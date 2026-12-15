@@ -213,6 +213,18 @@ struct LastFind(String);
 
 impl gpui::Global for LastFind {}
 
+/// Files over these sizes are shown without soft wrap. Wrapping measures every line of a file
+/// before showing it, about 75 microseconds a distinct line (a 100,000-line file took 7 seconds
+/// to open), where an unwrapped file shows at once. `ToggleWrap` wraps one anyway.
+const WRAP_MAX_LINES: usize = 5_000;
+const WRAP_MAX_BYTES: usize = 1 << 20;
+
+/// Whether `text` is shown soft wrapped: when it is no larger than [`WRAP_MAX_LINES`] and
+/// [`WRAP_MAX_BYTES`].
+pub(crate) fn wraps(text: &str) -> bool {
+    text.len() <= WRAP_MAX_BYTES && text.lines().count() <= WRAP_MAX_LINES
+}
+
 /// How often a work tree file is checked for a change made on disk.
 const DISK_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -384,6 +396,9 @@ pub struct CodeView {
     lsp_synced: bool,
     /// The file and the server's count of publications whose diagnostics are shown.
     diagnostics_shown: Option<(PathBuf, u64)>,
+    /// Whether the shown file's lines are soft wrapped: by its size ([`wraps`]), or as
+    /// `ToggleWrap` last set it.
+    pub wrapped: bool,
 }
 
 impl CodeView {
@@ -488,6 +503,8 @@ impl CodeView {
             peek_focus: cx.focus_handle(),
             lsp_synced: false,
             diagnostics_shown: None,
+            // The editor's default.
+            wrapped: true,
         };
         // A file that cannot be read says so in the status.
         let _ = code.show(location, window, cx);
@@ -1854,6 +1871,15 @@ impl CodeView {
         format!("detente: {} @ {rev}", self.location.path.display())
     }
 
+    /// Soft wraps the shown file's lines, or stops wrapping them, until another file is shown.
+    pub fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wrapped = !self.wrapped;
+        let wrap = self.wrapped;
+        self.editor
+            .update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
+        cx.notify();
+    }
+
     /// Whether the shown file has unsaved edits. Only the work tree is editable.
     pub fn modified(&self, cx: &App) -> bool {
         // The rope is compared in place: this runs on every frame.
@@ -1989,9 +2015,20 @@ impl CodeView {
                     self.disk_stamp = None;
                     self.saved = saved;
                     let language = crate::language_for(&to.path).unwrap_or("text");
+                    // Wrapping stops before the text changes and starts after, so the larger
+                    // of the two texts is never wrapped.
+                    let wrap = wraps(&shown);
+                    let was = self.wrapped;
+                    self.wrapped = wrap;
                     self.editor.update(cx, |state, cx| {
                         state.set_highlighter(language, cx);
+                        if was && !wrap {
+                            state.set_soft_wrap(false, window, cx);
+                        }
                         state.set_value(shown, window, cx);
+                        if wrap && !was {
+                            state.set_soft_wrap(true, window, cx);
+                        }
                     });
                     *self.shown.borrow_mut() = to.path.clone();
                     self.lsp_synced = false;
@@ -2195,6 +2232,9 @@ impl Render for CodeView {
             }))
             .on_action(cx.listener(|this, _: &crate::Outline, window, cx| {
                 this.outline_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::ToggleWrap, window, cx| {
+                this.toggle_wrap(window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| {
                 if this.forward.is_empty() {

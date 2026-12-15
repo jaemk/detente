@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- View > Wrap Lines (`alt-z`) wraps the shown file's lines or stops wrapping them.
 - Edit > Replace in File.
 - The setting `socket` fixes the app's socket path, e.g. `"~/.detente/detente.sock"`, so an agent's sandbox can allow it, and `detente config socket` prints the path in effect. See "In a sandbox" in the agents docs.
 
@@ -15,6 +16,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - On macOS, find everywhere is `cmd-shift-f`, as in VS Code, also in the editor, where it was the editor's replace; replace in the file moves to `cmd-alt-f`.
 - A command the socket refuses (as a sandbox does) fails with an error naming Claude Code's sandbox settings, and no longer starts another app.
+
+### Fixed
+
+- Files over 5,000 lines or 1 MiB open at once, without soft wrap; wrapping measured every line first, so a 100,000-line file took about 7 seconds to open.
 
 ## [0.7.1] - 2026-12-15
 
