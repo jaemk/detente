@@ -1140,6 +1140,71 @@ fn vim_keys_are_rebound_in_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_ctrl_e_and_ctrl_y_scroll_a_line_keeping_the_cursor_in_view(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source: String = (1..=400).map(|n| format!("    line {n}\n")).collect();
+    std::fs::write(dir.path().join("long.txt"), &source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("long.txt", 0, 0));
+    vim(cx);
+    // The editor's own bindings of these keys (macOS's `ctrl-e`, redo's `ctrl-y` elsewhere)
+    // are deeper than the view's; vim's must still come first.
+    for (keys, action) in [("ctrl-e", "vim::ScrollDown"), ("ctrl-y", "vim::ScrollUp")] {
+        let first = cx.update(|_, cx| {
+            let stack: Vec<gpui::KeyContext> = ["Workspace", "Code VimNormal", "Input"]
+                .into_iter()
+                .map(|c| gpui::KeyContext::parse(c).unwrap())
+                .collect();
+            let keystroke = gpui::Keystroke::parse(keys).unwrap();
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let (bindings, _) = keymap.bindings_for_input(&[keystroke], &stack);
+            bindings.first().map(|b| b.action().name())
+        });
+        assert_eq!(first, Some(action), "{keys}");
+    }
+    let top = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let editor = v.editor.read(cx);
+            let height = f64::from(f32::from(editor.line_height().unwrap()));
+            (-editor.scroll_y_f64() / height).round() as usize
+        })
+    };
+    cx.simulate_keystrokes("5 j l l");
+    assert_eq!((top(&view, cx), cursor(&view, cx)), (0, (5, 2)));
+
+    // The view moves and the cursor stays while it is in view.
+    cx.simulate_keystrokes("ctrl-e");
+    assert_eq!((top(&view, cx), cursor(&view, cx)), (1, (5, 2)));
+    cx.simulate_keystrokes("4 ctrl-e");
+    assert_eq!((top(&view, cx), cursor(&view, cx)), (5, (5, 2)));
+    // Past it, the cursor moves to the first line in view, keeping its column.
+    cx.simulate_keystrokes("ctrl-e");
+    assert_eq!((top(&view, cx), cursor(&view, cx)), (6, (6, 2)));
+    cx.simulate_keystrokes("ctrl-y");
+    assert_eq!((top(&view, cx), cursor(&view, cx)), (5, (6, 2)));
+
+    // Scrolling up past the cursor moves it to the last line wholly in view.
+    let rows = view.read_with(cx, |v, cx| {
+        let editor = v.editor.read(cx);
+        let height = f32::from(editor.line_height().unwrap());
+        (f32::from(editor.input_bounds().size.height) / height).floor() as usize
+    });
+    assert!((4..90).contains(&rows), "{rows} lines in view");
+    cx.simulate_keystrokes("9 5 ctrl-e");
+    assert_eq!((top(&view, cx), cursor(&view, cx)), (100, (100, 2)));
+    let count: Vec<String> = rows.to_string().chars().map(String::from).collect();
+    cx.simulate_keystrokes(&format!("{} ctrl-y", count.join(" ")));
+    assert_eq!(top(&view, cx), 100 - rows);
+    assert_eq!(
+        cursor(&view, cx),
+        (99, 2),
+        "the line above the old top, the last in view"
+    );
+    assert_eq!(text(&view, cx), source, "nothing typed");
+}
+
+#[gpui::test]
 fn vim_jumps_go_back_and_forward(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let source = "fn main() {\n    helper();\n}\n\nfn other(a: [u8; 2]) {}\n";

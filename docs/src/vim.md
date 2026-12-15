@@ -16,6 +16,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `{ }` | previous and next empty line |
 | `%` | matching bracket |
 | `ctrl-d ctrl-u` | half the lines in view (or the count) |
+| `ctrl-e ctrl-y` | scroll the view a line down or up (or the count's), keeping the cursor unless it would leave the view |
 | `/ ? n N` | search forward, backward, repeat, repeat the other way |
 | `* #` | search for the word at the cursor, forward and backward |
 | `m` + letter | set a mark |
