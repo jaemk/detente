@@ -649,6 +649,11 @@ pub enum Command {
     },
     /// Reads the highlights and annotations in the window's views.
     ListHighlights,
+    /// Reads the window named session `name` holds (AGENT-10), whether or not it ended.
+    SessionWindow { name: String },
+    /// Ends named session `name` (AGENT-10): its window is marked disconnected, as an MCP
+    /// session's is when its connection closes.
+    EndSession { name: String },
 }
 
 /// A highlight in a view of a window, as `list_highlights` reads it (WORKSP-4).
@@ -681,6 +686,11 @@ pub enum Outcome {
     },
     Pong {
         version: String,
+    },
+    /// The window a named session holds, when it holds one (AGENT-10).
+    Session {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<u64>,
     },
     /// A window is opening for `start`.
     Starting,
@@ -821,6 +831,11 @@ pub struct Request {
     /// belongs to the session while its connection stays open, and is titled with the label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// Whether `session` is a named session's name (AGENT-10): its window stays the
+    /// session's when the connection closes, for the session's next connection to find with
+    /// [`Command::SessionWindow`], until [`Command::EndSession`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
     #[serde(flatten)]
     pub command: Command,
 }

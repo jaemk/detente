@@ -12,6 +12,7 @@ use detente_core::command::{
     Style, Target, ViewInfo,
 };
 use detente_gui::instance::{self, Instance};
+use detente_gui::workspace::Link;
 use gpui::{TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -56,6 +57,7 @@ fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outc
         id: 1,
         target,
         session: None,
+        named: false,
         command,
     };
     let running = cx
@@ -967,6 +969,7 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
             id: 1,
             target: Target::Focused,
             session: None,
+            named: false,
             command: Command::GetMessages,
         };
         match vcx.update(|_, cx| instance::execute(request, cx)) {
@@ -1401,6 +1404,7 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
             id: 1,
             target,
             session: session.map(str::to_owned),
+            named: false,
             command,
         };
         let running = cx.update(|cx| {
@@ -1423,12 +1427,22 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
                 .read(cx)
                 .session
                 .clone()
-                .map(|s| (s.label, s.connection))
+                .map(|s| {
+                    let connection = match s.link {
+                        Link::Connection(c) => Some(c),
+                        _ => None,
+                    };
+                    (s.label, connection)
+                })
         })
     };
 
     // A command without a session (`detente open`) leaves the window to nobody.
     on(cx, 1, None, Target::New, open(d, "a.rs", None, None)).unwrap();
+    assert_eq!(session(cx, 0), None);
+    // Nor does a session reading the window the user focused, before it has one of its own.
+    let selection = Command::GetSelection { view: None };
+    on(cx, 9, Some("repo"), Target::Focused, selection).unwrap();
     assert_eq!(session(cx, 0), None);
     // An agent session takes the window it makes, and the one it targets.
     on(
@@ -1511,6 +1525,127 @@ fn agent_sessions_title_their_windows_and_are_marked_when_they_disconnect(cx: &m
     };
     assert_eq!(agents(cx, 2), [true, true, false]);
     assert_eq!(agents(cx, 1), [false]);
+}
+
+#[gpui::test]
+fn named_sessions_keep_their_window_across_connections_until_ended(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let on =
+        |cx: &mut TestAppContext, connection, session: Option<&str>, named, target, command| {
+            let request = Request {
+                id: 1,
+                target,
+                session: session.map(str::to_owned),
+                named,
+                command,
+            };
+            let running = cx.update(|cx| {
+                cx.spawn(async move |cx| {
+                    detente_gui::instance::run(Some(connection), request, cx).await
+                })
+            });
+            let result = cx.foreground_executor().block_test(running);
+            cx.run_until_parked();
+            result
+        };
+    let find = |cx: &mut TestAppContext, connection, name: &str| {
+        let command = Command::SessionWindow { name: name.into() };
+        match on(cx, connection, Some(name), true, Target::Focused, command) {
+            Ok(Outcome::Session { window }) => window,
+            other => panic!("{other:?}"),
+        }
+    };
+    let title = |cx: &mut TestAppContext, window: usize| {
+        let handle = cx.update(|cx| cx.global::<Instance>().windows[window].handle);
+        VisualTestContext::from_window(handle, cx).window_title()
+    };
+
+    assert_eq!(find(cx, 1, "review"), None, "nothing is held yet");
+    // An MCP session with the same label is not the named session.
+    on(
+        cx,
+        2,
+        Some("review"),
+        false,
+        Target::New,
+        open(d, "a.rs", None, None),
+    )
+    .unwrap();
+    assert_eq!(find(cx, 3, "review"), None);
+
+    // Each command of a named session comes on a connection of its own.
+    on(
+        cx,
+        4,
+        Some("review"),
+        true,
+        Target::New,
+        open(d, "b.rs", None, None),
+    )
+    .unwrap();
+    cx.update(|cx| instance::connection_closed(4, cx));
+    assert_eq!(
+        find(cx, 5, "review"),
+        Some(2),
+        "the window outlives the connection"
+    );
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("review - detente: b.rs @ work tree"),
+        "and is not marked disconnected"
+    );
+    assert_eq!(find(cx, 6, "other"), None, "another name holds nothing");
+
+    // Ending it marks the window disconnected; finding it still finds it, and the next
+    // command takes it back.
+    let end = Command::EndSession {
+        name: "review".into(),
+    };
+    assert_eq!(
+        on(cx, 7, Some("review"), true, Target::Focused, end.clone()),
+        Ok(Outcome::Session { window: Some(2) })
+    );
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("review (disconnected) - detente: b.rs @ work tree")
+    );
+    assert_eq!(
+        on(cx, 8, Some("review"), true, Target::Focused, end),
+        Ok(Outcome::Session { window: None }),
+        "an ended session ends nothing more"
+    );
+    assert_eq!(find(cx, 9, "review"), Some(2));
+    on(
+        cx,
+        10,
+        Some("review"),
+        true,
+        Target::Window(2),
+        Command::GetLayout,
+    )
+    .unwrap();
+    assert_eq!(
+        title(cx, 1).as_deref(),
+        Some("review - detente: b.rs @ work tree")
+    );
+
+    // An MCP session's window is not ended by name, nor marked when a named one's connection
+    // closes.
+    cx.update(|cx| instance::connection_closed(10, cx));
+    assert_eq!(
+        title(cx, 0).as_deref(),
+        Some("review - detente: a.rs @ work tree")
+    );
+    let end = Command::EndSession {
+        name: "review".into(),
+    };
+    on(cx, 11, Some("review"), true, Target::Focused, end).unwrap();
+    assert_eq!(
+        title(cx, 0).as_deref(),
+        Some("review - detente: a.rs @ work tree")
+    );
 }
 
 #[gpui::test]

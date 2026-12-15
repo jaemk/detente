@@ -378,6 +378,7 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
         id: 1,
         target: Target::Focused,
         session: None,
+        named: false,
         command,
     };
     let running = cx

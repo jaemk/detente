@@ -1926,7 +1926,9 @@ mod tests {
                     | Command::Focus { .. }
                     | Command::Scroll { .. }
                     | Command::GetVisible
-                    | Command::Close { .. },
+                    | Command::Close { .. }
+                    | Command::SessionWindow { .. }
+                    | Command::EndSession { .. },
                 ) => Err("unexpected".into()),
             })
         }

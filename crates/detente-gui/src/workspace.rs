@@ -207,10 +207,28 @@ pub struct Workspace {
 /// An agent session's hold on a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSession {
-    /// Titles the window.
+    /// Titles the window; a named session's name (AGENT-10).
     pub label: String,
-    /// The app connection the session sends on; `None` once it closed (disconnected).
-    pub connection: Option<u64>,
+    pub link: Link,
+}
+
+/// How an agent session reaches its window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// An MCP session (AGENT-1) sending on this app connection.
+    Connection(u64),
+    /// A named session (AGENT-10), whose window outlives each connection.
+    Named,
+    /// The session ended (disconnected): its connection closed, or the named session was
+    /// ended. Its next command takes the window back.
+    Ended { named: bool },
+}
+
+impl AgentSession {
+    /// Whether this is named session `name`'s hold, whether or not it ended.
+    pub fn is_named(&self, name: &str) -> bool {
+        self.label == name && matches!(self.link, Link::Named | Link::Ended { named: true })
+    }
 }
 
 impl Workspace {
@@ -275,12 +293,9 @@ impl Workspace {
             None => view,
             Some(AgentSession {
                 label,
-                connection: Some(_),
-            }) => format!("{label} - {view}"),
-            Some(AgentSession {
-                label,
-                connection: None,
+                link: Link::Ended { .. },
             }) => format!("{label} (disconnected) - {view}"),
+            Some(AgentSession { label, .. }) => format!("{label} - {view}"),
         }
     }
 
@@ -292,18 +307,15 @@ impl Workspace {
         }
     }
 
-    /// Gives the window to agent session `label` sending on `connection`, titling it.
+    /// Gives the window to agent session `label` reaching it by `link`, titling it.
     pub fn attach(
         &mut self,
         label: String,
-        connection: u64,
+        link: Link,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let session = Some(AgentSession {
-            label,
-            connection: Some(connection),
-        });
+        let session = Some(AgentSession { label, link });
         if self.session != session {
             self.session = session;
             self.refresh_title(window, cx);
@@ -314,20 +326,41 @@ impl Workspace {
     /// Marks the window disconnected when its session sent on `connection`. Returns whether it
     /// did.
     pub fn detach(&mut self, connection: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match &mut self.session {
-            Some(session) if session.connection == Some(connection) => {
-                session.connection = None;
-                self.refresh_title(window, cx);
-                cx.notify();
+        match &self.session {
+            Some(session) if session.link == Link::Connection(connection) => {
+                self.end_session(false, window, cx);
                 true
             }
             _ => false,
         }
     }
 
+    /// Marks the window disconnected when named session `name` (AGENT-10) holds it. Returns
+    /// whether it did.
+    pub fn end_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match &self.session {
+            Some(session) if session.label == name && session.link == Link::Named => {
+                self.end_session(true, window, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn end_session(&mut self, named: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.session {
+            session.link = Link::Ended { named };
+            self.refresh_title(window, cx);
+            cx.notify();
+        }
+    }
+
     /// The bar saying the window's agent session ended, when it did.
     fn disconnected_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let session = self.session.as_ref().filter(|s| s.connection.is_none())?;
+        let session = self
+            .session
+            .as_ref()
+            .filter(|s| matches!(s.link, Link::Ended { .. }))?;
         let theme = cx.theme();
         Some(
             div()

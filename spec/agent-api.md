@@ -30,7 +30,7 @@ user focused last), and `ask`, `await_answer`, and
 `await_patch`, and `cancel_patch` (AGENT-7). Tool
 results carry the command's outcome as JSON text and structured content; refusals are tool
 errors. Each request carries the session's label (the repository's directory name, else the
-working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection,
+working directory's, until `set_label` changes it and retitles the session's window); the app gives the window a request ran in to the session's connection (not the window the user focused, when the request reached it as that, e.g. `get_selection` before the session has a window),
 puts `LABEL - ` before its title, and when that connection closes, `LABEL (disconnected) - `
 with a bar saying so, until the session's next command
 (`crates/detente-gui/tests/workspace.rs`).
@@ -212,3 +212,21 @@ it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-c
 second between requests and sends `notifications/resources/updated` when it differs from the
 last read (a refusal reads as no selection); `resources/unsubscribe` stops that
 (`crates/detente-core/src/mcp.rs`).
+
+## AGENT-10 Without MCP
+
+Where an agent cannot add an MCP server but can run commands, `detente agent TOOL [ARGS]`
+(CLI-12) calls the same tools from the shell: each call is one process, and the session is
+named, so its window carries over from call to call. A skill in the repository
+(`skills/detente`) teaches agents the tools and the workflows, and the repository is a `mind`
+source, so `mind meld jaemk/detente` installs the skill.
+
+A named session's requests carry its name as their session label and say it is named. The app
+gives the window a named session's request ran in to the name rather than the connection, so the
+window is not marked disconnected when the connection closes. `session_window(NAME)` reads the
+window the name holds (the newest open one), whether or not it ended, and `end_session(NAME)`
+marks it disconnected as AGENT-1 does when an MCP session's connection closes; its next command
+takes it back. A window an MCP session holds is never a named session's, whatever its label.
+
+Built: the request field `named` and the commands `session_window` and `end_session`
+(`crates/detente-gui/tests/workspace.rs`). Not yet: `detente agent` and the skill.

@@ -8,7 +8,7 @@ use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
 
 use crate::activity::Did;
-use crate::workspace::Workspace;
+use crate::workspace::{Link, Workspace};
 
 /// A workspace window.
 #[derive(Clone)]
@@ -87,9 +87,14 @@ fn opens_window(request: &Request, cx: &mut App) -> bool {
 }
 
 /// Runs `request`, which came on app connection `connection`, and when it is an agent
-/// session's, gives the window it ran in to the session (AGENT-1).
+/// session's, gives the window it ran in to the session (AGENT-1), unless it reached the
+/// window as the focused one.
 pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Outcome, String> {
     let session = request.session.clone();
+    let link = match request.named {
+        true => Link::Named,
+        false => Link::Connection(connection),
+    };
     let target = request.target;
     // The views each window has before, to tell which ones the session opens.
     let before: Vec<(u64, u64)> = match (&session, cx.try_global::<Instance>()) {
@@ -104,7 +109,10 @@ pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Out
         _ => Vec::new(),
     };
     let result = execute(request, cx);
-    if let (Some(label), Ok(outcome)) = (session, &result) {
+    // A request that reached the window the user focused (e.g. reading the selection before
+    // the session made a window) leaves it to the user.
+    let claims = !matches!(target, Target::Focused);
+    if let (Some(label), Ok(outcome), true) = (session, &result, claims) {
         let id = outcome_window(outcome).or(match target {
             Target::Window(id) => Some(id),
             _ => None,
@@ -118,7 +126,7 @@ pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Out
                         .find(|(id, _)| *id == ws.id)
                         .map_or(0, |b| b.1);
                     ws.mark_agent_views(from, cx);
-                    ws.attach(label, connection, window, cx)
+                    ws.attach(label, link, window, cx)
                 })
             });
         }
@@ -160,6 +168,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         Outcome::Pong { .. }
         | Outcome::Starting
         | Outcome::Snapshot { .. }
+        | Outcome::Session { .. }
         | Outcome::Highlighted { .. }
         | Outcome::Cleared { .. }
         | Outcome::Tour { .. }
@@ -743,7 +752,44 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
+        Command::SessionWindow { name } => Ok(Outcome::Session {
+            window: named_windows(&name, cx)
+                .last()
+                .map(|w| w.workspace.read(cx).id),
+        }),
+        Command::EndSession { name } => {
+            let mut ended = None;
+            for target in named_windows(&name, cx) {
+                let workspace = target.workspace.clone();
+                let did = target.handle.update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.end_named(&name, window, cx))
+                });
+                if did.is_ok_and(|did| did) {
+                    ended = Some(target.workspace.read(cx).id);
+                }
+            }
+            Ok(Outcome::Session { window: ended })
+        }
     }
+}
+
+/// The open windows named session `name` holds (AGENT-10), whether or not it ended, oldest
+/// first.
+fn named_windows(name: &str, cx: &App) -> Vec<WorkspaceWindow> {
+    let alive = cx.windows();
+    let Some(instance) = cx.try_global::<Instance>() else {
+        return Vec::new();
+    };
+    instance
+        .windows
+        .iter()
+        .filter(|w| alive.contains(&w.handle))
+        .filter(|w| {
+            let session = &w.workspace.read(cx).session;
+            session.as_ref().is_some_and(|s| s.is_named(name))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Brings `window` to the foreground and returns true, or, when the settings turn raising off,

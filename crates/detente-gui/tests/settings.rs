@@ -15,6 +15,7 @@ fn run(cx: &mut TestAppContext, target: Target, command: Command) -> Result<Outc
         id: 1,
         target,
         session: None,
+        named: false,
         command,
     };
     let running = cx

@@ -234,6 +234,8 @@ pub struct Client {
     writer: UnixStream,
     next_id: u64,
     session: Option<String>,
+    /// Whether `session` is a named session's name (AGENT-10).
+    named: bool,
 }
 
 impl Client {
@@ -244,12 +246,21 @@ impl Client {
             writer,
             next_id: 1,
             session: None,
+            named: false,
         })
     }
 
     /// Sends each request as agent session `label`'s (AGENT-1).
     pub fn with_session(mut self, label: impl Into<String>) -> Client {
         self.session = Some(label.into());
+        self
+    }
+
+    /// Sends each request as named session `name`'s (AGENT-10), whose window outlives this
+    /// connection.
+    pub fn with_named_session(mut self, name: impl Into<String>) -> Client {
+        self.session = Some(name.into());
+        self.named = true;
         self
     }
 
@@ -280,6 +291,7 @@ impl Client {
                 id,
                 target,
                 session: self.session.clone(),
+                named: self.named,
                 command,
             },
         )?;
