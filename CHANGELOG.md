@@ -18,6 +18,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The conflict window highlights the code in its three columns by the file's language.
+- Review threads in a pull request's diff show each commenter with an avatar and a bold name, a rule between comments, chips for outdated, resolved, and pending, an icon button to show or hide the thread, and icons on Reply and Resolve.
 - Problems and Outline moved to the View menu, Toggle File Tree to View > File Tree, and Pull Requests, Issues, and Mark Reviewed to the Review menu.
 - The conflict window matches the rest: its toolbar groups icon buttons whose tooltips show their keys, with a Take control marking the current conflict's choice and Mark resolved highlighted once the file has nothing open; the file list shows icons, directories, and counts; the current conflict has a bar on its left; and an unresolved result fills its row.
 
