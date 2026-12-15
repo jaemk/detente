@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
 ### Added
 
 - Skill shortcuts: `/detente inbox` (or `answers`) picks up what you did in the window, and `fix`, `review`, `show`, and `end` run common steps.
