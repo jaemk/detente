@@ -154,6 +154,16 @@ enum Command {
         #[command(subcommand)]
         action: Option<Config>,
     },
+    /// Print a completion script for a shell (CLI-11), e.g.
+    /// `detente completions bash > ~/.local/share/bash-completion/completions/detente`.
+    Completions { shell: clap_complete::Shell },
+    /// Print the man page, as roff, or write it and one page per command to a directory (CLI-11),
+    /// e.g. `detente man --dir ~/.local/share/man/man1`.
+    Man {
+        /// Write `detente.1` and a `detente-COMMAND.1` for each command into this directory.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// Run the app with no window, serving `detente open` and agents (ARCH-6).
     #[command(hide = true)]
     Serve,
@@ -481,6 +491,27 @@ fn main() -> ExitCode {
         Some(Command::Config { action }) => config(action.unwrap_or(Config::Show)),
         Some(Command::Mcp) => mcp(),
         Some(Command::Serve) => serve(),
+        Some(Command::Completions { shell }) => {
+            let mut cli = <Cli as clap::CommandFactory>::command();
+            clap_complete::generate(shell, &mut cli, "detente", &mut std::io::stdout());
+            ExitCode::SUCCESS
+        }
+        Some(Command::Man { dir }) => {
+            let cli = <Cli as clap::CommandFactory>::command();
+            let written = match dir {
+                Some(dir) => {
+                    std::fs::create_dir_all(&dir).and_then(|()| clap_mangen::generate_to(cli, &dir))
+                }
+                None => clap_mangen::Man::new(cli).render(&mut std::io::stdout()),
+            };
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         None => open_gui(cli.path),
     }
 }

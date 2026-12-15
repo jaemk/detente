@@ -90,3 +90,12 @@ Prints the issues of the current repository's `github.com` remote that are open 
 `--closed`, either with `--all`) and match QUERY, in GitHub's search syntax, as
 `#N TITLE (AUTHOR) [LABEL]... N comments` lines, most recently updated first, up to 100
 (`Client::items`, `Item::line`); `no issues` when none match. Exits 2 when they can't be read.
+
+## CLI-11 `detente completions SHELL`, `detente man [--dir DIR]`
+
+`completions` prints a completion script for bash, zsh, fish, elvish, or powershell
+(`clap_complete`). `man` prints the man page `detente(1)` as roff, or with `--dir` writes it and a
+`detente-COMMAND(1)` page for each command that is not hidden into DIR (`clap_mangen`). The
+Homebrew formula (`scripts/update-formula.sh`) installs both with
+`generate_completions_from_executable` and `man1.install`; the cask links the copies in the app
+bundle (MACOSP-4). Built: `crates/detente/src/main.rs` (`crates/detente/tests/cli.rs`).

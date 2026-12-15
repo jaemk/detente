@@ -29,11 +29,28 @@ fn check_icns(bytes: &[u8]) {
     }
 }
 
+/// A stand-in `detente` that prints a completion script naming its shell and `mark`, and writes
+/// one man page holding `mark`.
+fn fake_detente(mark: &str) -> Vec<u8> {
+    format!(
+        "#!/bin/sh\ncase \"$1\" in\n  completions) echo \"$2 {mark}\" ;;\n  man) mkdir -p \"$3\" && echo {mark} > \"$3/detente.1\" ;;\n  *) exit 3 ;;\nesac\n"
+    )
+    .into_bytes()
+}
+
+#[cfg(unix)]
+fn executable(path: &Path, bytes: &[u8]) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, bytes).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 fn bundle_layout() {
     let tmp = tempfile::tempdir().unwrap();
     let binary = tmp.path().join("detente-built");
-    fs::write(&binary, b"\x7fELF fake").unwrap();
+    executable(&binary, &fake_detente("first"));
     let out = tmp.path().join("out");
 
     let printed = run(&["bundle", "--binary", path(&binary), "--out", path(&out)]).unwrap();
@@ -42,13 +59,18 @@ fn bundle_layout() {
 
     let contents = app.join("Contents");
     let exe = contents.join("MacOS/detente");
-    assert_eq!(fs::read(&exe).unwrap(), b"\x7fELF fake");
-    #[cfg(unix)]
+    assert_eq!(fs::read(&exe).unwrap(), fake_detente("first"));
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(&exe).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
     }
+    // The bundled binary's completion scripts and man pages, for the cask to link.
+    for (shell, name) in xtask::COMPLETIONS {
+        let script = fs::read_to_string(contents.join("Resources/completions").join(name)).unwrap();
+        assert_eq!(script, format!("{shell} first\n"));
+    }
+    assert_eq!(xtask::man_pages(&app).unwrap(), ["detente.1"]);
     assert_eq!(fs::read(contents.join("PkgInfo")).unwrap(), b"APPL????");
     check_icns(&fs::read(contents.join("Resources/detente.icns")).unwrap());
     for (name, text) in xtask::LICENSES {
@@ -63,19 +85,24 @@ fn bundle_layout() {
 
     // A second run replaces the bundle.
     fs::write(contents.join("stale"), b"").unwrap();
-    fs::write(&binary, b"new").unwrap();
+    executable(&binary, &fake_detente("new"));
     run(&["bundle", "--binary", path(&binary), "--out", path(&out)]).unwrap();
     assert!(!contents.join("stale").exists());
-    assert_eq!(fs::read(&exe).unwrap(), b"new");
+    assert_eq!(fs::read(&exe).unwrap(), fake_detente("new"));
 
     // The binary may come from the bundle being replaced.
     run(&["bundle", "--binary", path(&exe), "--out", path(&out)]).unwrap();
-    assert_eq!(fs::read(&exe).unwrap(), b"new");
+    assert_eq!(fs::read(&exe).unwrap(), fake_detente("new"));
 
     // A missing binary leaves the existing bundle alone.
     let missing = tmp.path().join("missing");
     run(&["bundle", "--binary", path(&missing), "--out", path(&out)]).unwrap_err();
-    assert_eq!(fs::read(&exe).unwrap(), b"new");
+    assert_eq!(fs::read(&exe).unwrap(), fake_detente("new"));
+
+    // A binary that fails to print its completions fails the bundle.
+    executable(&binary, b"#!/bin/sh\necho broken >&2\nexit 1\n");
+    let e = run(&["bundle", "--binary", path(&binary), "--out", path(&out)]).unwrap_err();
+    assert!(e.contains("broken"), "{e}");
 }
 
 #[test]
@@ -197,11 +224,18 @@ fn committed_cask() {
     let url = format!(
         "https://github.com/jaemk/detente/releases/download/v{version}/Detente-v{version}.zip"
     );
+    // The man pages are the released binary's; casks before them link none.
+    let pages: Vec<String> = committed
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("manpage \"")?.strip_suffix('"'))
+        .filter_map(|p| Some(p.rsplit_once('/')?.1.to_string()))
+        .collect();
     let regenerated = xtask::cask(
         version,
         &url,
         cask_field(&committed, "sha256"),
         "https://github.com/jaemk/detente",
+        (!pages.is_empty()).then_some(pages.as_slice()),
     )
     .unwrap();
     assert_eq!(committed, regenerated);
