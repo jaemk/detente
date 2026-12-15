@@ -61,6 +61,30 @@ fn opens_at_the_first_conflict(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn cells_are_highlighted_by_the_file_s_language(cx: &mut TestAppContext) {
+    let file = |name: &str| {
+        FileResolution::new(name.into(), "let x = 1;\n", "let x = 2;\n", "let x = 3;\n")
+    };
+    let session = Session {
+        files: vec![file("a.rs")],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    view.update(cx, |v, cx| {
+        let styles = v.syntax(0, 0, Side::Ours, "let x = \"s\";", cx);
+        let styled: Vec<&str> = styles
+            .iter()
+            .map(|(r, _)| &"let x = \"s\";"[r.clone()])
+            .collect();
+        assert!(styled.contains(&"let"), "{styled:?}");
+        assert!(styled.contains(&"\"s\""), "{styled:?}");
+        // A changed cell is parsed again.
+        let styles = v.syntax(0, 0, Side::Ours, "fn f() {}", cx);
+        assert!(styles.iter().any(|(r, _)| *r == (0..2)), "{styles:?}");
+    });
+}
+
+#[gpui::test]
 fn closing_over_unwritten_resolutions_asks_first(cx: &mut TestAppContext) {
     let (view2, cx) = open(cx, session(), None);
     view2.read_with(cx, |v, _| assert!(!v.has_unwritten(), "nothing chosen yet"));

@@ -2,13 +2,14 @@
 //! file's regions in three aligned columns (ours, result, theirs) under a toolbar, which also
 //! continues, skips, or aborts the operation in progress.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use detente_core::git::{self, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::highlighter::SyntaxHighlighter;
 use gpui::component::input::{Editor, EditorState, Escape};
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use std::ops::Range;
@@ -68,7 +69,7 @@ fn cell(text: String, bg: Option<Hsla>) -> gpui::Div {
 }
 
 /// A column of the conflict view, and so the revision its code comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     /// `HEAD`.
     Ours,
@@ -101,14 +102,16 @@ pub fn identifiers(text: &str) -> Vec<Range<usize>> {
 fn code_cell(
     id: (&'static str, usize),
     text: String,
+    styles: Vec<(Range<usize>, gpui::HighlightStyle)>,
     bg: Option<Hsla>,
     side: Side,
     view: WeakEntity<ConflictView>,
 ) -> gpui::Div {
     let ranges = identifiers(&text);
     let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
-    let text =
-        InteractiveText::new(id, StyledText::new(text)).on_click(ranges, move |ix, window, cx| {
+    let text = InteractiveText::new(id, StyledText::new(text).with_highlights(styles)).on_click(
+        ranges,
+        move |ix, window, cx| {
             if !window.modifiers().secondary(cx) {
                 return;
             }
@@ -116,7 +119,8 @@ fn code_cell(
                 return;
             };
             let _ = view.update(cx, |view, cx| view.open_definition(side, name, cx));
-        });
+        },
+    );
     div()
         .flex_1()
         .min_w_0()
@@ -162,6 +166,9 @@ pub struct ConflictView {
     overwrite: Option<usize>,
     /// What the view last wrote to each file.
     written: BTreeMap<usize, String>,
+    /// Each cell's text parsed for its syntax, by file, region, and side; parsed again when the
+    /// cell's text changes.
+    highlighters: HashMap<(usize, usize, Side), (String, SyntaxHighlighter)>,
     /// Whether a step is running.
     pub busy: bool,
 }
@@ -194,6 +201,7 @@ impl ConflictView {
             confirm_abort: false,
             overwrite: None,
             written: BTreeMap::new(),
+            highlighters: HashMap::new(),
             busy: false,
             file,
             session,
@@ -681,6 +689,7 @@ impl ConflictView {
     /// Shows `session` in place of the one shown.
     fn replace(&mut self, session: Session) {
         self.session = session;
+        self.highlighters.clear();
         self.staged.clear();
         self.overwrite = None;
         self.written.clear();
@@ -969,6 +978,38 @@ impl ConflictView {
             )
     }
 
+    /// The syntax styles of `text`, shown in `side` of region `region` of file `file`. Each cell
+    /// is parsed on its own, and again only when its text changed.
+    pub fn syntax(
+        &mut self,
+        file: usize,
+        region: usize,
+        side: Side,
+        text: &str,
+        cx: &App,
+    ) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+        let language = self
+            .session
+            .files
+            .get(file)
+            .and_then(|f| crate::language_for(&f.path))
+            .unwrap_or("text");
+        let (parsed, highlighter) = self
+            .highlighters
+            .entry((file, region, side))
+            .or_insert_with(|| (String::new(), SyntaxHighlighter::new(language)));
+        if parsed != text {
+            *highlighter = SyntaxHighlighter::new(language);
+            highlighter.update(None, &ropey::Rope::from_str(text), None);
+            *parsed = text.to_owned();
+        }
+        highlighter
+            .styles(&(0..text.len()), &*cx.theme().highlight_theme)
+            .into_iter()
+            .filter(|(r, _)| !r.is_empty() && r.end <= text.len())
+            .collect()
+    }
+
     /// Row `i` of the shown file: region `i`'s ours, result, and theirs cells.
     fn row(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         self.rows_built += 1;
@@ -1015,7 +1056,19 @@ impl ConflictView {
         };
         let collapse = matches!(region, Region::Unchanged(_));
         let unresolved = region.result().is_none();
+        let conflict = matches!(region, Region::Conflict { .. });
+        let ours = display(region.ours(), collapse);
+        let theirs = display(region.theirs(), collapse);
+        let result = display(&result, collapse);
         let muted = theme.muted_foreground;
+        let file = self.file;
+        let ours_styles = self.syntax(file, i, Side::Ours, &ours, cx);
+        let theirs_styles = self.syntax(file, i, Side::Theirs, &theirs, cx);
+        // The placeholder is not code.
+        let result_styles = match unresolved {
+            true => Vec::new(),
+            false => self.syntax(file, i, Side::Result, &result, cx),
+        };
         let view = cx.entity().downgrade();
         // Full width, so the three columns line up with the header's.
         let row = h_flex()
@@ -1031,7 +1084,8 @@ impl ConflictView {
             })
             .child(code_cell(
                 ("ours", i),
-                display(region.ours(), collapse),
+                ours,
+                ours_styles,
                 side_bg,
                 Side::Ours,
                 view.clone(),
@@ -1039,7 +1093,8 @@ impl ConflictView {
             .child(
                 code_cell(
                     ("result", i),
-                    display(&result, collapse),
+                    result,
+                    result_styles,
                     result_bg,
                     Side::Result,
                     view.clone(),
@@ -1049,12 +1104,13 @@ impl ConflictView {
             )
             .child(code_cell(
                 ("theirs", i),
-                display(region.theirs(), collapse),
+                theirs,
+                theirs_styles,
                 side_bg,
                 Side::Theirs,
                 view,
             ));
-        if matches!(region, Region::Conflict { .. }) {
+        if conflict {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.select_region(i);
                 cx.notify();
