@@ -10,6 +10,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - View > Wrap Lines (`alt-z`) wraps the shown file's lines or stops wrapping them.
 - Edit > Replace in File.
+- Go to line: `ctrl-g` (Go > Go to Line...), or `:` in vim mode, asks for `LINE` or `LINE:COLUMN` and goes there.
 - The setting `socket` fixes the app's socket path, e.g. `"~/.detente/detente.sock"`, so an agent's sandbox can allow it, and `detente config socket` prints the path in effect. See "In a sandbox" in the agents docs.
 
 ### Changed

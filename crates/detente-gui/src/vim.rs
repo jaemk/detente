@@ -214,6 +214,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-i", crate::GoForward, normal),
         KeyBinding::new("/", SearchForward, normal),
         KeyBinding::new("?", SearchBackward, normal),
+        KeyBinding::new(":", crate::GoToLine, normal),
         KeyBinding::new("n", SearchNext, normal),
         KeyBinding::new("shift-n", SearchPrevious, normal),
         KeyBinding::new("*", SearchWord, normal),
@@ -412,12 +413,13 @@ impl CodeView {
         if self.vim_on(cx) && self.vim.pending.is_some() {
             return format!("{} {PENDING_CONTEXT}", crate::CODE_CONTEXT);
         }
-        let mode = match (self.vim_on(cx), self.vim.insert, self.vim.typing) {
+        let typing = self.vim.typing.is_some() || self.going_to_line;
+        let mode = match (self.vim_on(cx), self.vim.insert, typing) {
             (false, ..) => return crate::CODE_CONTEXT.to_owned(),
-            // Keys typed in the search box are text, not commands.
-            (true, _, Some(_)) => SEARCH_CONTEXT,
-            (true, false, None) => NORMAL_CONTEXT,
-            (true, true, None) => INSERT_CONTEXT,
+            // Keys typed in the search box or the line box are text, not commands.
+            (true, _, true) => SEARCH_CONTEXT,
+            (true, false, false) => NORMAL_CONTEXT,
+            (true, true, false) => INSERT_CONTEXT,
         };
         // The visual modes have normal mode's keys, and their own context for more, as does an
         // operator waiting.
@@ -1401,7 +1403,7 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         // The editor takes escape first; it leaves insert mode too.
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-            if this.cancel_search(cx) {
+            if this.go_to_line_close(window, cx) || this.cancel_search(cx) {
                 cx.stop_propagation();
             } else if this.vim_on(cx) {
                 this.vim_escape(window, cx);

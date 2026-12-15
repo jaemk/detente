@@ -992,6 +992,71 @@ fn vim(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+#[test]
+fn a_line_target_is_a_line_and_column_from_one() {
+    assert_eq!(code::line_target("42"), Some((41, 0)));
+    assert_eq!(code::line_target(" :42 "), Some((41, 0)), "as vim's :42");
+    assert_eq!(code::line_target("42:5"), Some((41, 4)));
+    for bad in ["", "0", "x", "4x", "42:", "42:0", "-1"] {
+        assert_eq!(code::line_target(bad), None, "{bad:?}");
+    }
+}
+
+#[gpui::test]
+fn go_to_line_asks_for_a_line_and_jumps_there(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+
+    cx.simulate_keystrokes("ctrl-g");
+    view.read_with(cx, |v, _| assert!(v.going_to_line));
+    cx.simulate_input("2:5");
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| {
+        assert!(!v.going_to_line);
+        assert_eq!(v.location, at("main.rs", 1, 4));
+        assert_eq!(v.back, vec![at("main.rs", 0, 0)], "a jump");
+    });
+    assert_eq!(cursor(&view, cx), (1, 4));
+    assert_eq!(
+        text(&view, cx),
+        "fn main() {\n    helper();\n}\n",
+        "nothing typed"
+    );
+
+    // Past the end is the last line; escape closes the box where the view was.
+    cx.simulate_keystrokes("ctrl-g");
+    cx.simulate_input("99");
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| assert_eq!(v.location.line, 3));
+    cx.simulate_keystrokes("ctrl-g");
+    cx.simulate_input("1");
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert!(!v.going_to_line);
+        assert_eq!(v.location.line, 3);
+    });
+
+    cx.simulate_keystrokes("ctrl-g");
+    cx.simulate_input("two");
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "not a line number: two"));
+}
+
+#[gpui::test]
+fn vim_colon_goes_to_a_line(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes(":");
+    view.read_with(cx, |v, _| assert!(v.going_to_line));
+    // Typed as text, not as normal mode's commands.
+    cx.simulate_input("2");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(cursor(&view, cx), (1, 0));
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
+}
+
 #[gpui::test]
 fn vim_normal_mode_moves_and_insert_mode_types(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();

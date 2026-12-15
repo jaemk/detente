@@ -12,6 +12,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `w b e` | next word, previous word, word end |
 | `0 ^ $` | line start, first non-blank, line end |
 | `gg G` | first line, last line (or the count's) |
+| `:` + number | go to the line, e.g. `:42` or `:42:5` for a column |
 | `{ }` | previous and next empty line |
 | `%` | matching bracket |
 | `ctrl-d ctrl-u` | half the lines in view (or the count) |

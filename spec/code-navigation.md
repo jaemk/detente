@@ -48,6 +48,10 @@ its first location, to that window at the conflict it was opened from, and forwa
 (secondary-] or secondary-alt-right, mouse button 5) shows the code view again until another
 definition is opened (`crates/detente-gui/tests/conflicts.rs`).
 
+Go to line (`GoToLine`: ctrl-g, Go > Go to Line..., or vim's `:`) asks for `LINE` or `LINE:COLUMN`
+in a box below the code view, from 1; past the last line it goes to the last. Going there is a
+jump that back returns from (`code::line_target`, `crates/detente-gui/tests/code.rs`).
+
 ## NAVIGA-4 Peek
 
 Alt-F12 shows a definition inline below the current line without leaving the view.
