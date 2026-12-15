@@ -64,7 +64,7 @@ A tool call that waits for you blocks the agent's turn, so you could not talk to
 detente wait question ID --window W
 ```
 
-The agent runs it in the background and is told when it exits with your answer, so the chat stays free. `await_answer`, `await_tour`, and `await_patch` wait inside a call instead (50 seconds by default).
+The agent runs it in the background (in Claude Code, Bash with `run_in_background`) and is told when it exits with your answer, so the chat stays free. The pending result says so in its `next` field, as do the server's instructions, the tools' descriptions, and the `detente` skill. `await_answer`, `await_tour`, and `await_patch` wait inside a call instead (50 seconds by default) and block the agent meanwhile, so agents use them only when you ask them to wait.
 
 ## Questions
 

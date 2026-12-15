@@ -64,25 +64,41 @@ bar the user can follow. Do not repeat the call.
 
 ## Ask, tour, and propose
 
-`ask`, `tour`, `tour_findings`, and `propose_patch` return at once while the user decides:
+### Never wait for the user in the foreground
+
+`ask`, `tour`, `tour_findings`, and `propose_patch` return at once, before the user has decided,
+with `"status":"pending"` and `wait`, a shell command that exits when the user is done:
 
 ```sh
 detente agent --session S ask '{"question": "Which fix?", "options": [
   {"label": "Retry with backoff", "path": "src/auth.rs", "start_line": 44},
   {"label": "Fail fast"}]}'
-# {"outcome":"answer","question":1,"status":"pending","wait":"detente wait question 1 --window 1"}
+# {"outcome":"answer","question":1,"status":"pending","wait":"detente wait question 1 --window 1","next":"..."}
 ```
 
-Run the `wait` command as a background command, so the user can still talk to you, and act on
-the JSON it prints when it exits. If the user answers in the chat instead, cancel it
-(`cancel_question`, `cancel_tour`, or `cancel_patch` with the id).
+The user may take minutes to decide, and while you wait in the foreground you are stalled and
+they cannot talk to you. So:
+
+1. Run the `wait` command as a background command (in Claude Code, Bash with
+   `run_in_background: true`), then end your turn or go on with other work.
+2. Do not run `wait` in the foreground, and do not poll it, `sleep`, or loop on it.
+3. Do not pass `timeout_seconds`, and do not call `await_answer`, `await_tour`, or
+   `await_patch`: each blocks you the same way. Use them only when the user asks you to wait.
+4. When you are told the background command exited, read the JSON it printed (the same
+   result, no longer pending) and act on it.
+5. If the user answers in the chat instead, cancel what you asked with `cancel_question`,
+   `cancel_tour`, or `cancel_patch` and the id, so it leaves the window.
+
+The pending result repeats this in its `next` field.
+
+### The tools
 
 - `ask`: `options` each take a `label`, and optionally a place (`path`, lines, `diff`, `base`,
   `pull`) or a `patch` that choosing the option shows. `multiple` allows several choices,
   `free_text` a written answer.
-- `tour`: `{"steps": [{"note": "...", "path": "...", "start_line": 10}, ...]}` walks the user
-  through places; with `"diff": true` a step shows the file's changes. The result has the user's
-  reaction to each step.
+- `tour`: `{"steps": [{"note": "Where the token is read.", "path": "src/auth.rs", "start_line":
+  10}]}` walks the user through places; with `"diff": true` a step shows the file's changes. The
+  result has the user's reaction to each step.
 - `propose_patch`: a unified diff against the work tree, as `git diff` prints it. The user
   accepts (detente applies it), edits, or rejects it. Do not apply it yourself as well.
 

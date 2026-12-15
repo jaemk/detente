@@ -95,6 +95,17 @@ impl<'a> Server<'a> {
         if let (true, Some(window)) = (pending, self.window) {
             let exe = &self.exe;
             value["wait"] = json!(format!("{exe} wait {kind} {id} --window {window}"));
+            value["next"] = json!(format!(
+                "Run `wait` as a background shell command (in Claude Code, Bash with \
+                 run_in_background) and go on; you are told when it exits, with the user's \
+                 result as JSON. Do not run it in the foreground, sleep, poll, or call \
+                 await_{await_kind}: each stalls you until the user decides, and they cannot \
+                 talk to you meanwhile. If they answer in the chat instead, call cancel_{kind}.",
+                await_kind = match kind {
+                    "question" => "answer",
+                    other => other,
+                },
+            ));
         }
         Ok(value)
     }
@@ -998,12 +1009,16 @@ fn initialize(params: &Value) -> Value {
             files side by side; get_selection reads what the user selected; ask puts a question \
             with options (each optionally pointing at code) in the window; tour walks the user \
             through steps of code or diffs with notes and collects their reactions; \
-            propose_patch shows a change to accept or reject. Those three return at once with \
-            status pending and `wait`, a shell command that exits with the result when the \
-            user is done: run it as a background shell command rather than waiting in a tool \
-            call, so the user can still talk to you in the chat meanwhile; add_findings lists review findings for the user to accept or \
-            dismiss, and list_findings reads their triage. Use them to point the user at the \
-            code you are discussing.",
+            propose_patch shows a change to accept or reject; add_findings lists review \
+            findings for the user to accept or dismiss, and list_findings reads their triage. \
+            Use them to point the user at the code you are discussing. \
+            Never wait for the user in the foreground: ask, tour, tour_findings, and \
+            propose_patch return at once with status pending and `wait`, a shell command that \
+            exits with the result when the user is done. Run `wait` as a background shell \
+            command (in Claude Code, Bash with run_in_background) and go on; you are told when \
+            it exits. Running it in the foreground, sleeping, polling, timeout_seconds, and the \
+            await_ tools all stall you until the user decides, and the user cannot talk to you \
+            meanwhile.",
     })
 }
 
@@ -1303,7 +1318,7 @@ pub fn tools() -> Value {
         {
             "name": "ask",
             "title": "Ask the user",
-            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Returns at once with status pending, the question id, and `wait`: a shell command that exits when the user answers, printing the result as JSON. Run `wait` as a background shell command, so the user can keep talking to you and you are told when they do; if they answer in the chat instead, call cancel_question. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
+            "description": "Show a question in this session's window, with options to choose one of (or several, with multiple) and optionally a free-text answer. An option with a path shows that code (or with diff, its changes) when the user picks it, so options can point at the code they are about; an option with a patch shows the change it would make. Returns at once with status pending, the question id, and `wait`: a shell command that exits when the user answers, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_question. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: answered (chosen option indexes and labels, and any text), dismissed, cancelled, pending.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1322,7 +1337,7 @@ pub fn tools() -> Value {
         {
             "name": "await_answer",
             "title": "Wait for an answer",
-            "description": "Wait in the call, up to timeout_seconds (default 50), for the answer to a question ask returned as pending. Returns as ask does. It blocks the chat until then: prefer running the `wait` command the pending result gave as a background shell command.",
+            "description": "Blocks you until the user answers a question ask returned as pending, or timeout_seconds (default 50) passes, and the user cannot talk to you meanwhile. Use it only when the user asked you to wait; otherwise run the `wait` command of the pending result as a background shell command. Returns as ask does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1345,7 +1360,7 @@ pub fn tools() -> Value {
         {
             "name": "tour",
             "title": "Walk the user through code",
-            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once with status pending, the tour id, and `wait`: a shell command that exits when the user finishes the tour, printing the result as JSON. Run `wait` as a background shell command, so the user can keep talking to you and you are told when they do; if they answer in the chat instead, call cancel_tour. With timeout_seconds the call itself waits that long first, which blocks the chat. Returns the status (pending, done, cancelled), the step shown (0-based), and each step's reaction (verdict agree or dismiss, comment).",
+            "description": "Walk the user through ordered steps in this session's window, e.g. to present a review or explain a code path. Each step shows a file at lines, or with diff the file's changes (in the list of all changed files) at those lines, beside a Markdown note. The user moves with next and back, may agree with or dismiss each step and comment on it, and finishes the tour. Returns at once with status pending, the tour id, and `wait`: a shell command that exits when the user finishes the tour, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_tour. With timeout_seconds the call itself waits that long first, which blocks the chat. Returns the status (pending, done, cancelled), the step shown (0-based), and each step's reaction (verdict agree or dismiss, comment).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1377,7 +1392,7 @@ pub fn tools() -> Value {
         {
             "name": "await_tour",
             "title": "Wait for a tour",
-            "description": "Wait in the call, up to timeout_seconds (default 50), for a pending tour. Returns as tour does. It blocks the chat until then: prefer running the `wait` command the pending result gave as a background shell command.",
+            "description": "Blocks you until the user finishes a pending tour, or timeout_seconds (default 50) passes, and the user cannot talk to you meanwhile. Use it only when the user asked you to wait; otherwise run the `wait` command of the pending result as a background shell command. Returns as tour does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1506,7 +1521,7 @@ pub fn tools() -> Value {
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, so the user can keep talking to you and you are told when they do; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited). Fails when the patch does not apply to the work tree.",
+            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited). Fails when the patch does not apply to the work tree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1521,7 +1536,7 @@ pub fn tools() -> Value {
         {
             "name": "await_patch",
             "title": "Wait for a patch decision",
-            "description": "Wait in the call, up to timeout_seconds (default 50), for the user to accept or reject a proposed patch. It blocks the chat until then: prefer running the `wait` command the pending result gave as a background shell command.",
+            "description": "Blocks you until the user accepts or rejects a proposed patch, or timeout_seconds (default 50) passes, and the user cannot talk to you meanwhile. Use it only when the user asked you to wait; otherwise run the `wait` command of the pending result as a background shell command. Returns as propose_patch does.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2682,6 +2697,15 @@ mod tests {
             pending["structuredContent"]["wait"],
             "detente wait tour 3 --window 5"
         );
+        let next = pending["structuredContent"]["next"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            next.contains("background")
+                && next.contains("await_tour")
+                && next.contains("cancel_tour"),
+            "the pending result says how to wait: {next}"
+        );
         let done = call(&mut server, 4, "await_tour", json!({"tour": 3}));
         assert_eq!(done["structuredContent"]["status"], "done");
         assert_eq!(done["structuredContent"]["tour"], 3);
@@ -3105,6 +3129,7 @@ mod tests {
             json!({
                 "outcome": "answer", "question": 7, "status": "pending",
                 "wait": "'/opt/my apps/detente' wait question 7 --window 5",
+                "next": "Run `wait` as a background shell command (in Claude Code, Bash with run_in_background) and go on; you are told when it exits, with the user's result as JSON. Do not run it in the foreground, sleep, poll, or call await_answer: each stalls you until the user decides, and they cannot talk to you meanwhile. If they answer in the chat instead, call cancel_question.",
             }),
             "ask does not wait unless told to"
         );

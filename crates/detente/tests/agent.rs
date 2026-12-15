@@ -341,6 +341,121 @@ fn an_older_running_app_is_named_as_the_problem() {
     );
 }
 
+/// Why `value` does not fit JSON schema `schema` (the parts the tools' schemas use), if it
+/// does not.
+fn misfit(value: &Value, schema: &Value, at: &str) -> Option<String> {
+    let fits = match schema["type"].as_str() {
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        Some("boolean") => value.is_boolean(),
+        _ => true,
+    };
+    if !fits {
+        return Some(format!("{at} is not a {}", schema["type"]));
+    }
+    if let Some(allowed) = schema["enum"].as_array()
+        && !allowed.contains(value)
+    {
+        return Some(format!("{at} is not one of {allowed:?}"));
+    }
+    if let (Value::Object(fields), Some(properties)) = (value, schema["properties"].as_object()) {
+        for (key, field) in fields {
+            let Some(property) = properties.get(key) else {
+                return Some(format!("{at}.{key} is not an argument"));
+            };
+            if let Some(problem) = misfit(field, property, &format!("{at}.{key}")) {
+                return Some(problem);
+            }
+        }
+        for key in schema["required"].as_array().into_iter().flatten() {
+            let key = key.as_str().unwrap_or_default();
+            if !fields.contains_key(key) {
+                return Some(format!("{at} lacks {key}"));
+            }
+        }
+    }
+    if let (Value::Array(items), Some(item)) = (value, schema.get("items")) {
+        for (i, value) in items.iter().enumerate() {
+            if let Some(problem) = misfit(value, item, &format!("{at}[{i}]")) {
+                return Some(problem);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn the_skills_examples_fit_their_tools_arguments() {
+    let skill = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/detente/SKILL.md");
+    let skill = std::fs::read_to_string(skill).unwrap();
+    let tools = detente_core::mcp::tools();
+    let schema = |tool: &str| {
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == tool)
+            .map(|t| t["inputSchema"].clone())
+    };
+    // (tool, arguments) for each call in a code block, and each JSON object quoted in a bullet
+    // about a tool.
+    let mut examples: Vec<(String, String)> = Vec::new();
+    for call in skill.split("detente agent --session S ").skip(1) {
+        let (tool, rest) = call.split_once(char::is_whitespace).unwrap_or((call, ""));
+        if let Some(args) = rest.strip_prefix('\'').and_then(|r| r.split_once('\'')) {
+            examples.push((tool.to_string(), args.0.to_string()));
+        }
+    }
+    let mut bullets: Vec<String> = Vec::new();
+    for line in skill.lines() {
+        match (line.strip_prefix("- "), bullets.last_mut()) {
+            (Some(start), _) => bullets.push(start.to_string()),
+            (None, Some(bullet)) if line.starts_with("  ") => {
+                bullet.push(' ');
+                bullet.push_str(line.trim());
+            }
+            _ => bullets.push(String::new()),
+        }
+    }
+    for bullet in bullets {
+        let Some(tool) = bullet.strip_prefix('`').and_then(|b| b.split_once('`')) else {
+            continue;
+        };
+        let quoted = bullet.split('`').skip(1).step_by(2);
+        for args in quoted.filter(|q| q.starts_with('{')) {
+            examples.push((tool.0.to_string(), args.to_string()));
+        }
+    }
+    assert!(examples.len() >= 10, "found {examples:?}");
+    for (tool, args) in &examples {
+        let schema = schema(tool).unwrap_or_else(|| panic!("{tool} is not a tool"));
+        let args: Value = serde_json::from_str(args)
+            .unwrap_or_else(|e| panic!("the {tool} example {args} is not JSON: {e}"));
+        if let Some(problem) = misfit(&args, &schema, tool) {
+            panic!("the {tool} example {args}: {problem}");
+        }
+    }
+}
+
+#[test]
+fn the_skill_says_to_wait_for_the_user_in_the_background() {
+    let skill = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/detente/SKILL.md");
+    let skill = std::fs::read_to_string(skill).unwrap();
+    for needed in [
+        "Never wait for the user in the foreground",
+        "background command",
+        "run_in_background",
+        "do not poll",
+        "Do not pass `timeout_seconds`",
+        "`await_answer`, `await_tour`, or\n   `await_patch`",
+    ] {
+        assert!(skill.contains(needed), "the skill says {needed:?}");
+    }
+}
+
 #[test]
 fn tools_lists_and_describes_the_tools_without_the_app() {
     let dir = tempfile::tempdir().unwrap();

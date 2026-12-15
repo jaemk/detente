@@ -82,6 +82,15 @@ under common client tool timeouts). `tour`, `tour_findings` (AGENT-5, AGENT-6), 
 The question stays open in the window until answered or cancelled (by the user or
 `cancel_question`).
 
+Every place an agent learns this says it plainly, since an agent that waits in the foreground
+stalls the chat: a pending result also carries `next`, an instruction to run `wait` in the
+background (Claude Code's `run_in_background` as the example) and not to run it in the
+foreground, poll, sleep, or call the matching `await_` tool, and to cancel with the matching
+`cancel_` tool when the user answers in the chat. The server's instructions say the same, the
+`await_` tools' descriptions open with how they block and say to use them only when the user
+asks to wait, and the `detente` skill (AGENT-10) has a section of these rules
+(`crates/detente-core/src/mcp.rs`, `crates/detente/tests/agent.rs`).
+
 Built: the commands `ask`, `get_answer`, and `cancel_question`, and the MCP tools `ask`,
 `await_answer`, and `cancel_question`, which wait by checking `get_answer` every 200 ms. The
 window shows the oldest open question in a side panel: its text (Markdown), its options (choosing one
