@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod schemes;
+
 /// A settings file with every option commented out, to start one from.
 pub const SAMPLE: &str = include_str!("sample.toml");
 
@@ -171,11 +173,26 @@ pub struct Palette {
     pub error: Option<String>,
     pub added: Option<String>,
     pub removed: Option<String>,
-    /// Syntax colors by token kind ([`SYNTAX_KINDS`]).
+    /// A built-in syntax color scheme ([`schemes::SCHEMES`]) in place of the theme's; `default`
+    /// is the theme's.
+    pub syntax_scheme: Option<String>,
+    /// Syntax colors by token kind ([`SYNTAX_KINDS`]), over the scheme's.
     pub syntax: BTreeMap<String, String>,
 }
 
 impl Palette {
+    /// The syntax colors given, by token kind: the scheme's, with [`Palette::syntax`] over them.
+    pub fn syntax_colors(&self) -> BTreeMap<String, String> {
+        let mut colors = self
+            .syntax_scheme
+            .as_deref()
+            .and_then(schemes::find)
+            .map(schemes::Scheme::colors)
+            .unwrap_or_default();
+        colors.extend(self.syntax.clone());
+        colors
+    }
+
     /// The theme colors given, by name.
     pub fn theme_colors(&self) -> impl Iterator<Item = (&'static str, &str)> {
         [
@@ -193,6 +210,16 @@ impl Palette {
     }
 
     fn check(&self, theme: &str) -> Result<(), String> {
+        if let Some(name) = self.syntax_scheme.as_deref()
+            && name != "default"
+            && schemes::find(name).is_none()
+        {
+            let names: Vec<&str> = schemes::SCHEMES.iter().map(|s| s.name).collect();
+            return Err(format!(
+                "colors.{theme}.syntax_scheme: unknown scheme `{name}`; one of default, {}",
+                names.join(", ")
+            ));
+        }
         let syntax = self.syntax.iter().map(|(kind, color)| {
             if SYNTAX_KINDS.contains(&kind.as_str()) {
                 Ok((kind.as_str(), color.as_str()))
@@ -336,6 +363,27 @@ pub fn start_file(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_syntax_scheme_colors_every_kind_under_the_colors_given() {
+        let settings = Settings::parse(
+            "[colors.dark]\nsyntax_scheme = \"nord\"\n[colors.dark.syntax]\nkeyword = \"#ff0000\"\n",
+        )
+        .unwrap();
+        let colors = settings.colors.dark.syntax_colors();
+        assert_eq!(colors["keyword"], "#ff0000");
+        assert_eq!(colors["string"], "#a3be8c");
+        assert!(settings.colors.light.syntax_colors().is_empty());
+        let default = Settings::parse("[colors.light]\nsyntax_scheme = \"default\"\n").unwrap();
+        assert!(default.colors.light.syntax_colors().is_empty());
+        let error = Settings::parse("[colors.light]\nsyntax_scheme = \"nordd\"\n").unwrap_err();
+        assert!(
+            error.starts_with(
+                "colors.light.syntax_scheme: unknown scheme `nordd`; one of default, "
+            ),
+            "{error}"
+        );
+    }
 
     #[test]
     fn a_settings_file_is_started_from_the_sample_and_then_left_alone() {
