@@ -18,8 +18,8 @@ use std::sync::Arc;
 use detente_core::navigate::{Location, is_word};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable, HighlightStyle,
-    Hsla, InteractiveText, IntoElement, ListAlignment, ListOffset, ListState, SharedString,
-    StyledText, WeakEntity, Window, div, list, prelude::*, px,
+    Hsla, InteractiveText, IntoElement, ListAlignment, ListOffset, ListState, StyledText,
+    WeakEntity, Window, div, list, prelude::*, px,
 };
 
 use crate::code::CodeView;
@@ -128,17 +128,6 @@ pub fn display_styles(
     out
 }
 
-/// One column of a row.
-fn cell(text: String, bg: Option<Hsla>) -> gpui::Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .px_2()
-        .overflow_hidden()
-        .when_some(bg, |d, bg| d.bg(bg))
-        .child(SharedString::from(text))
-}
-
 /// A column of the conflict view, and so the revision its code comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -231,6 +220,8 @@ pub struct ConflictView {
     pub forward: Option<AnyWindowHandle>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
+    /// What ours and theirs are: a branch, or a commit's short id and subject.
+    pub sides: (Option<String>, Option<String>),
     /// Whether the next abort runs: the first one asks.
     confirm_abort: bool,
     /// The file edited by hand that marking resolved again overwrites.
@@ -263,9 +254,11 @@ impl ConflictView {
         let file = cursor.map_or(0, |c| c.file);
         let count = session.files.get(file).map_or(0, |f| f.regions.len());
         let operation = repo.as_ref().and_then(Repo::operation);
+        let sides = repo.as_ref().map(Repo::side_names).unwrap_or_default();
         let mut view = ConflictView {
             menu_bar: Default::default(),
             operation,
+            sides,
             window: window.window_handle(),
             forward: None,
             confirm_abort: false,
@@ -716,11 +709,13 @@ impl ConflictView {
                 Step::Skip => repo.skip_operation(op),
                 Step::Abort => repo.abort_operation(op),
             };
-            (done, Session::load(&repo), repo.operation())
+            let sides = repo.side_names();
+            (done, Session::load(&repo), repo.operation(), sides)
         });
         cx.spawn(async move |this, cx| {
-            let (done, session, now) = task.await;
+            let (done, session, now, sides) = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.sides = sides;
                 this.stepped(op, step, done, session, now);
                 cx.notify();
             });
@@ -1226,13 +1221,35 @@ impl ConflictView {
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
         let (border, muted) = (theme.border, theme.muted_foreground);
+        // A column's label, then what it is in a chip, cut short to fit.
+        let heading = |label: &'static str, name: Option<&String>| {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .px_2()
+                .gap_2()
+                .overflow_hidden()
+                .child(div().flex_none().child(label))
+                .when_some(name.cloned(), |d, name| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .px(px(6.))
+                            .rounded_sm()
+                            .text_xs()
+                            .bg(muted.opacity(0.15))
+                            .child(name),
+                    )
+                })
+        };
         let header = h_flex()
             .border_b_1()
             .border_color(border)
             .text_color(muted)
-            .child(cell("Ours".into(), None))
-            .child(cell("Result".into(), None))
-            .child(cell("Theirs".into(), None));
+            .child(heading("Ours", self.sides.0.as_ref()))
+            .child(heading("Result", None))
+            .child(heading("Theirs", self.sides.1.as_ref()));
         let view = cx.entity().downgrade();
         let rows = list(self.rows.clone(), move |i, _, cx| {
             view.upgrade().map_or_else(
