@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Skill shortcuts: `/detente inbox` (or `answers`) picks up what you did in the window, and `fix`, `review`, `show`, and `end` run common steps.
 - View > Wrap Lines (`alt-z`) wraps the shown file's lines or stops wrapping them.
 - The setting `relative_line_numbers` numbers code view lines from the cursor's, as vim's `relativenumber`.
 - Open in GitHub (`cmd-ctrl-b` on macOS, `ctrl-shift-b` elsewhere, the code view's right-click menu, Go > Open in GitHub): opens a permalink to the selected lines at the shown commit.
