@@ -151,6 +151,9 @@ actions!(
         /// Show the definitions of the identifier at a diff's caret, or without one the line
         /// its cursor is on in a code view, at its revision (REVIEW-8).
         OpenInCode,
+        /// Open the selected lines (the cursor's when nothing is selected) of the focused view's
+        /// file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree.
+        OpenInGitHub,
         /// Move a diff's caret a character left in the cursor's line.
         CaretLeft,
         /// Move a diff's caret a character right in the cursor's line.
@@ -387,6 +390,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-d", "ctrl-alt-d"), DismissFinding, w),
         KeyBinding::new(secondary("cmd-alt-b", "ctrl-alt-b"), ToggleSidePanel, w),
         KeyBinding::new(secondary("cmd-b", "ctrl-b"), ToggleFileTree, w),
+        KeyBinding::new(secondary("cmd-ctrl-b", "ctrl-shift-b"), OpenInGitHub, w),
         KeyBinding::new(secondary("cmd-shift-e", "ctrl-shift-e"), FocusFileTree, w),
         KeyBinding::new("up", SelectPrevious, Some(TREE_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(TREE_CONTEXT)),
@@ -586,6 +590,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Find References", FindReferences),
                 MenuItem::action("Show Hover", ShowHover),
                 MenuItem::action("Open in Code", OpenInCode),
+                MenuItem::action("Open in GitHub", OpenInGitHub),
                 MenuItem::separator(),
                 MenuItem::action("Next Change", NextChange),
                 MenuItem::action("Previous Change", PreviousChange),

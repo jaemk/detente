@@ -757,6 +757,21 @@ impl Workspace {
         })
     }
 
+    /// The GitHub link to the focused view's selected lines (`OpenInGitHub`): at the view's
+    /// revision, or `HEAD` for the work tree; in a diff, the new version's lines, or the old
+    /// version's at the base when only removed lines are selected.
+    pub fn github_link(&self, cx: &gpui::App) -> Result<detente_core::github::Permalink, String> {
+        let selected = self.selection(None, cx)?;
+        let view = &selected.view;
+        let rev = match selected.base_lines == Some(selected.lines) {
+            true => view.base.as_deref(),
+            false => view.rev.as_deref(),
+        };
+        let repo = detente_core::git::Repo::discover(&view.repo).map_err(|e| e.to_string())?;
+        let lines = (selected.lines.start, selected.lines.end);
+        repo.permalink(rev, &view.path, Some(lines))
+    }
+
     /// What each pane shows: its shown view and the lines in view.
     pub fn visible(&self, cx: &gpui::App) -> Vec<command::Visible> {
         self.panes()
@@ -2288,6 +2303,20 @@ impl Render for Workspace {
                 if let Err(error) = this.toggle_list(issues, window, cx) {
                     log::info!("{error}");
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::OpenInGitHub, _, cx| {
+                match this.github_link(cx) {
+                    Ok(link) => {
+                        cx.open_url(&link.url);
+                        this.notice = link.unpushed.map(|remote| {
+                            format!(
+                                "This commit is on no branch of {remote}: GitHub may not have it."
+                            )
+                        });
+                    }
+                    Err(error) => this.notice = Some(error),
+                }
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &crate::ToggleHighlight, _, cx| {
                 if let Err(error) = this.toggle_highlight(cx) {
