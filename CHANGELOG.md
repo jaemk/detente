@@ -14,6 +14,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Problems and Outline moved to the View menu, Toggle File Tree to View > File Tree, and Pull Requests, Issues, and Mark Reviewed to the Review menu.
 
+### Fixed
+
+- The pull request list's chosen tab is filled and bold, the others muted; it had looked the least prominent of the three.
+
 ## [0.5.1] - 2026-12-14
 
 ### Changed
