@@ -220,6 +220,47 @@ fn start_opens_a_repository_as_detente_path_does(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_path_shows_a_file_or_says_why_not_in_its_window(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let repo = repo();
+    let outside = tempfile::tempdir().unwrap();
+    // An empty window, as File > New Window makes.
+    cx.update(|cx| cx.dispatch_action(&detente_gui::NewWindow));
+    cx.run_until_parked();
+    let window = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let open_path = |cx: &mut TestAppContext, path: PathBuf| {
+        let workspace = window.workspace.clone();
+        cx.update(|cx| {
+            window
+                .handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.open_path(&path, window, cx))
+                })
+                .unwrap()
+        });
+        cx.run_until_parked();
+    };
+    open_path(cx, outside.path().to_path_buf());
+    let notice = cx.update(|cx| window.workspace.read(cx).notice.clone());
+    assert!(
+        notice.is_some_and(|n| !n.is_empty()),
+        "a folder outside a repository is refused"
+    );
+    open_path(cx, repo.path().join("b.rs"));
+    let shown = tabs(cx);
+    assert_eq!(shown.len(), 1, "in the same window");
+    let (tabs, active) = &shown[0];
+    assert_eq!(
+        tabs.get(*active).map(|t| t.1.clone()),
+        Some(PathBuf::from("b.rs"))
+    );
+    let notice = |cx: &mut TestAppContext| cx.update(|cx| window.workspace.read(cx).notice.clone());
+    assert_eq!(notice(cx), None, "opening clears what stopped the last one");
+    open_path(cx, outside.path().to_path_buf());
+    assert!(notice(cx).is_some(), "said over the tabs");
+}
+
+#[gpui::test]
 fn bad_paths_are_refused(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

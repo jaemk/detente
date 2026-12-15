@@ -345,6 +345,39 @@ impl Workspace {
         )
     }
 
+    /// The window's notice (e.g. why a folder could not be opened) over its panes, with a button
+    /// to dismiss it; an empty window shows it in its pane instead.
+    fn notice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let notice = self.notice.clone()?;
+        if self.panes().iter().all(|p| p.tabs.is_empty()) {
+            return None;
+        }
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .bg(theme.warning.opacity(0.15))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(div().flex_1().min_w_0().child(notice))
+                .child(
+                    Button::new("dismiss-notice")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Whether any tab has unsaved edits, or an issue a comment not posted.
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
         self.panes()
@@ -1771,19 +1804,26 @@ impl Workspace {
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(id, i, window, cx)))
         });
-        let body =
-            match pane.tabs.get(pane.active) {
-                Some(tab) => div().flex_1().min_h_0().child(tab.view.element()),
-                None => div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .text_color(muted)
-                    .child(self.notice.clone().unwrap_or_else(|| {
-                        "nothing open; open files with `detente open PATH`".into()
-                    })),
-            };
+        let body = match pane.tabs.get(pane.active) {
+            Some(tab) => div().flex_1().min_h_0().child(tab.view.element()),
+            None => div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .text_color(muted)
+                .child(self.notice.clone().unwrap_or_else(|| {
+                    let (folder, file) = if cfg!(target_os = "macos") {
+                        ("cmd-k cmd-o", "cmd-o")
+                    } else {
+                        ("ctrl-k ctrl-o", "ctrl-o")
+                    };
+                    format!(
+                        "Nothing open. File > Open Folder... ({folder}) or Open File... \
+                             ({file}), or `detente open PATH`."
+                    )
+                })),
+        };
         v_flex()
             .id(("pane", id))
             .size_full()
@@ -2096,6 +2136,7 @@ impl Render for Workspace {
             )
         });
         let bar = self.disconnected_bar(cx);
+        let notice = self.notice_bar(cx);
         let pending = self.pending_bar(cx);
         let menus = self.menu_bar.render(&["Conflicts"], cx);
         let body = h_flex().flex_1().min_h_0().w_full();
@@ -2108,12 +2149,19 @@ impl Render for Workspace {
             .text_color(fg)
             .children(menus)
             .children(bar)
+            .children(notice)
             .children(pending)
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touched()))
             .on_action(cx.listener(|this, _: &crate::GoToAgent, window, cx| {
                 if let Err(error) = this.go_to_pending(window, cx) {
                     log::info!("{error}");
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::OpenFile, window, cx| {
+                this.choose_and_open(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
+                this.choose_and_open(true, window, cx)
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let shown = this.panes().into_iter().find(|p| p.id == this.focused);

@@ -44,6 +44,59 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Asks for a file, or a folder when `folder`, in the system's dialog, then opens it here
+    /// ([`Workspace::open_path`]).
+    pub fn choose_and_open(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: false,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match chosen.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(error)) => {
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.notice = Some(format!("could not show the open dialog: {error:#}"));
+                        cx.notify();
+                    });
+                    None
+                }
+            };
+            if let Some(path) = path {
+                let _ = this.update_in(cx, |ws, window, cx| ws.open_path(&path, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Opens `path` (a file, or a folder in a repository) as `detente PATH` does: in this window,
+    /// or in a conflict window when its repository has conflicts. What stops it is shown here.
+    pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let failed = match crate::Start::for_path(path) {
+            crate::Start::Workspace(repo, file) => {
+                self.open_repository(repo, file, window, cx).err()
+            }
+            crate::Start::Message(message) => Some(message),
+            conflicts @ crate::Start::Conflicts(..) => {
+                let opening = conflicts.open(cx);
+                cx.spawn(async move |_, _| {
+                    if let Err(error) = opening.await {
+                        log::error!("could not open a window: {error:#}");
+                    }
+                })
+                .detach();
+                None
+            }
+        };
+        self.notice = failed;
+        cx.notify();
+    }
+}
+
 /// `file`'s path from `repo`'s root, when it is inside it.
 pub fn within(repo: &Repo, file: &Path) -> Option<PathBuf> {
     let file = std::fs::canonicalize(file).ok()?;
