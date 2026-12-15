@@ -7,7 +7,10 @@ The `detente` binary (`crates/detente/src/main.rs`). Tests: `crates/detente/test
 Opens the GUI on the repository containing PATH (the current directory by default; a file
 is shown itself). With conflicts it shows them; otherwise a workspace window shows the work
 tree's changes, else the README or first file, and lists the repository's pull requests when it has a
-`github.com` remote (WORKSP-14). A build without the `gui` feature prints an error and exits 2.
+`github.com` remote (WORKSP-14). When an app already answers on the socket, it asks that app to
+open the window (the `start` command, `crates/detente-gui/tests/workspace.rs`) and returns;
+else it runs the app until its windows close. A build without the `gui` feature prints an
+error and exits 2.
 
 ## CLI-2 `detente conflicts FILE...`
 

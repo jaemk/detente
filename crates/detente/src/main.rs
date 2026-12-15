@@ -951,9 +951,38 @@ fn serve() -> ExitCode {
 
 #[cfg(feature = "gui")]
 fn open_gui(path: Option<PathBuf>) -> ExitCode {
-    let dir = path.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let dir = path.map_or_else(|| cwd.clone(), |path| cwd.join(path));
+    // An app already running opens the window, and this returns (CLI-1).
+    #[cfg(unix)]
+    if let Some(result) = hand_off(&dir) {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::from(2)
+            }
+        };
+    }
     detente_gui::run(&dir);
     ExitCode::SUCCESS
+}
+
+/// Asks the app serving the socket to open `dir`; `None` when no app answers.
+#[cfg(all(unix, feature = "gui"))]
+fn hand_off(dir: &std::path::Path) -> Option<Result<(), String>> {
+    use detente_core::command::{Command, Target};
+    use detente_core::ipc::{self, Client};
+
+    let mut client = Client::connect(&ipc::socket_path().ok()?).ok()?;
+    let path = dir.to_path_buf();
+    Some(
+        match client.call(Target::Focused, Command::Start { path }) {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => Err(error),
+            Err(error) => Err(error.to_string()),
+        },
+    )
 }
 
 #[cfg(not(feature = "gui"))]

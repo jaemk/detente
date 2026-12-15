@@ -1913,6 +1913,7 @@ mod tests {
                 (
                     _,
                     Command::Ping
+                    | Command::Start { .. }
                     | Command::GetLayout
                     | Command::ListFindings
                     | Command::ListHighlights

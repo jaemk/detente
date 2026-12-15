@@ -18,6 +18,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - The pull request list's chosen tab is filled and bold, the others muted; it had looked the least prominent of the three.
+- `detente PATH` while the app is running opens its window in that app and returns, instead of starting a second app that the socket, `detente open`, and agents do not reach and holding the terminal until its window closes.
 
 ## [0.5.1] - 2026-12-14
 
