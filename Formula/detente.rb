@@ -3,36 +3,40 @@
 class Detente < Formula
   desc "Code review GUI driven by coding agents over MCP"
   homepage "https://github.com/jaemk/detente"
-  version "0.5.1"
+  version "0.6.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
-      url "https://github.com/jaemk/detente/releases/download/v0.5.1/detente-0.5.1-aarch64-apple-darwin.tar.gz"
-      sha256 "c3dbec95310266746f8027467b37575a495a055dac232f38da7e0cbba775085a"
+      url "https://github.com/jaemk/detente/releases/download/v0.6.0/detente-0.6.0-aarch64-apple-darwin.tar.gz"
+      sha256 "9552598a08e14021c3e9b23131f49a7c6169daa3e2c3b5b00ffd79d53f95268a"
     end
     on_intel do
-      url "https://github.com/jaemk/detente/releases/download/v0.5.1/detente-0.5.1-x86_64-apple-darwin.tar.gz"
-      sha256 "855008240815a28d208794b54f370e58f851ee874d32df3831387ccb7a881a5f"
+      url "https://github.com/jaemk/detente/releases/download/v0.6.0/detente-0.6.0-x86_64-apple-darwin.tar.gz"
+      sha256 "9b1b661e584920d43eaf547e3565f4073d90768bf7eed0c12f233af73b5d8b05"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/jaemk/detente/releases/download/v0.5.1/detente-0.5.1-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "ea35cdd4bf207ee7d125ca0980ca261993c829444aff456f9548697c53efa8b9"
+      url "https://github.com/jaemk/detente/releases/download/v0.6.0/detente-0.6.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "bad88847e14aadc12a8e5d3455bf3b2ad30ac550d3d6461924a56a2b16b4bd69"
     end
     on_intel do
-      url "https://github.com/jaemk/detente/releases/download/v0.5.1/detente-0.5.1-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "0563cb9722f1574d49914883849dde579a58eb368e46342f49faf289ce68edd6"
+      url "https://github.com/jaemk/detente/releases/download/v0.6.0/detente-0.6.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "b509e008a7920cf47c4b7cd3e1394b008f4935fb961cfdc6e9671ec6a5f3e17c"
     end
   end
 
   def install
     bin.install "detente"
+    generate_completions_from_executable(bin/"detente", "completions")
+    system bin/"detente", "man", "--dir", buildpath/"man"
+    man1.install Dir[buildpath/"man/*.1"]
   end
 
   test do
     system "#{bin}/detente", "--version"
+    assert_match "detente", shell_output("#{bin}/detente completions bash")
   end
 end
