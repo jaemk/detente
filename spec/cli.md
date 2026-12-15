@@ -99,3 +99,19 @@ Prints the issues of the current repository's `github.com` remote that are open 
 Homebrew formula (`scripts/update-formula.sh`) installs both with
 `generate_completions_from_executable` and `man1.install`; the cask links the copies in the app
 bundle (MACOSP-4). Built: `crates/detente/src/main.rs` (`crates/detente/tests/cli.rs`).
+
+## CLI-12 `detente agent [--session NAME] TOOL [ARGS]`
+
+Calls one tool of the agent API (AGENT-1 to AGENT-9) as named session NAME (AGENT-10), for
+agents that cannot add an MCP server, and prints its result as JSON on one line. ARGS is the
+tool's arguments as a JSON object (`{}` when omitted); `-` reads it from standard input. NAME is
+`--session`, else `DETENTE_SESSION`, else the name of the repository containing the working
+directory. Each call first reads the window NAME holds (`session_window`), so calls with the same
+NAME share a window, made by the first that needs one; `list_pull_requests` reads GitHub only and
+does not start the app. `detente agent end` ends the session (`end_session`), printing the
+window it marked disconnected. `detente agent tools` lists the tools with the first sentence of
+each description, and `detente agent tools TOOL` prints its description and the JSON schema of
+its arguments, without the app. `set_label` is not a tool here: a named session's label is its
+name. Exits 0 with the result, 1 when the tool fails (its error on standard error), and 2 for an
+unknown tool or arguments that are not a JSON object. Built: `crates/detente/src/main.rs`
+(`crates/detente/tests/agent.rs`, and the `agent` scenario of `scripts/acceptance.sh`).

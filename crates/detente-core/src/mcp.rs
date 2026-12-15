@@ -99,6 +99,13 @@ impl<'a> Server<'a> {
         Ok(value)
     }
 
+    /// Starts with `window` as the session's window, e.g. the one a named session holds
+    /// (AGENT-10).
+    pub fn with_window(mut self, window: Option<u64>) -> Self {
+        self.window = window;
+        self
+    }
+
     /// Reads pull requests with the clients `make` returns instead of GitHub's API.
     pub fn with_github(
         mut self,
@@ -307,41 +314,57 @@ impl<'a> Server<'a> {
     fn call_tool(&mut self, params: &Value) -> Value {
         let name = params.get("name").and_then(Value::as_str).unwrap_or("");
         let args = params.get("arguments").cloned().unwrap_or(json!({}));
-        let result = match name {
-            "open" => self.open(&args),
-            "open_diff" => self.open_diff(&args),
-            "open_pr" => self.open_pr(&args),
-            "list_pull_requests" => self.list_pull_requests(&args),
-            "highlight" => self.highlight(&args),
-            "annotate" => self.annotate(&args),
-            "clear" => self.clear(&args),
+        match self.call(name, &args) {
+            Ok(value) => json!({
+                "content": [{ "type": "text", "text": value.to_string() }],
+                "structuredContent": value,
+                "isError": false,
+            }),
+            Err(text) => json!({
+                "content": [{ "type": "text", "text": text }],
+                "isError": true,
+            }),
+        }
+    }
+
+    /// Runs tool `name` with `args`, as `tools/call` does (and `detente agent`, AGENT-10): its
+    /// result, or why it failed.
+    pub fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        match name {
+            "open" => self.open(args),
+            "open_diff" => self.open_diff(args),
+            "open_pr" => self.open_pr(args),
+            "list_pull_requests" => self.list_pull_requests(args),
+            "highlight" => self.highlight(args),
+            "annotate" => self.annotate(args),
+            "clear" => self.clear(args),
             "get_layout" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::GetLayout))
                 .and_then(to_value),
-            "layout" => self.set_layout(&args),
+            "layout" => self.set_layout(args),
             "raise" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::Raise))
                 .and_then(to_value),
-            "get_selection" => int(&args, "view")
+            "get_selection" => int(args, "view")
                 .and_then(|view| {
                     // Before the session has a window, the one the user last focused.
                     let target = self.window.map_or(Target::Focused, Target::Window);
                     self.send(target, Command::GetSelection { view })
                 })
                 .and_then(to_value),
-            "set_label" => self.set_label(&args),
-            "ask" => self.ask(&args),
-            "await_answer" => self.await_answer(&args),
-            "cancel_question" => self.cancel_question(&args),
-            "tour" => self.tour(&args),
-            "tour_findings" => self.tour_findings(&args),
+            "set_label" => self.set_label(args),
+            "ask" => self.ask(args),
+            "await_answer" => self.await_answer(args),
+            "cancel_question" => self.cancel_question(args),
+            "tour" => self.tour(args),
+            "tour_findings" => self.tour_findings(args),
             "review_findings" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::ReviewFindings))
                 .and_then(to_value),
-            "mark_reviewed" => string(&args, "repo").and_then(|repo| {
+            "mark_reviewed" => string(args, "repo").and_then(|repo| {
                 let dir = match repo {
                     Some(repo) => self.dir.join(repo),
                     None => self.dir.clone(),
@@ -350,16 +373,16 @@ impl<'a> Server<'a> {
                 let repo = repo.root().to_path_buf();
                 to_value(self.send(Target::Focused, Command::MarkReviewed { repo })?)
             }),
-            "add_review_comments" => self.add_review_comments(&args),
-            "get_review" => int(&args, "pull").and_then(|pull| {
+            "add_review_comments" => self.add_review_comments(args),
+            "get_review" => int(args, "pull").and_then(|pull| {
                 let target = self.own_window()?;
                 to_value(self.send(target, Command::GetReview { pull })?)
             }),
-            "submit_review" => self.submit_review(&args),
-            "await_tour" => self.await_tour(&args),
-            "cancel_tour" => self.cancel_tour(&args),
-            "add_findings" => self.add_findings(&args),
-            "update_finding" => self.update_finding(&args),
+            "submit_review" => self.submit_review(args),
+            "await_tour" => self.await_tour(args),
+            "cancel_tour" => self.cancel_tour(args),
+            "add_findings" => self.add_findings(args),
+            "update_finding" => self.update_finding(args),
             "list_findings" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::ListFindings))
@@ -368,15 +391,15 @@ impl<'a> Server<'a> {
                 .own_window()
                 .and_then(|t| self.send(t, Command::ListHighlights))
                 .and_then(to_value),
-            "close" => int(&args, "view")
+            "close" => int(args, "view")
                 .and_then(|view| view.ok_or_else(|| "close needs a view".to_string()))
                 .and_then(|view| {
                     let target = self.own_window()?;
                     self.send(target, Command::Close { view })
                 })
                 .and_then(to_value),
-            "focus" => int(&args, "view")
-                .and_then(|view| Ok((view, int(&args, "pane")?)))
+            "focus" => int(args, "view")
+                .and_then(|view| Ok((view, int(args, "pane")?)))
                 .and_then(|(view, pane)| {
                     if view.is_none() && pane.is_none() {
                         return Err("focus needs a view or a pane".to_string());
@@ -385,11 +408,11 @@ impl<'a> Server<'a> {
                     self.send(target, Command::Focus { view, pane })
                 })
                 .and_then(to_value),
-            "scroll" => int(&args, "view")
+            "scroll" => int(args, "view")
                 .and_then(|view| view.ok_or_else(|| "scroll needs a view".to_string()))
                 .and_then(|view| {
-                    let lines = lines(&args)?;
-                    let path = string(&args, "path")?.map(|path| self.dir.join(path));
+                    let lines = lines(args)?;
+                    let path = string(args, "path")?.map(|path| self.dir.join(path));
                     if lines.is_none() && path.is_none() {
                         return Err("scroll needs start_line or a path".to_string());
                     }
@@ -397,9 +420,9 @@ impl<'a> Server<'a> {
                     self.send(target, Command::Scroll { view, lines, path })
                 })
                 .and_then(to_value),
-            "propose_patch" => self.propose_patch(&args),
-            "await_patch" => self.await_patch(&args),
-            "cancel_patch" => self.cancel_patch(&args),
+            "propose_patch" => self.propose_patch(args),
+            "await_patch" => self.await_patch(args),
+            "cancel_patch" => self.cancel_patch(args),
             "get_messages" => {
                 // Before the session has a window, the one the user last focused.
                 let target = self.window.map_or(Target::Focused, Target::Window);
@@ -410,17 +433,6 @@ impl<'a> Server<'a> {
                 .and_then(|t| self.send(t, Command::GetVisible))
                 .and_then(to_value),
             _ => Err(format!("unknown tool {name}")),
-        };
-        match result {
-            Ok(value) => json!({
-                "content": [{ "type": "text", "text": value.to_string() }],
-                "structuredContent": value,
-                "isError": false,
-            }),
-            Err(text) => json!({
-                "content": [{ "type": "text", "text": text }],
-                "isError": true,
-            }),
         }
     }
 
@@ -1079,7 +1091,8 @@ fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
     Ok(marks)
 }
 
-fn tools() -> Value {
+/// The tools, as `tools/list` lists them: each with its name, description, and input schema.
+pub fn tools() -> Value {
     let lines = json!({
         "start_line": { "type": "integer", "minimum": 1, "description": "First line, 1-based." },
         "end_line": { "type": "integer", "minimum": 1, "description": "Last line, inclusive; defaults to start_line." },

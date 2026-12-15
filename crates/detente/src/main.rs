@@ -120,6 +120,24 @@ enum Command {
     /// Connects to the app on the first tool call, starting it when it is not running. Set
     /// up Claude Code with `claude mcp add detente -- detente mcp`.
     Mcp,
+    /// Call an agent tool from the shell, for agents without MCP (CLI-12, AGENT-10).
+    ///
+    /// Runs one tool of `detente mcp` with ARGS, a JSON object (`-` reads it from standard
+    /// input), and prints its result as JSON, e.g.
+    /// `detente agent open '{"path":"src/lib.rs","start_line":40}'`. `detente agent tools` lists
+    /// the tools and `detente agent tools TOOL` prints one's description and arguments. Calls
+    /// with the same session name share a window; `detente agent end` marks it disconnected.
+    /// Exits 1 when the tool fails and 2 on a bad call.
+    Agent {
+        /// The tool to call, `tools`, or `end`.
+        tool: String,
+        /// The tool's arguments as a JSON object (default `{}`), `-` to read them from standard
+        /// input; after `tools`, a tool to describe.
+        args: Option<String>,
+        /// The session's name: `DETENTE_SESSION`, else the repository's directory name.
+        #[arg(long)]
+        session: Option<String>,
+    },
     /// Wait for the user to answer a question, finish a tour, or decide on a proposed patch
     /// in the detente window, then print the result as JSON (AGENT-4).
     ///
@@ -490,6 +508,11 @@ fn main() -> ExitCode {
         Some(Command::Auth { action }) => auth(action),
         Some(Command::Config { action }) => config(action.unwrap_or(Config::Show)),
         Some(Command::Mcp) => mcp(),
+        Some(Command::Agent {
+            tool,
+            args,
+            session,
+        }) => agent(&tool, args.as_deref(), session),
         Some(Command::Serve) => serve(),
         Some(Command::Completions { shell }) => {
             let mut cli = <Cli as clap::CommandFactory>::command();
@@ -892,6 +915,171 @@ fn mcp() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The tools `detente agent` calls: those of `detente mcp` but `set_label`, since a named
+/// session's label is its name.
+fn agent_tools() -> Vec<serde_json::Value> {
+    let tools = detente_core::mcp::tools();
+    let tools = tools.as_array().cloned().unwrap_or_default();
+    tools
+        .into_iter()
+        .filter(|tool| tool["name"] != "set_label")
+        .collect()
+}
+
+/// Lists `detente agent`'s tools with the first sentence of each description, or with `tool`,
+/// prints that one's description and arguments.
+fn describe_tools(tool: Option<&str>) -> ExitCode {
+    let tools = agent_tools();
+    let Some(name) = tool else {
+        for tool in &tools {
+            let name = tool["name"].as_str().unwrap_or_default();
+            let description = tool["description"].as_str().unwrap_or_default();
+            let first = description
+                .split_once(". ")
+                .map_or(description, |(first, _)| first)
+                .trim_end_matches('.');
+            println!("{name:<20} {first}.");
+        }
+        println!(
+            "{:<20} Marks the session's window disconnected, until its next call.",
+            "end"
+        );
+        return ExitCode::SUCCESS;
+    };
+    match tools.iter().find(|t| t["name"] == name) {
+        Some(tool) => {
+            println!("{}\n", tool["description"].as_str().unwrap_or_default());
+            let schema = serde_json::to_string_pretty(&tool["inputSchema"]).unwrap_or_default();
+            println!("Arguments (JSON schema):\n{schema}");
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("error: no tool {name}; `detente agent tools` lists them");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Runs `detente agent TOOL [ARGS]` (CLI-12) as named session `session` (AGENT-10).
+#[cfg(unix)]
+fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
+    use detente_core::command::{Command as Cmd, Outcome};
+    use detente_core::mcp::Server;
+    use serde_json::Value;
+    use std::io::Read;
+
+    if tool == "tools" {
+        return describe_tools(args);
+    }
+    if tool == "set_label" {
+        eprintln!("error: a named session's label is its name; pass --session NAME instead");
+        return ExitCode::from(2);
+    }
+    if tool != "end" && !agent_tools().iter().any(|t| t["name"] == tool) {
+        eprintln!("error: no tool {tool}; `detente agent tools` lists them");
+        return ExitCode::from(2);
+    }
+    let text = match args {
+        None => "{}".to_string(),
+        Some("-") => {
+            let mut text = String::new();
+            if let Err(error) = std::io::stdin().read_to_string(&mut text) {
+                eprintln!("error: could not read the arguments: {error}");
+                return ExitCode::from(2);
+            }
+            text
+        }
+        Some(text) => text.to_string(),
+    };
+    let args = match serde_json::from_str::<Value>(&text) {
+        Ok(args) if args.is_object() => args,
+        Ok(_) => {
+            eprintln!(
+                "error: the arguments must be a JSON object, e.g. '{{\"path\":\"src/lib.rs\"}}'"
+            );
+            return ExitCode::from(2);
+        }
+        Err(error) => {
+            eprintln!("error: the arguments are not JSON: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let name = session
+        .or_else(|| std::env::var("DETENTE_SESSION").ok())
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| session_label(&cwd));
+    // Connects on the first command, starting the app when it is not running.
+    let mut client = None;
+    let mut call = |target, command| {
+        let client = match &mut client {
+            Some(client) => client,
+            None => client.insert(connect()?.with_named_session(name.clone())),
+        };
+        client.call(target, command)
+    };
+    let reached = |result: std::io::Result<Result<Outcome, String>>| match result {
+        Ok(result) => result,
+        Err(error) => Err(format!("could not reach the detente app: {error}")),
+    };
+    if tool == "end" {
+        let ended = reached(call(
+            Target::Focused,
+            Cmd::EndSession { name: name.clone() },
+        ));
+        return print_result(
+            ended.and_then(|outcome| {
+                serde_json::to_value(outcome).map_err(|error| error.to_string())
+            }),
+        );
+    }
+    // Listing pull requests reads GitHub only, so it does not start the app.
+    let window = match tool {
+        "list_pull_requests" => None,
+        _ => match reached(call(
+            Target::Focused,
+            Cmd::SessionWindow { name: name.clone() },
+        )) {
+            Ok(Outcome::Session { window }) => window,
+            Ok(other) => return print_result(Err(format!("unexpected answer {other:?}"))),
+            Err(error) => return print_result(Err(error)),
+        },
+    };
+    let mut server = Server::new(cwd, call)
+        .with_window(window)
+        .with_recent(detente_core::recent::path());
+    // Pending results name this program, which may not be on the agent's `PATH`.
+    if let Ok(exe) = std::env::current_exe() {
+        server = server.with_exe(&exe);
+    }
+    print_result(server.call(tool, &args))
+}
+
+/// Prints a tool's result as JSON and exits 0, or its error and exits 1.
+#[cfg(unix)]
+fn print_result(result: Result<serde_json::Value, String>) -> ExitCode {
+    match result {
+        Ok(value) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn agent(tool: &str, args: Option<&str>, _session: Option<String>) -> ExitCode {
+    if tool == "tools" {
+        return describe_tools(args);
+    }
+    eprintln!("error: `detente agent` needs a Unix socket, which this platform lacks");
+    ExitCode::from(2)
 }
 
 /// An agent session's label (AGENT-1): the name of the repository containing `dir`, else of

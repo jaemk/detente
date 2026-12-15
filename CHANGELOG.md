@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `detente agent TOOL [ARGS]` calls the agent API's tools from the shell, for agents that cannot add an MCP server: ARGS is a JSON object and the result prints as JSON. Calls with the same session name (`--session`, else `DETENTE_SESSION`, else the repository's name) share a window, which stays the session's between calls until `detente agent end`. `detente agent tools` lists the tools and their arguments.
+
 ### Fixed
 
 - An agent session reading the selection or messages before opening a window of its own no longer takes the window you focused: it was titled with the session's label and marked disconnected when the session ended.

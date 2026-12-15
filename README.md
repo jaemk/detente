@@ -29,6 +29,7 @@ detente resolve             # apply every obvious resolution to the unmerged fil
 detente open src/lib.rs:40  # show a file in the running app, starting it if needed
 detente review 12           # show a GitHub pull request in the running app
 detente mcp                 # the MCP server agents drive the window with
+detente agent TOOL ARGS     # the same tools from the shell, for agents without MCP
 ```
 
 For Claude Code: `claude mcp add detente -- detente mcp`.
