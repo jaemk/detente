@@ -32,7 +32,7 @@ detente mcp                 # the MCP server agents drive the window with
 detente agent TOOL ARGS     # the same tools from the shell, for agents without MCP
 ```
 
-For Claude Code: `claude mcp add detente -- detente mcp`.
+For Claude Code: `claude mcp add detente -- detente mcp`. Without MCP, install the `detente` skill (`skills/detente`, or `mind meld jaemk/detente`), which calls the same tools through `detente agent`.
 
 Docs: <https://jaemk.github.io/detente/>. See `spec/` for what is built and planned.
 

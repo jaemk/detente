@@ -30,6 +30,14 @@ detente agent end
 
 Calls with the same session name share a window. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
 
+The `detente` skill teaches an agent these calls and when to use them. Install it with [mind](https://github.com/jaemk/mind):
+
+```sh
+mind meld jaemk/detente
+```
+
+or copy [`skills/detente`](https://github.com/jaemk/detente/tree/main/skills/detente) into the agent's skills directory (for Claude Code, `~/.claude/skills/detente`). The skill follows detente's releases.
+
 ## Tools
 
 | Tool | Does |

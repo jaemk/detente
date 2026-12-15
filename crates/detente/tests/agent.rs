@@ -243,6 +243,63 @@ fn refusals_exit_1_and_bad_calls_exit_2() {
     );
 }
 
+/// Every name a JSON schema in `value` gives a property.
+fn properties(value: &Value, names: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(props)) = map.get("properties") {
+                names.extend(props.keys().cloned());
+            }
+            map.values().for_each(|v| properties(v, names));
+        }
+        Value::Array(items) => items.iter().for_each(|v| properties(v, names)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_skill_names_only_tools_and_arguments_that_exist() {
+    let skill = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/detente/SKILL.md");
+    let skill = std::fs::read_to_string(skill).unwrap();
+    assert!(
+        skill.starts_with("---\nname: detente\ndescription: "),
+        "the skill starts with its frontmatter"
+    );
+    let tools = detente_core::mcp::tools();
+    let names: Vec<&str> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    let mut arguments = Vec::new();
+    properties(&tools, &mut arguments);
+
+    // Each call the skill shows names a tool.
+    let called: Vec<&str> = skill
+        .split("detente agent --session S ")
+        .skip(1)
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    assert!(called.len() >= 4, "{called:?}");
+    for tool in &called {
+        assert!(
+            names.contains(tool) || *tool == "end",
+            "the skill calls {tool}, which is not a tool"
+        );
+    }
+    // Each `snake_case` word in backticks is a tool or an argument.
+    let quoted = skill.split('`').skip(1).step_by(2);
+    for word in
+        quoted.filter(|w| w.contains('_') && w.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+    {
+        assert!(
+            names.contains(&word) || arguments.iter().any(|a| a == word),
+            "the skill names {word}, which is neither a tool nor an argument"
+        );
+    }
+}
+
 #[test]
 fn ending_with_no_app_running_starts_none() {
     let dir = tempfile::tempdir().unwrap();
