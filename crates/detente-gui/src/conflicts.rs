@@ -1355,7 +1355,10 @@ impl Render for ConflictView {
                 v_flex()
                     .flex_1()
                     .min_h_0()
-                    .key_context(crate::CONFLICTS_CONTEXT)
+                    .key_context(match crate::settings::settings(cx).vim {
+                        true => concat!("Conflicts", " ", "VimConflicts"),
+                        false => crate::CONFLICTS_CONTEXT,
+                    })
                     .track_focus(&self.focus)
                     .child(
                         div()

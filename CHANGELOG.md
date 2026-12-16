@@ -10,6 +10,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Vim macros (`q`, `@`, `@@`), `gc` to comment lines out and in, `=` to reindent lines, and block visual mode (`ctrl-v`, with `I` and `A`).
 - Vim text objects `ip ap it at`, ex commands (`:w`, `:q`, `:q!`, `:wq`, `:s`, `:%s`, `:'<,'>s`, `:noh`, line numbers), and `ctrl-o` in insert mode.
+- Vim keys in the file tree (`j k h l o gg G`) and the conflict view (`] x [ x co ct cb cB ca u i`); `ctrl-n` and `ctrl-p` in every picker.
 - Vim motions `W B E ge gE`, `f F t T` with `; ,`, `H M L`, `zt zz zb`, and `gv`; operators take searches, marks, and `H M L` as motions (`d/foo`, `y'a`).
 - The `leader` setting, which `<leader>` stands for in `[keys]`; the settings docs show sequence and leader bindings, e.g. `"j k" = "vim::Normal"` in insert mode.
 - A bar over the window says what in the settings file could not be applied, with a button to open it.

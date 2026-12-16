@@ -21,6 +21,10 @@ pub const VISUAL_CONTEXT: &str = "VimVisual";
 /// The key context a diff view has beside [`crate::DIFF_CONTEXT`] in vim mode, while it has
 /// the focus itself (not a box in it being typed in).
 pub const DIFF_CONTEXT: &str = "VimDiff";
+/// The context of the file tree with vim mode on.
+pub const TREE_CONTEXT: &str = "VimTree";
+/// The context of the conflict view with vim mode on.
+pub const CONFLICTS_CONTEXT: &str = "VimConflicts";
 /// The key context of a code view while a command waits for a mark's letter. It has no
 /// bindings, so the letter reaches the view as a key.
 pub const PENDING_CONTEXT: &str = "VimPending";
@@ -396,6 +400,31 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("] a", crate::NextActivity, normal),
         KeyBinding::new("[ a", crate::PreviousActivity, normal),
         KeyBinding::new("v", Visual, normal),
+        // The file tree.
+        KeyBinding::new("j", crate::SelectNext, Some(TREE_CONTEXT)),
+        KeyBinding::new("k", crate::SelectPrevious, Some(TREE_CONTEXT)),
+        KeyBinding::new("l", crate::OpenDirectory, Some(TREE_CONTEXT)),
+        KeyBinding::new("h", crate::CloseDirectory, Some(TREE_CONTEXT)),
+        KeyBinding::new("o", crate::Confirm, Some(TREE_CONTEXT)),
+        KeyBinding::new("g g", FileStart, Some(TREE_CONTEXT)),
+        KeyBinding::new("shift-g", FileEnd, Some(TREE_CONTEXT)),
+        // The conflict view, as git-conflict.nvim and vim-unimpaired have them.
+        KeyBinding::new("] x", crate::NextConflict, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("[ x", crate::PreviousConflict, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("] c", crate::NextConflict, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("[ c", crate::PreviousConflict, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("c o", crate::AcceptOurs, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("c t", crate::AcceptTheirs, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("c b", crate::AcceptOursThenTheirs, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new(
+            "c shift-b",
+            crate::AcceptTheirsThenOurs,
+            Some(CONFLICTS_CONTEXT),
+        ),
+        KeyBinding::new("c a", crate::AcceptBase, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("u", crate::Reopen, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("i", crate::EditResult, Some(CONFLICTS_CONTEXT)),
+        KeyBinding::new("ctrl-i", crate::GoForward, Some(CONFLICTS_CONTEXT)),
         // Diff views move by rows.
         KeyBinding::new("j", crate::LineDown, Some(DIFF_CONTEXT)),
         KeyBinding::new("k", crate::LineUp, Some(DIFF_CONTEXT)),

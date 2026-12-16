@@ -235,7 +235,10 @@ their `D` mark, and clicking one shows its diff from `HEAD`. Secondary-shift-e (
 gives the tree the keys with its cursor on the shown file: up and down move, right opens a
 directory and then goes into it, left goes out to the directory holding the row and then closes
 it, enter opens a directory or shows a file, and escape gives the keys back to the focused pane;
-clicking a row moves the cursor there (`crates/detente-gui/tests/workspace.rs`).
+clicking a row moves the cursor there (`crates/detente-gui/tests/workspace.rs`). With vim mode on
+the tree's context also has `VimTree`, where `j k l h o` are down, up, right, left, and enter, and
+`gg G` go to the first and last row. In every picker `ctrl-n` and `ctrl-p` choose the next and
+previous entry, over the box's own keys.
 
 ## WORKSP-14 Open a repository
 

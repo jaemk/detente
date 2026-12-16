@@ -715,3 +715,43 @@ fn steps_need_an_operation(cx: &mut TestAppContext) {
         "no merge, rebase, cherry-pick, or revert in progress"
     );
 }
+
+#[gpui::test]
+fn vim_keys_choose_sides(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_keystrokes("c o");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Open, "vim's keys need vim")
+    });
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("c o");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+        assert_eq!(v.cursor, at(0, 2), "on to the next conflict");
+    });
+    // `] x` and `[ x` go through the open conflicts.
+    cx.simulate_keystrokes("] x");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(1, 0)));
+    cx.simulate_keystrokes("[ x c t");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 2), State::Chosen(Choice::Theirs));
+        assert_eq!(v.cursor, at(1, 0));
+    });
+    cx.simulate_keystrokes("c b");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 1, 0), State::Chosen(Choice::OursThenTheirs));
+    });
+    view.update(cx, |v, _| v.select_region(0));
+    cx.simulate_keystrokes("u");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 1, 0), State::Open, "u reopens it")
+    });
+    cx.simulate_keystrokes("i");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_some(), "i edits the result")
+    });
+}
