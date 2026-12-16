@@ -152,6 +152,7 @@ impl Workspace {
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
         let recent = cx.default_global::<Recent>().0.clone();
+        let root = repo.root().to_path_buf();
         let read = cx.background_spawn(async move {
             // The recently viewed are kept here, so they list without GitHub (offline, or
             // without a token).
@@ -165,7 +166,9 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(list) = this.pull_list.as_mut() else {
+                // A list of another repository since then is not this read's.
+                let list = this.pull_list.as_mut().filter(|l| l.repo.root() == root);
+                let Some(list) = list else {
                     return;
                 };
                 list.loading = false;

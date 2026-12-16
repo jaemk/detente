@@ -106,7 +106,11 @@ impl Workspace {
             }
         }
         if repo.github().is_ok() {
-            self.toggle_list(None, window, cx)?;
+            // An open list lists the new repository's pull requests; toggling would close it.
+            match self.pull_list.is_some() {
+                true => self.refresh_list(window, cx)?,
+                false => self.toggle_list(None, window, cx)?,
+            }
         }
         Ok(())
     }

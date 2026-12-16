@@ -603,6 +603,12 @@ impl DiffView {
 
     /// Shows the view as pull request `pull`, with its description open when it has one.
     pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
+        // The reply box stays on its thread, found by id: thread indexes change with the list.
+        let replying = self.replying.and_then(|i| self.thread_id(i).ok());
+        self.replying = replying.and_then(|id| pull.threads.iter().position(|t| t.id == id));
+        if self.replying.is_none() {
+            self.reply_in_panel = false;
+        }
         self.description = !pull.body.trim().is_empty();
         if self.pull.as_ref().map(|p| &p.head_oid) != Some(&pull.head_oid) {
             self.committed.clear();
@@ -750,19 +756,14 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let replying = self.replying.and_then(|i| self.thread_id(i).ok());
         let description = self.description;
         self.base = base;
         self.rev = Some(pull.head_oid.clone());
         self.set_pull(pull, window, cx);
         self.description = description;
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
-        self.replying = replying.and_then(|id| threads.iter().position(|t| t.id == id));
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.panel_threads.retain(|id| ids.contains(id));
-        if self.replying.is_none() {
-            self.reply_in_panel = false;
-        }
         self.reload(window, cx)
     }
 

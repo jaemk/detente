@@ -214,6 +214,9 @@ pub struct Workspace {
     pub(crate) last_input: Option<std::time::Instant>,
     /// Whether an agent's command is running with its moves held (WORKSP-7).
     pub(crate) holding: bool,
+    /// Set when a held command moved the focus anyway, since what had it went away: the focus
+    /// stays where it moved.
+    pub(crate) refocused: bool,
     /// Whether the agent's last move was held.
     pub held: bool,
     /// Where the agent moved while its moves were held, until the user goes there.
@@ -303,6 +306,7 @@ impl Workspace {
             menu_bar: Default::default(),
             last_input: None,
             holding: false,
+            refocused: false,
             held: false,
             pending: None,
             palette: None,
@@ -1539,9 +1543,12 @@ impl Workspace {
         cx: &gpui::App,
     ) -> Result<(u64, usize, u64, View), String> {
         let number = place.pull.ok_or("not a place in a pull request")?;
+        // Pull requests of two repositories can share a number: the place's repository picks.
+        let root = Repo::discover(&place.repo).ok();
         let pull_of = |view: &View, cx: &gpui::App| {
-            view.diff()
-                .and_then(|v| v.read(cx).pull.as_ref().map(|p| p.number))
+            let view = view.diff()?.read(cx);
+            let same = root.as_ref().is_none_or(|r| view.repo().root() == r.root());
+            view.pull.as_ref().filter(|_| same).map(|p| p.number)
         };
         let tab = self
             .find_tab(None, cx, |view, cx| pull_of(view, cx) == Some(number))
@@ -1830,6 +1837,10 @@ impl Workspace {
         let Some(p) = self.pane_mut(pane) else {
             return Err(format!("no view {view}"));
         };
+        let had_focus = p.tabs[index]
+            .view
+            .focus_handle(cx)
+            .contains_focused(window, cx);
         if !discard && p.tabs[index].view.modified(cx) {
             return Err(match p.tabs[index].view {
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
@@ -1853,7 +1864,13 @@ impl Workspace {
             .or(self.panes().first())
             .map(|p| (p.id, p.active));
         if let Some((pane, index)) = focused {
+            // A view the user is not in closes without moving them; one they are in hands the
+            // focus on, even while an agent's moves are held.
+            let holding = self.holding;
+            self.holding &= !had_focus;
+            self.refocused |= holding && had_focus;
             self.activate(pane, index, window, cx);
+            self.holding = holding;
         }
         cx.notify();
         Ok(())

@@ -254,7 +254,11 @@ impl Workspace {
             log::warn!("{error}");
         }
         if typing {
+            // The box the user was typing in went: the focus moves on, held or not.
+            let holding = std::mem::take(&mut self.holding);
+            self.refocused |= holding;
             self.focus_shown(window, cx);
+            self.holding = holding;
         }
         cx.notify();
         self.proposal(id)

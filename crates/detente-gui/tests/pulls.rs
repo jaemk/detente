@@ -109,6 +109,42 @@ fn forked(d: &Path) -> (String, String, String) {
 }
 
 #[gpui::test]
+fn places_in_pull_requests_are_of_their_repository(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let other = tempfile::tempdir().unwrap();
+    forked(other.path());
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull(&base_tip, &head, "Fix")),
+        base: fork,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let place = |repo: &Path| detente_core::command::Place {
+        repo: repo.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        diff: false,
+        base: None,
+        pull: Some(12),
+    };
+    let shown = |repo: &Path, cx: &mut TestAppContext| {
+        cx.update(|cx| w.workspace.read(cx).check_shown(&place(repo), cx))
+    };
+    assert_eq!(shown(d, cx), Ok(()));
+    assert_eq!(
+        shown(other.path(), cx),
+        Err("pull request #12 is not shown in the window; open it with open_pr".into()),
+        "#12 of another repository"
+    );
+}
+
+#[gpui::test]
 fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
@@ -874,6 +910,40 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
         state(vcx),
         (vec!["T_new".into()], None, false, "a.rs".into())
     );
+
+    // Opening the pull request again with its threads in another order keeps the reply box
+    // on its thread.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(Some(1), window, cx)))
+        .unwrap();
+    let mut reordered = vcx.update(|_, cx| diff.read(cx).pull.clone().unwrap());
+    reordered.threads.reverse();
+    let reopen = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(reordered),
+        base: fork.clone(),
+        pane: None,
+    };
+    run(vcx, reopen).unwrap();
+    vcx.run_until_parked();
+    let replying = vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        d.replying
+            .map(|i| d.pull.as_ref().unwrap().threads[i].id.clone())
+    });
+    assert_eq!(replying.as_deref(), Some("T_old"));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(0, window, cx)))
+        .unwrap();
+    assert_eq!(state(vcx).1, None);
+    let mut original = vcx.update(|_, cx| diff.read(cx).pull.clone().unwrap());
+    original.threads.reverse();
+    let reopen = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(original),
+        base: fork.clone(),
+        pane: None,
+    };
+    run(vcx, reopen).unwrap();
+    vcx.run_until_parked();
 
     // Refreshing reads the pull request again (F5): when that fails, the view stays.
     vcx.update(|window, cx| {
