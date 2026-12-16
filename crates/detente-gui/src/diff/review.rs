@@ -540,7 +540,13 @@ impl DiffView {
                             .child(lines),
                     )
                     .child(Textarea::new(&self.draft))
-                    .child(buttons.child(suggest).child(cancel)),
+                    .child(
+                        buttons
+                            .items_center()
+                            .child(suggest)
+                            .child(cancel)
+                            .child(crate::chrome::send_hint(cx)),
+                    ),
             )
             .into_any_element()
     }

@@ -15,7 +15,7 @@ use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, S
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
-use gpui::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
@@ -547,6 +547,38 @@ impl DiffView {
             problems_from: None,
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
+        // secondary-enter in a box sends it as its leading button does: into the pending
+        // review when there is one, else at once.
+        let sent = |event: &InputEvent| {
+            matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: true,
+                    ..
+                }
+            )
+        };
+        cx.subscribe_in(&view.reply, window, move |this, _, event, window, cx| {
+            if sent(event) {
+                let result = this.send_reply(this.review_pending(), window, cx);
+                this.report(result, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&view.draft, window, move |this, _, event, window, cx| {
+            if sent(event) {
+                let result = this.post_draft(this.review_pending(), window, cx);
+                this.report(result, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&view.comment, window, move |this, _, event, window, cx| {
+            if sent(event) {
+                let result = this.post_comment(window, cx);
+                this.report(result, cx);
+            }
+        })
+        .detach();
         if view.rev.is_none() {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -1611,6 +1643,11 @@ impl DiffView {
         if let Some(&index) = usize::try_from(to).ok().and_then(|to| listed.get(to)) {
             self.select_later(index, at_last, window, cx);
         }
+    }
+
+    /// Whether the pull request shown has a review pending, which new comments go into.
+    fn review_pending(&self) -> bool {
+        (self.pull.as_ref()).is_some_and(|p| p.pending_review.is_some())
     }
 
     /// Whether closing would lose text written for GitHub and not sent: in an open reply or
@@ -3601,7 +3638,13 @@ impl DiffView {
         v_flex()
             .gap_2()
             .child(Textarea::new(&self.reply))
-            .child(buttons.child(cancel).child(resolve))
+            .child(
+                buttons
+                    .items_center()
+                    .child(cancel)
+                    .child(resolve)
+                    .child(crate::chrome::send_hint(cx)),
+            )
             .into_any_element()
     }
 }
