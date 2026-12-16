@@ -338,6 +338,26 @@ fn an_unchanged_edit_keeps_blank_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_put_in_an_empty_conflict_ends_its_line(cx: &mut TestAppContext) {
+    // Ours deleted the line theirs changed: the conflict is empty on our side.
+    let file = FileResolution::new("one".into(), "x\nold\ny\n", "x\ny\n", "x\nnew\ny\n");
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    cx.dispatch_action(EditResult);
+    cx.simulate_input("kept");
+    cx.simulate_keystrokes("alt-enter");
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            state(v, 0, 1),
+            State::Chosen(Choice::Custom("kept\n".into()))
+        );
+    });
+}
+
+#[gpui::test]
 fn edit_needs_a_conflict(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     view.update(cx, |v, _| v.select_region(1));
@@ -732,6 +752,13 @@ fn rebase_skips_a_commit(cx: &mut TestAppContext) {
 
     let (session, repo) = detente_gui::load(d).unwrap();
     let (view, cx) = open(cx, session, Some(repo));
+    // Asked first, as abort is: the commit's resolutions would be lost.
+    cx.dispatch_action(SkipOperation);
+    cx.run_until_parked();
+    assert_eq!(
+        status(&view, cx),
+        "skip this commit? its resolutions are lost; skip again to confirm"
+    );
     cx.dispatch_action(SkipOperation);
     cx.run_until_parked();
     assert_eq!(
@@ -739,6 +766,31 @@ fn rebase_skips_a_commit(cx: &mut TestAppContext) {
         "the rebase stopped again; 1 conflict left"
     );
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "main\n");
+}
+
+#[gpui::test]
+fn continue_waits_for_conflicts_git_resolves(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    // g also deleted on a branch of main: a conflict that is not a text merge.
+    git(d, &["checkout", "-qb", "gone", "main~1"]);
+    git(d, &["rm", "-q", "g"]);
+    git(d, &["commit", "-qm", "gone"]);
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["merge", "-q", "gone"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.session.other.len(), 1, "{:?}", v.session.other);
+        assert_eq!(v.session.open_count(), 0);
+    });
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert_eq!(
+        status(&view, cx),
+        "g has a conflict to resolve with git before continuing"
+    );
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
 }
 
 #[gpui::test]

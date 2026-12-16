@@ -296,7 +296,7 @@ pub struct ConflictView {
     /// What ours and theirs are: a branch, or a commit's short id and subject.
     pub sides: (Option<String>, Option<String>),
     /// Whether the next abort runs: the first one asks.
-    confirm_abort: bool,
+    confirming: Option<Step>,
     /// Whether closing the edited result editor was asked about once.
     confirm_cancel: bool,
     /// The file edited by hand that marking resolved again overwrites.
@@ -349,7 +349,7 @@ impl ConflictView {
             sides,
             window: window.window_handle(),
             forward: None,
-            confirm_abort: false,
+            confirming: None,
             confirm_cancel: false,
             overwrite: None,
             written: BTreeMap::new(),
@@ -409,8 +409,8 @@ impl ConflictView {
 
     /// Makes `to` current, showing its file and scrolling its row into view.
     fn go(&mut self, to: Option<Cursor>) {
-        // Anything done in between drops a pending abort question: aborting asks again.
-        self.confirm_abort = false;
+        // Anything done in between drops a pending skip or abort question: it asks again.
+        self.confirming = None;
         if let Some(c) = to {
             self.show(c.file);
             self.reveal(c.region);
@@ -450,7 +450,7 @@ impl ConflictView {
 
     /// Makes conflict `region` of the shown file the current one.
     pub fn select_region(&mut self, region: usize) {
-        self.confirm_abort = false;
+        self.confirming = None;
         self.cursor = Some(Cursor {
             file: self.file,
             region,
@@ -468,7 +468,7 @@ impl ConflictView {
     }
 
     pub fn magic_wand(&mut self) {
-        self.confirm_abort = false;
+        self.confirming = None;
         let settled = self.session.magic_wand();
         self.rows.remeasure();
         self.status = format!("magic wand settled {settled}; {}", self.summary());
@@ -497,7 +497,7 @@ impl ConflictView {
         if !self.session.files[c.file].set(c.region, state) {
             return;
         }
-        self.confirm_abort = false;
+        self.confirming = None;
         self.overwrite = None;
         self.staged.remove(&c.file);
         if c.file == self.file {
@@ -618,7 +618,7 @@ impl ConflictView {
     /// Opens the result editor on the current conflict: its result when settled, else ours.
     /// An open editor gets the focus back instead, keeping its edits.
     pub fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_abort = false;
+        self.confirming = None;
         if let Some(open) = &self.editing {
             let focus = open.editor.read(cx).editor.focus_handle(cx);
             window.focus(&focus, cx);
@@ -636,7 +636,14 @@ impl ConflictView {
             return;
         };
         let original = region.result().unwrap_or_else(|| region.ours().to_owned());
-        let newline = original.ends_with('\n');
+        // Text put in an empty conflict ends its line as the sides' text does: a line break,
+        // unless a side ends the file without one.
+        let newline = match original.is_empty() {
+            false => original.ends_with('\n'),
+            true => [region.ours(), region.theirs(), region.base()]
+                .iter()
+                .all(|side| side.is_empty() || side.ends_with('\n')),
+        };
         let shown = original.strip_suffix('\n').unwrap_or(&original).to_owned();
         let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
         let path = file.path.clone();
@@ -745,7 +752,7 @@ impl ConflictView {
     /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5). A file
     /// edited by hand is overwritten only when marked resolved a second time.
     pub fn mark_resolved(&mut self) {
-        self.confirm_abort = false;
+        self.confirming = None;
         let Some(f) = self.session.files.get(self.file) else {
             return;
         };
@@ -814,13 +821,22 @@ impl ConflictView {
             self.status = "no merge, rebase, cherry-pick, or revert in progress".into();
             return;
         };
-        if step != Step::Abort {
-            self.confirm_abort = false;
-        }
         match step {
             Step::Continue => {
+                self.confirming = None;
                 if self.session.open_count() > 0 {
                     self.status = format!("{}; resolve them before continuing", self.summary());
+                    return;
+                }
+                if let Some((path, _)) = self.session.other.first() {
+                    let more = match self.session.other.len() {
+                        1 => String::new(),
+                        n => format!(" and {} more", n - 1),
+                    };
+                    self.status = format!(
+                        "{}{more} has a conflict to resolve with git before continuing",
+                        path.display()
+                    );
                     return;
                 }
                 for i in 0..self.session.files.len() {
@@ -839,15 +855,20 @@ impl ConflictView {
                 self.status = format!("a {op} has no commit to skip");
                 return;
             }
-            Step::Abort if !self.confirm_abort => {
-                self.confirm_abort = true;
-                self.status =
-                    format!("abort the {op}? resolutions are lost; abort again to confirm");
+            // Both drop the resolutions: they run when asked twice in a row.
+            Step::Skip | Step::Abort if self.confirming != Some(step) => {
+                self.confirming = Some(step);
+                self.status = match step {
+                    Step::Skip => {
+                        "skip this commit? its resolutions are lost; skip again to confirm".into()
+                    }
+                    _ => format!("abort the {op}? resolutions are lost; abort again to confirm"),
+                };
                 return;
             }
             Step::Skip | Step::Abort => {}
         }
-        self.confirm_abort = false;
+        self.confirming = None;
         self.busy = true;
         self.status = format!("{op}: running...");
         let task = cx.background_spawn(async move {
