@@ -12,7 +12,7 @@ use detente_core::command::{
     Style, Target, ViewInfo,
 };
 use detente_gui::instance::{self, Instance};
-use detente_gui::workspace::Link;
+use detente_gui::workspace::{Link, View};
 use gpui::{TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -2699,4 +2699,102 @@ fn tabs_are_switched_with_keys(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("g shift-t");
     vcx.run_until_parked();
     assert_eq!(shown(vcx), 2);
+}
+
+#[gpui::test]
+fn a_commit_tab_is_named_by_its_hash_and_subject(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(
+        d,
+        &[
+            "commit",
+            "-qam",
+            "add the fourth line\n\nFour lines read better.",
+        ],
+    );
+    let diff = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: None,
+        base: None,
+        rev: Some("HEAD".into()),
+        pane: None,
+    };
+    run(cx, Target::Focused, diff).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    cx.update(|cx| {
+        let ws = w.workspace.read(cx);
+        let view = ws.active_view().unwrap();
+        let View::Diff(diff) = view else {
+            panic!("not a diff");
+        };
+        let diff = diff.read(cx);
+        let commit = diff.commit.clone().expect("the commit is read");
+        assert_eq!(
+            commit.message,
+            "add the fourth line\n\nFour lines read better."
+        );
+        assert_eq!(diff.revs(), format!("{} add the fourth line", commit.hash));
+        assert_eq!(
+            view.label(cx),
+            format!("{} add the fourth line", commit.hash)
+        );
+    });
+
+    // A diff between other revisions keeps `base..rev`.
+    let diff = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: None,
+        base: Some("HEAD~1".into()),
+        rev: None,
+        pane: None,
+    };
+    run(cx, Target::Focused, diff).unwrap();
+    cx.update(|cx| {
+        let ws = w.workspace.read(cx);
+        let View::Diff(diff) = ws.active_view().unwrap() else {
+            panic!("not a diff");
+        };
+        assert_eq!(diff.read(cx).commit, None);
+        assert_eq!(diff.read(cx).revs(), "HEAD~1..work tree");
+    });
+}
+
+#[gpui::test]
+fn the_start_page_shows_the_keys_bound(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    assert!(
+        vcx.update(|_, cx| ws.read(cx).active_view().is_none()),
+        "empty"
+    );
+    let keys = vcx.update(|window, cx| {
+        detente_gui::key_text(&detente_gui::OpenFolder, "Workspace", window, cx)
+    });
+    if cfg!(target_os = "macos") {
+        assert!(keys.is_some());
+    } else {
+        assert_eq!(keys.as_deref(), Some("ctrl-k ctrl-o"));
+    }
+    // A remapped key shows as remapped.
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse(
+            "[keys.Workspace]\n\"alt-o\" = \"detente::OpenFolder\"\n",
+        )
+        .unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+    let keys = vcx.update(|window, cx| {
+        detente_gui::key_text(&detente_gui::OpenFolder, "Workspace", window, cx)
+    });
+    assert!(keys.is_some_and(|k| k.to_lowercase().contains('o') && k != "ctrl-k ctrl-o"));
 }

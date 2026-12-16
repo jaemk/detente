@@ -172,6 +172,8 @@ pub struct DiffView {
     pub rev: Option<String>,
     /// Names `base..rev` in titles instead, e.g. for a proposed patch.
     pub label: Option<String>,
+    /// The commit shown, when `base` is `rev`'s parent: titles name it by its hash and subject.
+    pub commit: Option<detente_core::git::Commit>,
     /// What the last definition search found (REVIEW-8), shown in the status bar.
     pub status: Option<String>,
     /// The name being searched for, while a definition or reference search runs.
@@ -453,7 +455,12 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let commit = rev
+            .as_deref()
+            .filter(|rev| detente_core::git::is_parent_of(&base, rev))
+            .and_then(|rev| repo.commit(rev));
         let mut view = DiffView {
+            commit,
             repo,
             scope,
             base,
@@ -1842,10 +1849,14 @@ impl DiffView {
         cx.emit(OpenFile { rev, path, line });
     }
 
-    /// `base..rev`, with the work tree named.
+    /// `base..rev`, with the work tree named, or the commit's hash and subject when it shows
+    /// one.
     pub fn revs(&self) -> String {
         if let Some(label) = &self.label {
             return label.clone();
+        }
+        if let Some(commit) = &self.commit {
+            return format!("{} {}", commit.hash, crate::truncate(commit.subject(), 50));
         }
         format!(
             "{}..{}",
@@ -3689,7 +3700,21 @@ impl Render for DiffView {
                             .child(format!("-{removed}")),
                     )
                     .child(div().flex_1())
-                    .child(crate::chrome::chip(self.revs(), muted))
+                    .child({
+                        let message = (self.commit.as_ref())
+                            .filter(|_| self.label.is_none())
+                            .map(|c| SharedString::from(c.message.clone()));
+                        div()
+                            .id("revs")
+                            .flex_none()
+                            .child(crate::chrome::chip(self.revs(), muted))
+                            .when_some(message, |d, message| {
+                                d.tooltip(move |window, cx| {
+                                    gpui::component::tooltip::Tooltip::new(message.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                    })
                     .child(
                         Button::new("split")
                             .ghost()

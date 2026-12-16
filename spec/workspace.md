@@ -249,7 +249,10 @@ Not a repository, or a merge whose state can't be read: a window with the reason
 File > Open File... (secondary-o) and Open Folder... (secondary-k secondary-o) ask for a path in
 the system's dialog and open it the same way, in the window they were chosen in (a repository
 with conflicts in a conflict window). What stops it shows in a bar over the panes, or in the empty
-pane of an empty window, until the next open or a click on its close button.
+pane of an empty window, until the next open or a click on its close button. Otherwise an empty
+pane lists Open Folder..., Open File..., Settings, and Documentation, each with the key the keymap
+binds to it in the `Workspace` context (remapped keys included; `key_text`), and clicking one
+does it.
 
 Built: `Workspace::open_repository` and `start::open_window` in
 `crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`). `Workspace::open_path` and `Workspace::choose_and_open` take a path from the dialog.
