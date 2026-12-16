@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
+- Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
+- Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.
 - Vim `p` over a block visual selection replaces the block, not the text from one corner to the other; a block put past the last line keeps its columns, and `gp` of a block leaves the cursor after it.
 - The conflict result editor keeps its edits: editing again or continuing the operation while it is open says to finish it first, and escape or `:q` ask once when its text changed (`:q!` drops it). Applying unchanged text no longer drops a trailing blank line, and escape in vim mode reaches the editor's find box.
 - A diff keeps its scroll position when a thread is resolved, expanded, or replied to, or a comment box opens or closes; it used to jump to the top.

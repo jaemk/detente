@@ -592,6 +592,15 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
+/// What replace mode typed at byte `at`: a character in place of `was` (`None` past a
+/// line's end), or a line break with the indent after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    pub at: usize,
+    pub was: Option<char>,
+    pub line_break: bool,
+}
+
 /// A code view's vim state.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Vim {
@@ -655,9 +664,8 @@ pub struct Vim {
     pub change_index: Option<usize>,
     /// The last `:s`: its pattern, replacement, and whether it was global and ignored case.
     pub last_substitute: Option<(String, String, bool, bool)>,
-    /// In replace mode, the characters replaced since it started, `None` for one typed past
-    /// a line's end, which backspace puts back.
-    pub replacing: Option<Vec<Option<char>>>,
+    /// In replace mode, what it typed since it started, which backspace takes back.
+    pub replacing: Option<Vec<Replaced>>,
     /// Insert mode started on a block, until escape.
     pub block_insert: Option<BlockInsert>,
 }
@@ -1230,7 +1238,8 @@ impl CodeView {
         let before = &text[..to.min(text.len())];
         let line = before.matches('\n').count();
         let start = before.rfind('\n').map_or(0, |newline| newline + 1);
-        let character = before[start..].encode_utf16().count();
+        // The editor's columns are in characters.
+        let character = before[start..].chars().count();
         let at = Position::new(line as u32, character as u32);
         if let Some(visual) = self.vim.visual.as_mut().filter(|v| v.block) {
             visual.head = to;
@@ -1452,10 +1461,22 @@ impl CodeView {
             && !keystroke.modifiers.alt
             && !keystroke.modifiers.platform
             && !keystroke.modifiers.function;
+        let (text, at) = self.vim_at(cx);
+        // Enter adds a line break, as in vim; backspace takes it back with its indent.
+        let line_break = keystroke.key == "enter" && keystroke.modifiers == Default::default();
+        if line_break {
+            if let Some(replaced) = self.vim.replacing.as_mut() {
+                replaced.push(Replaced {
+                    at,
+                    was: None,
+                    line_break,
+                });
+            }
+            return;
+        }
         if typed.is_none() || !plain {
             return;
         }
-        let (text, at) = self.vim_at(cx);
         let next = text[at.min(text.len())..]
             .chars()
             .next()
@@ -1466,7 +1487,11 @@ impl CodeView {
             });
         }
         if let Some(replaced) = self.vim.replacing.as_mut() {
-            replaced.push(next);
+            replaced.push(Replaced {
+                at,
+                was: next,
+                line_break,
+            });
         }
     }
 
@@ -1478,15 +1503,31 @@ impl CodeView {
         let Some(before) = text[..at.min(text.len())].chars().next_back() else {
             return;
         };
-        let start = at - before.len_utf8();
-        let put_back = self.vim.replacing.as_mut().and_then(Vec::pop);
-        let new = match put_back {
+        let mut start = at - before.len_utf8();
+        let last = self.vim.replacing.as_ref().and_then(|r| r.last()).cloned();
+        // Only right after what replace mode typed: the cursor moved away forgets it.
+        let follows = last.as_ref().is_some_and(|last| match last.line_break {
+            true => {
+                let typed = text.get(last.at..at).unwrap_or_default();
+                typed.starts_with('\n') && typed[1..].chars().all(|c| c == ' ' || c == '\t')
+            }
+            false => last.at == start,
+        });
+        let new = match last.filter(|_| follows) {
             None => {
+                if let Some(replaced) = self.vim.replacing.as_mut() {
+                    replaced.clear();
+                }
                 self.vim_go(&text, start, window, cx);
                 return;
             }
-            Some(Some(c)) => c.to_string(),
-            Some(None) => String::new(),
+            Some(last) => {
+                if let Some(replaced) = self.vim.replacing.as_mut() {
+                    replaced.pop();
+                }
+                start = last.at;
+                last.was.map(String::from).unwrap_or_default()
+            }
         };
         self.editor.update(cx, |state, cx| {
             state.set_selected_range_with_direction(start..at, false, cx);
@@ -2079,7 +2120,7 @@ impl CodeView {
             let here = Location {
                 path: self.location.path.clone(),
                 line: before.matches('\n').count(),
-                column: before[start..].encode_utf16().count(),
+                column: before[start..].chars().count(),
             };
             self.status = format!("mark {mark}: {}:{}", here.path.display(), here.line + 1);
             self.vim.marks.insert(mark, here);
@@ -2108,8 +2149,8 @@ impl CodeView {
         let within = text[line..]
             .chars()
             .take_while(|c| {
-                let fits = *c != '\n' && column >= c.len_utf16();
-                column = column.saturating_sub(c.len_utf16());
+                let fits = *c != '\n' && column >= 1;
+                column = column.saturating_sub(1);
                 fits
             })
             .map(char::len_utf8)
@@ -2851,6 +2892,10 @@ impl CodeView {
         let delta = sign.saturating_mul(i64::try_from(count).unwrap_or(i64::MAX));
         let (text, at) = self.vim_at(cx);
         let edit = match self.vim.visual.take() {
+            Some(visual) if visual.block => {
+                let ranges = vim::block_ranges(&text, visual.anchor, visual.head, visual.to_end);
+                vim::increment_ranges(&text, &ranges, delta)
+            }
             Some(visual) => {
                 let range = match visual.line {
                     true => vim::line_range(&text, visual.anchor, visual.head, Operator::Delete),

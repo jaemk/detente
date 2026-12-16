@@ -45,12 +45,12 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `x X` | delete the character at or before the cursor (or the count's) |
 | `s S` | change the character at the cursor, change the line |
 | `r` + character | replace the character at the cursor (or the count's) |
-| `R` | replace mode: each character typed replaces the one at the cursor, or is added past the line's end; backspace puts back what was replaced |
+| `R` | replace mode: each character typed replaces the one at the cursor, or is added past the line's end, and enter adds a line break; backspace puts back what was replaced, or takes the line break back |
 | `o O` | open a line below or above, indented as the cursor's |
 | `A I` | insert at the line's end, before its first non-blank character |
 | `J` | join the line with the next (or the count's lines) |
 | `gJ` | join as `J` does, adding and taking away no blanks |
-| `ctrl-a` `ctrl-x` | add the count (or 1) to the number at or after the cursor in its line, or take it away; decimal, negative, or `0x` hexadecimal. In a visual mode, the first number of each selected line |
+| `ctrl-a` `ctrl-x` | add the count (or 1) to the number at or after the cursor in its line, or take it away; decimal, negative, or `0x` hexadecimal. In a visual mode, the first number starting in each line's selected part (a block's columns in block visual mode) |
 | `u ctrl-r` | undo, redo (or the count's changes) |
 | `.` | repeat the last change (or the count's times) |
 

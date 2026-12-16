@@ -1523,12 +1523,14 @@ fn number_in(line: &str, from: usize) -> Option<(std::ops::Range<usize>, i128, b
 
 /// `value` plus `delta`, written as `was` is: hexadecimal keeps its width and case.
 fn add_to(was: &str, value: i128, hex: bool, delta: i64) -> String {
-    let new = value + i128::from(delta);
+    let new = value.saturating_add(i128::from(delta));
     if !hex {
         return new.to_string();
     }
     let digits = &was[2..];
-    let new = new.rem_euclid(1 << 64);
+    // Wraps at 64 bits, or the number's own width when it is wider.
+    let bits = (4 * digits.len()).clamp(64, 124);
+    let new = new.rem_euclid(1 << bits);
     let upper = digits.chars().any(|c| c.is_ascii_uppercase());
     let width = digits.len();
     match upper {
@@ -1555,37 +1557,57 @@ pub fn increment(text: &str, at: usize, delta: i64) -> Option<Edit> {
 }
 
 /// `ctrl-a` and `ctrl-x` in a visual mode: adds `delta` to the first number of each line
-/// `range` covers, from where it starts in its first line, with the cursor at its start.
-/// `None` when no line has one.
+/// `range` covers that starts within it, with the cursor at its start. `None` when no line
+/// has one.
 pub fn increment_lines(text: &str, range: std::ops::Range<usize>, delta: i64) -> Option<Edit> {
-    let start = text[..range.start.min(text.len())]
+    let range = range.start.min(text.len())..range.end.min(text.len());
+    let mut ranges = Vec::new();
+    let mut start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    loop {
+        let end = text[start..].find('\n').map_or(text.len(), |n| start + n);
+        ranges.push(start.max(range.start)..end.min(range.end.max(range.start + 1)));
+        if end >= range.end.max(range.start + 1) || end >= text.len() {
+            break;
+        }
+        start = end + 1;
+    }
+    increment_ranges(text, &ranges, delta)
+}
+
+/// `ctrl-a` and `ctrl-x` over `ranges`, each within one line, in order (a block's parts): adds
+/// `delta` to the first number starting in each, with the cursor at the first's start. `None`
+/// when none has one.
+pub fn increment_ranges(text: &str, ranges: &[std::ops::Range<usize>], delta: i64) -> Option<Edit> {
+    let (first, last) = (ranges.first()?, ranges.last()?);
+    let start = text[..first.start.min(text.len())]
         .rfind('\n')
         .map_or(0, |i| i + 1);
-    let last = range.end.max(range.start + 1).min(text.len()).max(start);
-    let end = text[last.saturating_sub(1).max(start)..]
+    let end = text[last.start.min(text.len())..]
         .find('\n')
-        .map_or(text.len(), |n| last.saturating_sub(1).max(start) + n);
+        .map_or(text.len(), |n| last.start + n);
     let mut out = String::new();
+    let mut at = start;
     let mut changed = false;
-    for (i, line) in text[start..end].split('\n').enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        let from = if i == 0 { range.start - start } else { 0 };
-        match number_in(line, from) {
-            Some((r, value, hex)) => {
-                changed = true;
-                out.push_str(&line[..r.start]);
-                out.push_str(&add_to(&line[r.clone()], value, hex, delta));
-                out.push_str(&line[r.end..]);
-            }
-            None => out.push_str(line),
+    for range in ranges {
+        let line_start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = text[range.start..]
+            .find('\n')
+            .map_or(text.len(), |n| range.start + n);
+        let line = &text[line_start..line_end];
+        let found = number_in(line, range.start - line_start)
+            .filter(|(r, _, _)| line_start + r.start < range.end.max(range.start + 1));
+        if let Some((r, value, hex)) = found {
+            changed = true;
+            out.push_str(&text[at..line_start + r.start]);
+            out.push_str(&add_to(&line[r.clone()], value, hex, delta));
+            at = line_start + r.end;
         }
     }
+    out.push_str(&text[at..end]);
     changed.then_some(Edit {
         range: start..end,
         text: out,
-        cursor: range.start,
+        cursor: first.start,
     })
 }
 
@@ -1706,6 +1728,21 @@ mod tests {
     }
 
     #[test]
+    fn wide_numbers_keep_their_digits() {
+        let run = |text: &str, delta| increment(text, 0, delta).map(|e| edited(text, &e));
+        assert_eq!(
+            run("0x0123456789abcdef0123\n", 1),
+            Some("0x0123456789abcdef0124\n".into())
+        );
+        assert_eq!(
+            run("0xffffffffffffffff\n", 1),
+            Some("0x0000000000000000\n".into())
+        );
+        let max = i128::MAX.to_string();
+        assert_eq!(run(&format!("{max}\n"), 1), Some(format!("{max}\n")));
+    }
+
+    #[test]
     fn numbers_go_up_and_down() {
         let run = |text: &str, at, delta| {
             increment(text, at, delta).map(|e| (edited(text, &e), e.cursor))
@@ -1734,6 +1771,13 @@ mod tests {
         let edit = increment_lines(lines, 0..14, 1).unwrap();
         assert_eq!(edited(lines, &edit), "v2\nv3\nnone\nv4 4\n");
         assert_eq!(increment_lines("a\nb\n", 0..3, 1), None);
+        // Only a number starting in the selection.
+        assert_eq!(increment_lines("a 1\n", 0..1, 1), None);
+        // A block: each line's part.
+        let columns = "a1 b1\na2 b2\n";
+        let edit = increment_ranges(columns, &[3..5, 9..11], 1).unwrap();
+        assert_eq!(edited(columns, &edit), "a1 b2\na2 b3\n");
+        assert_eq!(edit.cursor, 3);
     }
 
     #[test]

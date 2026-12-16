@@ -2347,6 +2347,12 @@ fn vim_numbers_joins_and_puts_that_move(cx: &mut TestAppContext) {
         "x = -14;\nv2\nv3\n  end\n"
     );
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    // In block visual mode, numbers in the block's columns only: not line 1's `-14`.
+    assert_eq!(
+        run("g g 0 ctrl-v j j l ctrl-a", &view, cx),
+        "x = -14;\nv3\nv4\n  end\n"
+    );
+    assert_eq!(run("u", &view, cx), "x = -14;\nv2\nv3\n  end\n");
     // `gJ` keeps the blanks.
     assert_eq!(run("j g shift-j", &view, cx), "x = -14;\nv2\nv3  end\n");
     // `gp` leaves the cursor after the text put.
@@ -2445,4 +2451,33 @@ fn vim_replace_mode_types_over_characters(cx: &mut TestAppContext) {
     // One change for `u` and `.`.
     assert_eq!(run("j 0 .", &view, cx), "a1cd\n1y\n");
     assert_eq!(run("u", &view, cx), "a1cd\nxy\n");
+    // Enter adds a line break, which backspace takes back.
+    assert_eq!(run("g g 0 shift-r z enter", &view, cx), "z\n1cd\nxy\n");
+    assert_eq!(run("backspace", &view, cx), "z1cd\nxy\n");
+    assert_eq!(run("backspace", &view, cx), "a1cd\nxy\n");
+    // After the cursor moves, backspace only moves back.
+    assert_eq!(
+        run("escape 0 shift-r q right backspace", &view, cx),
+        "q1cd\nxy\n"
+    );
+    run("escape", &view, cx);
+}
+
+#[gpui::test]
+fn vim_moves_past_wide_characters(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("e.txt"), "\u{1F600}ab\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("e.txt", 0, 0));
+    vim(cx);
+    let position = |cx: &mut VisualTestContext| view.read_with(cx, |v, cx| v.position_text(cx));
+    // `l` after a character outside the BMP goes to the next one.
+    cx.simulate_keystrokes("l");
+    cx.run_until_parked();
+    assert_eq!(position(cx), "Ln 1, Col 2");
+    cx.simulate_keystrokes("v");
+    cx.run_until_parked();
+    assert_eq!(position(cx), "Ln 1, Col 2 (1 selected)");
+    cx.simulate_keystrokes("escape x");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "\u{1F600}b\n");
 }
