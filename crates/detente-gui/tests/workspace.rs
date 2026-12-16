@@ -2971,3 +2971,39 @@ fn pickers_move_with_ctrl_n_and_ctrl_p(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("ctrl-p");
     assert_eq!(chosen(vcx), 1);
 }
+
+#[gpui::test]
+fn the_start_of_a_key_sequence_lists_what_can_follow(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+    let hint = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).key_hint.clone());
+    assert_eq!(hint(vcx), None);
+
+    vcx.simulate_keystrokes("g");
+    vcx.run_until_parked();
+    let shown = hint(vcx).expect("g starts sequences");
+    assert_eq!(shown.typed, "g");
+    let next = |keys: &str| {
+        shown
+            .next
+            .iter()
+            .find(|(k, _)| k == keys)
+            .map(|(_, title)| title.clone())
+    };
+    assert_eq!(next("t").as_deref(), Some("Next Tab"));
+    assert_eq!(next("d").as_deref(), Some("Editor: Go to Definition"));
+
+    // The sequence's end clears it.
+    vcx.simulate_keystrokes("g");
+    vcx.run_until_parked();
+    assert_eq!(hint(vcx), None);
+}

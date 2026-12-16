@@ -73,3 +73,44 @@ fn edit_runs_the_editor_on_the_file() {
         .assert()
         .code(2);
 }
+
+#[test]
+fn keys_lists_the_defaults_then_the_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let out = config(&path, &["keys"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let out = String::from_utf8(out).unwrap();
+    // Without the GUI there are no defaults to list.
+    if cfg!(feature = "gui") {
+        let quit = out.lines().next().unwrap();
+        assert!(
+            quit.starts_with("global") && quit.ends_with("Quit"),
+            "{quit}"
+        );
+        assert!(
+            out.lines().any(|l| l.ends_with("vim::NextWord")),
+            "vim's too"
+        );
+    } else {
+        assert_eq!(out, "");
+    }
+    assert!(!out.contains("(settings)"));
+
+    std::fs::write(&path, "[keys.Workspace]\n\"alt-o\" = \"OpenFolder\"\n").unwrap();
+    let out = config(&path, &["keys"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(
+        out.lines().last(),
+        Some("Workspace  alt-o  OpenFolder  (settings)")
+    );
+}

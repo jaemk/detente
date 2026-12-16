@@ -225,6 +225,9 @@ enum Config {
     Edit,
     /// Print the path of the settings file, whether or not it exists.
     Path,
+    /// Print the default key bindings on this platform (context, keys, action), then the
+    /// settings file's `[keys]`.
+    Keys,
     /// Print the path of the app's socket (ARCH-6): `DETENTE_SOCKET`, else the setting
     /// `socket`, else the default place. Exits 2 when it can't be made.
     Socket,
@@ -646,6 +649,28 @@ fn config(action: Config) -> ExitCode {
             ExitCode::SUCCESS
         }
         Config::Socket => socket(),
+        Config::Keys => {
+            #[cfg(feature = "gui")]
+            print!("{}", detente_gui::keys::text());
+            #[cfg(not(feature = "gui"))]
+            eprintln!("this build has no GUI, so no default key bindings");
+            if path.exists() {
+                match detente_core::settings::Settings::load(&path) {
+                    Ok(settings) => {
+                        for (context, keys) in &settings.keys {
+                            for (keystrokes, action) in keys {
+                                println!("{context}  {keystrokes}  {action}  (settings)");
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("error: {}: {e}", path.display());
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            ExitCode::SUCCESS
+        }
         Config::Show => match std::fs::read_to_string(&path) {
             Ok(text) => {
                 print!("{text}");

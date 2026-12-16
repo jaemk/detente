@@ -77,7 +77,7 @@ Families are names as the system lists them (`fc-list : family` on Linux). A fam
 
 `[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimInsert`, `VimSearch`, and `VimDiff`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
 
-The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is skipped, the others apply, and a bar over the window says which, with a button to open the file.
+[Key bindings](keys.md) lists every default, and `detente config keys` prints them for this platform. The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is skipped, the others apply, and a bar over the window says which, with a button to open the file.
 
 A sequence waits a second for its next key; a key that does not continue it ends it, and keys it started that bind nothing are typed. For example:
 

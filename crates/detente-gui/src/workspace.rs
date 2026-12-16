@@ -118,6 +118,15 @@ pub struct Pane {
     pub active: usize,
 }
 
+/// The start of a key sequence typed, and what can follow it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyHint {
+    /// The keys typed so far, e.g. `g`.
+    pub typed: String,
+    /// The keys that can come next and the titles of their actions, by keys.
+    pub next: Vec<(String, String)>,
+}
+
 pub enum Node {
     Pane(Pane),
     Split {
@@ -211,6 +220,10 @@ pub struct Workspace {
     pub palette: Option<crate::palette::Palette>,
     /// The settings error the user dismissed: its bar shows again when the error changes.
     pub dismissed_settings_error: Option<String>,
+    /// The keys that can follow the start of a sequence typed, while one is (`g`, `ctrl-w`).
+    pub key_hint: Option<KeyHint>,
+    /// Updates [`Workspace::key_hint`] as keys are typed; made at the first draw.
+    pending_keys: Option<gpui::Subscription>,
 }
 
 /// An agent session's hold on a window.
@@ -291,6 +304,8 @@ impl Workspace {
             pending: None,
             palette: None,
             dismissed_settings_error: None,
+            key_hint: None,
+            pending_keys: None,
         }
     }
 
@@ -386,6 +401,98 @@ impl Workspace {
                     session.label
                 ))
                 .into_any_element(),
+        )
+    }
+
+    /// Lists what can follow the keys typed while they start a sequence.
+    fn update_key_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hint = window.pending_input_keystrokes().map(|typed| {
+            let typed = typed.to_vec();
+            let os = cx.platform_info().os;
+            let mut next: Vec<(String, String)> = window
+                .possible_bindings_for_input(&typed)
+                .iter()
+                .filter(|b| b.action().name() != "zed::NoAction")
+                .map(|b| {
+                    let keys = b.keystrokes()[typed.len()..]
+                        .iter()
+                        .map(|k| k.unparse(os))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    (keys, detente_core::palette::title(b.action().name()))
+                })
+                .collect();
+            next.sort();
+            next.dedup_by(|a, b| a.0 == b.0);
+            KeyHint {
+                typed: typed
+                    .iter()
+                    .map(|k| k.unparse(os))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                next,
+            }
+        });
+        if hint != self.key_hint {
+            self.key_hint = hint;
+            cx.notify();
+        }
+    }
+
+    /// The box listing what can follow the keys typed, over the window's bottom right corner.
+    fn render_key_hint(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let hint = self.key_hint.as_ref().filter(|h| !h.next.is_empty())?;
+        let theme = cx.theme();
+        let size = window.viewport_size();
+        let rows = hint.next.iter().take(24).map(|(keys, title)| {
+            h_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(72.))
+                        .flex_none()
+                        .text_color(theme.foreground)
+                        .child(keys.clone()),
+                )
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(title.clone()),
+                )
+        });
+        let panel = v_flex()
+            .p_2()
+            .gap_0p5()
+            .text_xs()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .rounded_md()
+            .shadow_md()
+            .child(
+                div()
+                    .pb_1()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{} ...", hint.typed)),
+            )
+            .children(rows)
+            .when(hint.next.len() > 24, |d| {
+                d.child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("and {} more", hint.next.len() - 24)),
+                )
+            });
+        Some(
+            gpui::deferred(
+                gpui::anchored()
+                    .anchor(gpui::Anchor::BottomRight)
+                    .position(gpui::point(size.width - px(12.), size.height - px(36.)))
+                    .snap_to_window()
+                    .child(panel),
+            )
+            .with_priority(1)
+            .into_any_element(),
         )
     }
 
@@ -2376,6 +2483,12 @@ impl Render for Workspace {
             )
         });
         let palette = self.render_palette(window, cx);
+        if self.pending_keys.is_none() {
+            self.pending_keys = Some(cx.observe_pending_input(window, |this, window, cx| {
+                this.update_key_hint(window, cx)
+            }));
+        }
+        let key_hint = self.render_key_hint(window, cx);
         let bar = self.disconnected_bar(cx);
         let notice = self.notice_bar(cx);
         let settings_error = self.settings_bar(cx);
@@ -2599,5 +2712,6 @@ impl Render for Workspace {
                     .children(side),
             )
             .children(palette)
+            .children(key_hint)
     }
 }

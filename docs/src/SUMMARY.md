@@ -11,4 +11,5 @@
 - [GitHub token](github-token.md)
 - [Settings](settings.md)
 - [Vim mode](vim.md)
+- [Key bindings](keys.md)
 - [Command line](cli.md)
