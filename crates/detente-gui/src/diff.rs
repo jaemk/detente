@@ -300,7 +300,7 @@ fn shown_offset(line: &str, at: usize) -> usize {
 
 /// The byte of `line` shown at byte `shown` of the line with each tab as 4 spaces: the start of
 /// the character there, or the line's end when past it.
-fn source_offset(line: &str, shown: usize) -> usize {
+pub fn source_offset(line: &str, shown: usize) -> usize {
     let mut seen = 0;
     for (at, c) in line.char_indices() {
         seen += if c == '\t' { 4 } else { c.len_utf8() };
@@ -610,6 +610,11 @@ impl DiffView {
             self.reply_in_panel = false;
         }
         self.description = !pull.body.trim().is_empty();
+        // Checks compare against when it changed as read: a change before the first check is
+        // one too.
+        if pull.updated_at.is_some() {
+            self.updated_seen = pull.updated_at.clone();
+        }
         if self.pull.as_ref().map(|p| &p.head_oid) != Some(&pull.head_oid) {
             self.committed.clear();
         }
@@ -619,7 +624,8 @@ impl DiffView {
         self.pull = Some(pull);
         self.full_range = None;
         self.range_start = None;
-        self.lay_out_from_top();
+        // Read again (Refresh, a change on GitHub), it stays where it was scrolled to.
+        self.lay_out();
         window.set_window_title(&self.title());
         if !self.polling {
             self.polling = true;
@@ -663,8 +669,8 @@ impl DiffView {
         .detach();
     }
 
-    /// Takes GitHub's answer for when the pull request last changed. The first one is the
-    /// baseline. A later one that differs reads the pull request again, unless that would drop
+    /// Takes GitHub's answer for when the pull request last changed. The baseline is when it
+    /// changed as read, else the first answer. A later one that differs reads the pull request again, unless that would drop
     /// something the user is in the middle of (a diff limited to some commits, a reply or new
     /// comment box open, a comment being sent): then the header says it changed, and it is
     /// read once that ends, or on Refresh.
@@ -721,7 +727,7 @@ impl DiffView {
         let (root, url) = (self.repo.root().to_path_buf(), pull.url.clone());
         self.refreshing = true;
         self.held = false;
-        // The next check sets the baseline again, from what this reads.
+        // What this reads sets the baseline again (or, without it, the next check).
         self.updated_seen = None;
         self.sync_error = None;
         self.notice = None;
@@ -1668,6 +1674,9 @@ impl DiffView {
         let file = self.files.get(self.selected)?;
         if file.binary {
             return Some("Binary file, diff not shown");
+        }
+        if let Some(unseen) = self.diff.unseen {
+            return Some(unseen);
         }
         if self.shown_folded.contains(&file.path) {
             return None;
@@ -3154,7 +3163,10 @@ impl DiffView {
             None => styles,
         };
         let ranges = crate::conflicts::identifiers(&text);
-        let starts: Vec<usize> = ranges.iter().map(|r| r.start).collect();
+        // Where each starts in the line itself: the shown text has tabs as spaces.
+        let starts: Vec<usize> = (ranges.iter())
+            .map(|r| source_offset(line, r.start))
+            .collect();
         let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
         let view = cx.entity().downgrade();
         let text = StyledText::new(text).with_highlights(styles);
@@ -3766,8 +3778,9 @@ impl Render for DiffView {
             )
             .child(self.ruler(cx));
         let body = if let Some(why) = self.folded() {
-            // A binary file has no text to diff.
-            let binary = self.files.get(self.selected).is_some_and(|f| f.binary);
+            // A binary file has no text to diff, and a change no line shows has no rows.
+            let binary = self.files.get(self.selected).is_some_and(|f| f.binary)
+                || self.diff.unseen.is_some();
             v_flex()
                 .flex_1()
                 .min_h_0()

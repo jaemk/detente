@@ -91,6 +91,31 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
 }
 
 #[gpui::test]
+fn a_change_no_line_shows_is_named(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "one\r\nTWO\r\nthree\r\n").unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    cx.run_until_parked();
+    let folded = cx.update(|cx| view.read(cx).folded());
+    assert_eq!(folded, Some("Only line endings changed"));
+}
+
+#[test]
+fn shown_columns_map_back_to_the_lines_bytes() {
+    use detente_gui::diff::source_offset;
+    // `\tlet x` shows as `    let x`: `let` is at 4 shown, 1 in the line.
+    assert_eq!(source_offset("\tlet x", 4), 1);
+    assert_eq!(source_offset("\tlet x", 8), 5);
+    assert_eq!(source_offset("a\tb", 5), 2);
+    assert_eq!(source_offset("\u{e9}\tb", 6), 3);
+    assert_eq!(source_offset("ab", 9), 2, "past the end");
+}
+
+#[gpui::test]
 fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
