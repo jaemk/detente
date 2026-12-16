@@ -8,7 +8,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `secondary-enter` sends a new comment on lines, a reply, and a comment on the pull request's conversation: into the pending review when there is one, else at once. The boxes show the key.
 - File > Open Recent lists the last ten repositories shown. The in-window menu bar (Linux, Windows) opens submenus.
 - A file tree row's right-click menu: Open, Open to the Side, Copy Path, Copy Relative Path, and Reveal in File Manager.
 - Vim: `ctrl-a` and `ctrl-x` add to and take from numbers, `gJ` joins lines as they are, and `gp` and `gP` put with the cursor after the text.
