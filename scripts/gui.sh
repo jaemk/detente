@@ -115,7 +115,7 @@ shot() {
   echo "$out (still black after 6s)"
 }
 
-cmd=${1:?usage: scripts/gui.sh start|stop|send|cli|shot|key|type|click|scroll|windows|log}
+cmd=${1:?usage: scripts/gui.sh start|stop|send|cli|shot|key|type|click|drag|scroll|windows|log}
 shift
 case "$cmd" in
   start) start ;;

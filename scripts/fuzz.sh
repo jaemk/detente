@@ -52,7 +52,8 @@ if [[ ${1:-} == coverage ]]; then
 fi
 
 if [[ ${1:-} == replay ]]; then
-  export FUZZ_TARGET=$2 FUZZ_SEED=$3
+  export FUZZ_TARGET=${2:?usage: scripts/fuzz.sh replay TARGET SEED} \
+    FUZZ_SEED=${3:?usage: scripts/fuzz.sh replay TARGET SEED}
   seconds=10
 else
   seconds=${1:-60}

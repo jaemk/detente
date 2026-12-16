@@ -23,8 +23,8 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `ctrl-e ctrl-y` | scroll the view a line down or up (or the count's), keeping the cursor unless it would leave the view |
 | `ctrl-f ctrl-b` | a page down or up (or the count's pages) |
 | `zt zz zb` | scroll the cursor's line to the top, middle, or bottom of the view |
-| `ctrl-w` + `h l`, `w W` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
-| `ctrl-w` + `v s c` | split right, split down, close the tab |
+| `ctrl-w` + `h l`, `W w` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
+| `ctrl-w` + `v s`, `c q` | split right, split down, close the tab |
 | `gt gT` | the next and previous tab |
 | `/ ? n N` | search forward, backward, repeat, repeat the other way |
 | `* #` | search for the word at the cursor, forward and backward |
@@ -34,7 +34,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `` ` `` + letter, `'` + letter | go to a mark, go to its line |
 | `ctrl-o ctrl-i` | back and forward through jumps |
 | `gd` | go to definition |
-| `K` | show the hover at the cursor (NAVIGA-7) |
+| `K` | show the hover at the cursor |
 | `] a`, `[ a` | next and previous agent activity |
 | `i`, `a` | insert before or after the cursor |
 | `gi` | insert where insert mode was last left |

@@ -75,9 +75,9 @@ Families are names as the system lists them (`fc-list : family` on Linux). A fam
 
 ## Key bindings
 
-`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimInsert`, `VimSearch`, and `VimDiff`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
+`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `FileTree`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimOperator`, `VimInsert`, `VimSearch`, `VimDiff`, `VimTree`, and `VimConflicts`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
 
-[Key bindings](keys.md) lists every default, and `detente config keys` prints them for this platform. The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is skipped, the others apply, and a bar over the window says which, with a button to open the file.
+[Key bindings](keys.md) lists every default, and `detente config keys` prints them for this platform. The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action or keystroke, or a context that does not parse) is skipped, the others apply, and a bar over the window says which, with a button to open the file. A context is not checked against the names above, so a misspelled one is not reported and its bindings never match.
 
 A sequence waits a second for its next key; a key that does not continue it ends it, and keys it started that bind nothing are typed. For example:
 
@@ -112,7 +112,7 @@ Showing a work tree file starts its language's server (see [Code and diff views]
 
 ## Socket
 
-The app listens on a Unix socket that `detente open`, `detente agent`, `detente wait`, and `detente mcp` connect to. By default it is `$XDG_RUNTIME_DIR/detente/detente.sock`, or a `detente-UID` directory in the temporary directory without one. `socket` fixes it, as an absolute path or one under `~/`, so a sandbox can allow it (see [In a sandbox](agents.md#in-a-sandbox)). Its directory is created private to you, and one that others can open is refused, so give it a directory of its own. The app reads `socket` when it starts, and each command when it runs; `DETENTE_SOCKET` overrides it. `detente config socket` prints the path in effect.
+The app listens on a Unix socket that `detente open`, `detente review`, `detente agent`, `detente wait`, and `detente mcp` connect to, and that plain `detente` uses to hand its repository to an app already running. By default it is `$XDG_RUNTIME_DIR/detente/detente.sock`, or a `detente-UID` directory in the temporary directory without one. `socket` fixes it, as an absolute path or one under `~/`, so a sandbox can allow it (see [In a sandbox](agents.md#in-a-sandbox)). Its directory is created private to you, and one that others can open is refused, so give it a directory of its own. The app reads `socket` when it starts, and each command when it runs; `DETENTE_SOCKET` overrides it. `detente config socket` prints the path in effect.
 
 ## Display (Linux)
 

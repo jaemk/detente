@@ -77,6 +77,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff, or a pull request. |
 | `highlight`, `annotate`, `clear`, `list_highlights` | Mark lines or characters, with an optional Markdown note. |
 | `layout`, `focus`, `scroll`, `close`, `raise` | Arrange the window and bring it forward. |
+| `set_label` | Name the session; the label starts the window's title. |
 | `get_layout`, `get_selection`, `get_visible` | Read what is open, what you have selected, and what is in view. |
 | `ask`, `await_answer`, `cancel_question` | Ask a question with options anchored to code. |
 | `tour`, `await_tour`, `cancel_tour` | Walk through ordered steps, each a place with a note. |

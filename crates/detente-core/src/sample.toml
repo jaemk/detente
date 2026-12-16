@@ -76,8 +76,9 @@
 # keyword = "#cba6f7"
 # string = "#a6e3a1"
 
-## Key bindings, by context: global, Workspace, Code, Conflicts, ResultEditor, Diff, Picker,
-## VimNormal, VimVisual, VimInsert, VimSearch, or VimDiff. A value is an action name, or ""
+## Key bindings, by context: global, Workspace, FileTree, Code, Conflicts, ResultEditor, Diff,
+## Picker, VimNormal, VimVisual, VimOperator, VimInsert, VimSearch, VimDiff, VimTree, or
+## VimConflicts. A misspelled context is not reported. A value is an action name, or ""
 ## to remove the bindings of those keys. Keys may be a sequence ("j j") and use <leader>.
 ## `detente config keys` lists the defaults; https://jaemk.github.io/detente/keys.html too.
 ##

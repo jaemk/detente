@@ -55,7 +55,7 @@ The files changed between two revisions, or a revision and the work tree, in a l
 - Select rows with `shift-down` and `shift-up` or `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line.
 - `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files.
 - `alt-h` highlights the selected lines as yours. Your highlights are marked with a dot in the gutter, and an agent's with its number.
-- `f12` shows the cursor's line in a code view at the row's revision, where definitions and references are a key away.
+- `f12` goes to the definition of the identifier at the caret (moved with left and right) in the row's revision; with the caret on none, it shows the cursor's line in a code view at that revision. `shift-f12` lists the references to the identifier at the caret.
 - A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.
 
 Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed, and a file that is not UTF-8 text shows an error in place of its diff.
@@ -66,7 +66,7 @@ A highlight marks lines or a range of characters, with a style (focus, info, war
 
 ## Review snapshots
 
-Mark Reviewed (`secondary-alt-r`, or the Go menu) records the work tree as reviewed. A diff with base `reviewed` then shows what changed since you last looked, so reviewing an agent's work is incremental.
+Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as reviewed. A diff with base `reviewed` then shows what changed since you last looked, so reviewing an agent's work is incremental.
 
 ## Command palette
 
