@@ -624,7 +624,7 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
                 at("main.rs", 1, 4)
             ]
         );
-        assert_eq!(v.choices_title, "1 file, 2 lines for helper");
+        assert_eq!(v.choices_title, "1 file named, 2 lines in 2 files");
     });
 
     // Typing replaces the query; up and down choose, enter goes there and closes it.
@@ -2231,4 +2231,30 @@ fn the_status_line_shows_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(position(cx), "Ln 2, Col 9 (1 line selected)");
     cx.simulate_keystrokes("k");
     assert_eq!(position(cx), "Ln 1, Col 9 (2 lines selected)");
+}
+
+#[test]
+fn find_summaries_count_names_lines_and_files() {
+    use detente_gui::code::{find_summary, matches_in};
+    assert_eq!(find_summary(0, 100, 23, 100), "100+ lines in 23 files");
+    assert_eq!(
+        find_summary(2, 1, 1, 100),
+        "2 files named, 1 line in 1 file"
+    );
+    assert_eq!(find_summary(1, 0, 0, 100), "1 file named");
+    assert_eq!(find_summary(0, 0, 0, 100), "No matches");
+    assert_eq!(
+        matches_in("Find the find", "find"),
+        [0..4, 9..13],
+        "case ignored"
+    );
+    assert_eq!(
+        matches_in("Find the find", "Find"),
+        vec![(0..4)],
+        "unless typed"
+    );
+    assert!(
+        matches_in("x", "x").is_empty(),
+        "one character matches only paths"
+    );
 }

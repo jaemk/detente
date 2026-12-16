@@ -376,6 +376,8 @@ pub struct CodeView {
     outline: Vec<detente_core::navigate::Symbol>,
     /// How many of the first choices are files whose path matched rather than lines.
     pub name_matches: usize,
+    /// What the shown search everywhere results were found for, filled in their lines.
+    found_query: String,
     /// The box a search everywhere is typed in.
     pub find_box: Entity<InputState>,
     /// The shown file's text as last read or saved.
@@ -530,6 +532,7 @@ impl CodeView {
             outlining: false,
             outline: Vec::new(),
             name_matches: 0,
+            found_query: String::new(),
             find_box: find_box(window, cx),
             saved: String::new(),
             unsaved: HashMap::new(),
@@ -1076,6 +1079,7 @@ impl CodeView {
             .or_else(|| self.word_at_cursor(cx))
             .unwrap_or_default();
         self.find_box.update(cx, |input, cx| {
+            input.set_placeholder("Find files and text", window, cx);
             input.set_value(word, window, cx);
             input.select_all(window, cx);
             input.focus(window, cx);
@@ -1093,6 +1097,7 @@ impl CodeView {
         self.finding = true;
         self.outlining = true;
         self.find_box.update(cx, |input, cx| {
+            input.set_placeholder("Filter declarations", window, cx);
             input.set_value("", window, cx);
             input.focus(window, cx);
         });
@@ -1189,15 +1194,15 @@ impl CodeView {
                 match found {
                     Ok(found) => {
                         this.name_matches = found.files.len();
-                        let count = |n: usize, one: &str| match n {
-                            1 => format!("1 {one}"),
-                            n => format!("{n} {one}s"),
-                        };
-                        this.choices_title = format!(
-                            "{}, {} for {query}",
-                            count(found.files.len(), "file"),
-                            count(found.text.len(), "line")
-                        );
+                        let in_files = found
+                            .text
+                            .iter()
+                            .map(|l| &l.path)
+                            .collect::<std::collections::HashSet<_>>()
+                            .len();
+                        this.choices_title =
+                            find_summary(found.files.len(), found.text.len(), in_files, FIND_LIMIT);
+                        this.found_query = query.clone();
                         let places = found.files.into_iter().map(|path| Location {
                             path,
                             line: 0,
@@ -1278,6 +1283,7 @@ impl CodeView {
     fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, active, muted) = (theme.border, theme.list_active, theme.muted_foreground);
+        let (fg, warning) = (theme.foreground, theme.warning);
         // Each file's choices under its path, with how many there are.
         let mut rows = Vec::new();
         let mut file: Option<&std::path::Path> = None;
@@ -1319,7 +1325,7 @@ impl CodeView {
             if i < self.name_matches {
                 // A file whose path matched: the path is the whole row.
                 if i == 0 {
-                    rows.push(heading("Files", self.name_matches));
+                    rows.push(heading("File names", self.name_matches));
                 }
                 rows.push(
                     h_flex()
@@ -1372,15 +1378,28 @@ impl CodeView {
                             .text_sm()
                             .child(labels[i].clone()),
                     )
-                    .child(
+                    .child({
+                        let preview = self.previews.get(i).cloned().unwrap_or_default();
+                        let found = match self.outlining {
+                            true => Vec::new(),
+                            false => matches_in(&preview, &self.found_query),
+                        };
+                        let fill = gpui::HighlightStyle {
+                            color: Some(fg),
+                            background_color: Some(warning.opacity(0.25)),
+                            ..Default::default()
+                        };
                         div()
                             .text_color(muted)
                             .min_w_0()
                             .truncate()
                             .font_family(mono.clone())
                             .text_sm()
-                            .child(self.previews.get(i).cloned().unwrap_or_default()),
-                    )
+                            .child(
+                                gpui::StyledText::new(preview)
+                                    .with_highlights(found.into_iter().map(|r| (r, fill))),
+                            )
+                    })
                     .cursor_pointer()
                     .hover(|d| d.bg(active))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -2342,6 +2361,50 @@ fn follow(
 }
 
 /// The box a search everywhere is typed in: typing searches, enter opens the highlighted result.
+/// The search everywhere's heading: how many file names matched, and how many lines in how
+/// many files, with a `+` when there were more than the `limit` kept.
+pub fn find_summary(names: usize, lines: usize, in_files: usize, limit: usize) -> String {
+    let count = |n: usize, one: &str| {
+        let more = if n >= limit { "+" } else { "" };
+        match n {
+            1 => format!("1 {one}"),
+            n => format!("{n}{more} {one}s"),
+        }
+    };
+    let lines = (lines > 0).then(|| match in_files {
+        1 => format!("{} in 1 file", count(lines, "line")),
+        n => format!("{} in {n} files", count(lines, "line")),
+    });
+    let names = (names > 0).then(|| format!("{} named", count(names, "file")));
+    match (names, lines) {
+        (Some(names), Some(lines)) => format!("{names}, {lines}"),
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => "No matches".into(),
+    }
+}
+
+/// The bytes of `line` that a search everywhere for `query` found: as typed, case ignored
+/// unless `query` has an uppercase letter.
+pub fn matches_in(line: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return Vec::new();
+    }
+    let smart = !query.chars().any(char::is_uppercase);
+    let (hay, needle) = match smart {
+        true => (line.to_lowercase(), query.to_lowercase()),
+        false => (line.to_owned(), query.to_owned()),
+    };
+    // Lowercasing can change lengths; then the bytes would not line up.
+    if hay.len() != line.len() {
+        return Vec::new();
+    }
+    hay.match_indices(&needle)
+        .map(|(i, m)| i..i + m.len())
+        .filter(|r| line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+        .collect()
+}
+
 fn find_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
     let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find files and text"));
     cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
