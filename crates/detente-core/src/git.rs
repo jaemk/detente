@@ -41,6 +41,29 @@ pub struct Stages {
     pub theirs: String,
 }
 
+/// A commit, as [`Repo::commit`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    /// The abbreviated hash.
+    pub hash: String,
+    /// The whole message, without trailing blank lines.
+    pub message: String,
+}
+
+impl Commit {
+    /// The message's first line.
+    pub fn subject(&self) -> &str {
+        self.message.lines().next().unwrap_or_default()
+    }
+}
+
+/// Whether `base` is `rev`'s first parent as written (`REV^`, `REV^1`, `REV~`, `REV~1`): a diff
+/// from it shows the commit `rev`.
+pub fn is_parent_of(base: &str, rev: &str) -> bool {
+    base.strip_prefix(rev)
+        .is_some_and(|suffix| matches!(suffix, "^" | "^1" | "~" | "~1"))
+}
+
 impl Repo {
     /// The work tree containing `dir`.
     pub fn discover(dir: &Path) -> Result<Repo, Error> {
@@ -77,6 +100,19 @@ impl Repo {
             });
         }
         Ok(rev)
+    }
+
+    /// The commit `rev` names: its abbreviated hash and message.
+    pub fn commit(&self, rev: &str) -> Option<Commit> {
+        let out = self
+            .git(&["show", "-s", "--format=%h%n%B", "--end-of-options", rev])
+            .ok()?;
+        let out = String::from_utf8_lossy(&out);
+        let (hash, message) = out.split_once('\n')?;
+        Some(Commit {
+            hash: hash.to_owned(),
+            message: message.trim_end().to_owned(),
+        })
     }
 
     /// Whether `rev` names a commit.
@@ -396,6 +432,45 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_commit_and_its_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.com"]);
+        std::fs::write(d.join("a"), "a\n").unwrap();
+        git(&["add", "."]);
+        git(&[
+            "commit",
+            "-q",
+            "-m",
+            "fix the parser\n\nIt skipped blank lines.\n\n",
+        ]);
+        let repo = Repo::discover(d).unwrap();
+        let commit = repo.commit("HEAD").unwrap();
+        assert!(commit.hash.len() >= 7, "{commit:?}");
+        assert_eq!(commit.message, "fix the parser\n\nIt skipped blank lines.");
+        assert_eq!(commit.subject(), "fix the parser");
+        assert_eq!(repo.commit("nope"), None);
+
+        assert!(is_parent_of("HEAD~1^", "HEAD~1"));
+        assert!(is_parent_of("abc~", "abc"));
+        assert!(!is_parent_of("HEAD~2", "HEAD"));
+        assert!(!is_parent_of("main", "HEAD"));
+    }
 
     #[test]
     fn status_marks_each_changed_file() {

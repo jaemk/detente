@@ -73,6 +73,11 @@ impl View {
         }
     }
 
+    /// The view's tab label.
+    pub fn label(&self, cx: &gpui::App) -> String {
+        label(self, cx)
+    }
+
     /// Whether closing the view loses work: unsaved edits, or text written for GitHub and
     /// not sent.
     pub fn modified(&self, cx: &gpui::App) -> bool {
@@ -371,7 +376,7 @@ impl Workspace {
                 .border_b_1()
                 .border_color(theme.border)
                 .child(format!(
-                    "The agent session {} disconnected; its next command reconnects this window.",
+                    "Agent session \"{}\" disconnected; its next command reconnects this window.",
                     session.label
                 ))
                 .into_any_element(),
@@ -1816,9 +1821,9 @@ impl Workspace {
         pane.tabs.get(pane.active).map(|tab| &tab.view)
     }
 
-    fn render_node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
+    fn render_node(&self, node: &Node, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match node {
-            Node::Pane(pane) => self.render_pane(pane, cx),
+            Node::Pane(pane) => self.render_pane(pane, window, cx),
             Node::Split {
                 id,
                 direction,
@@ -1830,16 +1835,16 @@ impl Workspace {
                 };
                 group
                     .children(
-                        children
-                            .iter()
-                            .map(|child| resizable_panel().child(self.render_node(child, cx))),
+                        children.iter().map(|child| {
+                            resizable_panel().child(self.render_node(child, window, cx))
+                        }),
                     )
                     .into_any_element()
             }
         }
     }
 
-    fn render_pane(&self, pane: &Pane, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pane(&self, pane: &Pane, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (border, muted, active, primary, fg, info) = (
             theme.border,
@@ -1949,23 +1954,18 @@ impl Workspace {
         });
         let body = match pane.tabs.get(pane.active) {
             Some(tab) => div().flex_1().min_h_0().child(tab.view.element()),
-            None => div()
-                .flex()
+            None => v_flex()
                 .flex_1()
+                .min_w_0()
                 .items_center()
                 .justify_center()
+                .px_4()
                 .text_color(muted)
-                .child(self.notice.clone().unwrap_or_else(|| {
-                    let (folder, file) = if cfg!(target_os = "macos") {
-                        ("cmd-k cmd-o", "cmd-o")
-                    } else {
-                        ("ctrl-k ctrl-o", "ctrl-o")
-                    };
-                    format!(
-                        "Nothing open. File > Open Folder... ({folder}) or Open File... \
-                             ({file}), or `detente open PATH`."
-                    )
-                })),
+                .child(match self.notice.clone() {
+                    // Wraps within the pane, rather than spilling under the file tree.
+                    Some(notice) => div().w_full().text_center().child(notice),
+                    None => start_page(window, cx),
+                }),
         };
         v_flex()
             .id(("pane", id))
@@ -2156,6 +2156,48 @@ fn take_tabs(node: Node, out: &mut HashMap<u64, Tab>) {
     }
 }
 
+/// What an empty pane shows: the ways to open something, each with its key from the keymap,
+/// so a remapped key shows as remapped. Clicking one does it.
+fn start_page(window: &Window, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.theme();
+    let items: [(&str, Box<dyn gpui::Action>); 4] = [
+        ("Open Folder...", Box::new(crate::OpenFolder)),
+        ("Open File...", Box::new(crate::OpenFile)),
+        ("Settings", Box::new(crate::OpenSettings)),
+        ("Documentation", Box::new(crate::OpenDocs)),
+    ];
+    let rows = items.into_iter().enumerate().map(|(i, (name, action))| {
+        let keys = crate::key_text(action.as_ref(), "Workspace", window, cx);
+        h_flex()
+            .id(("start", i))
+            .w(px(320.))
+            .max_w_full()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .justify_between()
+            .cursor_pointer()
+            .hover(|d| d.bg(theme.list_hover))
+            .child(div().text_color(theme.foreground).child(name))
+            .children(keys.map(|keys| div().text_xs().child(keys)))
+            .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+    });
+    v_flex()
+        .w_full()
+        .items_center()
+        .gap_1()
+        .child(div().pb_2().child("Nothing open"))
+        .children(rows)
+        .child(
+            div()
+                .pt_2()
+                .w_full()
+                .text_center()
+                .text_xs()
+                .child("or run `detente open PATH`"),
+        )
+}
+
 fn label(view: &View, cx: &gpui::App) -> String {
     let name = |path: &std::path::Path| {
         path.file_name()
@@ -2176,13 +2218,13 @@ fn label(view: &View, cx: &gpui::App) -> String {
         View::Diff(view) => {
             let view = view.read(cx);
             if let Some(pull) = &view.pull {
-                let title: String = pull.title.chars().take(40).collect();
-                let more = if pull.title.chars().count() > 40 {
-                    "..."
-                } else {
-                    ""
-                };
-                return format!("#{} {title}{more}", pull.number);
+                return format!("#{} {}", pull.number, crate::truncate(&pull.title, 40));
+            }
+            if view.label.is_none()
+                && let Some(commit) = &view.commit
+                && view.scope.is_none()
+            {
+                return format!("{} {}", commit.hash, crate::truncate(commit.subject(), 40));
             }
             let scope = view.scope.as_deref().unwrap_or(view.repo().root());
             format!("{} ({})", name(scope), view.revs())
@@ -2491,7 +2533,7 @@ impl Render for Workspace {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.render_node(&self.root, cx)),
+                            .child(self.render_node(&self.root, window, cx)),
                     )
                     .children(side),
             )

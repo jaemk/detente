@@ -5,7 +5,9 @@ plain file view. Uses the code intelligence of ARCH-4.
 
 The code view (`detente_gui::code::CodeView`, tests: `crates/detente-gui/tests/code.rs`) shows
 one file of a revision in an editor, titled with the path and revision. Full commit ids are shown as their first 7 digits
-throughout the app (titles, tab labels, diff headers).
+throughout the app (titles, tab labels, diff headers). A diff from a commit's first parent
+(`REV^`, `REV~1`) to it is named by the commit's short hash and subject instead of `base..rev`,
+with its message in the header's tooltip (`Repo::commit`, `git::is_parent_of`).
 
 ## NAVIGA-1 Go to definition
 

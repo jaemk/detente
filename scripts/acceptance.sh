@@ -376,7 +376,7 @@ scenario_session() {
   check "the window is titled with the session" \
     "\"$(xdotool search --classname detente getwindowname | tail -1)\"" \
     '. == "acceptance-repo (disconnected) - detente: src/lib.rs @ work tree"'
-  shot disconnected "a bar above the panes: 'The agent session acceptance-repo disconnected; its next command reconnects this window.'"
+  shot disconnected "a bar above the panes: 'Agent session \"acceptance-repo\" disconnected; its next command reconnects this window.'"
   key ctrl+alt+m
   gui type "Why is this public?"
   sleep 0.5

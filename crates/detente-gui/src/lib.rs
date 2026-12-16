@@ -508,6 +508,40 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     .collect()
 }
 
+/// The keys bound to `action` in key context `context` (e.g. `Workspace`), as the platform
+/// writes them: `ctrl-k ctrl-o`, or symbols on macOS; the last binding wins, as the keymap's precedence goes.
+pub fn key_text(
+    action: &dyn gpui::Action,
+    context: &str,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> Option<String> {
+    let context = gpui::KeyContext::parse(context).ok()?;
+    let binding = window.highest_precedence_binding_for_action_in_context(action, context)?;
+    let os = cx.platform_info().os;
+    Some(
+        binding
+            .keystrokes()
+            .iter()
+            .map(|k| match os {
+                // Symbols, as macOS menus show keys.
+                gpui::OperatingSystem::Mac => k.display(os).to_string(),
+                // As the keymap and the docs write them.
+                _ => k.unparse(os),
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// `text`'s first `chars` characters, with `...` after when it has more.
+pub fn truncate(text: &str, chars: usize) -> String {
+    match text.char_indices().nth(chars) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
 /// `rev` for display: a full commit id (40 or 64 hex digits) shortened to 7, keeping any
 /// suffix (`^`, `~2`); any other revision as is.
 pub fn short_rev(rev: &str) -> String {
