@@ -648,12 +648,21 @@ impl Render for Home {
 
 /// The app's menus (WORKSP-1): the platform shows them where it has a menu bar (macOS), with
 /// each item's key from [`key_bindings`]. The first is the app's own menu.
-pub fn menus() -> Vec<Menu> {
+pub fn menus(cx: &App) -> Vec<Menu> {
     let menu = |name: &'static str, items: Vec<MenuItem>| Menu {
         name: name.into(),
         items,
         disabled: false,
     };
+    // File > Open Recent: the repositories shown lately.
+    let recent: Vec<MenuItem> = cx
+        .try_global::<start::RecentFolders>()
+        .map(|r| r.folders.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .take(RECENT_IN_MENU)
+        .map(|path| MenuItem::action(start::home_relative(&path), OpenPath { path }))
+        .collect();
     use gpui::OsAction;
     use gpui::component::input;
     let mut app = vec![];
@@ -675,12 +684,17 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Open File...", OpenFile),
                 MenuItem::action("Open Folder...", OpenFolder),
+            ]
+            .into_iter()
+            .chain((!recent.is_empty()).then(|| MenuItem::submenu(menu("Open Recent", recent))))
+            .chain([
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Close Tab", CloseTab),
                 MenuItem::separator(),
                 MenuItem::action("Quit", Quit),
-            ],
+            ])
+            .collect(),
         ),
         menu(
             "Edit",
@@ -807,6 +821,9 @@ pub fn menus() -> Vec<Menu> {
     ]
 }
 
+/// How many recent folders File > Open Recent lists.
+pub const RECENT_IN_MENU: usize = 10;
+
 /// The documentation, which Help > Documentation opens.
 pub const DOCS_URL: &str = "https://jaemk.github.io/detente/";
 
@@ -817,7 +834,7 @@ pub const ISSUES_URL: &str = "https://github.com/jaemk/detente/issues";
 pub fn init(cx: &mut App) {
     gpui::init(cx);
     cx.bind_keys(key_bindings());
-    cx.set_menus(menus());
+    cx.set_menus(menus(cx));
     cx.on_action(|_: &OpenDocs, cx| cx.open_url(DOCS_URL));
     cx.on_action(|_: &OpenKeyBindings, cx| cx.open_url(&format!("{DOCS_URL}keys.html")));
     cx.on_action(|copy: &CopyText, cx| {

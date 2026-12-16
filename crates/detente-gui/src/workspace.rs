@@ -2457,15 +2457,7 @@ fn start_page(window: &Window, cx: &gpui::App) -> gpui::Div {
         );
         let place = folder
             .parent()
-            .map(|p| {
-                // The home directory as `~`.
-                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-                match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
-                    Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-                    Some(rest) => format!("~/{}", rest.display()),
-                    None => p.display().to_string(),
-                }
-            })
+            .map(crate::start::home_relative)
             .unwrap_or_default();
         h_flex()
             .id(("recent", i))

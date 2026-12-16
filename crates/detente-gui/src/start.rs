@@ -30,22 +30,41 @@ pub fn init_recent(cx: &mut App) {
         .map(detente_core::recent::load_folders)
         .unwrap_or_default();
     cx.set_global(RecentFolders { file, folders });
+    cx.set_menus(crate::menus(cx));
 }
 
 /// Puts `root` first among the recent folders, writing their file off the UI thread.
 pub fn record_recent(root: &Path, cx: &mut App) {
+    if record_recent_folder(root, cx) {
+        // The system menu bar's Open Recent (macOS).
+        cx.set_menus(crate::menus(cx));
+    }
+}
+
+/// `path` with the home directory as `~`.
+pub fn home_relative(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// Puts `root` first, unless it is: whether the list changed.
+fn record_recent_folder(root: &Path, cx: &mut App) -> bool {
     let Some(recent) = cx.try_global::<RecentFolders>() else {
-        return;
+        return false;
     };
     if recent.folders.first().map(PathBuf::as_path) == Some(root) {
-        return;
+        return false;
     }
     let file = recent.file.clone();
     let recent = cx.global_mut::<RecentFolders>();
     recent.folders.retain(|f| f != root);
     recent.folders.insert(0, root.to_path_buf());
     let Some(file) = file else {
-        return;
+        return true;
     };
     let root = root.to_path_buf();
     cx.background_spawn(async move {
@@ -54,6 +73,7 @@ pub fn record_recent(root: &Path, cx: &mut App) {
         }
     })
     .detach();
+    true
 }
 
 impl Workspace {
