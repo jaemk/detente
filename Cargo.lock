@@ -1731,6 +1731,7 @@ dependencies = [
  "lsp-types",
  "rcgen",
  "regex",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
