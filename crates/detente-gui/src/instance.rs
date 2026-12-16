@@ -22,6 +22,8 @@ pub struct WorkspaceWindow {
 pub struct Instance {
     pub windows: Vec<WorkspaceWindow>,
     next_window: u64,
+    /// Drops a window from `windows` when it closes, so its views go with it.
+    closes: Option<gpui::Subscription>,
 }
 
 impl Global for Instance {}
@@ -1002,7 +1004,17 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
     };
     let window = WorkspaceWindow { handle, workspace };
     cx.update(|cx| {
-        cx.default_global::<Instance>().windows.push(window.clone());
+        let closes = (cx.default_global::<Instance>().closes.is_none()).then(|| {
+            cx.on_window_closed(|cx, closed| {
+                let instance = cx.default_global::<Instance>();
+                instance.windows.retain(|w| w.handle.window_id() != closed);
+            })
+        });
+        let instance = cx.default_global::<Instance>();
+        if closes.is_some() {
+            instance.closes = closes;
+        }
+        instance.windows.push(window.clone());
     });
     Ok(window)
 }

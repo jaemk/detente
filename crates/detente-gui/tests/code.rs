@@ -923,6 +923,24 @@ fn quitting_with_unsaved_edits_asks_first(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn quitting_asks_about_each_window_with_unsaved_edits(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (_view, first) = open(cx, repo.clone(), None, at("main.rs", 0, 0));
+    first.simulate_input("x");
+    let (_view, second) = open(cx, repo, None, at("lib.rs", 0, 0));
+    second.simulate_input("y");
+    second.update(|_, cx| detente_gui::guard::quit(cx));
+    second.run_until_parked();
+    assert!(second.has_pending_prompt());
+    second.simulate_prompt_answer("Discard");
+    second.run_until_parked();
+    assert!(second.has_pending_prompt(), "then the other window");
+    second.simulate_prompt_answer("Cancel");
+    second.run_until_parked();
+    assert_eq!(second.update(|_, cx| cx.windows().len()), 2, "not quit");
+}
+
+#[gpui::test]
 fn closing_a_saved_window_does_not_ask(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (_view, cx) = open(cx, repo, None, at("main.rs", 0, 0));

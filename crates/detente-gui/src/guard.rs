@@ -29,13 +29,14 @@ pub fn watch(window: &mut Window, cx: &mut App, unsaved: impl Fn(&App) -> bool +
     });
 }
 
-/// Quits the app, after asking about the first window with unsaved edits. The check waits for
-/// the action that called it to finish, which still holds its window.
+/// Quits the app, after asking about each window with unsaved edits in turn. The check waits
+/// for the action that called it to finish, which still holds its window.
 pub fn quit(cx: &mut App) {
-    cx.defer(quit_now);
+    cx.defer(|cx| quit_asking(Vec::new(), cx));
 }
 
-fn quit_now(cx: &mut App) {
+/// Quits, after asking about the next window with unsaved edits that is not in `discarded`.
+fn quit_asking(mut discarded: Vec<AnyWindowHandle>, cx: &mut App) {
     let open = cx.windows();
     let guards = cx
         .try_global::<Guards>()
@@ -43,7 +44,7 @@ fn quit_now(cx: &mut App) {
         .unwrap_or_default();
     let unsaved = guards
         .into_iter()
-        .filter(|(handle, _)| open.contains(handle))
+        .filter(|(handle, _)| open.contains(handle) && !discarded.contains(handle))
         .find(|(_, check)| check(cx));
     let Some((handle, _)) = unsaved else {
         cx.quit();
@@ -51,7 +52,10 @@ fn quit_now(cx: &mut App) {
     };
     let asked = handle.update(cx, |_, window, cx| {
         window.activate_window();
-        confirm_discard(window, cx, |_, cx| cx.quit());
+        confirm_discard(window, cx, move |_, cx| {
+            discarded.push(handle);
+            cx.defer(|cx| quit_asking(discarded, cx));
+        });
     });
     if asked.is_err() {
         cx.quit();
