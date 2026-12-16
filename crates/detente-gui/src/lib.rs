@@ -1055,6 +1055,9 @@ pub fn serve() -> anyhow::Result<()> {
         watch_settings(cx);
         lsp::init(cx);
         start::init_recent(cx);
+        if let Some(file) = detente_core::recent::window_path() {
+            instance::continue_window_ids(file, cx);
+        }
         match serve_socket(cx) {
             Ok(true) => {}
             Ok(false) => cx.quit(),
@@ -1135,6 +1138,9 @@ pub fn run(path: &Path) {
         watch_settings(cx);
         lsp::init(cx);
         start::init_recent(cx);
+        if let Some(file) = detente_core::recent::window_path() {
+            instance::continue_window_ids(file, cx);
+        }
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");
         }

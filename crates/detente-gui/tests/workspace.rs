@@ -205,12 +205,38 @@ fn new_windows_and_window_ids(cx: &mut TestAppContext) {
     );
     assert_eq!(open_windows(cx), 3);
 
-    // A closed window leaves the list (and its views go) without waiting for a command.
+    // The focused target is the window focused last, when none is now.
     let first = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(first, cx).into_mut();
+    vcx.update(|window, _| window.activate_window());
+    vcx.deactivate_window();
+    assert_eq!(cx.update(|cx| cx.active_window()), None);
+    assert_eq!(
+        run(cx, Target::Focused, open(d, "b.rs", None, None)),
+        opened(1, 2),
+        "its tab of b.rs"
+    );
+
+    // A closed window leaves the list (and its views go) without waiting for a command.
     let vcx = VisualTestContext::from_window(first, cx).into_mut();
     vcx.update(|window, _| window.remove_window());
     vcx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.global::<Instance>().windows.len()), 2);
+}
+
+#[gpui::test]
+fn window_ids_continue_from_the_last_run(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("window");
+    std::fs::write(&file, "41\n").unwrap();
+    cx.update(|cx| instance::continue_window_ids(file.clone(), cx));
+    assert_eq!(
+        run(cx, Target::New, open(dir.path(), "a.rs", None, None)),
+        opened(42, 1)
+    );
+    assert_eq!(detente_core::recent::load_window(&file), 42);
 }
 
 #[gpui::test]
@@ -1076,6 +1102,35 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
     assert!(read(vcx).is_empty(), "reading clears them");
     let sent = vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)));
     assert_eq!(sent, Err("no message is being written".into()));
+
+    // Once an agent session holds the window, another one without a window of its own does
+    // not take its messages through the focused window.
+    let as_session = |session: &str, target: Target, command: Command| Request {
+        id: 1,
+        target,
+        session: Some(session.into()),
+        named: false,
+        command,
+    };
+    let claim = as_session("a", Target::Window(1), Command::GetVisible);
+    cx.update(|cx| instance::execute_on(1, claim, cx)).unwrap();
+    let claimed = vcx.update(|_, cx| ws.read(cx).session.as_ref().map(|s| s.label.clone()));
+    assert_eq!(claimed.as_deref(), Some("a"));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    vcx.simulate_input("for a");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)))
+        .unwrap();
+    let other = as_session("b", Target::Focused, Command::GetMessages);
+    let taken = cx.update(|cx| instance::execute_on(2, other, cx));
+    assert_eq!(
+        taken,
+        Err("the window focused last is another agent session's".into())
+    );
+    let own = as_session("a", Target::Window(1), Command::GetMessages);
+    match cx.update(|cx| instance::execute_on(1, own, cx)) {
+        Ok(Outcome::Messages { messages, .. }) => assert_eq!(messages[0].note, "for a"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[gpui::test]

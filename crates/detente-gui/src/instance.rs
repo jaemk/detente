@@ -24,6 +24,11 @@ pub struct Instance {
     next_window: u64,
     /// Drops a window from `windows` when it closes, so its views go with it.
     closes: Option<gpui::Subscription>,
+    /// Where the last window id is kept, so a new run does not give an id an agent session
+    /// still holds from the last one to another window.
+    ids: Option<std::path::PathBuf>,
+    /// The workspace window the user focused last.
+    last_focused: Option<AnyWindowHandle>,
 }
 
 impl Global for Instance {}
@@ -738,6 +743,14 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         }
         Command::GetMessages => {
             let target = window(request.target, false, cx)?;
+            // An agent session reading the focused window (it has none of its own yet) does not
+            // take another session's messages.
+            let others = request.session.is_some()
+                && matches!(request.target, Target::Focused)
+                && target.workspace.read(cx).session.is_some();
+            if others {
+                return Err("the window focused last is another agent session's".into());
+            }
             let messages = target.workspace.update(cx, |ws, cx| ws.take_messages(cx));
             Ok(Outcome::Messages {
                 window: target.workspace.read(cx).id,
@@ -961,10 +974,13 @@ fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow,
             .find(|w| w.workspace.read(cx).id == id)
             .ok_or_else(|| format!("no window {id}")),
         Target::Focused => {
+            let last = cx.global::<Instance>().last_focused;
             let active = cx.active_window();
-            let focused = open
-                .iter()
-                .find(|w| Some(w.handle) == active)
+            let is = |handle: Option<AnyWindowHandle>| {
+                move |w: &&WorkspaceWindow| Some(w.handle) == handle
+            };
+            let focused = (open.iter().find(is(active)))
+                .or(open.iter().find(is(last)))
                 .or(open.last())
                 .cloned();
             match focused {
@@ -975,17 +991,37 @@ fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow,
     }
 }
 
+/// Continues window ids from those of the app's last run, kept in `file`.
+pub fn continue_window_ids(file: std::path::PathBuf, cx: &mut App) {
+    let last = detente_core::recent::load_window(&file);
+    let instance = cx.default_global::<Instance>();
+    instance.next_window = instance.next_window.max(last);
+    instance.ids = Some(file);
+}
+
 /// Opens an empty workspace window.
 pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
     let (id, opening) = cx.update(|cx| {
         let instance = cx.default_global::<Instance>();
         instance.next_window += 1;
         let id = instance.next_window;
+        if let Some(file) = &instance.ids
+            && let Err(error) = detente_core::recent::save_window(file, id)
+        {
+            log::warn!("{error}");
+        }
         let opening = crate::open_window(
             "detente",
             cx,
             move |window, cx: &mut gpui::Context<Workspace>| {
                 let workspace = Workspace::new(id);
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if window.is_window_active() {
+                        let handle = window.window_handle();
+                        cx.default_global::<Instance>().last_focused = Some(handle);
+                    }
+                })
+                .detach();
                 let this = cx.entity().downgrade();
                 crate::guard::watch(window, cx, move |cx| {
                     this.read_with(cx, |ws, cx| ws.has_unsaved(cx))

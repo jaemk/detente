@@ -80,6 +80,26 @@ pub fn folders_path() -> Option<PathBuf> {
     path().map(|p| p.with_file_name("folders.json"))
 }
 
+/// The file the app keeps the id of its last window in (`window` beside [`path`]'s).
+pub fn window_path() -> Option<PathBuf> {
+    path().map(|p| p.with_file_name("window"))
+}
+
+/// The window id in the file at `path`; 0 when it is missing or not one.
+pub fn load_window(path: &Path) -> u64 {
+    (std::fs::read_to_string(path).ok())
+        .and_then(|id| id.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Writes window id `id` to the file at `path`, making its directory.
+pub fn save_window(path: &Path, id: u64) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, format!("{id}\n")).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The folders in the file at `path`, most recently opened first; none when it is missing or
 /// not what `record_folder` writes.
 pub fn load_folders(path: &Path) -> Vec<PathBuf> {
