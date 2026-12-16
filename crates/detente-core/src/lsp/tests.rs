@@ -158,6 +158,21 @@ fn a_file_is_opened_once_and_sent_again_only_when_changed() {
         changed[0]["params"]["contentChanges"],
         json!([{"text": edited}])
     );
+
+    // Closed once, then opened again by the next sync.
+    client.close(a).unwrap();
+    client.close(a).unwrap();
+    assert!(!client.is_open(a));
+    client.sync(a, A).unwrap();
+    // A request after the notifications: the fake has read them once it answers.
+    client.hover(a, A, 0, WAIT).unwrap();
+    let closed = received(&log, "textDocument/didClose");
+    assert_eq!(closed.len(), 1);
+    assert_eq!(
+        closed[0]["params"]["textDocument"]["uri"],
+        json!(file_uri(&dir.path().join("a.rs")))
+    );
+    assert_eq!(received(&log, "textDocument/didOpen").len(), 2);
 }
 
 #[test]

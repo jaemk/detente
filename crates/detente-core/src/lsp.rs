@@ -594,6 +594,20 @@ impl Client {
         Ok(())
     }
 
+    /// Tells the server `path` is no longer open, when [`Client::sync`] opened it: the server
+    /// reads it from disk again, as a change there makes it.
+    pub fn close(&self, path: &Path) -> Result<(), String> {
+        let mut documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());
+        if documents.remove(path).is_none() {
+            return Ok(());
+        }
+        let uri = file_uri(&self.root.join(path));
+        self.notify(
+            "textDocument/didClose",
+            json!({"textDocument": {"uri": uri}}),
+        )
+    }
+
     /// Whether `path` was opened in the server with [`Client::sync`].
     pub fn is_open(&self, path: &Path) -> bool {
         let documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());

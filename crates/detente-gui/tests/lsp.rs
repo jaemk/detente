@@ -259,6 +259,103 @@ fn a_definition_only_outside_the_work_tree_is_not_searched_for(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_server_that_stops_is_started_again_while_its_file_shows(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join("main.rs")), "diagnostics": []},
+        }),
+        _ => Value::Null,
+    });
+    let (_view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+
+    // The server exits; the next check starts another, which is given the file.
+    client.notify("exit", Value::Null).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !client.stopped() {
+        assert!(Instant::now() < deadline, "the server did not stop");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    wait_running(&servers, &root, "main.rs");
+    let again = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &again, 1);
+    assert_eq!(started.lock().unwrap().len(), 2);
+    let received = started.lock().unwrap()[1].clone();
+    assert_eq!(received.method("textDocument/didOpen").len(), 1);
+}
+
+#[gpui::test]
+fn a_file_the_view_leaves_is_closed_in_its_server(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join("main.rs")), "diagnostics": []},
+        }),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+    assert!(client.is_open(Path::new("main.rs")));
+
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx)
+    });
+    cx.run_until_parked();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.is_open(Path::new("main.rs")) {
+        assert!(Instant::now() < deadline, "main.rs stays open");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A request after the close: the fake has read it once it answers.
+    client
+        .hover(Path::new("lib.rs"), "", 0, Duration::from_secs(5))
+        .ok();
+    let received = started.lock().unwrap()[0].clone();
+    let closed = received.method("textDocument/didClose");
+    assert_eq!(
+        closed[0]["params"]["textDocument"]["uri"],
+        json!(file_uri(&root.join("main.rs")))
+    );
+}
+
+#[gpui::test]
+fn previews_show_the_unsaved_text_the_server_was_given(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // A line added above `helper();` moves it to line 3, which on disk is `}`.
+    let (servers, _) = fakes(|root, method| match method {
+        "textDocument/references" => json!([place(&root.join("main.rs"), 2, 4)]),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 0, 0));
+    wait_running(&servers, &root, "main.rs");
+    view.update_in(cx, |v, window, cx| {
+        v.editor
+            .update(cx, |state, cx| state.replace("// added\n", window, cx));
+        let at = gpui::component::input::Position::new(2, 6);
+        v.editor
+            .update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+    });
+    cx.simulate_keystrokes("shift-f12");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices, vec![at("main.rs", 2, 4)]);
+        assert_eq!(v.previews, vec!["helper();".to_owned()]);
+    });
+}
+
+#[gpui::test]
 fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let root: PathBuf = repo.root().to_owned();
@@ -582,6 +679,20 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
     vcx.update(|window, cx| view.update(cx, |v, cx| v.set_caret(row(3), 6, window, cx)));
     let problem = vcx.update(|_, cx| view.read(cx).problem().cloned());
     assert_eq!(problem.map(|p| p.message), Some("no `hélper`".to_owned()));
+
+    // A server that exits is started again while the diff shows its file.
+    client.notify("exit", Value::Null).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !client.stopped() {
+        assert!(Instant::now() < deadline, "the server did not stop");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    vcx.run_until_parked();
+    wait_running(&servers, &root, "main.rs");
+    let again = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(vcx, &again, 1);
+    assert_eq!(started.lock().unwrap().len(), 2);
 }
 
 /// Servers whose command for rust is `program`, which is not installed, started by `start`.
