@@ -604,14 +604,21 @@ pub fn line_byte(text: &str, line: usize, column: usize) -> Option<usize> {
 
 /// A block visual selection from byte `anchor` to byte `head` of `text`: for each line from
 /// the first's to the last's, the bytes of its characters between the two columns, both in.
-/// A line too short to reach the left column has an empty range at its end.
-pub fn block_ranges(text: &str, anchor: usize, head: usize) -> Vec<std::ops::Range<usize>> {
+/// A line too short to reach the left column has an empty range at its end. With `to_end`
+/// (after `$`), each line's range runs to its own end.
+pub fn block_ranges(
+    text: &str,
+    anchor: usize,
+    head: usize,
+    to_end: bool,
+) -> Vec<std::ops::Range<usize>> {
     let (a, b) = (line_column(text, anchor), line_column(text, head));
     let (left, right) = (a.1.min(b.1), a.1.max(b.1));
     (a.0.min(b.0)..=a.0.max(b.0))
         .filter_map(|line| {
             let start = line_byte(text, line, left)?;
-            let end = line_byte(text, line, right + 1)?;
+            // After `$`, each line to its own end.
+            let end = line_byte(text, line, if to_end { usize::MAX } else { right + 1 })?;
             Some(start..end)
         })
         .collect()
@@ -1474,7 +1481,7 @@ mod tests {
     fn blocks_are_columns_of_lines() {
         let text = "abcdef\nab\nabcdef\n";
         let get = |anchor, head| -> Vec<&str> {
-            block_ranges(text, anchor, head)
+            block_ranges(text, anchor, head, false)
                 .into_iter()
                 .map(|r| &text[r])
                 .collect()
@@ -1482,7 +1489,11 @@ mod tests {
         assert_eq!(get(1, 13), ["bcd", "b", "bcd"], "b to the third line's d");
         assert_eq!(get(13, 1), ["bcd", "b", "bcd"], "either way");
         assert_eq!(get(4, 14), ["e", "", "e"], "a short line has nothing");
-        assert_eq!(block_ranges(text, 4, 14)[1], 9..9, "at its end");
+        assert_eq!(block_ranges(text, 4, 14, false)[1], 9..9, "at its end");
+        let ends: Vec<&str> = (block_ranges(text, 1, 13, true).into_iter())
+            .map(|r| &text[r])
+            .collect();
+        assert_eq!(ends, ["bcdef", "b", "bcdef"], "`$`: each to its end");
         assert_eq!(line_column(text, 8), (1, 1));
         assert_eq!(line_byte(text, 1, 9), Some(9));
         assert_eq!(line_byte(text, 9, 0), None);
