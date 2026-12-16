@@ -2461,6 +2461,38 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_file_opened_from_the_tree_is_of_the_listed_revision(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let listed = vcx.update(|_, cx| ws.read(cx).tree_heading());
+    assert_eq!(listed.1.as_deref(), Some("@ HEAD"));
+
+    // A work tree file shows; before its list arrives, a row of the revision's is opened.
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    let opened = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open(repo, None, "a.rs".into(), None, None, window, cx)
+                .unwrap();
+            ws.open_from_tree("b.rs".into(), window, cx);
+            ws.shown()
+        })
+    });
+    vcx.run_until_parked();
+    let rev = vcx.update(|_, cx| {
+        let view = ws.read(cx).view(opened.unwrap()).unwrap();
+        let view = view.read(cx);
+        (view.location.path.clone(), view.rev.clone())
+    });
+    assert_eq!(rev, (PathBuf::from("b.rs"), Some("HEAD".into())));
+}
+
+#[gpui::test]
 fn the_shown_file_and_path_parts_are_revealed_in_the_tree(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

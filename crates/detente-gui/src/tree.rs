@@ -530,7 +530,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let Some((root, rev, _)) = self.tree_subject(cx) else {
+        // The rows are of the repository and revision listed, which another view shown may not
+        // be until its list arrives.
+        let listed = self.tree.shown.clone();
+        let Some((root, rev)) =
+            listed.or_else(|| self.tree_subject(cx).map(|(root, rev, _)| (root, rev)))
+        else {
             return Err("no repository is shown".into());
         };
         self.tree.cursor = Some(path.clone());
