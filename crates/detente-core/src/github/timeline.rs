@@ -156,10 +156,10 @@ impl TimelineItem {
 
 /// The overview fields read with the first page (labels, reviewers, checks).
 pub(super) const OVERVIEW_FIELDS: &str = "
-      labels(first: 20) { nodes { name color } }
-      reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login name } ... on Team { name } } } }
-      latestReviews(first: 20) { nodes { author { login ... on User { name } } state } }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 50) { nodes {
+      labels(first: 100) { nodes { name color } }
+      reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login name } ... on Team { name } } } }
+      latestReviews(first: 100) { nodes { author { login ... on User { name } } state } }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name conclusion status detailsUrl }
         ... on StatusContext { context state targetUrl } } } } } } }";

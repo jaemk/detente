@@ -1277,24 +1277,37 @@ impl Client {
         self.graphql(&query, json!({ "issue": issue })).map(drop)
     }
 
-    /// The labels of `repository` as (node id, name), by name (up to 100).
+    /// The labels of `repository` as (node id, name), by name: all of them, a page at a time.
     pub fn repo_labels(
         &mut self,
         repository: &Repository,
     ) -> Result<Vec<(String, String)>, String> {
-        let query = "query($owner: String!, $name: String!) { \
+        let query = "query($owner: String!, $name: String!, $after: String) { \
              repository(owner: $owner, name: $name) { \
-             labels(first: 100, orderBy: {field: NAME, direction: ASC}) { nodes { id name } } } }";
-        let data = self.graphql(
-            query,
-            json!({ "owner": repository.owner, "name": repository.name }),
-        )?;
-        Ok(data["repository"]["labels"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|n| Some((n["id"].as_str()?.to_owned(), n["name"].as_str()?.to_owned())))
-            .collect())
+             labels(first: 100, after: $after, orderBy: {field: NAME, direction: ASC}) { \
+             pageInfo { hasNextPage endCursor } nodes { id name } } } }";
+        let mut labels = Vec::new();
+        let mut after = Value::Null;
+        loop {
+            let data = self.graphql(
+                query,
+                json!({ "owner": repository.owner, "name": repository.name, "after": after }),
+            )?;
+            let page = &data["repository"]["labels"];
+            labels.extend(
+                page["nodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| {
+                        Some((n["id"].as_str()?.to_owned(), n["name"].as_str()?.to_owned()))
+                    }),
+            );
+            if page["pageInfo"]["hasNextPage"].as_bool() != Some(true) {
+                return Ok(labels);
+            }
+            after = page["pageInfo"]["endCursor"].clone();
+        }
     }
 
     /// Adds the labels with node ids `labels` to the issue or pull request with node id `to`,
@@ -1318,7 +1331,7 @@ impl Client {
         let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
              repository(owner: $owner, name: $name) { issue(number: $number) { \
              id number title body url state createdAt author { login ... on User { name } } \
-             labels(first: 20) { nodes { id name } } assignees(first: 20) { nodes { login } } \
+             labels(first: 100) { nodes { id name } } assignees(first: 10) { nodes { login } } \
              comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
                __typename id createdAt author { login ... on User { name } } body url } } } } }";
         let variables = |after: &Value| {
@@ -2685,8 +2698,12 @@ mod tests {
         let pages = vec![
             json!({"data": {"closeIssue": {"clientMutationId": null}}}),
             json!({"data": {"reopenIssue": {"clientMutationId": null}}}),
-            json!({"data": {"repository": {"labels": {"nodes": [
-                {"id": "L1", "name": "bug"}, {"name": "no id"}, {"id": "L2", "name": "ui"}]}}}}),
+            json!({"data": {"repository": {"labels": {
+                "pageInfo": {"hasNextPage": true, "endCursor": "l1"},
+                "nodes": [{"id": "L1", "name": "bug"}, {"name": "no id"}]}}}}),
+            json!({"data": {"repository": {"labels": {
+                "pageInfo": {"hasNextPage": false, "endCursor": null},
+                "nodes": [{"id": "L2", "name": "ui"}]}}}}),
             json!({"data": {}}),
             json!({"data": {}}),
         ];
@@ -2710,9 +2727,11 @@ mod tests {
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
         assert!(query(0).contains("closeIssue(input: {issueId: $issue})"));
         assert!(query(1).contains("reopenIssue("));
-        assert!(query(3).contains("addLabelsToLabelable("));
-        assert!(query(4).contains("removeLabelsFromLabelable("));
-        assert_eq!(sent[3]["variables"], json!({"to": "I_1", "labels": ["L1"]}));
+        assert_eq!(sent[2]["variables"]["after"], Value::Null);
+        assert_eq!(sent[3]["variables"]["after"], "l1", "the next page");
+        assert!(query(4).contains("addLabelsToLabelable("));
+        assert!(query(5).contains("removeLabelsFromLabelable("));
+        assert_eq!(sent[4]["variables"], json!({"to": "I_1", "labels": ["L1"]}));
     }
 
     #[test]
