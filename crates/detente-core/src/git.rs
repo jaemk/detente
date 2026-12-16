@@ -227,6 +227,11 @@ impl Repo {
         let stage = |n: u8, required: bool| -> Result<String, Error> {
             let spec = format!(":{n}:{path}");
             match self.git(&["show", &spec]) {
+                // A NUL in the first 8000 bytes is binary to git too, even when it is UTF-8.
+                Ok(bytes) if bytes.iter().take(8000).any(|b| *b == 0) => Err(Error {
+                    command: format!("show {spec}"),
+                    message: "a binary file, which has to be resolved with git".into(),
+                }),
                 Ok(bytes) => String::from_utf8(bytes).map_err(|_| Error {
                     command: format!("show {spec}"),
                     message: NOT_TEXT.into(),

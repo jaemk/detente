@@ -741,6 +741,32 @@ fn rebase_skips_a_commit(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "main\n");
 }
 
+#[test]
+fn files_with_nul_bytes_are_left_to_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("b"), "x\0base\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("b"), "x\0topic\n").unwrap();
+    git(d, &["commit", "-qam", "topic"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("b"), "x\0main\n").unwrap();
+    git(d, &["commit", "-qam", "main"]);
+    git(d, &["merge", "-q", "topic"]);
+    let (session, _) = detente_gui::load(d).unwrap();
+    assert!(session.files.is_empty(), "not a text merge");
+    let reasons: Vec<String> = (session.other.iter())
+        .map(|(path, error)| format!("{}: {}", path.display(), error.message))
+        .collect();
+    assert_eq!(
+        reasons,
+        ["b: a binary file, which has to be resolved with git"]
+    );
+}
+
 #[gpui::test]
 fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
