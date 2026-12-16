@@ -135,6 +135,8 @@ pub struct Settings {
     pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
     pub colors: Colors,
+    /// The keystroke `<leader>` stands for in [`Settings::keys`], as vim's `mapleader`.
+    pub leader: String,
     /// Key bindings added to or removed from the defaults: by key context (`global` for
     /// bindings in every context), keystrokes to an action name, or to `""` to remove the
     /// bindings of those keystrokes there.
@@ -155,9 +157,20 @@ impl Default for Settings {
             lsp: Lsp::default(),
             font: Font::default(),
             colors: Colors::default(),
+            leader: "\\".into(),
             keys: BTreeMap::new(),
         }
     }
+}
+
+/// `keystrokes` with each `<leader>` in it replaced by `leader`, e.g. `<leader> f` with the
+/// leader `space` is `space f`.
+pub fn with_leader(keystrokes: &str, leader: &str) -> String {
+    keystrokes
+        .split_whitespace()
+        .map(|k| if k == "<leader>" { leader } else { k })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The fonts (WORKSP-11): families by name, sizes in pixels.

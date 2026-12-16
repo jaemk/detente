@@ -9,6 +9,7 @@
 # relative_line_numbers = false  # true: lines are numbered from the cursor's, as vim's relativenumber
 # display = "auto"      # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 # socket = ""           # the app's socket, read at start, e.g. "~/.detente/detente.sock" for a sandbox
+# leader = "\\"         # the key <leader> stands for in [keys], e.g. "space"
 
 ## Fonts, by family name; sizes in pixels.
 
@@ -77,7 +78,14 @@
 
 ## Key bindings, by context: global, Workspace, Code, Conflicts, ResultEditor, Diff, Picker,
 ## VimNormal, VimVisual, VimInsert, VimSearch, or VimDiff. A value is an action name, or ""
-## to remove the bindings of those keys.
+## to remove the bindings of those keys. Keys may be a sequence ("j j") and use <leader>.
+## `detente config keys` lists the defaults; https://jaemk.github.io/detente/keys.html too.
+##
+## [keys.VimInsert]
+## "j k" = "vim::Normal"            # jk leaves insert mode
+## [keys.VimNormal]
+## "<leader> f" = "FindEverywhere"
+## "<leader> p" = "CommandPalette"
 
 [keys.Diff]
 # j = "LineDown"

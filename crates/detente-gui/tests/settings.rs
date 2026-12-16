@@ -118,7 +118,7 @@ fn the_settings_file_is_read_again_when_it_changes(cx: &mut TestAppContext) {
 
     write(&path, "theme = \"purple\"\n", 2000);
     assert!(cx.update(settings::reload));
-    let error = cx.update(|cx| cx.global::<settings::AppSettings>().error.clone());
+    let error = cx.update(|cx| cx.global::<settings::AppSettings>().error());
     assert!(error.unwrap().contains("purple"));
     assert_eq!(
         cx.update(|cx| settings::settings(cx)).theme,
@@ -128,7 +128,7 @@ fn the_settings_file_is_read_again_when_it_changes(cx: &mut TestAppContext) {
 
     write(&path, "theme = \"light\"\n", 3000);
     assert!(cx.update(settings::reload));
-    assert!(cx.update(|cx| cx.global::<settings::AppSettings>().error.is_none()));
+    assert!(cx.update(|cx| cx.global::<settings::AppSettings>().error().is_none()));
     assert_eq!(mode(cx), ThemeMode::Light);
 }
 
@@ -161,7 +161,7 @@ fn keys_are_bound_and_unbound_by_the_settings(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let error = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| cx.global::<settings::AppSettings>().error.clone())
+        cx.update(|_, cx| cx.global::<settings::AppSettings>().error())
     };
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
     vcx.run_until_parked();
@@ -287,7 +287,7 @@ fn fonts_are_the_settings_or_the_code_font(cx: &mut TestAppContext) {
         fonts(cx),
         ("Sans Test".into(), px(15.), "Mono Test".into(), px(16.))
     );
-    let error = cx.update(|cx| cx.global::<settings::AppSettings>().error.clone());
+    let error = cx.update(|cx| cx.global::<settings::AppSettings>().error());
     assert!(
         error.is_some_and(|e| e.contains("font.code_family: `Mono Test` is not installed")),
         "a family that is not installed is said"
@@ -305,4 +305,93 @@ fn fonts_are_the_settings_or_the_code_font(cx: &mut TestAppContext) {
         (mono.clone(), px(13.), mono, px(13.)),
         "and back"
     );
+}
+
+#[gpui::test]
+fn sequences_and_the_leader_bind_keys(cx: &mut TestAppContext) {
+    use detente_gui::code::CodeView;
+    use detente_gui::instance::Instance;
+    use gpui::VisualTestContext;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    std::fs::write(dir.path().join("b.rs"), "b\n").unwrap();
+    for path in ["a.rs", "b.rs"] {
+        let open = Command::Open {
+            repo: dir.path().to_path_buf(),
+            path: path.into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        };
+        run(cx, Target::Focused, open).unwrap();
+    }
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    let settings = Settings::parse(
+        "vim = true\nleader = \"space\"\n\
+         [keys.VimNormal]\n\"<leader> t\" = \"NextTab\"\n\
+         [keys.VimInsert]\n\"j k\" = \"vim::Normal\"\n",
+    )
+    .unwrap();
+    vcx.update(|_, cx| settings::set(settings, cx));
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| settings::error(cx)), None);
+    let shown =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| workspace.read(cx).panes()[0].active);
+    assert_eq!(shown(vcx), 1);
+    vcx.simulate_keystrokes("space t");
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), 0, "<leader> t is space t");
+
+    let code = |vcx: &mut VisualTestContext| -> gpui::Entity<CodeView> {
+        vcx.update(|_, cx| {
+            workspace
+                .read(cx)
+                .active_view()
+                .unwrap()
+                .code()
+                .unwrap()
+                .clone()
+        })
+    };
+    let view = code(vcx);
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let v = view.read(cx);
+            (v.editor.read(cx).text().to_string(), v.vim_mode(cx))
+        })
+    };
+    let before = state(vcx).0;
+    vcx.simulate_keystrokes("i j k");
+    vcx.run_until_parked();
+    assert_eq!(
+        state(vcx),
+        (before.clone(), Some("NORMAL")),
+        "jk leaves insert mode"
+    );
+    // A `j` that no `k` follows is typed.
+    vcx.simulate_keystrokes("i j x escape");
+    vcx.run_until_parked();
+    assert_eq!(state(vcx), (format!("jx{before}"), Some("NORMAL")));
+}
+
+#[gpui::test]
+fn key_errors_stay_until_the_keys_change(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let set = |cx: &mut TestAppContext, text: &str| {
+        let settings = Settings::parse(text).unwrap();
+        cx.update(|cx| settings::set(settings, cx));
+    };
+    let bad = "[keys.Workspace]\n\"alt-q\" = \"NoSuchAction\"\n";
+    set(cx, bad);
+    let error = cx.update(|cx| settings::error(cx)).unwrap();
+    assert!(error.contains("keys.Workspace.\"alt-q\""), "{error}");
+    // Read again unchanged (as a reload of the file is), the error is still said.
+    set(cx, bad);
+    assert!(cx.update(|cx| settings::error(cx)).is_some());
+    set(cx, "");
+    assert_eq!(cx.update(|cx| settings::error(cx)), None);
 }
