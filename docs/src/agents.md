@@ -1,6 +1,6 @@
 # Working with an agent
 
-`detente mcp` is a stdio [MCP](https://modelcontextprotocol.io) server. Each server process is one agent session with its own window, titled with the session's label (the repository's directory name, unless the agent sets one). It starts the app when none is running. If you close the window, the next command opens a new one. When the session ends the window stays and is marked disconnected.
+`detente mcp` is a stdio [MCP](https://modelcontextprotocol.io) server. Each server process is one agent session with its own window, titled with the session's label (the repository's directory name, unless the agent sets one). It starts the app when none is running, though not to watch the selection: an app you quit stays closed until the next tool call. If you close the window, the next command opens a new one. When the session ends the window stays and is marked disconnected.
 
 For Claude Code:
 

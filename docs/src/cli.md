@@ -6,7 +6,7 @@ README) and, with a `github.com` remote, its pull requests. PATH may be a file, 
 
 ## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
-Opens files at a revision in the running app, starting it when none runs: in the most recently focused window, a given one, or a new one. Each file is a tab with the cursor on its first line, and lines get a focus highlight. A file already open at that revision reuses its tab. Prints `PATH: window W, view V` per file, and `, highlight H` after it when lines were given (the id of their focus highlight). Exits 2 when a path is outside a repository, a file is missing at the revision, or no app answers.
+Opens files at a revision in the running app, starting it when none runs: in the most recently focused window, a given one, or a new one. Each file is a tab with the cursor on its first line, and lines get a focus highlight. A file already open at that revision reuses its tab. Prints `PATH: window W, view V` per file, and `, highlight H` after it when lines were given (the id of their focus highlight). Exits 2 when a path is outside a repository, a file is missing at the revision, or no app answers. A started app writes its errors to `serve.log` beside the socket (`detente config socket` prints its path), and an app that exits while starting fails the command with them.
 
 ## `detente review [--window ID | --new-window] [PR]`
 
