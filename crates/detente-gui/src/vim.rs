@@ -1751,6 +1751,12 @@ impl CodeView {
         if !removed.is_empty() {
             self.vim_store(removed, line, false, cx);
         }
+        // Changing lines keeps the first one's indentation (`cc`, `S`, `Vc`), as with vim's
+        // 'autoindent'.
+        if operator == Operator::Change && line {
+            let indent = removed.len() - removed.trim_start_matches([' ', '\t']).len();
+            range.start += indent;
+        }
         let start = range.start;
         self.editor.update(cx, |state, cx| {
             state.set_selected_range_with_direction(range, false, cx);
@@ -2461,13 +2467,7 @@ impl CodeView {
         };
         match ex {
             vim::Ex::Line(line, column) => {
-                let last = self
-                    .editor
-                    .read(cx)
-                    .text()
-                    .to_string()
-                    .matches('\n')
-                    .count();
+                let last = last_line(&self.editor.read(cx).text().to_string());
                 let to = Location {
                     path: self.location.path.clone(),
                     line: line.min(last),
@@ -3448,4 +3448,10 @@ pub fn with_count(keys: &[gpui::Keystroke], count: usize) -> Vec<gpui::Keystroke
     }
     out.extend_from_slice(&keys[j..]);
     out
+}
+
+/// The last line of `text` (from 0) to go to: not the empty one after a final line break,
+/// which vim does not count as a line.
+pub(crate) fn last_line(text: &str) -> usize {
+    text.lines().count().saturating_sub(1)
 }
