@@ -469,6 +469,13 @@ covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`); 
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
+Text objects include `ip ap` (whole lines) and `it at` (`vim::Object::{Paragraph, Tag}`). `:`
+opens a box for an ex command (`vim::parse_ex`): a line number, `w` (save), `q` (close the tab,
+refused with unsaved edits), `q!` (drop them and close), `wq` and `x`, `noh`, and
+`[range]s/pattern/replacement/[gi]` (`vim::substitute`; ranges `%`, `.`, `$`, numbers, and
+`'<,'>`, which `:` in a visual mode starts with). `ctrl-o` in insert mode runs one normal mode
+command and returns to insert mode.
+
 Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` move a page (the
 lines in view less two, or the count's pages; in a diff view, a page of rows), and `ctrl-w`
 waits for a window command (`h k W` the previous pane, `l j w ctrl-w` the next, `v` and `s`

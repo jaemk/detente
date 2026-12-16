@@ -248,6 +248,18 @@ actions!(
         ScrollCursorBottom,
         /// Select the last visual selection again (`gv`).
         ReselectVisual,
+        /// The paragraph's lines (`ip`).
+        InnerParagraph,
+        /// The paragraph's lines and the blank lines after it (`ap`).
+        AroundParagraph,
+        /// The inside of the element around the cursor (`it`).
+        InnerTag,
+        /// The element around the cursor with its tags (`at`).
+        AroundTag,
+        /// Open the box to type an ex command in (`:`): a line number, `w`, `q`, `wq`, `s`.
+        ExCommand,
+        /// Run one normal mode command, then return to insert mode (`ctrl-o` in insert mode).
+        NormalOnce,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -334,6 +346,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-w q", crate::CloseTab, Some(WINDOW_CONTEXT)),
         // Insert mode's keys, over the editor's and the window's.
         KeyBinding::new("ctrl-[", Normal, Some(INSERT_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-o", NormalOnce, Some(INSERT_EDITOR_CONTEXT)),
         KeyBinding::new(
             "ctrl-w",
             DeleteToPreviousWordStart,
@@ -352,7 +365,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-i", crate::GoForward, normal),
         KeyBinding::new("/", SearchForward, normal),
         KeyBinding::new("?", SearchBackward, normal),
-        KeyBinding::new(":", crate::GoToLine, normal),
+        KeyBinding::new(":", ExCommand, normal),
         KeyBinding::new("n", SearchNext, normal),
         KeyBinding::new("shift-n", SearchPrevious, normal),
         KeyBinding::new("*", SearchWord, normal),
@@ -402,6 +415,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-u", Uppercase, Some(VISUAL_CONTEXT)),
         KeyBinding::new("~", ToggleCase, Some(VISUAL_CONTEXT)),
         KeyBinding::new("~", ToggleCaseHere, Some(PLAIN_NORMAL)),
+        KeyBinding::new("i p", InnerParagraph, objects),
+        KeyBinding::new("a p", AroundParagraph, objects),
+        KeyBinding::new("i t", InnerTag, objects),
+        KeyBinding::new("a t", AroundTag, objects),
         KeyBinding::new("i w", InnerWord, objects),
         KeyBinding::new("a w", AroundWord, objects),
         KeyBinding::new("i \"", InnerDoubleQuote, objects),
@@ -510,6 +527,11 @@ pub struct Vim {
     pub find: Option<(char, bool, bool)>,
     /// The last visual selection, which `gv` selects again.
     pub last_visual: Option<Selecting>,
+    /// Whether the box open is for an ex command rather than a search.
+    pub ex: bool,
+    /// Set by `ctrl-o` in insert mode: false until that key is done, then true until the
+    /// command after it is, when insert mode returns.
+    pub insert_once: Option<bool>,
 }
 
 /// Text a yank or delete kept, and whether it is whole lines.
@@ -611,6 +633,7 @@ impl CodeView {
         self.vim_on(cx)
             .then_some(match (self.vim.insert, self.vim.visual) {
                 (true, _) => "INSERT",
+                (false, None) if self.vim.insert_once.is_some() => "(INSERT)",
                 (false, None) => "NORMAL",
                 (false, Some(Selecting { line: false, .. })) => "VISUAL",
                 (false, Some(Selecting { line: true, .. })) => "VISUAL LINE",
@@ -839,6 +862,7 @@ impl CodeView {
     /// Closes the search box, returning to the text. True when it was open.
     fn vim_search_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let forward = self.vim.typing.take()?;
+        self.vim.ex = false;
         self.editor.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
         Some(forward)
@@ -847,10 +871,15 @@ impl CodeView {
     /// Searches for what was typed in the search box; with nothing typed, for the last
     /// search's text.
     fn vim_search_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ex = self.vim.ex;
         let Some(forward) = self.vim_search_close(window, cx) else {
             return;
         };
         let typed = self.vim_search.read(cx).value().to_string();
+        if ex {
+            self.vim_ex(&typed, window, cx);
+            return;
+        }
         let search = match (typed.is_empty(), &self.vim.search) {
             (false, _) => Search {
                 pattern: typed,
@@ -935,7 +964,11 @@ impl CodeView {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(if forward { "/" } else { "?" })
+                .child(match (self.vim.ex, forward) {
+                    (true, _) => ":",
+                    (false, true) => "/",
+                    (false, false) => "?",
+                })
                 .child(
                     gpui::div()
                         .flex_1()
@@ -1184,8 +1217,17 @@ impl CodeView {
             cx.notify();
             return;
         };
+        let line = object.linewise();
+        let last = text[..range.end]
+            .char_indices()
+            .next_back()
+            .map_or(range.start, |(i, _)| i);
         if let Some((operator, _)) = waiting {
-            self.vim_operate(operator, &text, range, false, window, cx);
+            let range = match line {
+                true => vim::line_range(&text, range.start, last, operator),
+                false => range,
+            };
+            self.vim_operate(operator, &text, range, line, window, cx);
             return;
         }
         let Some(visual) = self.vim.visual.as_mut() else {
@@ -1194,12 +1236,8 @@ impl CodeView {
         if range.is_empty() {
             return;
         }
-        let last = text[..range.end]
-            .char_indices()
-            .next_back()
-            .map_or(range.start, |(i, _)| i);
         visual.anchor = range.start;
-        visual.line = false;
+        visual.line = line;
         self.vim_go(&text, last, window, cx);
     }
 
@@ -1596,6 +1634,195 @@ impl CodeView {
         self.vim_go(&text, fit(last.head), window, cx);
     }
 
+    /// Leaves insert mode for one command (`ctrl-o`).
+    pub fn vim_normal_once(&mut self, cx: &mut Context<Self>) {
+        if !self.vim.insert {
+            return;
+        }
+        self.vim.insert = false;
+        self.vim.insert_once = Some(false);
+        cx.notify();
+    }
+
+    /// After a key: returns to insert mode once the command after `ctrl-o` is done.
+    pub(crate) fn vim_key_done(&mut self, cx: &mut Context<Self>) {
+        match self.vim.insert_once {
+            None => {}
+            Some(_) if self.vim.insert => self.vim.insert_once = None,
+            // The `ctrl-o` itself.
+            Some(false) => self.vim.insert_once = Some(true),
+            Some(true) if self.vim_idle() => {
+                self.vim.insert_once = None;
+                self.vim.insert = true;
+                cx.notify();
+            }
+            Some(true) => {}
+        }
+    }
+
+    /// Opens the box to type an ex command in; from a visual mode, with its lines (`'<,'>`).
+    pub fn vim_ex_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
+        self.vim.count = None;
+        self.vim.operator = None;
+        let visual = self.vim.visual.take().is_some();
+        self.vim.typing = Some(true);
+        self.vim.ex = true;
+        self.vim_search.update(cx, |input, cx| {
+            input.set_value(if visual { "'<,'>" } else { "" }, window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Runs the ex command `typed`.
+    fn vim_ex(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let ex = match vim::parse_ex(typed) {
+            Ok(ex) => ex,
+            Err(why) => {
+                if !typed.trim().is_empty() {
+                    self.status = why;
+                }
+                cx.notify();
+                return;
+            }
+        };
+        match ex {
+            vim::Ex::Line(line, column) => {
+                let last = self
+                    .editor
+                    .read(cx)
+                    .text()
+                    .to_string()
+                    .matches('\n')
+                    .count();
+                let to = Location {
+                    path: self.location.path.clone(),
+                    line: line.min(last),
+                    column,
+                };
+                self.navigate(to, window, cx);
+            }
+            vim::Ex::Write => self.save(cx),
+            vim::Ex::Quit { force } => self.vim_quit(force, window, cx),
+            vim::Ex::WriteQuit => {
+                self.save(cx);
+                if !self.modified(cx) {
+                    self.vim_quit(false, window, cx);
+                }
+            }
+            vim::Ex::NoHighlight => {}
+            vim::Ex::Substitute {
+                range,
+                pattern,
+                replacement,
+                global,
+                ignore_case,
+            } => self.vim_substitute(
+                range,
+                &pattern,
+                &replacement,
+                (global, ignore_case),
+                window,
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
+    /// Closes the tab (`:q`); with unsaved edits only when `force` (`:q!`), dropping them.
+    fn vim_quit(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_unsaved(cx) {
+            if !force {
+                self.status = "unsaved edits: :w saves them, :q! drops them".into();
+                return;
+            }
+            self.unsaved.clear();
+            let saved = self.saved.clone();
+            self.editor
+                .update(cx, |state, cx| state.set_value(saved, window, cx));
+        }
+        window.dispatch_action(Box::new(crate::CloseTab), cx);
+    }
+
+    /// `:s`: replaces `pattern` (the last search's when empty) with `replacement` in the lines
+    /// `range` names, every match in a line when `global`.
+    fn vim_substitute(
+        &mut self,
+        range: Option<vim::LineRange>,
+        pattern: &str,
+        replacement: &str,
+        (global, ignore_case): (bool, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pattern = match (pattern, &self.vim.search) {
+            ("", Some(search)) => search.pattern.clone(),
+            ("", None) => {
+                self.status = "no pattern: s/pattern/replacement/".into();
+                return;
+            }
+            (pattern, _) => pattern.to_owned(),
+        };
+        let text = self.editor.read(cx).text().to_string();
+        let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count();
+        let cursor = line_of(self.editor.read(cx).cursor());
+        let last = text.matches('\n').count();
+        let visual = self.vim.last_visual;
+        let resolve = |address: vim::Address| match address {
+            vim::Address::Line(line) => Some(line.min(last)),
+            vim::Address::Current => Some(cursor),
+            vim::Address::Last => Some(last),
+            vim::Address::VisualStart => visual.map(|v| line_of(v.anchor.min(v.head))),
+            vim::Address::VisualEnd => visual.map(|v| line_of(v.anchor.max(v.head))),
+        };
+        let (first, end) = match range {
+            None => (cursor, cursor),
+            Some((a, b)) => match (resolve(a), resolve(b)) {
+                (Some(a), Some(b)) => (a.min(b), a.max(b)),
+                _ => {
+                    self.status = "no visual selection".into();
+                    return;
+                }
+            },
+        };
+        let replaced = vim::substitute(
+            &text,
+            first,
+            end,
+            &pattern,
+            replacement,
+            global,
+            ignore_case,
+        );
+        let (new, changed) = match replaced {
+            Ok(done) => done,
+            Err(why) => {
+                self.status = format!("bad pattern {pattern}: {why}");
+                return;
+            }
+        };
+        let Some(change) = vim::change(&text, &new) else {
+            self.status = format!("not found: {pattern}");
+            return;
+        };
+        if !self.vim_editable(cx) {
+            return;
+        }
+        // Not a change for `.` to repeat.
+        self.vim.recording.clear();
+        let edit = vim::Edit {
+            range: change.at..change.at + change.old.len(),
+            cursor: change.at,
+            text: change.new,
+        };
+        self.vim_edit(edit, false, window, cx);
+        self.status = match changed {
+            1 => "1 line changed".into(),
+            n => format!("{n} lines changed"),
+        };
+    }
+
     /// Whether the view is in plain normal mode, waiting for a command: where a change's keys
     /// start.
     fn vim_idle(&self) -> bool {
@@ -1927,9 +2154,13 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             })))*
         };
     }
-    use vim::Object::{Pair, Quote, Word};
+    use vim::Object::{Pair, Paragraph, Quote, Tag, Word};
     let element = objects!(
         element,
+        InnerParagraph => Paragraph, false;
+        AroundParagraph => Paragraph, true;
+        InnerTag => Tag, false;
+        AroundTag => Tag, true;
         InnerWord => Word, false;
         AroundWord => Word, true;
         InnerDoubleQuote => Quote('"'), false;
@@ -2116,6 +2347,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &ScrollCursorBottom, _, cx| {
             this.vim_scroll_cursor(std::cmp::Ordering::Greater, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExCommand, window, cx| {
+            this.vim_ex_start(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NormalOnce, _, cx| {
+            this.vim_normal_once(cx);
         }))
         .on_action(cx.listener(|this, _: &ReselectVisual, window, cx| {
             this.vim_reselect(window, cx);

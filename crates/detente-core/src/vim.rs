@@ -574,6 +574,131 @@ pub enum Object {
     Quote(char),
     /// A block between these brackets, which nest.
     Pair(char, char),
+    /// `p`: the lines of the cursor's paragraph (or run of blank lines), whole lines.
+    Paragraph,
+    /// `t`: the inside of an XML or HTML element, between its tags.
+    Tag,
+}
+
+impl Object {
+    /// Whether the object is whole lines.
+    pub fn linewise(self) -> bool {
+        self == Object::Paragraph
+    }
+}
+
+/// `ip` and `ap`: the whole lines of the paragraph (a run of lines that are all blank or all
+/// not) the line at `at` is in, then the count's next runs; with `around`, the blank lines
+/// after it too, or before when none follow.
+fn paragraph(text: &str, at: usize, around: bool, count: usize) -> std::ops::Range<usize> {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .filter(|&i| i < text.len() || i == 0)
+        .collect();
+    let end_of = |line: usize| starts.get(line + 1).copied().unwrap_or(text.len());
+    let blank = |line: usize| text[starts[line]..end_of(line)].trim().is_empty();
+    let here = starts
+        .partition_point(|&start| start <= at)
+        .saturating_sub(1);
+    let run_end = |from: usize| {
+        let kind = blank(from);
+        (from..starts.len())
+            .take_while(|&line| blank(line) == kind)
+            .last()
+            .unwrap_or(from)
+    };
+    let mut first = here;
+    while first > 0 && blank(first - 1) == blank(here) {
+        first -= 1;
+    }
+    let mut last = run_end(here);
+    for _ in 1..count {
+        if last + 1 >= starts.len() {
+            break;
+        }
+        last = run_end(last + 1);
+    }
+    if around {
+        let after = last + 1 < starts.len() && blank(last + 1) != blank(last);
+        if after {
+            last = run_end(last + 1);
+        } else if !blank(here) {
+            while first > 0 && blank(first - 1) {
+                first -= 1;
+            }
+        }
+    }
+    starts[first]..end_of(last)
+}
+
+/// An XML or HTML tag in `text`: its bytes, name, and whether it closes an element.
+struct Tag<'a> {
+    range: std::ops::Range<usize>,
+    name: &'a str,
+    closing: bool,
+}
+
+/// The opening and closing tags in `text`; not self-closing ones, comments, or declarations.
+fn tags(text: &str) -> Vec<Tag<'_>> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(open) = text[from..].find('<').map(|i| from + i) {
+        let Some(close) = text[open..].find('>').map(|i| open + i) else {
+            break;
+        };
+        from = open + 1;
+        let inside = &text[open + 1..close];
+        let (closing, inside) = match inside.strip_prefix('/') {
+            Some(rest) => (true, rest),
+            None => (false, inside),
+        };
+        let name_end = inside
+            .find(|c: char| !(c.is_alphanumeric() || "-_:.".contains(c)))
+            .unwrap_or(inside.len());
+        let name = &inside[..name_end];
+        let starts_well = name.chars().next().is_some_and(char::is_alphabetic);
+        if !starts_well || inside.ends_with('/') {
+            continue;
+        }
+        found.push(Tag {
+            range: open..close + 1,
+            name,
+            closing,
+        });
+        from = close + 1;
+    }
+    found
+}
+
+/// `it` and `at`: the `count`th element around byte `at` of `text`, inside its tags or with
+/// them. An element's tags count as in it.
+fn tag_object(text: &str, at: usize, around: bool, count: usize) -> Option<std::ops::Range<usize>> {
+    let mut open: Vec<&Tag> = Vec::new();
+    let mut elements = Vec::new();
+    let all = tags(text);
+    for tag in &all {
+        if !tag.closing {
+            open.push(tag);
+            continue;
+        }
+        // Closes the nearest open tag of its name, and any left open inside it.
+        if let Some(i) = open.iter().rposition(|o| o.name == tag.name) {
+            let start = open[i];
+            open.truncate(i);
+            elements.push((start.range.clone(), tag.range.clone()));
+        }
+    }
+    let mut around_cursor: Vec<_> = elements
+        .into_iter()
+        .filter(|(start, end)| start.start <= at && at < end.end)
+        .collect();
+    // Innermost first.
+    around_cursor.sort_by_key(|(start, end)| end.end - start.start);
+    let (start, end) = around_cursor.get(count.max(1) - 1)?;
+    Some(match around {
+        true => start.start..end.end,
+        false => start.end..end.start,
+    })
 }
 
 /// The bytes of `text` text object `object` covers at byte `at`, inside it or with `around`
@@ -649,6 +774,8 @@ pub fn object_range(
                 false => open + quote.len_utf8()..close,
             })
         }
+        Object::Paragraph => Some(paragraph(text, at, around, count.unwrap_or(1).max(1))),
+        Object::Tag => tag_object(text, at, around, count.unwrap_or(1)),
         Object::Pair(open, close) => {
             // Back to the `count`th unclosed opening bracket, counting one the cursor is on
             // (and on a closing one, its pair: the scan starts before it).
@@ -1234,6 +1361,128 @@ mod tests {
     }
 
     #[test]
+    fn paragraphs_are_whole_lines() {
+        let text = "a\nb\n\n\nc\nd\n\ne";
+        let get = |at, around, count| {
+            let range = object_range(text, at, Object::Paragraph, around, count).unwrap();
+            &text[range]
+        };
+        assert_eq!(get(2, false, None), "a\nb\n");
+        assert_eq!(
+            get(2, true, None),
+            "a\nb\n\n\n",
+            "ap takes the blanks after"
+        );
+        assert_eq!(
+            get(4, false, None),
+            "\n\n",
+            "blank lines are a paragraph too"
+        );
+        assert_eq!(get(4, true, None), "\n\nc\nd\n");
+        assert_eq!(get(0, false, Some(2)), "a\nb\n\n\n");
+        assert_eq!(get(text.len() - 1, false, None), "e");
+        assert_eq!(
+            get(text.len() - 1, true, None),
+            "\ne",
+            "else the blanks before"
+        );
+    }
+
+    #[test]
+    fn tags_are_elements() {
+        let text = "<div class=\"x\"><p>one <b>two</b></p><br/></div>";
+        let get = |at, around, count| {
+            object_range(text, at, Object::Tag, around, count).map(|r| &text[r])
+        };
+        let two = text.find("two").unwrap();
+        assert_eq!(get(two, false, None), Some("two"));
+        assert_eq!(get(two, true, None), Some("<b>two</b>"));
+        assert_eq!(get(two, false, Some(2)), Some("one <b>two</b>"));
+        assert_eq!(get(two, false, Some(3)), Some("<p>one <b>two</b></p><br/>"));
+        assert_eq!(get(two, false, Some(4)), None);
+        let p = text.find("<p>").unwrap();
+        assert_eq!(
+            get(p, false, None),
+            Some("one <b>two</b>"),
+            "on a tag, its element"
+        );
+        assert_eq!(get(0, false, None), Some("<p>one <b>two</b></p><br/>"));
+    }
+
+    #[test]
+    fn reads_ex_commands() {
+        assert_eq!(parse_ex("42"), Ok(Ex::Line(41, 0)));
+        assert_eq!(parse_ex("42:5"), Ok(Ex::Line(41, 4)));
+        assert_eq!(parse_ex("w"), Ok(Ex::Write));
+        assert_eq!(parse_ex("q!"), Ok(Ex::Quit { force: true }));
+        assert_eq!(parse_ex(" wq "), Ok(Ex::WriteQuit));
+        assert_eq!(parse_ex("x"), Ok(Ex::WriteQuit));
+        assert_eq!(parse_ex("noh"), Ok(Ex::NoHighlight));
+        assert_eq!(
+            parse_ex("%s/a\\/b/[&]/gi"),
+            Ok(Ex::Substitute {
+                range: Some((Address::Line(0), Address::Last)),
+                pattern: "a/b".into(),
+                replacement: "[&]".into(),
+                global: true,
+                ignore_case: true,
+            })
+        );
+        assert_eq!(
+            parse_ex("'<,'>s#x#y"),
+            Ok(Ex::Substitute {
+                range: Some((Address::VisualStart, Address::VisualEnd)),
+                pattern: "x".into(),
+                replacement: "y".into(),
+                global: false,
+                ignore_case: false,
+            })
+        );
+        let range = |typed| match parse_ex(typed) {
+            Ok(Ex::Substitute { range, .. }) => range,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(range("s/a/b/"), None);
+        assert_eq!(range("3,$s/a/b/"), Some((Address::Line(2), Address::Last)));
+        assert_eq!(range(".s/a/b/"), Some((Address::Current, Address::Current)));
+        assert!(parse_ex("e foo").is_err());
+        assert!(parse_ex("s/a/b/z").is_err());
+        assert!(parse_ex("3w").is_err());
+    }
+
+    #[test]
+    fn substitutes_in_lines() {
+        let text = "one two two\ntwo\nthree two";
+        let sub = |first, last, pattern, with, global| {
+            substitute(text, first, last, pattern, with, global, false).unwrap()
+        };
+        assert_eq!(
+            sub(0, 0, "two", "2", false),
+            ("one 2 two\ntwo\nthree two".into(), 1)
+        );
+        assert_eq!(
+            sub(0, 2, "two", "2", true),
+            ("one 2 2\n2\nthree 2".into(), 3)
+        );
+        assert_eq!(
+            sub(1, 2, "t(w)o", "<\\1&>", false).0,
+            "one two two\n<wtwo>\nthree <wtwo>"
+        );
+        assert_eq!(sub(0, 2, "x", "y", true), (text.into(), 0));
+        assert_eq!(
+            sub(0, 0, " ", "\\n", false).0,
+            "one\ntwo two\ntwo\nthree two"
+        );
+        assert_eq!(
+            sub(0, 0, "o", "$1", false).0,
+            "$1ne two two\ntwo\nthree two"
+        );
+        assert!(substitute(text, 0, 0, "(", "", false, false).is_err());
+        let (upper, _) = substitute(text, 2, 2, "THREE", "3", false, true).unwrap();
+        assert_eq!(upper, "one two two\ntwo\n3 two");
+    }
+
+    #[test]
     fn changes_between_texts() {
         assert_eq!(change("same", "same"), None);
         let c = change("one two three", "one 2 three").unwrap();
@@ -1763,4 +2012,245 @@ mod tests {
         assert_eq!(apply(text, 0, Motion::NextWord, None), 7);
         assert_eq!(apply(text, 0, Motion::LineEnd, None), 12);
     }
+}
+
+/// A line an ex command's range names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Address {
+    /// A line number, from 0.
+    Line(usize),
+    /// `.`: the cursor's line.
+    Current,
+    /// `$`: the last line.
+    Last,
+    /// `'<`: the first line of the last visual selection.
+    VisualStart,
+    /// `'>`: its last line.
+    VisualEnd,
+}
+
+/// The first and last lines an ex command's range names.
+pub type LineRange = (Address, Address);
+
+/// An ex command typed after `:`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ex {
+    /// A line number, and a column, e.g. `42` or `42:5`; from 0.
+    Line(usize, usize),
+    /// `w`
+    Write,
+    /// `q`, or `q!` (`force`).
+    Quit { force: bool },
+    /// `wq`, `x`
+    WriteQuit,
+    /// `noh`: searches are not highlighted, so this does nothing.
+    NoHighlight,
+    /// `s/pattern/replacement/flags` over the lines `range` names (the cursor's when `None`;
+    /// `%` is the whole text). `g` replaces every match in a line, `i` ignores case.
+    Substitute {
+        range: Option<LineRange>,
+        pattern: String,
+        replacement: String,
+        global: bool,
+        ignore_case: bool,
+    },
+}
+
+/// Reads an ex command, or says why it is not one.
+pub fn parse_ex(typed: &str) -> Result<Ex, String> {
+    let typed = typed.trim();
+    if let Some((line, column)) = line_and_column(typed) {
+        return Ok(Ex::Line(line, column));
+    }
+    let (range, rest) = ex_range(typed)?;
+    let command_end = rest
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(rest.len());
+    let (command, args) = rest.split_at(command_end);
+    let simple = |ex: Ex| match range.is_none() && args.trim().is_empty() {
+        true => Ok(ex),
+        false => Err(format!("not supported: {typed}")),
+    };
+    match command {
+        "w" | "write" => simple(Ex::Write),
+        "q" | "quit" if args.trim() == "!" && range.is_none() => Ok(Ex::Quit { force: true }),
+        "q" | "quit" => simple(Ex::Quit { force: false }),
+        "wq" | "x" | "xit" => simple(Ex::WriteQuit),
+        "noh" | "nohlsearch" => simple(Ex::NoHighlight),
+        "s" | "substitute" => substitute_command(range, args),
+        "" => Err(format!("not a command: {typed}")),
+        _ => Err(format!("not supported: {typed}")),
+    }
+}
+
+/// `42` or `42:5` (from 1), as lines and columns from 0.
+fn line_and_column(typed: &str) -> Option<(usize, usize)> {
+    let (line, column) = typed.split_once(':').unwrap_or((typed, "1"));
+    let line: usize = line.trim().parse().ok()?;
+    let column: usize = column.trim().parse().ok()?;
+    Some((line.saturating_sub(1), column.saturating_sub(1)))
+}
+
+/// The range before an ex command, and the rest.
+fn ex_range(typed: &str) -> Result<(Option<LineRange>, &str), String> {
+    if let Some(rest) = typed.strip_prefix('%') {
+        return Ok((Some((Address::Line(0), Address::Last)), rest));
+    }
+    let Some((first, rest)) = address(typed)? else {
+        return Ok((None, typed));
+    };
+    let Some(rest) = rest.strip_prefix(',') else {
+        return Ok((Some((first, first)), rest));
+    };
+    match address(rest)? {
+        Some((last, rest)) => Ok((Some((first, last)), rest)),
+        None => Err(format!("no line after the comma: {typed}")),
+    }
+}
+
+fn address(typed: &str) -> Result<Option<(Address, &str)>, String> {
+    for (prefix, address) in [
+        (".", Address::Current),
+        ("$", Address::Last),
+        ("'<", Address::VisualStart),
+        ("'>", Address::VisualEnd),
+    ] {
+        if let Some(rest) = typed.strip_prefix(prefix) {
+            return Ok(Some((address, rest)));
+        }
+    }
+    let digits = typed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(typed.len());
+    if digits == 0 {
+        return Ok(None);
+    }
+    let line: usize = typed[..digits]
+        .parse()
+        .map_err(|_| format!("not a line: {typed}"))?;
+    Ok(Some((
+        Address::Line(line.saturating_sub(1)),
+        &typed[digits..],
+    )))
+}
+
+/// `/pattern/replacement/flags`, any punctuation in place of `/`.
+fn substitute_command(range: Option<LineRange>, args: &str) -> Result<Ex, String> {
+    let mut chars = args.chars();
+    let Some(delimiter) = chars
+        .next()
+        .filter(|c| c.is_ascii_punctuation() && *c != '\\')
+    else {
+        return Err("give a pattern: s/pattern/replacement/".into());
+    };
+    // The parts, split at delimiters no backslash escapes; an escaped delimiter is itself.
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut escaped = false;
+    for c in chars {
+        match (escaped, c) {
+            (false, '\\') => escaped = true,
+            (false, c) if c == delimiter => parts.push(std::mem::take(&mut part)),
+            (true, c) if c == delimiter => {
+                escaped = false;
+                part.push(c);
+            }
+            (true, c) => {
+                escaped = false;
+                part.push('\\');
+                part.push(c);
+            }
+            (false, c) => part.push(c),
+        }
+    }
+    parts.push(part);
+    if parts.len() > 3 {
+        return Err(format!("too many {delimiter}: s{args}"));
+    }
+    let mut parts = parts.into_iter();
+    let pattern = parts.next().unwrap_or_default();
+    let replacement = parts.next().unwrap_or_default();
+    let flags = parts.next().unwrap_or_default();
+    if let Some(bad) = flags.chars().find(|c| !"gi".contains(*c)) {
+        return Err(format!("not a flag: {bad}"));
+    }
+    Ok(Ex::Substitute {
+        range,
+        pattern,
+        replacement,
+        global: flags.contains('g'),
+        ignore_case: flags.contains('i'),
+    })
+}
+
+/// A vim replacement as the `regex` crate's: `&` and `\0` are the match, `\1` to `\9` its
+/// groups, `\n` a line break, and `\&` a `&`.
+fn replacement(vim: &str) -> String {
+    let mut out = String::new();
+    let mut chars = vim.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '&' => out.push_str("${0}"),
+            '$' => out.push_str("$$"),
+            '\\' => match chars.next() {
+                Some(d) if d.is_ascii_digit() => out.push_str(&format!("${{{d}}}")),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('$') => out.push_str("$$"),
+                Some(other) => out.push(other),
+                None => out.push('\\'),
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What `:s` makes of `text` over its lines `first` to `last` (from 0): the new text and how
+/// many lines changed, or why the pattern is wrong. With nothing matched, the text is the same.
+pub fn substitute(
+    text: &str,
+    first: usize,
+    last: usize,
+    pattern: &str,
+    with: &str,
+    global: bool,
+    ignore_case: bool,
+) -> Result<(String, usize), String> {
+    let regex = regex::RegexBuilder::new(pattern)
+        .case_insensitive(ignore_case)
+        .build()
+        .map_err(|e| match e {
+            regex::Error::Syntax(why) => why
+                .lines()
+                .last()
+                .unwrap_or_default()
+                .trim()
+                .trim_start_matches("error: ")
+                .to_owned(),
+            e => e.to_string(),
+        })?;
+    let with = replacement(with);
+    let mut changed = 0;
+    let mut out = String::with_capacity(text.len());
+    for (n, line) in text.split_inclusive('\n').enumerate() {
+        if n < first || n > last {
+            out.push_str(line);
+            continue;
+        }
+        let (body, end) = match line.strip_suffix('\n') {
+            Some(body) => (body, "\n"),
+            None => (line, ""),
+        };
+        let replaced = match global {
+            true => regex.replace_all(body, with.as_str()),
+            false => regex.replace(body, with.as_str()),
+        };
+        if let std::borrow::Cow::Owned(_) = replaced {
+            changed += 1;
+        }
+        out.push_str(&replaced);
+        out.push_str(end);
+    }
+    Ok((out, changed))
 }

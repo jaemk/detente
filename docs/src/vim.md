@@ -16,7 +16,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `H M L` | the first, middle, or last line in view (`3H`: the third) |
 | `0 ^ $` | line start, first non-blank, line end |
 | `gg G` | first line, last line (or the count's) |
-| `:` + number | go to the line, e.g. `:42` or `:42:5` for a column |
+| `:` | an [ex command](#ex-commands), e.g. `:42` goes to line 42 |
 | `{ }` | previous and next empty line |
 | `%` | matching bracket |
 | `ctrl-d ctrl-u` | half the lines in view (or the count) |
@@ -73,6 +73,8 @@ Text objects:
 | `iw`, `aw` | the word (or punctuation, or blanks); `aw` with the blanks after it |
 | `i" a"`, `i' a'`, `` i` a` `` | the string around the cursor in its line, else the next; `a` with its quotes |
 | `i( a(` (`ib ab`), `i{ a{` (`iB aB`), `i[ a[`, `i< a<` | inside the brackets around the cursor, or with them; a count goes further out |
+| `ip`, `ap` | the paragraph's whole lines (or the blank lines'); `ap` with the blank lines after it |
+| `it`, `at` | inside the XML or HTML element around the cursor, or with its tags; a count goes further out |
 
 ## Delete and change
 
@@ -94,13 +96,29 @@ What they remove is copied to the clipboard and kept in the unnamed register. On
 
 ## Insert mode
 
-Insert mode edits work tree files. Other revisions stay read-only. Escape (or `ctrl-[`) returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character.
+Insert mode edits work tree files. Other revisions stay read-only. Escape (or `ctrl-[`) returns to normal mode with the cursor on the last character typed. `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character. `ctrl-o` runs one normal mode command (`ctrl-o 0`, `ctrl-o dw`), then returns to insert mode; the status line shows `(INSERT)` until it does.
 
 Vim's keys come before the window's: in vim mode `ctrl-w` starts a window command rather than closing the tab, and `ctrl-b` pages up rather than hiding the file tree. The window's actions stay on their menus and their `secondary` keys.
 
 ## Diff views
 
 While the view itself has the focus (not its filter or a comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` and `ctrl-f ctrl-b` page, `ctrl-w` the window commands, `gg G` first and last row, `] c [ c` next and previous change, `] f [ f` next and previous file, `] a [ a` through the activity, `gd` go to definition, and `y` copies the selected rows.
+
+## Ex commands
+
+`:` opens a box at the bottom of the view; enter runs what is typed, escape closes it.
+
+| Command | Does |
+|---------|------|
+| `42`, `42:5` | go to line 42 (column 5) |
+| `w` | save |
+| `q`, `q!` | close the tab; with unsaved edits only `q!`, which drops them |
+| `wq`, `x` | save and close the tab |
+| `s/pattern/replacement/flags` | replace in the cursor's line |
+| `%s/...`, `3,$s/...`, `'<,'>s/...` | replace in every line, in lines 3 to the last, in the last visual selection's lines |
+| `noh` | nothing (searches are not highlighted) |
+
+`:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's. In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case. Any punctuation works in place of `/` (`s#a/b#c#`).
 
 ## Rebinding
 
@@ -114,4 +132,4 @@ l = ""
 
 ## Not built yet
 
-Searches and marks as an operator's motion, and vim keys in the conflict view.
+Block visual mode (`ctrl-v`), macros (`q`), `gc` and `=`, and vim keys in the conflict view.

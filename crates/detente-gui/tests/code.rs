@@ -1048,7 +1048,7 @@ fn vim_colon_goes_to_a_line(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
     vim(cx);
     cx.simulate_keystrokes(":");
-    view.read_with(cx, |v, _| assert!(v.going_to_line));
+    view.read_with(cx, |v, _| assert!(v.vim.ex && v.vim.typing.is_some()));
     // Typed as text, not as normal mode's commands.
     cx.simulate_input("2");
     cx.simulate_keystrokes("enter");
@@ -1964,4 +1964,119 @@ fn vim_screen_lines_scroll_and_reselect(cx: &mut TestAppContext) {
         "{}",
         &left[..20]
     );
+}
+
+#[gpui::test]
+fn vim_paragraph_and_tag_objects(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "one\ntwo\n\nthree\n<a><b>x</b> y</a>\n";
+    std::fs::write(dir.path().join("p.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("p.txt", 0, 0));
+    vim(cx);
+    let after = |keys: &str, view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let text = text(view, cx);
+        cx.simulate_keystrokes("u");
+        cx.run_until_parked();
+        text
+    };
+    assert_eq!(after("j d i p", &view, cx), "\nthree\n<a><b>x</b> y</a>\n");
+    assert_eq!(after("d a p", &view, cx), "three\n<a><b>x</b> y</a>\n");
+    cx.simulate_keystrokes("y a p");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "copied 3 lines"));
+    cx.simulate_keystrokes("g g v i p");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("VISUAL LINE"));
+        assert_eq!(v.editor.read(cx).selected_range(), 0..8);
+    });
+    cx.simulate_keystrokes("escape");
+    // On `x`, inside the `<b>`; then out to the `<a>` with a count.
+    let x = source.find('x').unwrap();
+    let to_x = format!("5 shift-g 0 {} l", x - source.find("<a>").unwrap());
+    cx.simulate_keystrokes(&to_x);
+    assert_eq!(
+        after("d i t", &view, cx),
+        "one\ntwo\n\nthree\n<a><b></b> y</a>\n"
+    );
+    assert_eq!(after("d a t", &view, cx), "one\ntwo\n\nthree\n<a> y</a>\n");
+    assert_eq!(after("c 2 i t", &view, cx), "one\ntwo\n\nthree\n<a></a>\n");
+}
+
+#[gpui::test]
+fn vim_ex_commands_write_and_substitute(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let file = dir.path().join("s.txt");
+    std::fs::write(&file, "a a\nb a\nc a\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("s.txt", 0, 0));
+    vim(cx);
+    let ex = |command: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    };
+    ex("s/a/x/", cx);
+    assert_eq!(text(&view, cx), "x a\nb a\nc a\n");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.status, "1 line changed");
+        assert_eq!(v.vim_mode(cx), Some("NORMAL"));
+    });
+    ex("%s/a/y/g", cx);
+    assert_eq!(text(&view, cx), "x y\nb y\nc y\n");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "3 lines changed"));
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "x a\nb a\nc a\n", "one change to undo");
+    // From visual line mode, over its lines.
+    cx.simulate_keystrokes("j shift-v j");
+    cx.simulate_keystrokes(":");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_search.read(cx).value(), "'<,'>")
+    });
+    cx.simulate_input("s/\\w$/[&]/");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "x a\nb [a]\nc [a]\n");
+    ex("s/zzz/q/", cx);
+    view.read_with(cx, |v, _| assert_eq!(v.status, "not found: zzz"));
+    ex("e other", cx);
+    view.read_with(cx, |v, _| assert_eq!(v.status, "not supported: e other"));
+    // `:q` keeps unsaved edits; `:w` writes them.
+    ex("q", cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.status.starts_with("unsaved edits"), "{}", v.status)
+    });
+    ex("w", cx);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "x a\nb [a]\nc [a]\n"
+    );
+    ex("3", cx);
+    assert_eq!(cursor(&view, cx), (2, 0));
+}
+
+#[gpui::test]
+fn vim_insert_ctrl_o_runs_one_command(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("o.txt"), "one two\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("o.txt", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("$ a");
+    cx.simulate_keystrokes("ctrl-o");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("(INSERT)")));
+    cx.simulate_keystrokes("0");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    cx.simulate_input("!");
+    // An operator and its motion are one command.
+    cx.simulate_keystrokes("ctrl-o d w");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
+    cx.simulate_input("?");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "!?two\n");
 }
