@@ -71,7 +71,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A diff keeps its scroll position when a thread is resolved, expanded, or replied to, or a comment box opens or closes; it used to jump to the top.
 - A new comment's text is kept when the diff shows another file or the box opens on other lines; Cancel drops it, and closing the tab asks about it.
 - Hiding the file tree while it has the keys gives them to the focused pane; the window's keys used to stop working until a click.
-- Vim `u` after showing another file in the same view, or after a reload from disk, no longer puts back the old file's text.
 - Keys work in an empty window (the command palette, Open File, and the rest).
 - The conflict view's Continue button is the primary action only once no conflict is open, and the docs describe Continue, Skip, and Abort.
 - The findings panel's "Tour the open findings" looks like a button.
