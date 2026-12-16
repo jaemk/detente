@@ -247,6 +247,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `=` | `vim::Reindent` | Indent the lines over the motion typed next, or the selection's, from the line above and their brackets (`=`). |
 | `p` | `vim::PutAfter` | Put the register's text after the cursor, or below its line for whole lines, as many times as the count; in a visual mode it replaces the selection (`p`). |
 | `shift-p` | `vim::PutBefore` | Put the register's text at the cursor, or above its line for whole lines (`P`). |
+| `g p` | `vim::PutAfterMoving` | Put like `p`, with the cursor just after the text put (`gp`). |
+| `g shift-p` | `vim::PutBeforeMoving` | Put like `P`, with the cursor just after the text put (`gP`). |
 | `"` | `vim::UseRegister` | Use the register of the letter typed next for the next yank, delete, change, or put (`"`). |
 | `d` | `vim::Delete` | Delete over the motion typed next, the selection in a visual mode, or with a second `d` the cursor's line and the count's lines after it (`d`). |
 | `c` | `vim::Change` | Delete like `d`, then enter insert mode (`c`). |
@@ -282,6 +284,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-a` | `vim::AppendAtEnd` | Enter insert mode at the line's end (`A`). |
 | `shift-i` | `vim::InsertAtStart` | Enter insert mode before the line's first character that is not blank (`I`). |
 | `shift-j` | `vim::JoinLines` | Join the cursor's line with the next, or the count's lines (`J`). |
+| `g shift-j` | `vim::JoinLinesAsIs` | Join lines as `J` does, adding and taking away no blanks (`gJ`). |
 | `i` | `vim::Insert` | Enter insert mode at the cursor (`i`). |
 | `a` | `vim::Append` | Enter insert mode after the cursor (`a`). |
 
@@ -294,6 +297,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-f` | `vim::PageForward` | Move down the lines in view, or the count's pages (`ctrl-f`). |
 | `ctrl-b` | `vim::PageBack` | Move up the lines in view, or the count's pages (`ctrl-b`). |
 | `ctrl-v` | `vim::VisualBlock` | Enter block visual mode, or leave it (`ctrl-v`). |
+| `ctrl-a` | `vim::Increment` | Add the count, or 1, to the number at or after the cursor in its line, or to the first number of each line selected (`ctrl-a`). |
+| `ctrl-x` | `vim::Decrement` | Take the count, or 1, from the number, as `ctrl-a` finds it (`ctrl-x`). |
 | `ctrl-r` | `vim::Redo` | Redo the last change undone, or the count's (`ctrl-r`). |
 
 ## `VimDiff`

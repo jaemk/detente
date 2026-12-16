@@ -45,6 +45,8 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `o O` | open a line below or above, indented as the cursor's |
 | `A I` | insert at the line's end, before its first non-blank character |
 | `J` | join the line with the next (or the count's lines) |
+| `gJ` | join as `J` does, adding and taking away no blanks |
+| `ctrl-a` `ctrl-x` | add the count (or 1) to the number at or after the cursor in its line, or take it away; decimal, negative, or `0x` hexadecimal. In a visual mode, the first number of each selected line |
 | `u ctrl-r` | undo, redo (or the count's changes) |
 | `.` | repeat the last change (or the count's times) |
 
@@ -100,7 +102,7 @@ What they remove is copied to the clipboard and kept in the unnamed register. On
 
 ## Put and registers
 
-`p` puts the unnamed register's text after the cursor and `P` at it; whole lines (from `yy`, `Y`, `dd`, or a line-wise selection) go below or above the cursor's line. A count repeats the text. In a visual mode `p` replaces the selection, which the register then holds. If something else copied to the clipboard since, `p` puts that instead.
+`p` puts the unnamed register's text after the cursor and `P` at it (`gp` and `gP` the same, leaving the cursor just after the text); whole lines (from `yy`, `Y`, `dd`, or a line-wise selection) go below or above the cursor's line. A count repeats the text. In a visual mode `p` replaces the selection, which the register then holds. If something else copied to the clipboard since, `p` puts that instead.
 
 `"` and a letter choose the register for the next command: `"ayy` yanks into `a`, `"ap` puts it, and a capital letter appends (`"Ayy`). `"0` is the last yank, `"+` and `"*` the clipboard, and `"_` keeps nothing.
 
