@@ -3,6 +3,7 @@
 
 use detente_core::command::{Finding, FindingState, Severity, Triage};
 use detente_core::github::{NewThread, Side};
+use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{Textarea, TextareaState};
@@ -662,7 +663,9 @@ impl Workspace {
                     d.child(
                         h_flex().child(
                             Button::new("tour-findings")
-                                .ghost()
+                                .outline()
+                                .small()
+                                .icon(IconName::Play)
                                 .label("Tour the open findings")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Err(error) = this.tour_findings(window, cx) {
