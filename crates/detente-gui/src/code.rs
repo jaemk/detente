@@ -378,6 +378,8 @@ pub struct CodeView {
     pub name_matches: usize,
     /// What the shown search everywhere results were found for, filled in their lines.
     found_query: String,
+    /// Whether `found_query` is an identifier, filled where it is a whole word as typed.
+    found_word: bool,
     /// The box a search everywhere is typed in.
     pub find_box: Entity<InputState>,
     /// The shown file's text as last read or saved.
@@ -533,6 +535,7 @@ impl CodeView {
             outline: Vec::new(),
             name_matches: 0,
             found_query: String::new(),
+            found_word: false,
             find_box: find_box(window, cx),
             saved: String::new(),
             unsaved: HashMap::new(),
@@ -690,6 +693,7 @@ impl CodeView {
         self.name_matches = 0;
         self.status = format!("{} definitions", choices.len());
         self.choices_title = self.status.clone();
+        self.found_query.clear();
         self.load_choices(choices);
         window.focus(&self.picker, cx);
     }
@@ -796,6 +800,8 @@ impl CodeView {
         self.search_id += 1;
         let id = self.search_id;
         self.searching = Some(name.clone());
+        // An earlier message is about something else.
+        self.status.clear();
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
@@ -812,6 +818,8 @@ impl CodeView {
                     Ok(found) => {
                         let n = found.len();
                         this.choose(found, window, cx);
+                        this.found_query = name.clone();
+                        this.found_word = true;
                         this.status = format!("{n} references to {name}");
                         this.choices_title = this.status.clone();
                     }
@@ -1203,6 +1211,7 @@ impl CodeView {
                         this.choices_title =
                             find_summary(found.files.len(), found.text.len(), in_files, FIND_LIMIT);
                         this.found_query = query.clone();
+                        this.found_word = false;
                         let places = found.files.into_iter().map(|path| Location {
                             path,
                             line: 0,
@@ -1284,6 +1293,11 @@ impl CodeView {
         let theme = cx.theme();
         let (border, active, muted) = (theme.border, theme.list_active, theme.muted_foreground);
         let (fg, warning) = (theme.foreground, theme.warning);
+        let fill = gpui::HighlightStyle {
+            color: Some(fg),
+            background_color: Some(warning.opacity(0.25)),
+            ..Default::default()
+        };
         // Each file's choices under its path, with how many there are.
         let mut rows = Vec::new();
         let mut file: Option<&std::path::Path> = None;
@@ -1382,12 +1396,7 @@ impl CodeView {
                         let preview = self.previews.get(i).cloned().unwrap_or_default();
                         let found = match self.outlining {
                             true => Vec::new(),
-                            false => matches_in(&preview, &self.found_query),
-                        };
-                        let fill = gpui::HighlightStyle {
-                            color: Some(fg),
-                            background_color: Some(warning.opacity(0.25)),
-                            ..Default::default()
+                            false => self.picker_fills(&preview),
                         };
                         div()
                             .text_color(muted)
@@ -1437,7 +1446,14 @@ impl CodeView {
                                     .text_color(muted)
                                     .child(n.to_string()),
                             )
-                            .child(div().whitespace_nowrap().child(text.clone()))
+                            .child(div().whitespace_nowrap().child({
+                                let found = match Some(*n) == chosen_line && !self.outlining {
+                                    true => self.picker_fills(text),
+                                    false => Vec::new(),
+                                };
+                                gpui::StyledText::new(text.clone())
+                                    .with_highlights(found.into_iter().map(|r| (r, fill)))
+                            }))
                     }),
             );
         if self.finding && self.choices.is_empty() && self.searching.is_none() {
@@ -2253,6 +2269,15 @@ impl CodeView {
         true
     }
 
+    /// What the picker fills in `line`: the search everywhere's text, or the identifier whose
+    /// references are listed.
+    pub fn picker_fills(&self, line: &str) -> Vec<std::ops::Range<usize>> {
+        match self.found_word {
+            true => word_matches(line, &self.found_query),
+            false => matches_in(line, &self.found_query),
+        }
+    }
+
     /// Where the cursor is, as the status line shows it: `Ln 4, Col 9`, and how many
     /// characters (or lines) are selected.
     pub fn position_text(&self, cx: &App) -> String {
@@ -2385,6 +2410,21 @@ pub fn find_summary(names: usize, lines: usize, in_files: usize, limit: usize) -
 
 /// The bytes of `line` that a search everywhere for `query` found: as typed, case ignored
 /// unless `query` has an uppercase letter.
+/// The bytes of `line` holding the identifier `name` as a whole word, as typed.
+pub fn word_matches(line: &str, name: &str) -> Vec<std::ops::Range<usize>> {
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let word = detente_core::navigate::is_word;
+    line.match_indices(name)
+        .map(|(i, _)| i..i + name.len())
+        .filter(|r| {
+            !line[..r.start].chars().next_back().is_some_and(word)
+                && !line[r.end..].chars().next().is_some_and(word)
+        })
+        .collect()
+}
+
 pub fn matches_in(line: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     let query = query.trim();
     if query.chars().count() < 2 {

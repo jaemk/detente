@@ -466,6 +466,8 @@ fn a_search_shows_while_it_runs(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(v.searching, None, "done");
         assert_eq!(v.status, "2 references to helper");
+        // Each line fills the name where it is a whole word.
+        assert_eq!(v.picker_fills("helper(helpers, Helper)"), vec![(0..6)]);
     });
 }
 
@@ -2257,4 +2259,12 @@ fn find_summaries_count_names_lines_and_files() {
         matches_in("x", "x").is_empty(),
         "one character matches only paths"
     );
+}
+
+#[test]
+fn identifiers_match_as_whole_words() {
+    use detente_gui::code::word_matches;
+    assert_eq!(word_matches("u32 -> u32", "u32"), [0..3, 7..10]);
+    assert!(word_matches("u320 xu32", "u32").is_empty());
+    assert!(word_matches("U32", "u32").is_empty(), "as typed");
 }
