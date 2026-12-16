@@ -865,6 +865,7 @@ impl ConflictView {
             }
         });
         // Marking is the next step once the shown file has nothing open.
+        let open = self.session.open_count();
         let ready = !self.staged.contains(&self.file)
             && self
                 .session
@@ -965,10 +966,15 @@ impl ConflictView {
                     .child(
                         button(
                             "continue",
-                            "Continue the operation",
+                            if open == 0 {
+                                "Continue the operation"
+                            } else {
+                                "Continue the operation, once no conflict is open"
+                            },
                             Box::new(ContinueOperation),
                         )
-                        .primary()
+                        // The next step only once every conflict is settled.
+                        .when(open == 0, |b| b.primary())
                         .icon(IconName::Play)
                         .label("Continue"),
                     )

@@ -33,6 +33,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The conflict view's Continue button is the primary action only once no conflict is open, and the docs describe Continue, Skip, and Abort.
 - The empty window's hint no longer runs under the file tree.
 - The disconnected bar quotes the agent session's name.
 - Key binding errors are no longer forgotten when the settings file is read again unchanged.
