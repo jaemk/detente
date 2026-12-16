@@ -376,7 +376,7 @@ pub struct CodeView {
     /// The box a search everywhere is typed in.
     pub find_box: Entity<InputState>,
     /// The shown file's text as last read or saved.
-    saved: String,
+    pub(crate) saved: String,
     /// Unsaved edits of files navigated away from, by path: the text they were made to, and
     /// the edited text (NAVIGA-9).
     pub unsaved: HashMap<PathBuf, (String, String)>,
@@ -394,7 +394,7 @@ pub struct CodeView {
     /// The vim mode and count, used while the `vim` setting is on (WORKSP-12).
     pub vim: crate::vim::Vim,
     /// Records the keys typed in the editor for `.` and `u`, before bindings act on them.
-    _vim_keys: gpui::Subscription,
+    _vim_keys: [gpui::Subscription; 2],
     /// The box a vim search is typed in.
     pub vim_search: Entity<gpui::component::input::InputState>,
     /// The box a line number is typed in (`GoToLine`).
@@ -463,6 +463,8 @@ impl CodeView {
                 });
             })
         };
+        // After each key, in any box of the view: `ctrl-o`'s command may be done.
+        let vim_done = cx.observe_keystrokes(|this, _, _, cx| this.vim_key_done(cx));
         cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.vim_text_changed();
@@ -525,7 +527,7 @@ impl CodeView {
             decorations,
             notes,
             vim: Default::default(),
-            _vim_keys: vim_keys,
+            _vim_keys: [vim_keys, vim_done],
             vim_search: crate::vim::search_box(window, cx),
             line_box: line_box(window, cx),
             going_to_line: false,

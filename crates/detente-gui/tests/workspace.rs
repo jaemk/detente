@@ -2865,3 +2865,42 @@ fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
     });
     assert!(focused, "the view has the keys again");
 }
+
+#[gpui::test]
+fn vim_quit_closes_the_tab(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+    let tabs = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).panes()[0].tabs.len());
+    let ex = |command: &str, vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes(":");
+        vcx.simulate_input(command);
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+    };
+    let b = std::fs::read_to_string(d.join("b.rs")).unwrap();
+    vcx.simulate_keystrokes("x");
+    vcx.run_until_parked();
+    ex("q", vcx);
+    assert_eq!(tabs(vcx), 2, "unsaved edits keep the tab");
+    ex("q!", vcx);
+    assert_eq!(tabs(vcx), 1, ":q! drops them");
+    assert_eq!(std::fs::read_to_string(d.join("b.rs")).unwrap(), b);
+
+    let a = std::fs::read_to_string(d.join("a.rs")).unwrap();
+    vcx.simulate_keystrokes("x");
+    vcx.run_until_parked();
+    ex("wq", vcx);
+    assert_eq!(tabs(vcx), 0);
+    assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), a[1..]);
+}
