@@ -151,6 +151,45 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
     };
     assert_eq!(run(vcx, clear), Ok(Outcome::Cleared { count: 1 }));
     assert_eq!(folds(vcx), [0..6, 21..32]);
+    // So does a highlight without one.
+    let highlight = Command::Highlight {
+        view: 1,
+        lines: Lines { start: 28, end: 28 },
+        columns: None,
+        style: Default::default(),
+    };
+    assert_eq!(
+        run(vcx, highlight),
+        Ok(Outcome::Highlighted { highlight: 2 })
+    );
+    assert_eq!(folds(vcx), [0..6, 21..26]);
+    let clear = Command::Clear {
+        view: None,
+        highlight: Some(2),
+        owner: None,
+    };
+    assert_eq!(run(vcx, clear), Ok(Outcome::Cleared { count: 1 }));
+
+    // Listed again, the file keeps its place: the cursor's line and the rows unfolded.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.next_change(window, cx);
+            v.unfold(21..32, cx);
+        })
+    });
+    let cursor = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).cursor_row());
+    assert_eq!(cursor(vcx), Some(Row::Removed { old: 16 }));
+    std::fs::write(d.join("a.rs"), lines(&[1, 10, 16])).unwrap();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.reload(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(cursor(vcx), Some(Row::Removed { old: 16 }));
+    assert!(folds(vcx).is_empty(), "rows 21-32 stay unfolded");
+    std::fs::write(d.join("a.rs"), lines(&[10, 16])).unwrap();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.reload(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.unfold(0..40, cx)));
 
     // Going to a folded line unfolds its rows; a click on a fold does too.
     let scroll = Command::Scroll {
@@ -159,7 +198,7 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
         path: None,
     };
     assert!(run(vcx, scroll).is_ok());
-    assert_eq!(folds(vcx), [21..32]);
+    assert!(folds(vcx).is_empty());
     vcx.update(|_, cx| view.update(cx, |view, cx| view.unfold(21..32, cx)));
     assert!(folds(vcx).is_empty());
     vcx.run_until_parked();
@@ -309,6 +348,23 @@ fn replaced_lines_mark_the_words_that_differ(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let words = vcx.update(|_, cx| view.read(cx).words.clone());
     assert_eq!(words, [vec![], vec![10..11], vec![10..11], vec![]]);
+
+    // On a line with a tab, the fills and syntax move past its spaces.
+    std::fs::write(d.join("a.rs"), "one\n\tlet two = 4;\nthree\n").unwrap();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.reload(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let (words, filled) = vcx.update(|_, cx| {
+        let view = view.read(cx);
+        let row = view.words.iter().rposition(|w| !w.is_empty()).unwrap();
+        let filled: Vec<_> = (view.row_styles(row, true, cx).into_iter())
+            .filter(|(_, style)| style.background_color.is_some())
+            .map(|(range, _)| range)
+            .collect();
+        (view.words[row].clone(), filled)
+    });
+    assert_eq!(words, [0..1, 11..12], "the tab and the number, in the text");
+    assert_eq!(filled, [0..4, 14..15], "as shown, each tab 4 spaces");
 }
 
 #[gpui::test]

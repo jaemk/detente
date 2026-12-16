@@ -1738,6 +1738,8 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
     to(vcx, &c1, true).unwrap();
     assert_eq!(state(vcx).1, format!("{c1}^"), "in either order");
     assert_eq!(state(vcx).2, Some(c2.clone()));
+    let limited = vcx.update(|_, cx| diff.read(cx).limited_commits());
+    assert_eq!(limited, [c1.clone(), c2.clone()], "the timeline marks both");
     assert_eq!(
         to(vcx, "feed", false),
         Err("feed is not a commit of the pull request".into())
