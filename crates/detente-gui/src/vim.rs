@@ -2243,8 +2243,11 @@ impl CodeView {
             vim::Ex::Write | vim::Ex::WriteQuit if self.scratch => {
                 window.dispatch_action(Box::new(crate::ApplyEdit), cx)
             }
-            vim::Ex::Quit { .. } if self.scratch => {
+            vim::Ex::Quit { force: false } if self.scratch => {
                 window.dispatch_action(Box::new(crate::CancelEdit), cx)
+            }
+            vim::Ex::Quit { force: true } if self.scratch => {
+                window.dispatch_action(Box::new(crate::DiscardEdit), cx)
             }
             vim::Ex::Write => self.save(cx),
             vim::Ex::Quit { force } => self.vim_quit(force, window, cx),
@@ -3133,10 +3136,6 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
                 cx.stop_propagation();
             } else if this.vim_on(cx) {
                 this.vim_escape(window, cx);
-                // The result editor stays open: `:q` closes it.
-                if this.scratch {
-                    cx.stop_propagation();
-                }
             }
         }))
 }

@@ -47,7 +47,7 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 | Reopen a settled conflict | `alt-backspace` |
 | Mark resolved | `secondary-s` |
 | Edit the result | `enter` |
-| Apply the edit | `alt-enter` or `secondary-s` (escape closes the editor without a change; with vim, `:w` applies and `:q` closes) |
+| Apply the edit | `alt-enter` or `secondary-s` (escape closes the editor without a change, and asks once when its text was edited; with vim, `:w` applies and `:q` closes, `:q!` when edited) |
 
 `secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) in the conflicts window goes to that code view again.
 

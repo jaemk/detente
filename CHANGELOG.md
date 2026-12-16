@@ -48,6 +48,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The conflict result editor keeps its edits: editing again or continuing the operation while it is open says to finish it first, and escape or `:q` ask once when its text changed (`:q!` drops it). Applying unchanged text no longer drops a trailing blank line, and escape in vim mode reaches the editor's find box.
 - Keys work in an empty window (the command palette, Open File, and the rest).
 - The conflict view's Continue button is the primary action only once no conflict is open, and the docs describe Continue, Skip, and Abort.
 - The findings panel's "Tour the open findings" looks like a button.

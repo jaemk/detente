@@ -419,7 +419,7 @@ pub struct CodeView {
     /// `ToggleWrap` last set it.
     pub wrapped: bool,
     /// Text that is no file: the conflict view's result editor. It has no header, language
-    /// server, saving, or going to other files; `ApplyEdit` and `CancelEdit` end it.
+    /// server, saving, or going to other files; `ApplyEdit`, `CancelEdit`, and `DiscardEdit` end it.
     pub scratch: bool,
 }
 

@@ -26,8 +26,9 @@ use crate::code::CodeView;
 
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
-    AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, EditResult, GoForward,
-    MagicWand, MarkResolved, NextConflict, PreviousConflict, Reopen, SkipOperation,
+    AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
+    GoBack, GoForward, MagicWand, MarkResolved, NextConflict, PreviousConflict, Reopen,
+    SkipOperation,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -282,8 +283,8 @@ pub struct ConflictView {
     rows: ListState,
     /// Rows built since the view opened.
     pub rows_built: usize,
-    /// The conflict being edited and its editor.
-    pub editing: Option<(Cursor, Entity<crate::code::CodeView>)>,
+    /// The open result editor.
+    pub editing: Option<ResultEdit>,
     /// The code view last opened by `open_definition`.
     pub code: Option<Entity<CodeView>>,
     /// The window this view is in, which a code view opened from it goes back to.
@@ -296,6 +297,8 @@ pub struct ConflictView {
     pub sides: (Option<String>, Option<String>),
     /// Whether the next abort runs: the first one asks.
     confirm_abort: bool,
+    /// Whether closing the edited result editor was asked about once.
+    confirm_cancel: bool,
     /// The file edited by hand that marking resolved again overwrites.
     overwrite: Option<usize>,
     /// What the view last wrote to each file.
@@ -304,6 +307,19 @@ pub struct ConflictView {
     columns: HashMap<(usize, Side), Column>,
     /// Whether a step is running.
     pub busy: bool,
+}
+
+/// The result editor open on a conflict.
+pub struct ResultEdit {
+    /// The conflict being edited.
+    pub at: Cursor,
+    pub editor: Entity<crate::code::CodeView>,
+    /// The conflict's text when the editor opened, and the editor's text then: the same without
+    /// its final newline.
+    original: String,
+    shown: String,
+    /// Whether the conflict's text ended in a newline, which the editor does not show.
+    newline: bool,
 }
 
 impl ConflictView {
@@ -334,6 +350,7 @@ impl ConflictView {
             window: window.window_handle(),
             forward: None,
             confirm_abort: false,
+            confirm_cancel: false,
             overwrite: None,
             written: BTreeMap::new(),
             columns: HashMap::new(),
@@ -599,8 +616,18 @@ impl ConflictView {
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
+    /// An open editor gets the focus back instead, keeping its edits.
     pub fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_abort = false;
+        if let Some(open) = &self.editing {
+            let focus = open.editor.read(cx).editor.focus_handle(cx);
+            window.focus(&focus, cx);
+            self.status = format!("finish editing the result first: {}", self.edit_keys(cx));
+            return;
+        }
+        if self.busy {
+            return;
+        }
         let Some(c) = self.cursor else { return };
         let Some(file) = self.session.files.get(c.file) else {
             return;
@@ -608,37 +635,64 @@ impl ConflictView {
         let Some(region @ Region::Conflict { .. }) = file.regions.get(c.region) else {
             return;
         };
-        let text = region.result().unwrap_or_else(|| region.ours().to_owned());
-        let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
+        let original = region.result().unwrap_or_else(|| region.ours().to_owned());
+        let newline = original.ends_with('\n');
+        let shown = original.strip_suffix('\n').unwrap_or(&original).to_owned();
         let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
         let path = file.path.clone();
-        let editor = cx.new(|cx| crate::code::CodeView::scratch(repo, path, text, window, cx));
+        let editor =
+            cx.new(|cx| crate::code::CodeView::scratch(repo, path, shown.clone(), window, cx));
         let focus = editor.read(cx).editor.focus_handle(cx);
         window.focus(&focus, cx);
-        self.editing = Some((c, editor));
+        self.confirm_cancel = false;
+        self.editing = Some(ResultEdit {
+            at: c,
+            editor,
+            original,
+            shown,
+            newline,
+        });
         self.status = format!("editing the result: {}", self.edit_keys(cx));
     }
 
-    /// Resolves the edited conflict with the editor's text and closes the editor.
+    /// Resolves the edited conflict with the editor's text and closes the editor. The text
+    /// ends in a newline when the conflict's did, and unchanged text keeps the original.
     pub fn apply_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((at, editor)) = self.editing.take() else {
+        let Some(open) = self.editing.take() else {
             return;
         };
-        let mut text = editor.read(cx).editor.read(cx).value().to_string();
-        if !text.is_empty() && !text.ends_with('\n') {
+        let mut text = open.editor.read(cx).editor.read(cx).value().to_string();
+        if text == open.shown {
+            text = open.original;
+        } else if !text.is_empty() && open.newline {
             text.push('\n');
         }
-        self.cursor = Some(at);
-        self.show(at.file);
+        self.cursor = Some(open.at);
+        self.show(open.at.file);
         self.set(State::Chosen(Choice::Custom(text)));
         window.focus(&self.focus, cx);
     }
 
-    /// Closes the editor without changing the conflict.
-    pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.take().is_some() {
-            self.status = self.summary();
+    /// Closes the editor without changing the conflict. With `force` unset, an editor whose
+    /// text changed stays open the first time and says how to drop the edits.
+    pub fn cancel_edit(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.editing else {
+            window.focus(&self.focus, cx);
+            return;
+        };
+        let changed = *open.editor.read(cx).editor.read(cx).value() != *open.shown;
+        if changed && !force && !self.confirm_cancel {
+            self.confirm_cancel = true;
+            self.status = match crate::settings::settings(cx).vim {
+                true => "the result was edited: :w applies, :q! drops the edits".into(),
+                false => {
+                    "the result was edited: alt-enter applies, escape again drops the edits".into()
+                }
+            };
+            return;
         }
+        self.editing = None;
+        self.status = self.summary();
         window.focus(&self.focus, cx);
     }
 
@@ -651,21 +705,31 @@ impl ConflictView {
     }
 
     fn editor_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let (_, editor) = self.editing.as_ref()?;
+        let editor = &self.editing.as_ref()?.editor;
         let keys = self.edit_keys(cx);
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         Some(
             v_flex()
                 .key_context(crate::RESULT_EDITOR_CONTEXT)
+                // In vim mode escape leaves insert mode; `:q` closes the editor.
                 .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                    this.cancel_edit(window, cx);
-                    cx.notify();
+                    if !crate::settings::settings(cx).vim {
+                        this.cancel_edit(false, window, cx);
+                        cx.notify();
+                    }
                 }))
                 .on_action(cx.listener(|this, _: &CancelEdit, window, cx| {
-                    this.cancel_edit(window, cx);
+                    this.cancel_edit(false, window, cx);
                     cx.notify();
                 }))
+                .on_action(cx.listener(|this, _: &DiscardEdit, window, cx| {
+                    this.cancel_edit(true, window, cx);
+                    cx.notify();
+                }))
+                // The editor has no other places to go to.
+                .on_action(|_: &GoBack, _, _| {})
+                .on_action(|_: &GoForward, _, _| {})
                 .border_t_1()
                 .border_color(border)
                 .child(
@@ -740,6 +804,10 @@ impl ConflictView {
     /// sequence that stops on a later commit shows its conflicts.
     pub fn step(&mut self, step: Step, cx: &mut Context<Self>) {
         if self.busy {
+            return;
+        }
+        if self.editing.is_some() {
+            self.status = format!("finish editing the result first: {}", self.edit_keys(cx));
             return;
         }
         let (Some(repo), Some(op)) = (self.repo.clone(), self.operation) else {
