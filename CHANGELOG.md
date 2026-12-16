@@ -36,6 +36,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The command palette lists a tour's, a finding's, and a question's commands only while there is one.
 - A diff's folded unchanged lines show an expand icon and a tooltip.
 - The agent message box, a question's answer, and an issue comment show `ctrl-enter` (`cmd-enter` on macOS) beside their buttons, the key that sends.
 - The references list fills the name in each line and in the preview, as find everywhere does.
