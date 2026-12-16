@@ -681,7 +681,13 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     let (error, notice) = polled(vcx, "T2");
     assert!(error.unwrap().starts_with("could not refresh"));
     assert_eq!(notice, None);
-    // That read set the baseline anew: the next answer is not a change.
+    // It failed, so the baseline stays: the same answer reads it again.
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.sync_error = None));
+    let (error, _) = polled(vcx, "T2");
+    assert!(
+        error.unwrap().starts_with("could not refresh"),
+        "tried again"
+    );
     assert_eq!(polled(vcx, "T3").1, None);
 
     // With a reply box open, it only says so.
@@ -755,6 +761,30 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
                 .unwrap()
                 .starts_with("could not refresh"),
             "read again"
+        );
+    });
+
+    // A change answered while a write to GitHub runs waits for it, as a read meanwhile could
+    // miss the write and undo what the view shows of it; once the write is done, it is read.
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.sync_error = None;
+            let pull = d.pull.as_ref().unwrap();
+            let file = pull.files.iter().find(|f| f.path == "a.rs").unwrap();
+            let viewed = file.viewed == detente_core::github::Viewed::Viewed;
+            d.set_viewed(Path::new("a.rs"), !viewed, cx).unwrap();
+            d.polled("T9".into(), window, cx);
+            assert!(d.held && !d.refreshing, "held while the write runs");
+        })
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert!(!d.held);
+        let error = d.sync_error.as_deref().unwrap_or_default();
+        assert!(
+            error.starts_with("could not refresh"),
+            "read after: {error}"
         );
     });
 

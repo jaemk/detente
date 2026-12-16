@@ -209,7 +209,7 @@ impl DiffView {
         self.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = super::writer(&self.writes, cx);
         let sent = cx.background_spawn(async move {
             if in_review {
                 send_in_review(connect, &pull, review, |client, review| {
@@ -221,6 +221,8 @@ impl DiffView {
         });
         cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
@@ -268,7 +270,7 @@ impl DiffView {
         self.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = super::writer(&self.writes, cx);
         let sent = cx.background_spawn(async move {
             send_in_review(connect, &pull, review, |client, review| {
                 let results: Vec<_> = new.iter().map(|n| client.add_thread(review, n)).collect();
@@ -277,6 +279,8 @@ impl DiffView {
         });
         Ok(cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
             this.update_in(cx, |this, _, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
@@ -359,7 +363,7 @@ impl DiffView {
         self.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = super::writer(&self.writes, cx);
         let sent = cx.background_spawn(async move {
             send_in_review(connect, &pull, review, |client, review| {
                 client.submit_review(review, event, &body)
@@ -367,6 +371,8 @@ impl DiffView {
         });
         Ok(cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
             this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
@@ -408,10 +414,12 @@ impl DiffView {
         self.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = super::writer(&self.writes, cx);
         let sent = cx.background_spawn(async move { connect.0()?.discard_review(&review) });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 match result {
