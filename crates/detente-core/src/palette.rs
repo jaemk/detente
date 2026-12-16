@@ -81,6 +81,49 @@ pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
     ranked.into_iter().map(|(_, i)| i).collect()
 }
 
+/// `doc` without the spec references in parentheses that the code's documentation carries
+/// (`(AGENT-4)`, `(NAVIGA-2, NAVIGA-6)`), which mean nothing in the app.
+pub fn without_refs(doc: &str) -> String {
+    let is_ref = |r: &str| {
+        r.split_once('-').is_some_and(|(area, n)| {
+            !area.is_empty()
+                && area.chars().all(|c| c.is_ascii_uppercase())
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_digit())
+        })
+    };
+    let mut out = String::with_capacity(doc.len());
+    let mut rest = doc;
+    while let Some(open) = rest.find(" (") {
+        let inside = &rest[open + 2..];
+        match inside.find(')') {
+            Some(close) if inside[..close].split(", ").all(is_ref) => {
+                out.push_str(&rest[..open]);
+                rest = &inside[close + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..open + 2]);
+                rest = inside;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Puts the entries named in `recent` (most recent first) before the rest, keeping each
+/// group's order. Returns how many came first.
+pub fn recent_first<T>(entries: &mut [T], name: impl Fn(&T) -> &str, recent: &[String]) -> usize {
+    let at = |e: &T| {
+        recent
+            .iter()
+            .position(|r| r == name(e))
+            .unwrap_or(usize::MAX)
+    };
+    entries.sort_by_key(|e| at(e));
+    entries.iter().take_while(|e| at(e) != usize::MAX).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +161,29 @@ mod tests {
         assert_eq!(ranked("tab next"), ["Next Tab"]);
         assert_eq!(ranked("NXT"), ["Next Tab", "Next Pane"]);
         assert_eq!(ranked("zzz"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn spec_references_are_dropped() {
+        assert_eq!(
+            super::without_refs("Choose the first option (AGENT-4)."),
+            "Choose the first option."
+        );
+        assert_eq!(
+            super::without_refs("Opens the outline (NAVIGA-2, NAVIGA-6), filtered."),
+            "Opens the outline, filtered."
+        );
+        assert_eq!(
+            super::without_refs("Goes to a line (or `LINE:COLUMN`) (x-1)."),
+            "Goes to a line (or `LINE:COLUMN`) (x-1)."
+        );
+    }
+
+    #[test]
+    fn recent_entries_come_first() {
+        let mut names = vec!["a", "b", "c", "d"];
+        let recent = ["c".to_owned(), "zz".to_owned(), "a".to_owned()];
+        assert_eq!(super::recent_first(&mut names, |n| n, &recent), 2);
+        assert_eq!(names, ["c", "a", "b", "d"]);
     }
 }
