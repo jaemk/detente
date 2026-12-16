@@ -30,6 +30,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A diff's folded unchanged lines show an expand icon and a tooltip.
 - The references list fills the name in each line and in the preview, as find everywhere does.
 - Find everywhere fills the matched text in each line and counts results as `2 files named, 100+ lines in 8 files`; the outline's box says `Filter declarations`.
 

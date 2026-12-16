@@ -2608,13 +2608,19 @@ impl DiffView {
                 h_flex()
                     .id(("fold", rows.start))
                     .w_full()
-                    .pl(px(99.))
+                    // The label lines up with the code; the icon sits before it.
+                    .pl(px(83.))
                     .py_0p5()
                     .cursor_pointer()
                     .bg(theme.muted.opacity(0.5))
                     .text_color(theme.muted_foreground)
                     .hover(|d| d.bg(theme.list_active))
+                    .gap_1()
+                    .child(Icon::from(IconName::ChevronsUpDown).xsmall())
                     .child(label)
+                    .tooltip(|window, cx| {
+                        gpui::component::tooltip::Tooltip::new("Show these lines").build(window, cx)
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.unfold(rows.clone(), cx)))
                     .into_any_element()
             }
