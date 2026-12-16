@@ -2718,3 +2718,23 @@ fn vim_undo_stays_with_its_file(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "fn other() {}\n");
 }
+
+#[gpui::test]
+fn vim_keeps_crlf_line_breaks(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("w.txt"), "ab\r\n\r\ncd\r\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("w.txt", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("shift-a x escape");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abx\r\n\r\ncd\r\n", "before the `\\r`");
+    cx.simulate_keystrokes("j a y escape");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abx\r\ny\r\ncd\r\n", "on an empty line");
+    cx.simulate_keystrokes("j d $");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abx\r\ny\r\n\r\n");
+    cx.simulate_keystrokes("g g shift-j");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "abx y\r\n\r\n", "joined without the `\\r`");
+}
