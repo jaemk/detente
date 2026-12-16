@@ -14,7 +14,7 @@
 #                      the path
 #   key KEYS...        send keystrokes (X keysym names: alt+v F8 ctrl+backslash Return)
 #   type TEXT          type text into the focused window
-#   click X Y          click at screen coordinates
+#   click X Y [BUTTON] click at screen coordinates (button 2 is the middle)
 #   drag X1 Y1 X2 Y2   press the left button at one screen position and release it at another
 #   scroll X Y N       turn the wheel N notches at screen coordinates (down; negative is up)
 #   windows            list the app's windows: id, geometry, title
@@ -128,7 +128,7 @@ case "$cmd" in
   # Not `xdotool key`, which adds Alt to function keys under Xvfb (see scripts/xkey.py).
   key) python3 "$root/scripts/xkey.py" "$@" ;;
   type) xdotool type --delay 20 -- "$*" ;;
-  click) xdotool mousemove "${1:?X}" "${2:?Y}" click 1 ;;
+  click) xdotool mousemove "${1:?X}" "${2:?Y}" click "${3:-1}" ;;
   scroll)
     n=${3:?N}
     button=5

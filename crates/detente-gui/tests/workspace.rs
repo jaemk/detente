@@ -3027,3 +3027,21 @@ fn the_start_of_a_key_sequence_lists_what_can_follow(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(hint(vcx), None);
 }
+
+#[test]
+fn tabs_with_one_name_show_their_directories() {
+    use detente_gui::workspace::tab_hints;
+    let labels: Vec<String> = ["lib.rs", "lib.rs", "main.rs", "lib.rs"]
+        .map(String::from)
+        .into();
+    let paths = [
+        Some(PathBuf::from("a/src/lib.rs")),
+        Some(PathBuf::from("lib.rs")),
+        Some(PathBuf::from("src/main.rs")),
+        None,
+    ];
+    assert_eq!(
+        tab_hints(&labels, &paths),
+        [Some("a/src".into()), Some(".".into()), None, None]
+    );
+}
