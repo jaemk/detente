@@ -330,6 +330,73 @@ fn a_file_the_view_leaves_is_closed_in_its_server(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn two_views_of_a_file_share_its_server_document(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // Nothing wrong with the file as opened; an error once it is edited.
+    let (servers, started) = fakes(|root, method| {
+        let diagnostics = match method {
+            "textDocument/didOpen" => json!([]),
+            "textDocument/didChange" => json!([diagnostic(0, 0, 2, 1, "edited")]),
+            _ => return Value::Null,
+        };
+        json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join("main.rs")), "diagnostics": diagnostics},
+        })
+    });
+    let (a, cx) = open(cx, &servers, repo.clone(), None, at("main.rs", 0, 0));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+    // A second view of the file, in another window.
+    let opening = cx.update(|_, cx| code::open(repo, None, at("main.rs", 0, 0), cx));
+    let (handle, b) = cx
+        .foreground_executor()
+        .block_test(opening)
+        .expect("open a window");
+    let bcx = VisualTestContext::from_window(handle, cx).into_mut();
+    bcx.run_until_parked();
+
+    // An edit in one gives the server its text: its diagnostics are not the other's.
+    b.update_in(bcx, |v, window, cx| {
+        v.editor
+            .update(cx, |state, cx| state.replace("// added\n", window, cx));
+    });
+    poll(bcx, &client, 2);
+    poll(cx, &client, 2);
+    assert_eq!(b.read_with(bcx, |v, cx| v.problem_counts(cx)), (1, 0));
+    assert_eq!(a.read_with(cx, |v, cx| v.problem_counts(cx)), (0, 0));
+
+    // One leaving the file keeps it open in the server for the other.
+    b.update_in(bcx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx)
+    });
+    bcx.run_until_parked();
+    // A request after anything sent before: the fake has read those once it answers.
+    let barrier = |client: &Client| {
+        client
+            .hover(Path::new("lib.rs"), "", 0, Duration::from_secs(5))
+            .ok();
+    };
+    barrier(&client);
+    let received = started.lock().unwrap()[0].clone();
+    assert!(received.method("textDocument/didClose").is_empty());
+    assert!(client.is_open(Path::new("main.rs")));
+
+    // The last one leaving closes it.
+    a.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx)
+    });
+    cx.run_until_parked();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.is_open(Path::new("main.rs")) {
+        assert!(Instant::now() < deadline, "main.rs stays open");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
 fn previews_show_the_unsaved_text_the_server_was_given(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let root: PathBuf = repo.root().to_owned();

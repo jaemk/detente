@@ -721,9 +721,14 @@ impl CodeView {
         if self.diagnostics_shown == shown && !self.diagnostics_stale {
             return;
         }
+        let text = self.editor.read(cx).text().to_string();
+        // Only diagnostics of this text: another view of the file may have given the server
+        // its own, or this view's is still on its way.
+        if !client.holds(&path, &text) {
+            return;
+        }
         self.diagnostics_shown = shown;
         self.diagnostics_stale = false;
-        let text = self.editor.read(cx).text().to_string();
         let found = client.diagnostics(&path, &text);
         self.editor.update(cx, |state, cx| {
             let text = state.text().clone();
@@ -2386,6 +2391,7 @@ impl CodeView {
                     let was = self.shown.replace(to.path.clone());
                     // The server reads the file left from disk again: its unsaved edits are gone.
                     if self.rev.is_none() && was != to.path {
+                        crate::lsp::showing(self.repo.root(), &to.path, cx);
                         crate::lsp::close(self.repo.root(), &was, cx);
                     }
                     self.vim_text_replaced();

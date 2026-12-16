@@ -210,9 +210,35 @@ fn installed_server(command: &[String], installed: Result<(), String>, cx: &mut 
     cx.refresh_windows();
 }
 
-/// Closes `path` in the running server of the work tree at `root`, when it was opened there,
-/// off the UI thread.
-pub fn close(root: &Path, path: &Path, cx: &App) {
+/// How many views give each work tree file to its server, by work tree and path: the last
+/// one to stop closes it there ([`close`]).
+#[derive(Default)]
+struct Showing(std::collections::HashMap<(PathBuf, PathBuf), usize>);
+
+impl Global for Showing {}
+
+/// Notes that a view gives `path` of the work tree at `root` to its server, until it calls
+/// [`close`].
+pub fn showing(root: &Path, path: &Path, cx: &mut App) {
+    let key = (root.to_owned(), path.to_owned());
+    *cx.default_global::<Showing>().0.entry(key).or_default() += 1;
+}
+
+/// Closes `path` in the running server of the work tree at `root`, when it was opened there
+/// and no other view still gives it the file ([`showing`]), off the UI thread.
+pub fn close(root: &Path, path: &Path, cx: &mut App) {
+    let key = (root.to_owned(), path.to_owned());
+    let showing = &mut cx.default_global::<Showing>().0;
+    match showing.get_mut(&key) {
+        Some(views) if *views > 1 => {
+            *views -= 1;
+            return;
+        }
+        Some(_) => {
+            showing.remove(&key);
+        }
+        None => {}
+    }
     let Some(client) = running(root, path, cx) else {
         return;
     };
