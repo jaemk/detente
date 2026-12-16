@@ -10,7 +10,7 @@ Opens files at a revision in the running app, starting it when none runs: in the
 
 ## `detente review [--window ID | --new-window] [PR]`
 
-Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
+Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately (`--window` and `--new-window` need a `PR`). Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
 
 ## `detente issues [--closed | --all] [QUERY...]`
 
@@ -34,7 +34,7 @@ Calls one [agent API](agents.md#without-mcp) tool with ARGS, a JSON object (`-` 
 
 ## `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`
 
-Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none answers.
+Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none is running (it does not start one).
 
 ## `detente auth (set-token | clear-token | status)`
 

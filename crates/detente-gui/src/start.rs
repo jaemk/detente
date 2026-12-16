@@ -67,9 +67,22 @@ fn record_recent_folder(root: &Path, cx: &mut App) -> bool {
     let Some(file) = file else {
         return true;
     };
+    // The writes run on other threads, so one can finish after a later one: it then records
+    // the latest folder again, to keep it first.
+    static LATEST: std::sync::Mutex<(u64, Option<PathBuf>)> = std::sync::Mutex::new((0, None));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let order = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = root.to_path_buf();
     cx.background_spawn(async move {
-        if let Err(error) = detente_core::recent::record_folder(&file, &root) {
+        let mut latest = LATEST.lock().unwrap_or_else(|e| e.into_inner());
+        let mut result = detente_core::recent::record_folder(&file, &root);
+        match &latest.1 {
+            Some(newer) if latest.0 > order => {
+                result = result.and(detente_core::recent::record_folder(&file, newer));
+            }
+            _ => *latest = (order, Some(root)),
+        }
+        if let Err(error) = result {
             log::warn!("{error}");
         }
     })

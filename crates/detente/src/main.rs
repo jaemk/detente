@@ -94,10 +94,10 @@ enum Command {
         /// `OWNER/NAME#N`, or a URL.
         pull: Option<String>,
         /// Open in the window with this id.
-        #[arg(long, conflicts_with = "new_window")]
+        #[arg(long, conflicts_with = "new_window", requires = "pull")]
         window: Option<u64>,
         /// Open in a new window.
-        #[arg(long)]
+        #[arg(long, requires = "pull")]
         new_window: bool,
     },
     /// List the issues of the current repository's github.com remote (CLI-10, REVIEW-1).
@@ -258,7 +258,8 @@ fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
         .ok()
         .and_then(|ms| ms.parse().ok())
         .unwrap_or(WAIT_POLL_MS);
-    let mut client = match connect() {
+    // A running app holds what is waited on: a new one would not.
+    let mut client = match reach() {
         Ok(client) => client,
         Err(error) => {
             eprintln!("error: could not reach the detente app: {error}");
@@ -1213,11 +1214,9 @@ fn connect() -> std::io::Result<detente_core::ipc::Client> {
     use std::time::{Duration, Instant};
 
     let path = ipc::socket_path()?;
-    match Client::connect(&path) {
+    match reach() {
         Ok(client) => return Ok(client),
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Err(blocked(&path, error));
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return Err(error),
         Err(_) => {}
     }
     start_app()?;
@@ -1229,6 +1228,16 @@ fn connect() -> std::io::Result<detente_core::ipc::Client> {
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
     }
+}
+
+/// Connects to the running app, without starting one.
+#[cfg(unix)]
+fn reach() -> std::io::Result<detente_core::ipc::Client> {
+    let path = detente_core::ipc::socket_path()?;
+    detente_core::ipc::Client::connect(&path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::PermissionDenied => blocked(&path, error),
+        _ => error,
+    })
 }
 
 /// The error for a socket this process may not connect to, as in a sandbox that blocks Unix
