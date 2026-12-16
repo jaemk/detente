@@ -275,6 +275,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `g v` | `vim::ReselectVisual` | Select the last visual selection again (`gv`). |
+| `shift-r` | `vim::ReplaceMode` | Enter replace mode, where each character typed replaces the one at the cursor (`R`). |
 | `g i` | `vim::InsertAgain` | Enter insert mode where it was last left (`gi`). |
 | `&` | `vim::RepeatSubstitute` | Repeat the last `:s` on the cursor's line, without its flags (`&`). |
 | `g &` | `vim::RepeatSubstituteEverywhere` | Repeat the last `:s` on every line, with its flags (`g&`). |
@@ -361,6 +362,13 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-w` | `input::DeleteToPreviousWordStart` |  |
 | `ctrl-u` | `input::DeleteToBeginningOfLine` |  |
 | `ctrl-h` | `input::Backspace` |  |
+
+## `VimReplace > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `backspace` | `vim::ReplaceBackspace` | In replace mode, move back, putting back the character replaced there (`backspace`). |
+| `ctrl-h` | `vim::ReplaceBackspace` | In replace mode, move back, putting back the character replaced there (`backspace`). |
 
 ## `VimTree`
 

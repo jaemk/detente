@@ -505,6 +505,7 @@ impl CodeView {
                     }
                     if in_editor {
                         this.vim_record(&event.keystroke, cx);
+                        this.vim_replace_typed(&event.keystroke, cx);
                     }
                     // A macro has the keys typed in the search box too.
                     this.vim_macro_key(&event.keystroke);

@@ -37,6 +37,10 @@ pub const INSERT_CONTEXT: &str = "VimInsert";
 pub const OPERATOR_CONTEXT: &str = "VimOperator";
 /// The editor of a code view in insert mode: for keys the editor binds itself.
 const INSERT_EDITOR_CONTEXT: &str = "VimInsert > Input";
+/// Replace mode (`R`), which is insert mode where typing replaces characters.
+const REPLACE_CONTEXT: &str = "VimReplace";
+/// The editor's own context in replace mode.
+const REPLACE_EDITOR_CONTEXT: &str = "VimReplace > Input";
 /// Normal mode, or a diff view's vim keys: where `ctrl-w` starts a window command.
 const WINDOW_CONTEXT: &str = "VimNormal || VimDiff";
 /// Normal mode outside the visual modes.
@@ -312,6 +316,12 @@ actions!(
         Insert,
         /// Enter insert mode after the cursor (`a`).
         Append,
+        /// Enter replace mode, where each character typed replaces the one at the cursor
+        /// (`R`).
+        ReplaceMode,
+        /// In replace mode, move back, putting back the character replaced there
+        /// (`backspace`).
+        ReplaceBackspace,
         /// Return to normal mode (`escape`).
         Normal,
         /// Start or extend the count of the next motion (`1` to `9`).
@@ -406,6 +416,10 @@ pub fn bindings() -> Vec<KeyBinding> {
             Some(INSERT_EDITOR_CONTEXT),
         ),
         KeyBinding::new("ctrl-h", Backspace, Some(INSERT_EDITOR_CONTEXT)),
+        // After insert mode's, so these win in replace mode.
+        KeyBinding::new("backspace", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-h", ReplaceBackspace, Some(REPLACE_EDITOR_CONTEXT)),
+        KeyBinding::new("shift-r", ReplaceMode, Some(PLAIN_NORMAL)),
         KeyBinding::new("g d", GoToDefinition, normal),
         KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).
@@ -641,6 +655,9 @@ pub struct Vim {
     pub change_index: Option<usize>,
     /// The last `:s`: its pattern, replacement, and whether it was global and ignored case.
     pub last_substitute: Option<(String, String, bool, bool)>,
+    /// In replace mode, the characters replaced since it started, `None` for one typed past
+    /// a line's end, which backspace puts back.
+    pub replacing: Option<Vec<Option<char>>>,
     /// Insert mode started on a block, until escape.
     pub block_insert: Option<BlockInsert>,
 }
@@ -756,6 +773,9 @@ impl CodeView {
             // Keys typed in the search box or the line box are text, not commands.
             (true, _, true) => SEARCH_CONTEXT,
             (true, false, false) => NORMAL_CONTEXT,
+            (true, true, false) if self.vim.replacing.is_some() => {
+                return format!("{} {INSERT_CONTEXT} {REPLACE_CONTEXT}", crate::CODE_CONTEXT);
+            }
             (true, true, false) => INSERT_CONTEXT,
         };
         // The visual modes have normal mode's keys, and their own context for more, as does an
@@ -771,6 +791,7 @@ impl CodeView {
     pub fn vim_mode(&self, cx: &App) -> Option<&'static str> {
         self.vim_on(cx)
             .then_some(match (self.vim.insert, self.vim.visual) {
+                (true, _) if self.vim.replacing.is_some() => "REPLACE",
                 (true, _) => "INSERT",
                 (false, None) if self.vim.insert_once.is_some() => "(INSERT)",
                 (false, Some(Selecting { block: true, .. })) => "VISUAL BLOCK",
@@ -1402,6 +1423,77 @@ impl CodeView {
         }
         self.vim.insert = true;
         cx.notify();
+    }
+
+    /// Enters replace mode at the cursor (`R`).
+    pub fn vim_replace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_insert(false, window, cx);
+        if self.vim.insert {
+            self.vim.replacing = Some(Vec::new());
+        }
+    }
+
+    /// In replace mode, before `keystroke` types a character: selects the character at the
+    /// cursor so the one typed replaces it, keeping it for backspace. At a line's end the
+    /// character typed is added.
+    pub(crate) fn vim_replace_typed(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.vim.insert || self.vim.replacing.is_none() {
+            return;
+        }
+        let typed = keystroke
+            .key_char
+            .as_deref()
+            .filter(|typed| !typed.is_empty() && !typed.chars().any(char::is_control));
+        let plain = !keystroke.modifiers.control
+            && !keystroke.modifiers.alt
+            && !keystroke.modifiers.platform
+            && !keystroke.modifiers.function;
+        if typed.is_none() || !plain {
+            return;
+        }
+        let (text, at) = self.vim_at(cx);
+        let next = text[at.min(text.len())..]
+            .chars()
+            .next()
+            .filter(|c| *c != '\n');
+        if let Some(c) = next {
+            self.editor.update(cx, |state, cx| {
+                state.set_selected_range_with_direction(at..at + c.len_utf8(), false, cx);
+            });
+        }
+        if let Some(replaced) = self.vim.replacing.as_mut() {
+            replaced.push(next);
+        }
+    }
+
+    /// Backspace in replace mode: moves back a character, putting back the one replaced
+    /// there, or taking away one typed past a line's end. Before what replace mode typed it
+    /// only moves back.
+    pub fn vim_replace_backspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, at) = self.vim_at(cx);
+        let Some(before) = text[..at.min(text.len())].chars().next_back() else {
+            return;
+        };
+        let start = at - before.len_utf8();
+        let put_back = self.vim.replacing.as_mut().and_then(Vec::pop);
+        let new = match put_back {
+            None => {
+                self.vim_go(&text, start, window, cx);
+                return;
+            }
+            Some(Some(c)) => c.to_string(),
+            Some(None) => String::new(),
+        };
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(start..at, false, cx);
+            state.replace(&new, window, cx);
+        });
+        let text = self.editor.read(cx).text().to_string();
+        self.vim_go(&text, start, window, cx);
     }
 
     /// Moves the cursor to the selection's other end, in a visual mode.
@@ -2755,6 +2847,7 @@ impl CodeView {
         }
         self.vim.insert = false;
         self.vim.last_insert = Some(self.editor.read(cx).cursor());
+        self.vim.replacing = None;
         if self.vim.block_insert.is_some() {
             self.vim_block_insert_done(window, cx);
         }
@@ -3126,6 +3219,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &Append, window, cx| {
             this.vim_insert(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ReplaceMode, window, cx| {
+            this.vim_replace_mode(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ReplaceBackspace, window, cx| {
+            this.vim_replace_backspace(window, cx);
         }))
         .on_action(cx.listener(|this, _: &Normal, window, cx| {
             this.vim_escape(window, cx);
