@@ -639,6 +639,20 @@ impl Client {
         offset: usize,
         timeout: Duration,
     ) -> Result<Vec<Location>, String> {
+        self.definitions_and_outside(path, text, offset, timeout)
+            .map(|(found, _)| found)
+    }
+
+    /// [`Client::definitions`], and whether the server named a definition outside the work
+    /// tree, left out: a symbol defined only there has no definition in the work tree to
+    /// search for.
+    pub fn definitions_and_outside(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<(Vec<Location>, bool), String> {
         let params = self.at(path, text, offset)?;
         let answer = self.call("textDocument/definition", params, timeout)?;
         let answer: Option<GotoDefinitionResponse> =
@@ -654,7 +668,10 @@ impl Client {
                 .map(|l| (l.target_uri, l.target_selection_range.start))
                 .collect(),
         };
-        Ok(self.locations(path, text, targets))
+        let named = targets.len();
+        let found = self.locations(path, text, targets);
+        let outside = found.len() < named;
+        Ok((found, outside))
     }
 
     /// The references to the symbol at byte `offset` of `path` (holding `text`), its

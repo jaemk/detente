@@ -40,13 +40,40 @@ use crate::{
 /// The URI scheme of locations within the view's revision.
 const SCHEME: &str = "detente";
 
+/// `path` as a URI of [`SCHEME`]: bytes other than letters, digits, `-._~` and `/` are
+/// percent-encoded, so a path with a space, brackets, or non-ASCII letters is a valid URI.
 fn uri(path: &Path) -> Option<Uri> {
-    Uri::from_str(&format!("{SCHEME}:///{}", path.display())).ok()
+    let mut encoded = String::new();
+    for byte in path.to_str()?.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    Uri::from_str(&format!("{SCHEME}:///{encoded}")).ok()
 }
 
+/// The path of a URI [`uri`] made.
 fn path_of(uri: &Uri) -> Option<PathBuf> {
     let text = uri.as_str().strip_prefix(SCHEME)?.strip_prefix(":///")?;
-    Some(PathBuf::from(text))
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        match byte {
+            b'%' => {
+                let hex = std::str::from_utf8(after.get(..2)?).ok()?;
+                bytes.push(u8::from_str_radix(hex, 16).ok()?);
+                rest = &after[2..];
+            }
+            _ => {
+                bytes.push(byte);
+                rest = after;
+            }
+        }
+    }
+    String::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
 /// Answers definition requests from the repository's definition index.
@@ -86,10 +113,11 @@ impl DefinitionProvider for Definitions {
             .flatten();
         let file = here.clone();
         let query = name.clone();
+        // An empty answer from the server: defined outside the work tree only.
         let search = cx.background_spawn(async move {
             match crate::lsp::ask(client, Ask::Definitions, &file, &text, offset) {
-                Some(found) => Ok(found),
-                None => repo.definitions(rev.as_deref(), &query),
+                Some(found) => Ok((found.is_empty(), found)),
+                None => repo.definitions(rev.as_deref(), &query).map(|f| (false, f)),
             }
         });
         let shared = self.found.clone();
@@ -112,8 +140,14 @@ impl DefinitionProvider for Definitions {
                     let current = view.search_id == id;
                     if current {
                         view.searching = None;
-                        if found.as_ref().is_ok_and(|f| f.is_empty()) {
-                            view.status = format!("no definition of {name}");
+                        match &found {
+                            Ok((true, _)) => {
+                                view.status = format!("{name} is defined outside the work tree")
+                            }
+                            Ok((_, f)) if f.is_empty() => {
+                                view.status = format!("no definition of {name}")
+                            }
+                            _ => {}
                         }
                         cx.notify();
                     }
@@ -124,7 +158,7 @@ impl DefinitionProvider for Definitions {
                 // Cancelled, or another search started: its result is not shown.
                 (false, _) => Ok(Vec::new()),
                 (true, Err(error)) => Err(error),
-                (true, Ok(mut found)) => {
+                (true, Ok((_, mut found))) => {
                     found.sort_by_key(|l| l.path != here);
                     *shared.borrow_mut() = found.clone();
                     Ok(links(found))
@@ -861,6 +895,7 @@ impl CodeView {
         self.search_id += 1;
         let id = self.search_id;
         self.searching = Some(name.clone());
+        let from = self.location.path.clone();
         // An earlier message is about something else.
         self.status.clear();
         cx.notify();
@@ -872,6 +907,11 @@ impl CodeView {
                     return;
                 }
                 this.searching = None;
+                if this.location.path != from {
+                    // The view went to another file meanwhile: the result is of the one before.
+                    cx.notify();
+                    return;
+                }
                 match found {
                     Ok(found) if found.is_empty() => {
                         this.status = format!("no references to {name}");
@@ -905,13 +945,14 @@ impl CodeView {
         let (client, path, text, offset) = self.at_cursor(cx);
         let found = cx.background_spawn(async move {
             match crate::lsp::ask(client, Ask::Definitions, &path, &text, offset) {
-                Some(found) => Ok(found),
-                None => repo.definitions(rev.as_deref(), &query),
+                Some(found) => Ok((found.is_empty(), found)),
+                None => repo.definitions(rev.as_deref(), &query).map(|f| (false, f)),
             }
         });
         self.search_id += 1;
         let id = self.search_id;
         self.searching = Some(name.clone());
+        let from = self.location.path.clone();
         let under = {
             let editor = self.editor.read(cx);
             let line = editor.cursor_position().line as usize;
@@ -925,11 +966,19 @@ impl CodeView {
                     return;
                 }
                 this.searching = None;
+                if this.location.path != from {
+                    // The view went to another file meanwhile: the peek was of a line there.
+                    cx.notify();
+                    return;
+                }
                 match found {
-                    Ok(found) if found.is_empty() => {
+                    Ok((true, _)) => {
+                        this.status = format!("{name} is defined outside the work tree");
+                    }
+                    Ok((_, found)) if found.is_empty() => {
                         this.status = format!("no definition of {name}");
                     }
-                    Ok(mut found) => {
+                    Ok((_, mut found)) => {
                         found.sort_by_key(|l| l.path != this.location.path);
                         this.status = match found.len() {
                             1 => format!("definition of {name}"),
@@ -2935,7 +2984,16 @@ pub fn open_choices(
 
 #[cfg(test)]
 mod tests {
-    use super::block_char;
+    use super::{Path, PathBuf, block_char, path_of, uri};
+
+    #[test]
+    fn uris_keep_any_path() {
+        for path in ["src/a.rs", "a b/[id].tsx", "caf\u{e9}/x%y.rs", "#q?.rs"] {
+            let made = uri(Path::new(path)).unwrap();
+            assert_eq!(path_of(&made), Some(PathBuf::from(path)), "{made:?}");
+        }
+        assert_eq!(uri(Path::new("a b")).unwrap().as_str(), "detente:///a%20b");
+    }
 
     fn block_char_in(text: &str, at: usize) -> Option<Option<char>> {
         block_char(&ropey::Rope::from_str(text), at)
