@@ -18,7 +18,7 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 - **Problems**: `secondary-shift-m` (View > Problems) lists every error and warning the work tree's language servers reported, by file; enter goes to one.
 - **Peek definition**: `alt-f12` shows the definition below the cursor's line without leaving the file. Up and down show the other definitions, enter goes there, escape closes it.
 - **Outline**: `secondary-shift-o` (View > Outline) lists the file's declarations (`fn`, `struct`, `impl`, `class`, `def`, `func`, ...) nested by indentation, starting at the one the cursor is in. Type to filter by name; enter goes there.
-- **Find everywhere**: `secondary-shift-f` (Edit > Find Everywhere) opens the picker with a box, starting with the selected text, else your last search, else the word at the cursor. As you type it lists the files whose path has every word, then those with each word's letters in order (`lxr` finds `lexer.rs`), then the lines that contain the text, grouped by file with a preview. Case is ignored unless you type a capital. Up and down choose, enter goes there, escape closes. From a diff it opens the line in a code view first.
+- **Find everywhere**: `secondary-shift-f` or `secondary-p` (Edit > Find Everywhere) opens the picker with a box, starting with the selected text, else your last search, else the word at the cursor. As you type it lists the files whose path has every word, then those with each word's letters in order (`lxr` finds `lexer.rs`), then the lines that contain the text, grouped by file with a preview. Case is ignored unless you type a capital. Up and down choose, enter goes there, escape closes. From a diff it opens the line in a code view first.
 - **Go to line**: `ctrl-g` (Go > Go to Line...) asks for a line number, or `LINE:COLUMN`; enter goes there, as a jump that back returns from, and escape closes it. In vim mode `:` asks too.
 - **Open in GitHub**: `cmd-ctrl-b` on macOS, `ctrl-shift-b` elsewhere, the right-click menu, or Go > Open in GitHub opens the selected lines (the cursor's when nothing is selected) on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree, so edits since then can move the lines. In a diff it opens the new version's lines, or the old version's when only removed lines are selected. The repository is the first `github.com` remote, `upstream` then `origin`; a bar says so when no branch there has the commit, since GitHub then may not have it.
 - **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5.
@@ -73,6 +73,8 @@ Mark Reviewed (`secondary-alt-r`, or the Go menu) records the work tree as revie
 | Action | Keys |
 |--------|------|
 | Close tab | `secondary-w` |
+| Next or previous tab | `ctrl-tab`, `ctrl-shift-tab`; also `cmd-}` `cmd-{` on macOS, `ctrl-pagedown` `ctrl-pageup` elsewhere; `gt` `gT` in vim mode |
+| First to eighth tab, last tab | `secondary-1` to `secondary-8`, `secondary-9` |
 | Split right | `secondary-\` |
 | Split down | `secondary-alt-\` |
 | Next or previous pane | `secondary-k secondary-right`, `secondary-k secondary-left` |

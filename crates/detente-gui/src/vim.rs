@@ -245,6 +245,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-w j", crate::NextPane, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w w", crate::NextPane, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w ctrl-w", crate::NextPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("g t", crate::NextTab, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("g shift-t", crate::PreviousTab, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w v", crate::SplitRight, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w s", crate::SplitDown, Some(WINDOW_CONTEXT)),
         KeyBinding::new("ctrl-w c", crate::CloseTab, Some(WINDOW_CONTEXT)),

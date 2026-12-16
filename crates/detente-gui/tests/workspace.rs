@@ -2645,3 +2645,58 @@ fn a_repository_opens_on_its_changes_else_a_file(cx: &mut TestAppContext) {
     });
     assert!(notice.unwrap().ends_with("has no files"));
 }
+
+#[gpui::test]
+fn tabs_are_switched_with_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("c.rs"), "c\n").unwrap();
+    for file in ["a.rs", "b.rs", "c.rs"] {
+        run(cx, Target::Focused, open(d, file, None, None)).unwrap();
+    }
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).panes()[0].active);
+    assert_eq!(shown(vcx), 2);
+    for (keys, index) in [
+        ("secondary-1", 0),
+        ("secondary-9", 2),
+        ("secondary-2", 1),
+        ("ctrl-tab", 2),
+        ("ctrl-tab", 0),
+        ("ctrl-shift-tab", 2),
+        ("secondary-8", 2),
+    ] {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        assert_eq!(shown(vcx), index, "after {keys}");
+    }
+    assert_eq!(
+        first_bound(
+            vcx,
+            &["Workspace"],
+            match cfg!(target_os = "macos") {
+                true => "cmd-p",
+                false => "ctrl-p",
+            }
+        )
+        .as_deref(),
+        Some("detente::FindEverywhere")
+    );
+
+    // `gt` and `gT` in vim's normal mode.
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("g t");
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), 0, "gt wraps");
+    vcx.simulate_keystrokes("g shift-t");
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), 2);
+}

@@ -1770,6 +1770,35 @@ impl Workspace {
         }
     }
 
+    /// Shows the focused pane's tab `by` tabs after the shown one, wrapping.
+    pub fn cycle_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes().into_iter().find(|p| p.id == self.focused) else {
+            return;
+        };
+        let (id, len) = (pane.id, pane.tabs.len() as isize);
+        if len > 0 {
+            let index = (pane.active as isize + by).rem_euclid(len) as usize;
+            self.activate(id, index, window, cx);
+        }
+    }
+
+    /// Shows the focused pane's tab `index` (from 0), or its last when `None` or past it.
+    pub fn show_nth_tab(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.panes().into_iter().find(|p| p.id == self.focused) else {
+            return;
+        };
+        let (id, len) = (pane.id, pane.tabs.len());
+        if len > 0 {
+            let index = index.map_or(len - 1, |i| i.min(len - 1));
+            self.activate(id, index, window, cx);
+        }
+    }
+
     /// Focuses the pane `by` panes after the focused one, in depth-first order, wrapping.
     pub fn focus_pane(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let panes = self.panes();
@@ -2325,6 +2354,39 @@ impl Render for Workspace {
                     this.set_tree_width(f32::from(event.event.position.x), window, cx);
                 },
             ))
+            .on_action(
+                cx.listener(|this, _: &crate::NextTab, window, cx| this.cycle_tab(1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::PreviousTab, window, cx| {
+                this.cycle_tab(-1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab1, window, cx| {
+                this.show_nth_tab(Some(0), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab2, window, cx| {
+                this.show_nth_tab(Some(1), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab3, window, cx| {
+                this.show_nth_tab(Some(2), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab4, window, cx| {
+                this.show_nth_tab(Some(3), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab5, window, cx| {
+                this.show_nth_tab(Some(4), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab6, window, cx| {
+                this.show_nth_tab(Some(5), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab7, window, cx| {
+                this.show_nth_tab(Some(6), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowTab8, window, cx| {
+                this.show_nth_tab(Some(7), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowLastTab, window, cx| {
+                this.show_nth_tab(None, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &MoveTabToNextPane, window, cx| {
                 this.move_tab_by(1, window, cx)
             }))
