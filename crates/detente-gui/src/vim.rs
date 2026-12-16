@@ -185,6 +185,33 @@ actions!(
         DeleteToEnd,
         /// Change to the line's end (`C`).
         ChangeToEnd,
+        /// Undo the last change, or the count's (`u`).
+        Undo,
+        /// Redo the last change undone, or the count's (`ctrl-r`).
+        Redo,
+        /// Do the last change again, the count's times (`.`).
+        Repeat,
+        /// Delete the character at the cursor and the count's after it (`x`).
+        DeleteChar,
+        /// Delete the character before the cursor and the count's before it (`X`).
+        DeleteCharBefore,
+        /// Change the character at the cursor and the count's after it (`s`).
+        ChangeChar,
+        /// Change the cursor's line, keeping its indentation (`S`).
+        ChangeLine,
+        /// Replace the character at the cursor, and the count's after it, with the one typed
+        /// next (`r`).
+        ReplaceChar,
+        /// Open a line below the cursor's, indented as it is, in insert mode (`o`).
+        OpenBelow,
+        /// Open a line above the cursor's in insert mode (`O`).
+        OpenAbove,
+        /// Enter insert mode at the line's end (`A`).
+        AppendAtEnd,
+        /// Enter insert mode before the line's first character that is not blank (`I`).
+        InsertAtStart,
+        /// Join the cursor's line with the next, or the count's lines (`J`).
+        JoinLines,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -354,6 +381,20 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("c", Change, normal),
         KeyBinding::new("shift-d", DeleteToEnd, normal),
         KeyBinding::new("shift-c", ChangeToEnd, normal),
+        KeyBinding::new("u", Undo, Some(PLAIN_NORMAL)),
+        // At the editor's depth, as for `ctrl-f`.
+        KeyBinding::new("ctrl-r", Redo, Some(NORMAL_EDITOR_CONTEXT)),
+        KeyBinding::new(".", Repeat, Some(PLAIN_NORMAL)),
+        KeyBinding::new("x", DeleteChar, normal),
+        KeyBinding::new("shift-x", DeleteCharBefore, Some(PLAIN_NORMAL)),
+        KeyBinding::new("s", ChangeChar, normal),
+        KeyBinding::new("shift-s", ChangeLine, Some(PLAIN_NORMAL)),
+        KeyBinding::new("r", ReplaceChar, Some(PLAIN_NORMAL)),
+        KeyBinding::new("o", OpenBelow, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-o", OpenAbove, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-a", AppendAtEnd, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-i", InsertAtStart, Some(PLAIN_NORMAL)),
+        KeyBinding::new("shift-j", JoinLines, Some(PLAIN_NORMAL)),
         // Where `i` and `a` start text objects, they do not wait to tell which is meant.
         KeyBinding::new("i", Insert, Some(PLAIN_NORMAL)),
         KeyBinding::new("a", Append, Some(PLAIN_NORMAL)),
@@ -393,6 +434,22 @@ pub struct Vim {
     pub registers: std::collections::HashMap<char, Register>,
     /// The register typed with `"` for the next command.
     pub register: Option<char>,
+    /// The keys typed since the view was last in plain normal mode, for `.`.
+    pub recording: Vec<gpui::Keystroke>,
+    /// Whether the text changed while [`Vim::recording`] was typed.
+    pub edited: bool,
+    /// The keys of the last change, which `.` types again.
+    pub last_change: Vec<gpui::Keystroke>,
+    /// Whether `.` is typing the last change's keys, which are not recorded.
+    pub replaying: bool,
+    /// The text as of the last change `u` knows of, from when vim mode first saw it.
+    pub shadow: Option<String>,
+    /// The changes `u` undoes, the last one last.
+    pub undo: Vec<vim::Change>,
+    /// The changes undone, which `ctrl-r` redoes, the last one undone last.
+    pub redo: Vec<vim::Change>,
+    /// Whether the text changed since [`Vim::shadow`] was taken.
+    pub changed: bool,
 }
 
 /// Text a yank or delete kept, and whether it is whole lines.
@@ -413,6 +470,8 @@ pub enum Pending {
     Mark,
     /// `"`
     Register,
+    /// `r`, with the count typed before it.
+    Replace(Option<usize>),
 }
 
 /// A visual mode's selection: from the character at `anchor` to the one at `head`, the
@@ -1247,6 +1306,13 @@ impl CodeView {
         };
         cx.notify();
         let mut chars = key.chars();
+        if let Pending::Replace(count) = pending {
+            match (chars.next(), chars.next()) {
+                (Some(with), None) => self.vim_replace(with, count, window, cx),
+                _ => self.status = format!("not a character: {key}"),
+            }
+            return true;
+        }
         if pending == Pending::Register {
             return match (chars.next(), chars.next()) {
                 (Some(name), None)
@@ -1318,6 +1384,261 @@ impl CodeView {
         }
         self.vim_go(&text, to, window, cx);
         true
+    }
+
+    /// Whether the view is in plain normal mode, waiting for a command: where a change's keys
+    /// start.
+    fn vim_idle(&self) -> bool {
+        let vim = &self.vim;
+        !vim.insert
+            && vim.count.is_none()
+            && vim.operator.is_none()
+            && vim.pending.is_none()
+            && vim.register.is_none()
+            && vim.visual.is_none()
+            && vim.typing.is_none()
+            && !self.going_to_line
+    }
+
+    /// Records `keystroke` for `.`: in plain normal mode the keys before it, if they changed
+    /// the text, become the last change, and a new recording starts.
+    pub(crate) fn vim_record(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if self.vim.replaying {
+            return;
+        }
+        if self.vim_idle() {
+            self.vim_commit(cx);
+            if self.vim.edited && !self.vim.recording.is_empty() {
+                self.vim.last_change = std::mem::take(&mut self.vim.recording);
+            }
+            self.vim.recording.clear();
+            self.vim.edited = false;
+        }
+        self.vim.recording.push(keystroke.clone());
+    }
+
+    /// Notes that the text changed, for [`CodeView::vim_record`]: only while keys are recorded,
+    /// so a change from outside (a reload) or from `u` and `.` is not a change to repeat.
+    pub(crate) fn vim_text_changed(&mut self) {
+        self.vim.changed = true;
+        if !self.vim.replaying && !self.vim.recording.is_empty() {
+            self.vim.edited = true;
+        }
+    }
+
+    /// Adds what changed in the text since the last change `u` knows of to its history. The
+    /// editor's own history is not used: it replays only while the editor is editable, which
+    /// it is not in normal mode, and vim undoes a whole change, not each edit in it.
+    fn vim_commit(&mut self, cx: &mut Context<Self>) {
+        if self.vim.shadow.is_some() && !std::mem::take(&mut self.vim.changed) {
+            return;
+        }
+        let text = self.editor.read(cx).text().to_string();
+        let Some(shadow) = self.vim.shadow.replace(text) else {
+            return;
+        };
+        let text = self.vim.shadow.as_deref().unwrap_or_default();
+        if let Some(change) = vim::change(&shadow, text) {
+            self.vim.undo.push(change);
+            self.vim.redo.clear();
+        }
+    }
+
+    /// Undoes (or with `redo`, redoes) the last change, the count's times, with the cursor
+    /// where it was made.
+    pub fn vim_undo(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.operator = None;
+        self.vim.visual = None;
+        let count = self.vim.count.take().unwrap_or(1).max(1);
+        // Not a change for `.` to repeat.
+        self.vim.recording.clear();
+        if !self.vim_editable(cx) {
+            return;
+        }
+        let mut at = None;
+        for _ in 0..count {
+            let change = match redo {
+                true => self.vim.redo.pop(),
+                false => self.vim.undo.pop(),
+            };
+            let Some(change) = change else {
+                break;
+            };
+            let (now, was) = match redo {
+                true => (&change.old, &change.new),
+                false => (&change.new, &change.old),
+            };
+            let range = change.at..change.at + now.len();
+            self.editor.update(cx, |state, cx| {
+                state.set_selected_range_with_direction(range, false, cx);
+                state.replace(was.as_str(), window, cx);
+            });
+            at = Some(change.at);
+            match redo {
+                true => self.vim.undo.push(change),
+                false => self.vim.redo.push(change),
+            }
+        }
+        let text = self.editor.read(cx).text().to_string();
+        let Some(at) = at else {
+            self.status = match redo {
+                true => "already at the newest change".into(),
+                false => "already at the oldest change".into(),
+            };
+            cx.notify();
+            return;
+        };
+        let at = vim::after_delete(&text, at.min(text.len()), false);
+        self.vim.shadow = Some(text.clone());
+        self.vim.changed = false;
+        self.vim_go(&text, at, window, cx);
+    }
+
+    /// Types the last change's keys again, the count's times, after this key is done.
+    pub fn vim_repeat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let times = self.vim.count.take().unwrap_or(1).max(1);
+        self.vim.recording.clear();
+        let keys = self.vim.last_change.clone();
+        if keys.is_empty() {
+            return;
+        }
+        let view = cx.entity().downgrade();
+        self.vim.replaying = true;
+        window.defer(cx, move |window, cx| {
+            for _ in 0..times {
+                for key in &keys {
+                    window.dispatch_keystroke(key.clone(), cx);
+                }
+            }
+            let _ = view.update(cx, |this, _| {
+                this.vim.replaying = false;
+                this.vim.recording.clear();
+                this.vim.edited = false;
+            });
+        });
+    }
+
+    /// Whether the view's file can be edited; else says it is read-only, in normal mode.
+    fn vim_editable(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.rev.is_some() {
+            self.vim.count = None;
+            self.vim.visual = None;
+            self.status = "a revision's file is read-only".into();
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
+    /// Makes `edit` to the text, then puts the cursor where it says; in insert mode when
+    /// `insert`.
+    fn vim_edit(
+        &mut self,
+        edit: vim::Edit,
+        insert: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = edit.range.clone();
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, false, cx);
+            state.replace(&edit.text, window, cx);
+        });
+        self.vim.insert = insert;
+        let text = self.editor.read(cx).text().to_string();
+        self.vim_go(&text, edit.cursor.min(text.len()), window, cx);
+    }
+
+    /// `x` and `X` (`before`): deletes the count's characters at or before the cursor, as
+    /// `dl` and `dh`; `s` (`change`) changes them, as `cl`.
+    pub fn vim_delete_char(
+        &mut self,
+        before: bool,
+        change: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let operator = match change {
+            true => Operator::Change,
+            false => Operator::Delete,
+        };
+        self.vim_operator(operator, window, cx);
+        if self.vim.operator.is_some() {
+            let motion = match before {
+                true => Motion::Left,
+                false => Motion::Right,
+            };
+            self.vim_move(motion, window, cx);
+        }
+    }
+
+    /// `S`: changes the count's lines, as `cc`.
+    pub fn vim_change_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_operator(Operator::Change, window, cx);
+        if self.vim.operator.is_some() {
+            self.vim_operator(Operator::Change, window, cx);
+        }
+    }
+
+    /// Replaces the character at the cursor, and the count's after it, with `with` (`r`).
+    fn vim_replace(
+        &mut self,
+        with: char,
+        count: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.vim_editable(cx) {
+            return;
+        }
+        let (text, at) = self.vim_at(cx);
+        match vim::replace_chars(&text, at, with, count) {
+            Some(edit) => self.vim_edit(edit, false, window, cx),
+            None => cx.notify(),
+        }
+    }
+
+    /// Opens a line below the cursor's, or above when `above`, in insert mode (`o`, `O`).
+    pub fn vim_open_line(&mut self, above: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        if !self.vim_editable(cx) {
+            return;
+        }
+        let (text, at) = self.vim_at(cx);
+        let edit = vim::open_line(&text, at, above);
+        self.vim_edit(edit, true, window, cx);
+    }
+
+    /// `A` and `I` (`start`): insert mode at the line's end, or before its first character
+    /// that is not blank.
+    pub fn vim_insert_at(&mut self, start: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        if !self.vim_editable(cx) {
+            return;
+        }
+        match start {
+            true => {
+                self.vim_move(Motion::FirstNonBlank, window, cx);
+                self.vim_insert(false, window, cx);
+            }
+            false => {
+                self.vim_move(Motion::LineEnd, window, cx);
+                self.vim_insert(true, window, cx);
+            }
+        }
+    }
+
+    /// Joins the cursor's line with the next, or the count's lines (`J`).
+    pub fn vim_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.vim.count.take();
+        if !self.vim_editable(cx) {
+            return;
+        }
+        let (text, at) = self.vim_at(cx);
+        match vim::join(&text, at, count) {
+            Some(edit) => self.vim_edit(edit, false, window, cx),
+            None => cx.notify(),
+        }
     }
 
     /// Returns to normal mode, with the cursor on the character before it as vim leaves it.
@@ -1544,6 +1865,48 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             if this.vim.operator.is_some() {
                 this.vim_move(Motion::LineEnd, window, cx);
             }
+        }))
+        .on_action(cx.listener(|this, _: &Undo, window, cx| {
+            this.vim_undo(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Redo, window, cx| {
+            this.vim_undo(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Repeat, window, cx| {
+            this.vim_repeat(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &DeleteChar, window, cx| {
+            this.vim_delete_char(false, false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &DeleteCharBefore, window, cx| {
+            this.vim_delete_char(true, false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ChangeChar, window, cx| {
+            this.vim_delete_char(false, true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ChangeLine, window, cx| {
+            this.vim_change_line(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ReplaceChar, _, cx| {
+            let count = this.vim.count.take();
+            this.vim.operator = None;
+            this.vim.pending = Some(Pending::Replace(count));
+            cx.notify();
+        }))
+        .on_action(cx.listener(|this, _: &OpenBelow, window, cx| {
+            this.vim_open_line(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OpenAbove, window, cx| {
+            this.vim_open_line(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &AppendAtEnd, window, cx| {
+            this.vim_insert_at(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &InsertAtStart, window, cx| {
+            this.vim_insert_at(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &JoinLines, window, cx| {
+            this.vim_join(window, cx);
         }))
         .on_action(cx.listener(|this, _: &Insert, window, cx| {
             this.vim_insert(false, window, cx);

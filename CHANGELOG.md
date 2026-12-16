@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Vim mode: `ctrl-f` and `ctrl-b` page, `ctrl-w` window commands (`h j k l w W v s c q`), and in insert mode `ctrl-[` (escape), `ctrl-w`, `ctrl-u`, and `ctrl-h`.
+- Vim mode: `u` and `ctrl-r` undo and redo, `.` repeats the last change, and `x X s S r o O A I J` edit.
 
 ### Fixed
 

@@ -456,6 +456,16 @@ split right and down, `c` and `q` close the tab) and alone does nothing, in norm
 diff view's vim keys. In insert mode `ctrl-[` returns to normal mode as escape does, `ctrl-w`
 deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character.
 
+Normal mode edits a work tree file with `x` and `X` (as `dl` and `dh`), `s` and `S` (as `cl` and
+`cc`), `r` and a character (replacing the count's characters), `o` and `O` (a line below or above,
+indented as the cursor's), `A` and `I` (insert at the line's end or first non-blank), and `J`
+(join lines with one space; `vim::join`). `u` undoes a change and `ctrl-r` redoes it, as many as
+the count: a change is what the text became from one key typed in plain normal mode to the next,
+so `cw` and the text typed after it undo together (`vim::change`). Vim keeps this history itself,
+since the editor's replays only while it is editable. `.` types the last change's keys again,
+the count's times; keys that changed nothing, and `u`, do not replace it. On a revision's file
+these keys change nothing and say it is read-only.
+
 `/` and `?` open a box to type a search in (enter searches, escape leaves), `n` and `N` repeat
 it, and `*` and `#` search for the word at the cursor as a whole word, as written. What is typed
 is a regular expression (the `regex` crate's syntax, `^` and `$` at each line's start and end;

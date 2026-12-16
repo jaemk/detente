@@ -393,6 +393,8 @@ pub struct CodeView {
     notes: Rc<notes::NoteRows>,
     /// The vim mode and count, used while the `vim` setting is on (WORKSP-12).
     pub vim: crate::vim::Vim,
+    /// Records the keys typed in the editor for `.` and `u`, before bindings act on them.
+    _vim_keys: gpui::Subscription,
     /// The box a vim search is typed in.
     pub vim_search: Entity<gpui::component::input::InputState>,
     /// The box a line number is typed in (`GoToLine`).
@@ -447,8 +449,23 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        let vim_keys = {
+            let view = cx.entity().downgrade();
+            let focus = gpui::Focusable::focus_handle(editor.read(cx), cx);
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if !focus.is_focused(window) {
+                    return;
+                }
+                let _ = view.update(cx, |this, cx| {
+                    if this.vim_on(cx) {
+                        this.vim_record(&event.keystroke, cx);
+                    }
+                });
+            })
+        };
         cx.subscribe(&editor, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.vim_text_changed();
                 this.lsp_synced = false;
                 this.follow_edits(cx);
             }
@@ -508,6 +525,7 @@ impl CodeView {
             decorations,
             notes,
             vim: Default::default(),
+            _vim_keys: vim_keys,
             vim_search: crate::vim::search_box(window, cx),
             line_box: line_box(window, cx),
             going_to_line: false,
