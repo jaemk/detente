@@ -50,6 +50,52 @@ fn unlabelled(text: &str) -> String {
         .collect()
 }
 
+/// The texts `text` holds on each side of its conflicts: every conflict taken as its first
+/// side, then as its last (a common ancestor's lines dropped). Markers are of any one length
+/// of at least seven in a conflict; `None` when one has no closing marker.
+fn sides_of(text: &str) -> Option<(String, String)> {
+    enum At {
+        Outside,
+        Ours(usize),
+        Base(usize),
+        Theirs(usize),
+    }
+    // The length of the marker of `c`s `line` starts, followed by nothing or a label.
+    let marker = |line: &str, c: char| {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let n = body.chars().take_while(|&x| x == c).count();
+        let rest = &body[n..];
+        (n >= 7 && (rest.is_empty() || (c != '=' && rest.starts_with(' ')))).then_some(n)
+    };
+    let (mut ours, mut theirs) = (String::new(), String::new());
+    let mut at = At::Outside;
+    for line in text.split_inclusive('\n') {
+        at = match at {
+            At::Outside => match marker(line, '<') {
+                Some(n) => At::Ours(n),
+                None => {
+                    ours.push_str(line);
+                    theirs.push_str(line);
+                    At::Outside
+                }
+            },
+            At::Ours(n) if marker(line, '|') == Some(n) => At::Base(n),
+            At::Ours(n) | At::Base(n) if marker(line, '=') == Some(n) => At::Theirs(n),
+            At::Ours(n) => {
+                ours.push_str(line);
+                At::Ours(n)
+            }
+            At::Base(n) => At::Base(n),
+            At::Theirs(n) if marker(line, '>') == Some(n) => At::Outside,
+            At::Theirs(n) => {
+                theirs.push_str(line);
+                At::Theirs(n)
+            }
+        };
+    }
+    matches!(at, At::Outside).then_some((ours, theirs))
+}
+
 /// Whether most of `bytes`' lines end in CRLF.
 fn uses_crlf(bytes: &[u8]) -> bool {
     let crlf = bytes.windows(2).filter(|w| w == b"\r\n").count();
@@ -234,7 +280,8 @@ impl FileResolution {
 
     /// Whether the work tree's copy of the file holds something that neither git's merge nor
     /// the magic wand wrote, so that writing a result would lose it. Choices made since the
-    /// file was loaded do not count. Line endings and the labels of markers are not compared.
+    /// file was loaded do not count. Line endings, the labels and lengths of markers, and how
+    /// git grouped lines into conflicts are not compared.
     pub fn edited_by_hand(&self, repo: &Repo) -> Result<bool, git::Error> {
         let Ok(found) = std::fs::read_to_string(repo.root().join(&self.path)) else {
             // Removed, or no longer text.
@@ -255,13 +302,13 @@ impl FileResolution {
         {
             return Ok(false);
         }
+        // Git's own markers group lines into conflicts its own way and may be longer than
+        // seven characters: the file is as git wrote it when taking every conflict's one side,
+        // then every one's other, gives the two versions merged.
         let side = |of: fn(&Region) -> &str| -> String { loaded.regions.iter().map(of).collect() };
-        let merged = repo.merge_files(
-            &side(Region::base),
-            &side(Region::ours),
-            &side(Region::theirs),
-        )?;
-        Ok(!merged.iter().any(|written| unlabelled(written) == found))
+        let lf = |text: &str| text.replace("\r\n", "\n");
+        let versions = (lf(&side(Region::ours)), lf(&side(Region::theirs)));
+        Ok(sides_of(&lf(&found)).is_none_or(|sides| sides != versions))
     }
 
     /// `result`, in the line endings the work tree's copy of the file has: git writes CRLF there
@@ -364,6 +411,20 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflicts_resolve_to_either_side_whatever_their_markers() {
+        let sides = |text: &str| sides_of(text);
+        let both = |ours: &str, theirs: &str| Some((ours.to_owned(), theirs.to_owned()));
+        let text = "a\n<<<<<<< HEAD\nx\n||||||| base\nb\n=======\ny\n>>>>>>> topic\nz\n";
+        assert_eq!(sides(text), both("a\nx\nz\n", "a\ny\nz\n"));
+        // Longer markers; a shorter one inside is text.
+        let text = "<<<<<<<<<\nx\n=======\n=========\ny\n>>>>>>>>> t\n";
+        assert_eq!(sides(text), both("x\n=======\n", "y\n"));
+        // A lone separator outside a conflict is text.
+        assert_eq!(sides("h\n=======\n"), both("h\n=======\n", "h\n=======\n"));
+        assert_eq!(sides("<<<<<<< a\nx\n=======\n"), None);
+    }
 
     fn conflict() -> Conflict {
         Conflict {
