@@ -1473,6 +1473,91 @@ fn vim_text_objects(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "a = f;\n");
 }
 
+#[gpui::test]
+fn vim_blocks_and_exclusive_motions_over_lines(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "fn f() {\n    a;\n    b;\n}\nx = 1\ny\n\nz\n";
+    std::fs::write(dir.path().join("b.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("b.rs", 1, 4));
+    vim(cx);
+    let register = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+
+    // The lines between the braces go; the braces' lines stay.
+    cx.simulate_keystrokes("d i {");
+    assert_eq!(text(&view, cx), "fn f() {\n}\nx = 1\ny\n\nz\n");
+    assert_eq!(register(cx), Some("    a;\n    b;\n".into()));
+    cx.simulate_keystrokes("u");
+    // A change leaves an empty line to type on.
+    cx.simulate_keystrokes("c i {");
+    cx.simulate_input("c;");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "fn f() {\nc;\n}\nx = 1\ny\n\nz\n");
+
+    // `d}` from within a line stops at the end of the paragraph's last line.
+    cx.simulate_keystrokes("2 j 0 l d }");
+    assert_eq!(text(&view, cx), "fn f() {\nc;\n}\nx\n\nz\n");
+    // From the line's start, it takes whole lines.
+    cx.simulate_keystrokes("0 d }");
+    assert_eq!(text(&view, cx), "fn f() {\nc;\n}\n\nz\n");
+    assert_eq!(register(cx), Some("x\n".into()));
+}
+
+#[gpui::test]
+fn vim_j_and_k_keep_their_column(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("c.txt"), "abcdef\nab\nabcdef\n\nxyz\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("c.txt", 0, 4));
+    vim(cx);
+    let mut went = Vec::new();
+    for keys in ["j", "j", "j", "j", "k k"] {
+        cx.simulate_keystrokes(keys);
+        went.push(cursor(&view, cx));
+    }
+    assert_eq!(went, [(1, 1), (2, 4), (3, 0), (4, 2), (2, 4)]);
+    // After `$`, each line's end.
+    cx.simulate_keystrokes("g g $ j");
+    assert_eq!(cursor(&view, cx), (1, 1));
+    cx.simulate_keystrokes("j");
+    assert_eq!(cursor(&view, cx), (2, 5));
+    // Another motion starts from its column.
+    cx.simulate_keystrokes("h h j");
+    assert_eq!(cursor(&view, cx), (3, 0));
+    cx.simulate_keystrokes("j");
+    assert_eq!(cursor(&view, cx), (4, 2));
+    cx.simulate_keystrokes("0 k k");
+    assert_eq!(cursor(&view, cx), (2, 0));
+}
+
+#[gpui::test]
+fn vim_puts_over_selections_of_the_other_kind(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("p.txt"), "abc\nd\ne\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("p.txt", 1, 0));
+    vim(cx);
+    // Characters over lines: a line of them.
+    cx.simulate_keystrokes("y l j shift-v p");
+    assert_eq!(text(&view, cx), "abc\nd\nd\n");
+    // Lines over characters: between the line's two parts.
+    cx.simulate_keystrokes("g g y y l v p");
+    assert_eq!(text(&view, cx), "a\nabc\nc\nd\nd\n");
+    assert_eq!(cursor(&view, cx), (1, 0));
+}
+
+#[gpui::test]
+fn vim_dot_repeats_an_operator_to_a_search(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("s.txt"), "a x b x c x\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("s.txt", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("d / x enter");
+    assert_eq!(text(&view, cx), "x b x c x\n");
+    cx.simulate_keystrokes("l .");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "xx c x\n", "to the next x");
+}
+
 /// The editor's selected text.
 fn selected(view: &Entity<CodeView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |v, cx| v.editor.read(cx).selected_value().to_string())
@@ -1499,7 +1584,8 @@ fn vim_visual_modes_select(cx: &mut TestAppContext) {
         ("$", "main() {"),
         ("shift-v", "fn main() {\n"),
         ("j", "fn main() {\n    helper();\n"),
-        ("v", "main() {\n    helper("),
+        // `j` after `$` went to the line's end.
+        ("v", "main() {\n    helper();"),
     ] {
         cx.simulate_keystrokes(keys);
         assert_eq!(selected(&view, cx), expected, "after {keys}");
@@ -1514,7 +1600,7 @@ fn vim_visual_modes_select(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(mode(&view, cx), Some("NORMAL"));
     assert_eq!(selected(&view, cx), "");
-    assert_eq!(cursor(&view, cx), (1, 10));
+    assert_eq!(cursor(&view, cx), (1, 12));
 
     cx.simulate_keystrokes("shift-v");
     assert_eq!(mode(&view, cx), Some("VISUAL LINE"));
@@ -1624,6 +1710,42 @@ fn vim_swaps_ends_and_copies(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("fn main() {\n"), "one line");
     cx.simulate_keystrokes("shift-g shift-y");
     assert_eq!(clipboard(cx).as_deref(), Some("}\n"));
+}
+
+#[test]
+fn a_count_on_dot_takes_the_changes_place() {
+    let keys = |text: &str| -> Vec<gpui::Keystroke> {
+        let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
+        text.split(' ')
+            .map(|k| gpui::Keystroke::parse(k).unwrap())
+            .collect()
+    };
+    let typed = |keys: Vec<gpui::Keystroke>| -> String {
+        keys.iter()
+            .map(|k| k.key.clone())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let with = detente_gui::vim::with_count;
+    assert_eq!(typed(with(&keys("3 d w"), 2)), "2 d w");
+    assert_eq!(typed(with(&keys("d 3 w"), 2)), "2 d w");
+    assert_eq!(typed(with(&keys("1 2 d d"), 4)), "4 d d");
+    assert_eq!(typed(with(&keys("d 0"), 2)), "2 d 0", "0 is a motion");
+    assert_eq!(typed(with(&keys("\" a 3 d w"), 5)), "\" a 5 d w");
+    assert_eq!(typed(with(&keys("g shift-u 2 w"), 3)), "3 g u w");
+}
+
+#[gpui::test]
+fn vim_dot_with_a_count_replaces_the_changes(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("w.txt"), "a b c d e f g h\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("w.txt", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("3 d w");
+    assert_eq!(text(&view, cx), "d e f g h\n");
+    cx.simulate_keystrokes("2 .");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "f g h\n", "two words, not six");
 }
 
 #[gpui::test]
