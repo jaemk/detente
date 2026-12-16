@@ -1725,6 +1725,37 @@ impl Workspace {
 
     /// Closes view `view`, unless it has unsaved edits. A pane left without tabs closes too,
     /// unless it is the only one.
+    /// Closes `which` tabs of the pane holding view `view`, each as `close` does; those
+    /// with unsaved work stay, each with its error.
+    pub fn close_tabs(
+        &mut self,
+        view: u64,
+        which: crate::TabsToClose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        use crate::TabsToClose::*;
+        let Some(ids) = self.panes().into_iter().find_map(|p| {
+            let at = p.tabs.iter().position(|t| t.id == view)?;
+            let ids = p.tabs.iter().enumerate().map(|(i, t)| (i, t.id));
+            Some(
+                ids.filter(|&(i, _)| match which {
+                    This => i == at,
+                    Others => i != at,
+                    ToTheRight => i > at,
+                    All => true,
+                })
+                .map(|(_, id)| id)
+                .collect::<Vec<u64>>(),
+            )
+        }) else {
+            return vec![format!("no view {view}")];
+        };
+        (ids.into_iter())
+            .filter_map(|id| self.close(id, window, cx).err())
+            .collect()
+    }
+
     pub fn close(
         &mut self,
         view: u64,
@@ -2095,6 +2126,40 @@ impl Workspace {
                     let title = title.strip_prefix("detente: ").unwrap_or(&title).to_owned();
                     move |window, cx| {
                         gpui::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                    }
+                })
+                .on_mouse_down(MouseButton::Right, {
+                    let file = tab.view.code().map(|c| {
+                        let c = c.read(cx);
+                        (
+                            c.repo().root().join(&c.location.path),
+                            c.location.path.clone(),
+                        )
+                    });
+                    move |event, window, cx| {
+                        use crate::TabsToClose::*;
+                        let close = |which| Box::new(crate::CloseTabs { view, which });
+                        let mut menu = gpui::component::native_menu::NativeMenu::new()
+                            .menu("Close", close(This))
+                            .menu("Close Others", close(Others))
+                            .menu("Close to the Right", close(ToTheRight))
+                            .menu("Close All", close(All));
+                        if let Some((absolute, relative)) = &file {
+                            let text = |path: &std::path::Path| crate::CopyText {
+                                text: path.to_string_lossy().into_owned(),
+                            };
+                            let reveal = crate::RevealPath {
+                                path: relative.clone(),
+                                dir: false,
+                            };
+                            menu = menu
+                                .separator()
+                                .menu("Copy Path", Box::new(text(absolute)))
+                                .menu("Copy Relative Path", Box::new(text(relative)))
+                                .menu("Reveal in File Tree", Box::new(reveal));
+                        }
+                        menu.show(event.position, window, cx);
+                        cx.stop_propagation();
                     }
                 })
                 // A middle click closes it, as in browsers and editors.
@@ -2654,6 +2719,11 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &crate::RevealInTree, window, cx| {
                 this.reveal_in_tree(None, false, window, cx)
+            }))
+            .on_action(cx.listener(|this, close: &crate::CloseTabs, window, cx| {
+                for error in this.close_tabs(close.view, close.which, window, cx) {
+                    log::warn!("{error}");
+                }
             }))
             .on_action(cx.listener(|this, reveal: &crate::RevealPath, window, cx| {
                 this.reveal_in_tree(Some(reveal.path.clone()), reveal.dir, window, cx)
