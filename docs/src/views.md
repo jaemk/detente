@@ -68,6 +68,10 @@ A highlight marks lines or a range of characters, with a style (focus, info, war
 
 Mark Reviewed (`secondary-alt-r`, or the Go menu) records the work tree as reviewed. A diff with base `reviewed` then shows what changed since you last looked, so reviewing an agent's work is incremental.
 
+## Command palette
+
+`secondary-shift-p` (View > Command Palette...) lists every action the focused view can take, with the key bound to it there and the first line of its description. Type to filter by name (`clos tab`, or letters in order); up and down choose, enter runs it, escape closes. Vim mode's actions are listed when vim mode is on.
+
 ## Panes and tabs
 
 | Action | Keys |

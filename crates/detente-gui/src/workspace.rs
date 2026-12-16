@@ -207,6 +207,8 @@ pub struct Workspace {
     pub held: bool,
     /// Where the agent moved while its moves were held, until the user goes there.
     pub pending: Option<crate::follow::Pending>,
+    /// The command palette, while open.
+    pub palette: Option<crate::palette::Palette>,
 }
 
 /// An agent session's hold on a window.
@@ -285,6 +287,7 @@ impl Workspace {
             holding: false,
             held: false,
             pending: None,
+            palette: None,
         }
     }
 
@@ -2320,6 +2323,7 @@ impl Render for Workspace {
                     .child(stack),
             )
         });
+        let palette = self.render_palette(window, cx);
         let bar = self.disconnected_bar(cx);
         let notice = self.notice_bar(cx);
         let missing_server = self.missing_server_bar(cx);
@@ -2429,6 +2433,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::ShowLastTab, window, cx| {
                 this.show_nth_tab(None, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::CommandPalette, window, cx| {
+                this.palette_open(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &MoveTabToNextPane, window, cx| {
                 this.move_tab_by(1, window, cx)
             }))
@@ -2537,5 +2544,6 @@ impl Render for Workspace {
                     )
                     .children(side),
             )
+            .children(palette)
     }
 }

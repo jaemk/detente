@@ -76,7 +76,7 @@ Families are names as the system lists them (`fc-list : family` on Linux). A fam
 
 `[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimInsert`, `VimSearch`, and `VimDiff`, or `global`.
 
-An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is logged and skipped, and the others apply.
+The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is logged and skipped, and the others apply.
 
 ## Language servers
 

@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod merge;
 pub mod navigate;
 pub mod operation;
+pub mod palette;
 pub mod patch;
 pub mod recent;
 pub mod resolution;
