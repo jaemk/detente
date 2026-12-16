@@ -2308,6 +2308,15 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
     run(vcx, Target::Focused, Command::Close { view: 3 }).unwrap();
     vcx.run_until_parked();
     assert!(view_focused(vcx, 1), "to the view shown next");
+
+    // A layout the agent sets leaves the focus where the user has it.
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| workspace.update(cx, |ws, _| ws.touched()));
+    let (now, _) = layout(vcx);
+    set(vcx, now).unwrap();
+    vcx.run_until_parked();
+    assert!(tree_focused(vcx), "the tree keeps the focus");
 }
 
 #[gpui::test]

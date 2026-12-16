@@ -434,7 +434,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             target
                 .handle
                 .update(cx, |_, window, cx| {
-                    workspace.update(cx, |ws, cx| ws.set_layout(new, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| ws.set_layout(new, window, cx))
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))

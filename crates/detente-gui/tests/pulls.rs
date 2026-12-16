@@ -2211,11 +2211,17 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
         run(vcx, submit(Some(13))),
         Err("pull request #13 is not shown in the window; open it with open_pr".into())
     );
+    // While the user is in the file tree, which keeps the focus once GitHub has it.
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.run_until_parked();
     assert!(matches!(
         run(vcx, submit(None)),
         Ok(Outcome::Review { sending: true, .. })
     ));
     vcx.run_until_parked();
+    let tree =
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.tree_focus(cx).is_focused(window)));
+    assert!(tree, "the focus stays in the tree");
     assert_eq!(
         run(vcx, Command::GetReview { pull: None }),
         Ok(Outcome::Review {

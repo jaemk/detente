@@ -243,7 +243,7 @@ impl DiffView {
                                 .update(cx, |state, cx| state.set_value("", window, cx));
                         }
                         this.lay_out();
-                        window.focus(&this.focus, cx);
+                        this.refocus(window, cx);
                     }
                     Err(error) => this.sync_error = Some(format!("could not comment: {error}")),
                 }
@@ -344,6 +344,14 @@ impl DiffView {
             .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
     }
 
+    /// Takes the focus back from a box of the view once what was typed in it is sent: not from
+    /// a box elsewhere, as when an agent sent it (AGENT-8) while the user typed there.
+    fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_none() || self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// Submits the pending review (starting one when there is none) as `event`, with the
     /// summary box's text. Once GitHub has it, its comments are no longer pending and the diff
     /// has the focus again; when GitHub refuses, the box stays open and the error is shown.
@@ -373,7 +381,7 @@ impl DiffView {
                 let taken = result.is_ok();
                 match result {
                     Ok(()) => {
-                        window.focus(&this.focus, cx);
+                        this.refocus(window, cx);
                         if let Some(pull) = this.pull.as_mut() {
                             pull.pending_review = None;
                             let comments = pull.threads.iter_mut().flat_map(|t| &mut t.comments);
@@ -416,7 +424,7 @@ impl DiffView {
                 this.sending = false;
                 match result {
                     Ok(()) => {
-                        window.focus(&this.focus, cx);
+                        this.refocus(window, cx);
                         if let Some(pull) = this.pull.as_mut() {
                             pull.pending_review = None;
                             for thread in &mut pull.threads {
