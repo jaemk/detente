@@ -288,6 +288,9 @@ pub struct DiffView {
     pub tree: bool,
     /// Whether the old and new versions are shown side by side.
     pub split: bool,
+    /// Side by side, whether the cursor last stepped in the new version's column: a row in
+    /// both columns keeps it.
+    on_right: bool,
     /// The tree's directories whose files are hidden.
     pub collapsed_dirs: HashSet<PathBuf>,
 }
@@ -542,6 +545,7 @@ impl DiffView {
             range_start: None,
             tree: false,
             split: false,
+            on_right: false,
             collapsed_dirs: HashSet::new(),
             problems: Vec::new(),
             problems_from: None,
@@ -1421,14 +1425,60 @@ impl DiffView {
 
     /// Moves the cursor `by` rows.
     pub fn move_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let to = self.cursor.saturating_add_signed(by);
+        let to = self.step(by);
         self.move_to(to, window, cx);
     }
 
     /// Moves the cursor `by` rows, selecting the rows from where it was.
     pub fn extend_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let to = self.cursor.saturating_add_signed(by);
+        let to = self.step(by);
         self.extend_to(to, window, cx);
+    }
+
+    /// The row `by` rows from the cursor as shown: side by side, the row above or below in
+    /// the cursor's column (the other's where that has none), not the next in unified order.
+    fn step(&mut self, by: isize) -> usize {
+        if !self.split {
+            return self.cursor.saturating_add_signed(by);
+        }
+        let mut row = self.cursor;
+        for _ in 0..by.unsigned_abs() {
+            let Some(&item) = self.item_of_row.get(row) else {
+                break;
+            };
+            // The new version's column when the row is on the right beside another; else the
+            // column the cursor came down or up.
+            let right = match self.items.get(item) {
+                Some(Item::Pair(Some(left), Some(right))) if left != right => *right == row,
+                _ => self.on_right,
+            };
+            let sides = |item: &Item| match item {
+                Item::Row(row) => Some((Some(*row), Some(*row))),
+                Item::Pair(left, right) => Some((*left, *right)),
+                // Into a fold from above at its first row, from below at its last.
+                Item::Fold(rows) if by > 0 => Some((Some(rows.start), Some(rows.start))),
+                Item::Fold(rows) => Some((Some(rows.end - 1), Some(rows.end - 1))),
+                _ => None,
+            };
+            let mut others: Box<dyn Iterator<Item = &Item>> = match by > 0 {
+                true => Box::new(self.items.iter().skip(item + 1)),
+                false => Box::new(self.items[..item].iter().rev()),
+            };
+            let next = others.find_map(|item| {
+                let (left, right_row) = sides(item)?;
+                match right {
+                    true => right_row.or(left),
+                    false => left.or(right_row),
+                }
+            });
+            // The column stays the one stepped in, past a row only the other has.
+            self.on_right = right;
+            match next {
+                Some(next) => row = next,
+                None => break,
+            }
+        }
+        row
     }
 
     /// Moves the cursor to row `row`, selecting the rows from where it was.
