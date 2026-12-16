@@ -293,6 +293,23 @@ pub struct OpenPath {
     pub path: std::path::PathBuf,
 }
 
+/// Which tabs a tab's Close menu items close, beside the one right-clicked.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TabsToClose {
+    This,
+    Others,
+    ToTheRight,
+    All,
+}
+
+/// Close tabs of the pane holding view `view`: a tab's right-click menu.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct CloseTabs {
+    pub view: u64,
+    pub which: TabsToClose,
+}
+
 /// Put `text` on the clipboard: a path bar's Copy Path and Copy Relative Path.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]

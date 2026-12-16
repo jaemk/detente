@@ -3088,3 +3088,44 @@ fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppCo
     let written = detente_core::recent::load_folders(&file);
     assert_eq!(written.first(), folders.first());
 }
+
+#[gpui::test]
+fn a_tab_s_menu_closes_others_and_those_to_its_right(cx: &mut TestAppContext) {
+    use detente_gui::TabsToClose;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("c.rs"), "c\n").unwrap();
+    std::fs::write(d.join("e.rs"), "e\n").unwrap();
+    for file in ["a.rs", "b.rs", "c.rs", "e.rs"] {
+        run(cx, Target::Focused, open(d, file, None, None)).unwrap();
+    }
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let labels = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            ws.panes()[0]
+                .tabs
+                .iter()
+                .map(|t| t.view.label(cx))
+                .collect()
+        })
+    };
+    let id = |vcx: &mut VisualTestContext, i: usize| {
+        vcx.update(|_, cx| ws.read(cx).panes()[0].tabs[i].id)
+    };
+    let close = |vcx: &mut VisualTestContext, view: u64, which: TabsToClose| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_tabs(view, which, window, cx)))
+    };
+
+    let b = id(vcx, 1);
+    assert!(close(vcx, b, TabsToClose::ToTheRight).is_empty());
+    assert_eq!(labels(vcx), ["a.rs", "b.rs"]);
+    assert!(close(vcx, b, TabsToClose::Others).is_empty());
+    assert_eq!(labels(vcx), ["b.rs"]);
+    assert!(close(vcx, b, TabsToClose::All).is_empty());
+    assert!(labels(vcx).is_empty());
+}
