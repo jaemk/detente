@@ -595,7 +595,6 @@ mod tests {
         let d = dir.path();
         let git = |args: &[&str], at: &Path| {
             let ok = Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
                 .args(args)
                 .current_dir(at)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -606,6 +605,8 @@ mod tests {
             assert!(ok, "git {args:?}");
         };
         git(&["init", "-q", "-b", "main"], d);
+        git(&["config", "user.name", "t"], d);
+        git(&["config", "user.email", "t@example.com"], d);
         std::fs::write(d.join("a.rs"), "a\n").unwrap();
         git(&["add", "."], d);
         git(&["commit", "-q", "-m", "one"], d);
