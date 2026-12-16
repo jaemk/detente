@@ -105,6 +105,20 @@ actions!(
         SearchWord,
         /// Search backward for the word at the cursor (`#`).
         SearchWordBackward,
+        /// Search for the word at the cursor, also inside other words (`g*`).
+        SearchText,
+        /// Search backward for the word at the cursor, also inside other words (`g#`).
+        SearchTextBackward,
+        /// Go to the place of an older change, or the count's older (`g;`).
+        OlderChange,
+        /// Go to the place of a newer change, after `g;` (`g,`).
+        NewerChange,
+        /// Enter insert mode where it was last left (`gi`).
+        InsertAgain,
+        /// Repeat the last `:s` on the cursor's line, without its flags (`&`).
+        RepeatSubstitute,
+        /// Repeat the last `:s` on every line, with its flags (`g&`).
+        RepeatSubstituteEverywhere,
         /// Set the mark of the letter typed next at the cursor (`m`).
         SetMark,
         /// Go to the line of the mark of the letter typed next (`'`).
@@ -404,6 +418,13 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-n", SearchPrevious, normal),
         KeyBinding::new("*", SearchWord, normal),
         KeyBinding::new("#", SearchWordBackward, normal),
+        KeyBinding::new("g *", SearchText, normal),
+        KeyBinding::new("g #", SearchTextBackward, normal),
+        KeyBinding::new("g ;", OlderChange, normal),
+        KeyBinding::new("g ,", NewerChange, normal),
+        KeyBinding::new("g i", InsertAgain, Some(PLAIN_NORMAL)),
+        KeyBinding::new("&", RepeatSubstitute, Some(PLAIN_NORMAL)),
+        KeyBinding::new("g &", RepeatSubstituteEverywhere, Some(PLAIN_NORMAL)),
         KeyBinding::new("m", SetMark, normal),
         KeyBinding::new("'", GoToMarkLine, normal),
         KeyBinding::new("`", GoToMark, normal),
@@ -614,6 +635,12 @@ pub struct Vim {
     pub last_macro: Option<char>,
     /// Whether a macro is being played: `@` in it plays nothing.
     pub playing: bool,
+    /// Where insert mode was last left, for `gi`.
+    pub last_insert: Option<usize>,
+    /// The change of [`Vim::undo`] `g;` and `g,` last went to, until the next change.
+    pub change_index: Option<usize>,
+    /// The last `:s`: its pattern, replacement, and whether it was global and ignored case.
+    pub last_substitute: Option<(String, String, bool, bool)>,
     /// Insert mode started on a block, until escape.
     pub block_insert: Option<BlockInsert>,
 }
@@ -1294,7 +1321,13 @@ impl CodeView {
     }
 
     /// Searches for the word at the cursor, or the next one in its line, as a whole word.
-    pub fn vim_search_word(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn vim_search_word(
+        &mut self,
+        forward: bool,
+        whole: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.vim.operator = None;
         self.vim_sync(cx);
         let (text, at) = self.vim_at(cx);
@@ -1307,7 +1340,7 @@ impl CodeView {
         self.vim.search = Some(Search {
             pattern: word.to_owned(),
             forward,
-            word: true,
+            word: whole,
         });
         // From the word's start, so searching backward does not find the word itself.
         if start != at {
@@ -2274,6 +2307,8 @@ impl CodeView {
             }
             (pattern, _) => pattern.to_owned(),
         };
+        self.vim.last_substitute =
+            Some((pattern.clone(), replacement.to_owned(), global, ignore_case));
         let text = self.editor.read(cx).text().to_string();
         let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count();
         let cursor = line_of(self.editor.read(cx).cursor());
@@ -2388,7 +2423,84 @@ impl CodeView {
         if let Some(change) = vim::change(&shadow, text) {
             self.vim.undo.push(change);
             self.vim.redo.clear();
+            self.vim.change_index = None;
         }
+    }
+
+    /// Goes to the place of an older change (`g;`), or a newer one after it (`g,`), by the
+    /// count.
+    pub fn vim_change_list(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take().unwrap_or(1).max(1);
+        let changes = self.vim.undo.len();
+        if changes == 0 {
+            self.status = "no changes".into();
+            cx.notify();
+            return;
+        }
+        let to = match (self.vim.change_index, older) {
+            (None, true) => changes.checked_sub(count),
+            (None, false) => None,
+            (Some(i), true) => i.checked_sub(count),
+            (Some(i), false) => i.checked_add(count).filter(|j| *j < changes),
+        };
+        let Some(to) = to else {
+            self.status = match older {
+                true => "at the oldest change".into(),
+                false => "at the newest change".into(),
+            };
+            cx.notify();
+            return;
+        };
+        self.vim.change_index = Some(to);
+        let text = self.editor.read(cx).text().to_string();
+        let mut at = self.vim.undo[to].at.min(text.len());
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        self.vim_go(&text, at, window, cx);
+    }
+
+    /// Enters insert mode where it was last left (`gi`), or at the cursor.
+    pub fn vim_insert_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
+        if let Some(at) = self.vim.last_insert {
+            let text = self.editor.read(cx).text().to_string();
+            let mut at = at.min(text.len());
+            while !text.is_char_boundary(at) {
+                at -= 1;
+            }
+            self.vim_go(&text, at, window, cx);
+        }
+        self.vim_insert(false, window, cx);
+    }
+
+    /// Repeats the last `:s` on the cursor's line without its flags (`&`), or on every line
+    /// with them when `everywhere` (`g&`).
+    pub fn vim_repeat_substitute(
+        &mut self,
+        everywhere: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vim.count = None;
+        let Some((pattern, replacement, global, ignore_case)) = self.vim.last_substitute.clone()
+        else {
+            self.status = "no substitute to repeat".into();
+            cx.notify();
+            return;
+        };
+        let (range, flags) = match everywhere {
+            true => (
+                Some((vim::Address::Line(0), vim::Address::Last)),
+                (global, ignore_case),
+            ),
+            false => (None, (false, false)),
+        };
+        self.vim_substitute(range, &pattern, &replacement, flags, window, cx);
+        // `&` keeps the flags of the `:s` it repeats for the next `g&`.
+        self.vim.last_substitute = Some((pattern, replacement, global, ignore_case));
+        cx.notify();
     }
 
     /// Undoes (or with `redo`, redoes) the last change, the count's times, with the cursor
@@ -2639,6 +2751,7 @@ impl CodeView {
             return;
         }
         self.vim.insert = false;
+        self.vim.last_insert = Some(self.editor.read(cx).cursor());
         if self.vim.block_insert.is_some() {
             self.vim_block_insert_done(window, cx);
         }
@@ -2764,11 +2877,34 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             this.vim_search_again(true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &SearchWord, window, cx| {
-            this.vim_search_word(true, window, cx);
+            this.vim_search_word(true, true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &SearchWordBackward, window, cx| {
-            this.vim_search_word(false, window, cx);
+            this.vim_search_word(false, true, window, cx);
         }))
+        .on_action(cx.listener(|this, _: &SearchText, window, cx| {
+            this.vim_search_word(true, false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SearchTextBackward, window, cx| {
+            this.vim_search_word(false, false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OlderChange, window, cx| {
+            this.vim_change_list(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NewerChange, window, cx| {
+            this.vim_change_list(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &InsertAgain, window, cx| {
+            this.vim_insert_again(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &RepeatSubstitute, window, cx| {
+            this.vim_repeat_substitute(false, window, cx);
+        }))
+        .on_action(
+            cx.listener(|this, _: &RepeatSubstituteEverywhere, window, cx| {
+                this.vim_repeat_substitute(true, window, cx);
+            }),
+        )
         .on_action(cx.listener(|this, _: &SetMark, _, cx| {
             this.vim_pend(Pending::SetMark, cx);
         }))

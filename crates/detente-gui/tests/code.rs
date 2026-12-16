@@ -2346,3 +2346,64 @@ fn vim_numbers_joins_and_puts_that_move(cx: &mut TestAppContext) {
     assert_eq!(run("g shift-p", &view, cx), "xx = -14;\nv2\nv3  end\n");
     assert_eq!(cursor(&view, cx), (0, 1));
 }
+
+#[gpui::test]
+fn vim_change_list_insert_again_and_repeated_substitutes(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(
+        dir.path().join("c.txt"),
+        "one a a\ntwo\nthree a a\nfoo foobar\n",
+    )
+    .unwrap();
+    let (view, cx) = open(cx, repo, None, at("c.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(view, cx)
+    };
+    let ex = |command: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    };
+    // Two changes, then `g;` back through them and `g,` forward.
+    run("j shift-a", &view, cx);
+    cx.simulate_input("!");
+    run("escape j j 0 x", &view, cx);
+    run("g g", &view, cx);
+    run("g ;", &view, cx);
+    assert_eq!(cursor(&view, cx), (3, 0), "the last change");
+    run("g ;", &view, cx);
+    assert_eq!(cursor(&view, cx), (1, 3), "the one before");
+    run("g ;", &view, cx);
+    view.read_with(cx, |v, _| assert_eq!(v.status, "at the oldest change"));
+    run("g ,", &view, cx);
+    assert_eq!(cursor(&view, cx), (3, 0));
+    // `gi` inserts where insert mode was left: after the `!`.
+    run("g g g i", &view, cx);
+    cx.simulate_input("?");
+    assert_eq!(
+        run("escape", &view, cx),
+        "one a a\ntwo!?\nthree a a\noo foobar\n"
+    );
+    // `&` repeats `:s` on the cursor's line without `g`; `g&` everywhere with it.
+    run("g g", &view, cx);
+    ex("s/a/b/g", cx);
+    assert_eq!(text(&view, cx), "one b b\ntwo!?\nthree a a\noo foobar\n");
+    assert_eq!(
+        run("j j &", &view, cx),
+        "one b b\ntwo!?\nthree b a\noo foobar\n"
+    );
+    assert_eq!(
+        run("g &", &view, cx),
+        "one b b\ntwo!?\nthree b b\noo foobbr\n"
+    );
+    // `g*` finds the word inside others too; `*` only whole.
+    run("shift-g 0", &view, cx);
+    run("*", &view, cx);
+    assert_eq!(cursor(&view, cx), (3, 0), "only itself");
+    run("g *", &view, cx);
+    assert_eq!(cursor(&view, cx), (3, 4));
+}

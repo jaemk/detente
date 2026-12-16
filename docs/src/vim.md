@@ -28,6 +28,8 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `gt gT` | the next and previous tab |
 | `/ ? n N` | search forward, backward, repeat, repeat the other way |
 | `* #` | search for the word at the cursor, forward and backward |
+| `g* g#` | the same, also matching inside other words |
+| `g; g,` | the place of an older and newer change (or the count's) |
 | `m` + letter | set a mark |
 | `` ` `` + letter, `'` + letter | go to a mark, go to its line |
 | `ctrl-o ctrl-i` | back and forward through jumps |
@@ -35,6 +37,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `K` | show the hover at the cursor (NAVIGA-7) |
 | `] a`, `[ a` | next and previous agent activity |
 | `i`, `a` | insert before or after the cursor |
+| `gi` | insert where insert mode was last left |
 | `v`, `V`, `ctrl-v` | visual, visual line, and block visual mode |
 | `gv` | select the last visual selection again |
 | `y y`, `Y` | copy the cursor's line |
@@ -130,7 +133,7 @@ While the view itself has the focus (not its filter or a comment box): `j k` mov
 | `%s/...`, `3,$s/...`, `'<,'>s/...` | replace in every line, in lines 3 to the last, in the last visual selection's lines |
 | `noh` | nothing (searches are not highlighted) |
 
-`:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's. In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case. Any punctuation works in place of `/` (`s#a/b#c#`).
+`:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's. In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
 
 ## Rebinding
 

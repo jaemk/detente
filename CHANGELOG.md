@@ -12,6 +12,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A file tree row's right-click menu: Open, Open to the Side, Copy Path, Copy Relative Path, and Reveal in File Manager.
 - Vim: `ctrl-a` and `ctrl-x` add to and take from numbers, `gJ` joins lines as they are, and `gp` and `gP` put with the cursor after the text.
 - Vim: the conflict view's result editor is modal; `:w` applies the result and `:q` closes the editor.
+- Vim: `g;` and `g,` go through the places of changes, `gi` inserts where insert mode was left, `g*` and `g#` search inside words, and `&` and `g&` repeat the last `:s`.
 - An empty pane lists the last five repositories shown; click one to open it.
 - Vim block visual mode: `$` takes each line to its own end, and `A` then appends at each end.
 - A tab's right-click menu: Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree.
