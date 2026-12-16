@@ -444,6 +444,9 @@ fn offsets_of_lines_and_columns() {
     assert_eq!(code::offset_at(text, 1, 9), 7, "to the line's end");
     assert_eq!(code::offset_at(text, 2, 3), 8);
     assert_eq!(code::offset_at(text, 3, 0), 9);
+    // A line's end is before its `\r\n`, so typing there keeps the line break whole.
+    assert_eq!(code::offset_at("ab\r\ncd", 0, 9), 2);
+    assert_eq!(code::offset_at("ab\r\n\r\n", 1, 0), 4);
     assert_eq!(
         code::offset_at(text, 7, 0),
         text.len(),
