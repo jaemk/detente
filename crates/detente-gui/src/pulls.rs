@@ -302,7 +302,7 @@ impl Workspace {
         let Some(search) = list.search.as_mut() else {
             return;
         };
-        search.id += 1;
+        search.id = next_read();
         search.searching = true;
         let (id, open) = (search.id, search.open);
         let text = search.input.read(cx).value().to_string();
@@ -785,4 +785,11 @@ pub fn row_label(pull: &PullSummary) -> String {
         label.push_str(" draft");
     }
     label
+}
+
+/// A new id for a read of the list panel: ids are not reused by another list, so an answer
+/// for one repository's list is never taken for another's.
+pub(crate) fn next_read() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }

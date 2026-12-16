@@ -92,7 +92,7 @@ impl Workspace {
         };
         shown.loading = true;
         shown.error = None;
-        shown.read_id += 1;
+        shown.read_id = crate::pulls::next_read();
         let (number, read_id) = (shown.number, shown.read_id);
         let connect = cx.default_global::<GitHub>().clone();
         let read = cx.background_spawn(async move {
