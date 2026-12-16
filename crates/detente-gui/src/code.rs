@@ -1270,11 +1270,7 @@ impl CodeView {
     pub fn cancel_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choices.clear();
         self.close_find();
-        self.status = format!(
-            "{}:{}",
-            self.location.path.display(),
-            self.location.line + 1
-        );
+        self.status.clear();
         let editor = self.editor.focus_handle(cx);
         window.focus(&editor, cx);
     }
@@ -2232,13 +2228,41 @@ impl CodeView {
             });
         });
         self.location = to;
-        self.status = format!(
-            "{}:{}",
-            self.location.path.display(),
-            self.location.line + 1
-        );
+        // The status line shows where the cursor is.
+        self.status.clear();
         window.set_window_title(&self.title());
         true
+    }
+
+    /// Where the cursor is, as the status line shows it: `Ln 4, Col 9`, and how many
+    /// characters (or lines) are selected.
+    pub fn position_text(&self, cx: &App) -> String {
+        let editor = self.editor.read(cx);
+        // In vim's visual modes the cursor is on the selection's last character, where the
+        // editor's is after it.
+        let (line, column) = match self.vim.visual {
+            Some(visual) => detente_core::vim::line_column(&editor.text().to_string(), visual.head),
+            None => {
+                let at = editor.cursor_position();
+                (at.line as usize, at.character as usize)
+            }
+        };
+        let mut text = format!("Ln {}, Col {}", line + 1, column + 1);
+        let range = editor.selected_range();
+        if !range.is_empty() {
+            let selected = editor.text().to_string();
+            let selected = selected.get(range).unwrap_or_default();
+            // Whole lines end with their line break, which starts no line.
+            let body = selected.strip_suffix('\n').unwrap_or(selected);
+            text.push_str(&match selected.contains('\n') {
+                false => format!(" ({} selected)", selected.chars().count()),
+                true => match body.matches('\n').count() + 1 {
+                    1 => " (1 line selected)".into(),
+                    n => format!(" ({n} lines selected)"),
+                },
+            });
+        }
+        text
     }
 
     /// The cursor's location in the shown file.
@@ -2576,27 +2600,38 @@ impl Render for CodeView {
                             .text_color(info)
                             .child(format!("searching for {name}..."))
                     }))
-                    .when(errors + warnings > 0, |d| {
+                    .child({
                         let plural = |n: usize, what: &str| match n {
                             1 => format!("1 {what}"),
                             n => format!("{n} {what}s"),
                         };
                         let (danger, warning) = (cx.theme().danger, cx.theme().warning);
-                        d.child(
-                            h_flex()
-                                .ml_auto()
-                                .gap_3()
-                                .when(errors > 0, |d| {
-                                    d.child(div().text_color(danger).child(plural(errors, "error")))
-                                })
-                                .when(warnings > 0, |d| {
-                                    d.child(
-                                        div()
-                                            .text_color(warning)
-                                            .child(plural(warnings, "warning")),
-                                    )
-                                }),
-                        )
+                        h_flex()
+                            .ml_auto()
+                            .gap_3()
+                            .when(errors > 0, |d| {
+                                d.child(div().text_color(danger).child(plural(errors, "error")))
+                            })
+                            .when(warnings > 0, |d| {
+                                d.child(
+                                    div().text_color(warning).child(plural(warnings, "warning")),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("cursor-position")
+                                    .text_color(muted)
+                                    .cursor_pointer()
+                                    .hover(|d| d.text_color(fg))
+                                    .child(self.position_text(cx))
+                                    .tooltip(|window, cx| {
+                                        gpui::component::tooltip::Tooltip::new("Go to Line")
+                                            .build(window, cx)
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.go_to_line_start(window, cx)
+                                    })),
+                            )
                     }),
             )
     }
