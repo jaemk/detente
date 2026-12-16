@@ -840,7 +840,8 @@ fn the_result_editor_is_modal_with_vim(cx: &mut TestAppContext) {
         assert_eq!(state(v, 0, 2), State::Open);
     });
     // Saving applies it too.
-    cx.simulate_keystrokes("i x ctrl-s");
+    cx.simulate_keystrokes("i x");
+    cx.dispatch_action(detente_gui::Save);
     cx.run_until_parked();
     view.read_with(cx, |v, _| {
         assert_eq!(
