@@ -606,6 +606,8 @@ pub struct Vim {
 pub struct Register {
     pub text: String,
     pub linewise: bool,
+    /// Copied from block visual mode: its lines put down a column.
+    pub block: bool,
 }
 
 /// A command that takes the letter typed after it.
@@ -884,7 +886,13 @@ impl CodeView {
         let new: Vec<String> = match operator {
             Operator::Yank | Operator::Delete | Operator::Change => {
                 let copied: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
-                self.vim_store(&copied.join("\n"), false, operator == Operator::Yank, cx);
+                self.vim_store_as(
+                    &copied.join("\n"),
+                    false,
+                    true,
+                    operator == Operator::Yank,
+                    cx,
+                );
                 if operator == Operator::Yank {
                     self.status = "copied block".into();
                     self.vim_go(text, top_left, window, cx);
@@ -1626,6 +1634,18 @@ impl CodeView {
     /// it for a capital letter) and in the unnamed one, and copies it to the clipboard. A yank
     /// also sets register `0`. The register `_` keeps nothing.
     fn vim_store(&mut self, text: &str, linewise: bool, yank: bool, cx: &mut Context<Self>) {
+        self.vim_store_as(text, linewise, false, yank, cx);
+    }
+
+    /// `vim_store`, of a block when `block`.
+    fn vim_store_as(
+        &mut self,
+        text: &str,
+        linewise: bool,
+        block: bool,
+        yank: bool,
+        cx: &mut Context<Self>,
+    ) {
         let name = self.vim.register.take();
         if name == Some('_') {
             return;
@@ -1634,6 +1654,7 @@ impl CodeView {
         let mut kept = Register {
             text: text.to_owned(),
             linewise,
+            block,
         };
         if let Some(name) = name.filter(char::is_ascii_alphabetic) {
             let key = name.to_ascii_lowercase();
@@ -1648,6 +1669,7 @@ impl CodeView {
                 kept = Register {
                     text: joined,
                     linewise: old.linewise || linewise,
+                    block: false,
                 };
             }
             self.vim.registers.insert(key, kept.clone());
@@ -1666,6 +1688,7 @@ impl CodeView {
             Some(Register {
                 linewise: text.ends_with('\n'),
                 text,
+                block: false,
             })
         };
         match name.map(|n| n.to_ascii_lowercase()) {
@@ -1706,6 +1729,19 @@ impl CodeView {
         };
         let (mut text, mut at) = self.vim_at(cx);
         let mut before = before;
+        // A block outside visual mode goes down a column, one change.
+        if register.block && self.vim.visual.is_none() {
+            let (edits, cursor) = vim::paste_block(&text, at, &register.text, before, count);
+            self.editor.update(cx, |state, cx| {
+                for (pos, new) in edits.iter().rev() {
+                    state.set_selected_range_with_direction(*pos..*pos, false, cx);
+                    state.replace(new, window, cx);
+                }
+            });
+            let text = self.editor.read(cx).text().to_string();
+            self.vim_go(&text, cursor, window, cx);
+            return;
+        }
         if let Some(visual) = self.vim.visual.take() {
             let range = match visual.line {
                 true => vim::line_range(&text, visual.anchor, visual.head, Operator::Delete),
