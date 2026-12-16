@@ -46,10 +46,15 @@ in the `Workspace` key context:
 | Action | Keys |
 |--------|------|
 | CloseTab | secondary-w |
+| NextTab / PreviousTab | ctrl-tab, cmd-} or ctrl-pagedown / ctrl-shift-tab, cmd-{ or ctrl-pageup |
+| ShowTab1 ... ShowTab8 / ShowLastTab | secondary-1 ... secondary-8 / secondary-9 |
 | SplitRight | secondary-\ |
 | SplitDown | secondary-alt-\ |
 | NextPane / PreviousPane | secondary-k secondary-right / secondary-k secondary-left |
 | MoveTabToNextPane / MoveTabToPreviousPane | secondary-k shift-right / secondary-k shift-left |
+
+Tab keys act on the focused pane: the next and previous tab wrap, and a number past the pane's
+tabs shows its last. With vim mode on, `gt` and `gT` show the next and previous tab.
 
 A tab dragged onto another tab goes before it, in that pane or another; dragged onto a pane,
 it goes last. A pane left without tabs closes.

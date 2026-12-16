@@ -116,6 +116,28 @@ actions!(
         Cancel,
         /// Close the focused pane's shown tab (WORKSP-2).
         CloseTab,
+        /// Show the focused pane's next tab, wrapping.
+        NextTab,
+        /// Show the focused pane's previous tab, wrapping.
+        PreviousTab,
+        /// Show the focused pane's first tab.
+        ShowTab1,
+        /// Show the focused pane's second tab.
+        ShowTab2,
+        /// Show the focused pane's third tab.
+        ShowTab3,
+        /// Show the focused pane's fourth tab.
+        ShowTab4,
+        /// Show the focused pane's fifth tab.
+        ShowTab5,
+        /// Show the focused pane's sixth tab.
+        ShowTab6,
+        /// Show the focused pane's seventh tab.
+        ShowTab7,
+        /// Show the focused pane's eighth tab.
+        ShowTab8,
+        /// Show the focused pane's last tab.
+        ShowLastTab,
         /// Move the focused pane's shown tab into a new pane to the right.
         SplitRight,
         /// Move the focused pane's shown tab into a new pane below.
@@ -418,6 +440,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
         KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
+        KeyBinding::new(secondary("cmd-p", "ctrl-p"), FindEverywhere, w),
         KeyBinding::new(secondary("cmd-o", "ctrl-o"), OpenFile, w),
         KeyBinding::new(secondary("cmd-k cmd-o", "ctrl-k ctrl-o"), OpenFolder, w),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), Problems, w),
@@ -434,6 +457,19 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, w),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
+        KeyBinding::new("ctrl-tab", NextTab, w),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, w),
+        KeyBinding::new(secondary("cmd-}", "ctrl-pagedown"), NextTab, w),
+        KeyBinding::new(secondary("cmd-{", "ctrl-pageup"), PreviousTab, w),
+        KeyBinding::new(secondary("cmd-1", "ctrl-1"), ShowTab1, w),
+        KeyBinding::new(secondary("cmd-2", "ctrl-2"), ShowTab2, w),
+        KeyBinding::new(secondary("cmd-3", "ctrl-3"), ShowTab3, w),
+        KeyBinding::new(secondary("cmd-4", "ctrl-4"), ShowTab4, w),
+        KeyBinding::new(secondary("cmd-5", "ctrl-5"), ShowTab5, w),
+        KeyBinding::new(secondary("cmd-6", "ctrl-6"), ShowTab6, w),
+        KeyBinding::new(secondary("cmd-7", "ctrl-7"), ShowTab7, w),
+        KeyBinding::new(secondary("cmd-8", "ctrl-8"), ShowTab8, w),
+        KeyBinding::new(secondary("cmd-9", "ctrl-9"), ShowLastTab, w),
         KeyBinding::new(secondary("cmd-\\", "ctrl-\\"), SplitRight, w),
         KeyBinding::new(secondary("cmd-alt-\\", "ctrl-alt-\\"), SplitDown, w),
         KeyBinding::new(
@@ -666,6 +702,9 @@ pub fn menus() -> Vec<Menu> {
         menu(
             "Window",
             vec![
+                MenuItem::action("Next Tab", NextTab),
+                MenuItem::action("Previous Tab", PreviousTab),
+                MenuItem::separator(),
                 MenuItem::action("Split Right", SplitRight),
                 MenuItem::action("Split Down", SplitDown),
                 MenuItem::action("Next Pane", NextPane),
