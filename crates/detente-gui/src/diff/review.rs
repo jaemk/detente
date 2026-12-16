@@ -124,12 +124,8 @@ impl DiffView {
         if self.diff.rows.is_empty() {
             return Err("no lines to comment on".into());
         }
-        let rows = self.selected_rows();
-        if self.drafting.as_ref() != Some(&rows) {
-            self.draft
-                .update(cx, |state, cx| state.set_value("", window, cx));
-        }
-        self.drafting = Some(rows);
+        // The box keeps its text: Cancel and posting clear it.
+        self.drafting = Some(self.selected_rows());
         self.lay_out();
         if let Some(item) = self.items.iter().position(|item| *item == Item::Draft) {
             self.reveal_item_later(item, window);
@@ -139,9 +135,11 @@ impl DiffView {
         Ok(())
     }
 
-    /// Closes the new comment box.
+    /// Closes the new comment box, dropping its text.
     pub fn close_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drafting = None;
+        self.draft
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.lay_out();
         window.focus(&self.focus, cx);
         cx.notify();
@@ -241,6 +239,8 @@ impl DiffView {
                         }
                         if this.drafting == Some(rows) {
                             this.drafting = None;
+                            this.draft
+                                .update(cx, |state, cx| state.set_value("", window, cx));
                         }
                         this.lay_out();
                         window.focus(&this.focus, cx);
