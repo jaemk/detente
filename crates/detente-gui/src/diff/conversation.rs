@@ -15,7 +15,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use super::{DiffView, GitHub, Item};
+use super::{DiffView, Item};
 
 /// The color of check or review state `state`.
 fn state_color(state: &str, cx: &App) -> Hsla {
@@ -159,10 +159,12 @@ impl DiffView {
         self.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = super::writer(&self.writes, cx);
         let sent = cx.background_spawn(async move { connect.0()?.add_comment(&pull, &body) });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 match result {

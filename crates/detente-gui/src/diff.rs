@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
@@ -97,6 +98,23 @@ pub enum Item {
     Notes(Vec<u64>),
     /// Side by side, a removed row beside the added row across from it; either can be absent.
     Pair(Option<usize>, Option<usize>),
+}
+
+/// The GitHub client for a write, and what the write holds until it is done: a view's
+/// [`DiffView::writes`].
+pub(crate) fn writer(writes: &Rc<std::cell::Cell<u64>>, cx: &mut App) -> (GitHub, Writing) {
+    writes.set(writes.get() + 1);
+    let connect = cx.default_global::<GitHub>().clone();
+    (connect, Writing(writes.clone()))
+}
+
+/// Held by a write to GitHub while it runs; counts its end.
+pub(crate) struct Writing(Rc<std::cell::Cell<u64>>);
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() + 1);
+    }
 }
 
 /// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
@@ -227,6 +245,9 @@ pub struct DiffView {
     pub unresolved_only: bool,
     /// Whether the pull request is being read again.
     pub refreshing: bool,
+    /// Counts each write to GitHub's start and end, and is held by each write in flight: a
+    /// refresh that read the pull request while one ran may be missing it.
+    writes: Rc<std::cell::Cell<u64>>,
     /// When GitHub last said the pull request changed, to tell when it did again.
     pub updated_seen: Option<String>,
     /// Whether a change on GitHub waits for what held it (see [`DiffView::polled`]) to end.
@@ -497,6 +518,7 @@ impl DiffView {
             panel_threads: HashSet::new(),
             unresolved_only: false,
             refreshing: false,
+            writes: Rc::default(),
             updated_seen: None,
             held: false,
             polling: false,
@@ -695,17 +717,21 @@ impl DiffView {
             self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
             cx.notify();
         } else {
+            // A read that fails keeps the baseline from before this answer, so the next
+            // check tries again.
+            self.updated_seen = Some(seen);
             let _ = self.refresh_pull(window, cx);
         }
     }
 
     /// Whether reading the pull request again now would drop something the user is in the
-    /// middle of.
+    /// middle of, or miss a write still running.
     fn holds_refresh(&self) -> bool {
         self.full_range.is_some()
             || self.replying.is_some()
             || self.drafting.is_some()
             || self.sending
+            || Rc::strong_count(&self.writes) > 1
     }
 
     /// Reads the pull request again when a held change (see [`DiffView::polled`]) is no
@@ -731,8 +757,10 @@ impl DiffView {
         let (root, url) = (self.repo.root().to_path_buf(), pull.url.clone());
         self.refreshing = true;
         self.held = false;
-        // What this reads sets the baseline again (or, without it, the next check).
-        self.updated_seen = None;
+        let writes = self.writes.get();
+        // What this reads sets the baseline again (or, without it, the next check); a read
+        // that fails keeps the old one, so the next check tries again.
+        let seen = self.updated_seen.take();
         self.sync_error = None;
         self.notice = None;
         cx.notify();
@@ -743,9 +771,23 @@ impl DiffView {
             let loaded = loaded.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.refreshing = false;
+                // A write ran meanwhile: what was read may be from before it, and would undo
+                // what the view shows of it. Read again once no write runs.
+                if loaded.is_ok() && this.writes.get() != writes {
+                    this.updated_seen = this.updated_seen.take().or(seen);
+                    match Rc::strong_count(&this.writes) > 1 {
+                        true => this.held = true,
+                        false => {
+                            let _ = this.refresh_pull(window, cx);
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
                 let shown = loaded
                     .and_then(|loaded| this.update_pull(loaded.pull, loaded.base, window, cx));
                 if let Err(error) = shown {
+                    this.updated_seen = this.updated_seen.take().or(seen);
                     this.sync_error = Some(format!("could not refresh: {error}"));
                 }
                 cx.notify();
@@ -2088,15 +2130,23 @@ impl DiffView {
         file.viewed = now;
         self.sync_error = None;
         cx.notify();
-        let (id, connect) = (pull.id.clone(), cx.default_global::<GitHub>().clone());
+        let (connect, writing) = writer(&self.writes, cx);
+        let id = pull.id.clone();
         let path = shown.clone();
         let sent = cx.background_spawn(async move { connect.0()?.set_viewed(&id, &path, viewed) });
         let number = pull.number;
         cx.spawn(async move |this, cx| {
-            let Err(error) = sent.await else {
+            let sent = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
+            let Err(error) = sent else {
                 let did = Did::Viewed { number, viewed };
                 let path = Some(PathBuf::from(&shown));
-                let _ = this.update(cx, |_, cx| cx.emit(UserDid { path, did }));
+                let _ = this.update(cx, |_, cx| {
+                    cx.emit(UserDid { path, did });
+                    // A refresh held for the write runs now.
+                    cx.notify();
+                });
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -2185,12 +2235,19 @@ impl DiffView {
         self.lay_out();
         self.sync_error = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = writer(&self.writes, cx);
         let thread = id.clone();
         let sent = cx.background_spawn(async move { connect.0()?.set_resolved(&thread, resolved) });
         cx.spawn(async move |this, cx| {
-            let Err(error) = sent.await else {
-                let _ = this.update(cx, |_, cx| cx.emit(done));
+            let sent = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
+            let Err(error) = sent else {
+                let _ = this.update(cx, |_, cx| {
+                    cx.emit(done);
+                    // A refresh held for the write runs now.
+                    cx.notify();
+                });
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -2271,7 +2328,7 @@ impl DiffView {
         self.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = writer(&self.writes, cx);
         let sent = cx.background_spawn(async move {
             connect.0()?.commit_file(
                 &repository,
@@ -2284,6 +2341,8 @@ impl DiffView {
         });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(oid) => {
@@ -2402,7 +2461,7 @@ impl DiffView {
         self.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, writing) = writer(&self.writes, cx);
         let thread = id.clone();
         let sent = cx.background_spawn(async move {
             if in_review {
@@ -2418,6 +2477,8 @@ impl DiffView {
         });
         cx.spawn_in(window, async move |this, cx| {
             let (review, result) = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
