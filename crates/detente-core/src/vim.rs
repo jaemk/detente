@@ -492,6 +492,10 @@ pub enum Operator {
     Uppercase,
     /// `g~`: swaps the case of each letter.
     ToggleCase,
+    /// `gc`: comments the lines out, or back in when all are.
+    Comment,
+    /// `=`: indents the lines from the line above them and their brackets.
+    Reindent,
 }
 
 impl Operator {
@@ -502,7 +506,10 @@ impl Operator {
 
     /// Whether the operator works on the whole lines of what it covers.
     pub fn linewise(self) -> bool {
-        matches!(self, Operator::Indent | Operator::Outdent)
+        matches!(
+            self,
+            Operator::Indent | Operator::Outdent | Operator::Comment | Operator::Reindent
+        )
     }
 }
 
@@ -561,8 +568,186 @@ pub fn rewrite(covered: &str, operator: Operator, unit: &str) -> Option<String> 
                 })
                 .collect()
         }
-        Operator::Delete | Operator::Change | Operator::Yank => return None,
+        Operator::Delete
+        | Operator::Change
+        | Operator::Yank
+        | Operator::Comment
+        | Operator::Reindent => return None,
     })
+}
+
+/// The line (from 0) and character column of byte `at` of `text`.
+pub fn line_column(text: &str, at: usize) -> (usize, usize) {
+    let before = &text[..at.min(text.len())];
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    (
+        before.matches('\n').count(),
+        before[start..].chars().count(),
+    )
+}
+
+/// The byte of character `column` of line `line` of `text`, or the line's end when it is
+/// shorter; `None` past the last line.
+pub fn line_byte(text: &str, line: usize, column: usize) -> Option<usize> {
+    let start = match line {
+        0 => 0,
+        line => text.match_indices('\n').nth(line - 1)?.0 + 1,
+    };
+    let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+    Some(
+        text[start..end]
+            .char_indices()
+            .nth(column)
+            .map_or(end, |(i, _)| start + i),
+    )
+}
+
+/// A block visual selection from byte `anchor` to byte `head` of `text`: for each line from
+/// the first's to the last's, the bytes of its characters between the two columns, both in.
+/// A line too short to reach the left column has an empty range at its end.
+pub fn block_ranges(text: &str, anchor: usize, head: usize) -> Vec<std::ops::Range<usize>> {
+    let (a, b) = (line_column(text, anchor), line_column(text, head));
+    let (left, right) = (a.1.min(b.1), a.1.max(b.1));
+    (a.0.min(b.0)..=a.0.max(b.0))
+        .filter_map(|line| {
+            let start = line_byte(text, line, left)?;
+            let end = line_byte(text, line, right + 1)?;
+            Some(start..end)
+        })
+        .collect()
+}
+
+/// How a file's lines are commented, by its name: the text before a line and after it (empty
+/// for line comments). `None` for a file of a kind not known.
+pub fn comment_style(path: &std::path::Path) -> Option<(&'static str, &'static str)> {
+    let name = path.file_name()?.to_str()?;
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    let hash = [
+        "Makefile",
+        "Dockerfile",
+        "Containerfile",
+        ".gitignore",
+        ".gitattributes",
+    ];
+    if hash.contains(&name) {
+        return Some(("#", ""));
+    }
+    Some(match extension.to_ascii_lowercase().as_str() {
+        "rs" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "js" | "jsx" | "mjs" | "cjs"
+        | "ts" | "tsx" | "mts" | "cts" | "go" | "java" | "kt" | "kts" | "swift" | "scala"
+        | "cs" | "dart" | "zig" | "proto" | "php" | "groovy" | "gradle" | "v" | "sv" | "jsonc"
+        | "glsl" | "wgsl" | "m" | "mm" | "fs" | "fsx" | "sol" => ("//", ""),
+        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "rb" | "pl" | "pm" | "toml" | "yaml"
+        | "yml" | "r" | "ex" | "exs" | "nix" | "cmake" | "conf" | "tf" | "hcl" | "ps1" | "jl"
+        | "awk" | "mk" | "dockerfile" | "env" | "cfg" | "properties" | "gitignore" => ("#", ""),
+        "sql" | "lua" | "hs" | "elm" | "ada" | "adb" | "ads" => ("--", ""),
+        "lisp" | "el" | "clj" | "cljs" | "scm" | "rkt" | "asm" | "s" | "ini" => (";", ""),
+        "tex" | "sty" | "erl" | "hrl" => ("%", ""),
+        "vim" => ("\"", ""),
+        "css" | "scss" | "less" => ("/*", "*/"),
+        "html" | "htm" | "xml" | "svg" | "md" | "markdown" | "vue" | "svelte" => ("<!--", "-->"),
+        _ => return None,
+    })
+}
+
+/// `gc` over `covered`, whole lines: when every line that is not blank is commented with
+/// `style` (see [`comment_style`]), takes the comments out; else comments each such line,
+/// after the least indentation among them.
+pub fn toggle_comment(covered: &str, (before, after): (&str, &str)) -> String {
+    let lines: Vec<&str> = covered.split_inclusive('\n').collect();
+    let body = |line: &'_ str| -> (String, String) {
+        let end = line.len() - line.trim_end_matches(['\n', '\r']).len();
+        let (text, end) = line.split_at(line.len() - end);
+        (text.to_owned(), end.to_owned())
+    };
+    let filled = || lines.iter().filter(|l| !l.trim().is_empty());
+    let commented = |line: &str| {
+        let text = line.trim();
+        text.starts_with(before)
+            && text.ends_with(after)
+            && text.len() >= before.len() + after.len()
+    };
+    if filled().clone().next().is_none() {
+        return covered.to_owned();
+    }
+    if filled().all(|line| commented(line)) {
+        return lines
+            .iter()
+            .map(|line| {
+                if line.trim().is_empty() {
+                    return (*line).to_owned();
+                }
+                let (text, end) = body(line);
+                let indent = &text[..text.len() - text.trim_start().len()];
+                let inner = &text.trim()[before.len()..text.trim().len() - after.len()];
+                let inner = inner.strip_prefix(' ').unwrap_or(inner);
+                let inner = match after.is_empty() {
+                    true => inner,
+                    false => inner.strip_suffix(' ').unwrap_or(inner),
+                };
+                format!("{indent}{inner}{end}")
+            })
+            .collect();
+    }
+    let least = filled()
+        .map(|line| line.len() - line.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    lines
+        .iter()
+        .map(|line| {
+            if line.trim().is_empty() {
+                return (*line).to_owned();
+            }
+            let (text, end) = body(line);
+            let (indent, rest) = text.split_at(least.min(text.len()));
+            match after.is_empty() {
+                true => format!("{indent}{before} {rest}{end}"),
+                false => format!("{indent}{before} {rest} {after}{end}"),
+            }
+        })
+        .collect()
+}
+
+/// `=` over the whole lines `range` of `text`: each line not blank gets the indentation of the
+/// line not blank above it, a `unit` more when that one ends with an opening bracket, and a
+/// `unit` less when it starts with a closing one. Blank lines are emptied. The new text of the
+/// lines.
+pub fn reindent(text: &str, range: std::ops::Range<usize>, unit: &str) -> String {
+    let indent_of = |line: &str| line[..line.len() - line.trim_start().len()].to_owned();
+    let mut above = text[..range.start]
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map(|line| (indent_of(line), line.trim_end().to_owned()));
+    let mut out = String::with_capacity(range.len());
+    for line in text[range].split_inclusive('\n') {
+        let end = &line[line.trim_end_matches(['\n', '\r']).len()..];
+        let body = line.trim();
+        if body.is_empty() {
+            out.push_str(end);
+            continue;
+        }
+        let mut indent = match &above {
+            None => String::new(),
+            Some((indent, last)) if last.ends_with(['{', '(', '[']) => format!("{indent}{unit}"),
+            Some((indent, _)) => indent.clone(),
+        };
+        if body.starts_with(['}', ')', ']']) {
+            match indent.strip_suffix(unit) {
+                Some(less) => indent.truncate(less.len()),
+                None => indent.clear(),
+            }
+        }
+        out.push_str(&indent);
+        out.push_str(body);
+        out.push_str(end);
+        above = Some((indent, body.to_owned()));
+    }
+    out
 }
 
 /// A text object: what `iw`, `a(`, `i"` and the like cover.
@@ -1284,6 +1469,56 @@ pub fn change(before: &str, after: &str) -> Option<Change> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks_are_columns_of_lines() {
+        let text = "abcdef\nab\nabcdef\n";
+        let get = |anchor, head| -> Vec<&str> {
+            block_ranges(text, anchor, head)
+                .into_iter()
+                .map(|r| &text[r])
+                .collect()
+        };
+        assert_eq!(get(1, 13), ["bcd", "b", "bcd"], "b to the third line's d");
+        assert_eq!(get(13, 1), ["bcd", "b", "bcd"], "either way");
+        assert_eq!(get(4, 14), ["e", "", "e"], "a short line has nothing");
+        assert_eq!(block_ranges(text, 4, 14)[1], 9..9, "at its end");
+        assert_eq!(line_column(text, 8), (1, 1));
+        assert_eq!(line_byte(text, 1, 9), Some(9));
+        assert_eq!(line_byte(text, 9, 0), None);
+    }
+
+    #[test]
+    fn comments_lines_in_and_out() {
+        let rust = comment_style(std::path::Path::new("src/lib.rs")).unwrap();
+        let text = "    a\n\n      b\n";
+        let commented = toggle_comment(text, rust);
+        assert_eq!(commented, "    // a\n\n    //   b\n");
+        assert_eq!(toggle_comment(&commented, rust), text);
+        // Some commented, some not: all are commented.
+        assert_eq!(toggle_comment("// a\nb\n", rust), "// // a\n// b\n");
+        let html = comment_style(std::path::Path::new("index.html")).unwrap();
+        assert_eq!(toggle_comment("<p>\n", html), "<!-- <p> -->\n");
+        assert_eq!(toggle_comment("<!-- <p> -->\n", html), "<p>\n");
+        assert_eq!(
+            comment_style(std::path::Path::new("Makefile")),
+            Some(("#", ""))
+        );
+        assert_eq!(comment_style(std::path::Path::new("notes.unknown")), None);
+    }
+
+    #[test]
+    fn reindents_from_the_line_above() {
+        let text = "fn f() {\nlet a = [\n1,\n  ];\n        }\n";
+        assert_eq!(
+            reindent(text, 0..text.len(), "    "),
+            "fn f() {\n    let a = [\n        1,\n    ];\n}\n"
+        );
+        // From the line above the range.
+        let text = "  if x {\ny\n";
+        assert_eq!(reindent(text, 9..text.len(), "  "), "    y\n");
+        assert_eq!(reindent("a\n   \nb", 0..7, "\t"), "a\n\nb");
+    }
 
     #[test]
     fn big_words_and_backward_word_ends() {

@@ -253,6 +253,9 @@ pub(crate) fn style_color(style: Style, theme: &gpui::component::Theme) -> Hsla 
 /// labeled with [`badge`], and a mark on the scrollbar.
 struct Decorations {
     fills: RangeDecorationCollection,
+    /// The fills of a vim block selection, and their ranges.
+    block: RangeDecorationCollection,
+    block_shown: RefCell<Vec<std::ops::Range<usize>>>,
     /// The whole-line highlights, as bands across the editor.
     bands: Rc<Bands>,
     gutter: GutterDecorationCollection,
@@ -449,17 +452,25 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        let vim_search = crate::vim::search_box(window, cx);
         let vim_keys = {
             let view = cx.entity().downgrade();
             let focus = gpui::Focusable::focus_handle(editor.read(cx), cx);
+            let search = gpui::Focusable::focus_handle(vim_search.read(cx), cx);
             cx.intercept_keystrokes(move |event, window, cx| {
-                if !focus.is_focused(window) {
+                let in_editor = focus.is_focused(window);
+                if !in_editor && !search.is_focused(window) {
                     return;
                 }
                 let _ = view.update(cx, |this, cx| {
-                    if this.vim_on(cx) {
+                    if !this.vim_on(cx) {
+                        return;
+                    }
+                    if in_editor {
                         this.vim_record(&event.keystroke, cx);
                     }
+                    // A macro has the keys typed in the search box too.
+                    this.vim_macro_key(&event.keystroke);
                 });
             })
         };
@@ -484,6 +495,8 @@ impl CodeView {
             state.create_line_decorations_collection(bands.clone(), cx);
             Decorations {
                 fills: state.create_range_decorations_collection(Vec::new(), cx),
+                block: state.create_range_decorations_collection(Vec::new(), cx),
+                block_shown: RefCell::default(),
                 bands: bands.clone(),
                 gutter,
                 ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
@@ -528,7 +541,7 @@ impl CodeView {
             notes,
             vim: Default::default(),
             _vim_keys: [vim_keys, vim_done],
-            vim_search: crate::vim::search_box(window, cx),
+            vim_search,
             line_box: line_box(window, cx),
             going_to_line: false,
             peek: None,
@@ -1823,6 +1836,22 @@ impl CodeView {
             .collect()
     }
 
+    /// The ranges of the vim block selection filled.
+    pub(crate) fn vim_block_shown(&self) -> std::cell::Ref<'_, Vec<std::ops::Range<usize>>> {
+        self.decorations.block_shown.borrow()
+    }
+
+    /// Fills `ranges` of the vim block selection with `fills`.
+    pub(crate) fn set_vim_block(
+        &mut self,
+        ranges: Vec<std::ops::Range<usize>>,
+        fills: Vec<RangeDecoration>,
+        cx: &mut Context<Self>,
+    ) {
+        *self.decorations.block_shown.borrow_mut() = ranges;
+        self.decorations.block.set(fills, cx);
+    }
+
     /// The byte ranges filled under the text: the highlights of some columns.
     pub fn fills(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
         self.decorations.fills.get_ranges(cx)
@@ -2346,6 +2375,7 @@ pub fn relative_number(number: usize, cursor: usize) -> usize {
 
 impl Render for CodeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.vim_paint_block(cx);
         let theme = cx.theme();
         let (bg, fg, border, muted, info) = (
             theme.background,

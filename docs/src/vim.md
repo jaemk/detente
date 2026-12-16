@@ -35,7 +35,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `K` | show the hover at the cursor (NAVIGA-7) |
 | `] a`, `[ a` | next and previous agent activity |
 | `i`, `a` | insert before or after the cursor |
-| `v`, `V` | visual and visual line mode |
+| `v`, `V`, `ctrl-v` | visual, visual line, and block visual mode |
 | `gv` | select the last visual selection again |
 | `y y`, `Y` | copy the cursor's line |
 | `~` | swap the case of the cursor's character and move past it |
@@ -54,6 +54,8 @@ A change for `u` and `.` runs from one normal mode command to the next, so `cw` 
 
 Motions and searches move one end of the selection, and a text object (`iw`, `a(`, ...) selects it. `o` moves the cursor to the other end, `y` copies and returns to normal mode, `d` and `c` delete and change the selection, `>` and `<` indent it, and `u`, `U`, and `~` lowercase, uppercase, and swap its case. Escape, or the mode's own key, leaves the mode.
 
+Block visual mode (`ctrl-v`) selects the same columns on each line between the cursor and where the mode started. `d`, `x`, `c`, `y`, and the case operators work on each line's part; `>`, `<`, `gc`, and `=` on the whole lines. `I` and `A` insert before or after the block in its first line, and on escape the text typed goes in the other lines too (`A` fills a short line with spaces to reach the block). A copied block puts as plain text.
+
 ## Operators
 
 | Keys | Does |
@@ -63,6 +65,8 @@ Motions and searches move one end of the selection, and a text object (`iw`, `a(
 | `y` | copy |
 | `>`, `<` | indent, outdent the lines by one level |
 | `gu`, `gU`, `g~` | lowercase, uppercase, swap case |
+| `gc` | comment the lines out, or back in when all are (`gcc` the cursor's line) |
+| `=` | indent the lines from the line above and their brackets (`==` the cursor's line) |
 
 An operator works on what the motion, search, mark, or text object typed after it covers (`dt)`, `d/end` then enter, `` y`a ``, `d'a`, `dL`), and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
 
@@ -87,6 +91,12 @@ On a work tree file, `d` deletes and `c` changes (deletes, then enters insert mo
 - A count before the operator and one after multiply: `2d3w` deletes six words.
 
 What they remove is copied to the clipboard and kept in the unnamed register. On a revision's file they (and every operator but `y`) do nothing and say it is read-only.
+
+## Macros
+
+`q` and a letter or digit records the keys typed next, including searches and ex commands, until `q` again. `@` and the register types them (`3@a` three times), and `@@` the last one played. Macros are kept apart from the text registers, for the view's life.
+
+`gc` knows comments by file extension (`//`, `#`, `--`, `;`, `%`, `"`, and `/* */` or `<!-- -->` around the line for CSS, HTML, XML, and Markdown); other files say so in the status line. `=` does not know a language's rules: each line gets the indentation of the line above it, a level more after an opening bracket and a level less before a closing one.
 
 ## Put and registers
 
@@ -132,4 +142,4 @@ l = ""
 
 ## Not built yet
 
-Block visual mode (`ctrl-v`), macros (`q`), `gc` and `=`, and vim keys in the conflict view.
+Blockwise puts, `$` in block visual mode, and modal editing in the conflict view's result editor.

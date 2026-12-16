@@ -2080,3 +2080,132 @@ fn vim_insert_ctrl_o_runs_one_command(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "!?two\n");
 }
+
+#[gpui::test]
+fn vim_comment_and_reindent(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    // `b` is not indented, `}` too much.
+    std::fs::write(dir.path().join("c.rs"), "fn a() {\nb();\n    c();\n    }\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("c.rs", 0, 0));
+    vim(cx);
+    let run = |keys: &str, view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(view, cx)
+    };
+    assert_eq!(
+        run("g g = shift-g", &view, cx),
+        "fn a() {\n    b();\n    c();\n}\n"
+    );
+    assert_eq!(
+        run("j g c c", &view, cx),
+        "fn a() {\n    // b();\n    c();\n}\n"
+    );
+    assert_eq!(
+        run("g c j", &view, cx),
+        "fn a() {\n    // // b();\n    // c();\n}\n"
+    );
+    assert_eq!(run("u u", &view, cx), "fn a() {\n    b();\n    c();\n}\n");
+    assert_eq!(
+        run("shift-v j g c", &view, cx),
+        "fn a() {\n    // b();\n    // c();\n}\n"
+    );
+    assert_eq!(
+        run("g c j", &view, cx),
+        "fn a() {\n    b();\n    c();\n}\n",
+        "back in"
+    );
+    run("0 i space space escape", &view, cx);
+    assert_eq!(run("= =", &view, cx), "fn a() {\n    b();\n    c();\n}\n");
+}
+
+#[gpui::test]
+fn vim_comment_needs_a_known_file_type(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("c.unknown"), "x\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("c.unknown", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("g c c");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "x\n");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "no comment known for c.unknown")
+    });
+}
+
+#[gpui::test]
+fn vim_macros_record_and_play(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("m.txt"), "a\nb\nc\nd\ne\nf\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("m.txt", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("q q");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "recording @q"));
+    cx.simulate_keystrokes("shift-a ; escape j q");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.status, "recorded @q"));
+    assert_eq!(text(&view, cx), "a;\nb\nc\nd\ne\nf\n");
+    cx.simulate_keystrokes("@ q");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "a;\nb;\nc\nd\ne\nf\n");
+    cx.simulate_keystrokes("2 @ @");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "a;\nb;\nc;\nd;\ne\nf\n");
+    // A search typed in a macro is in it.
+    cx.simulate_keystrokes("q w / f");
+    cx.simulate_keystrokes("enter x q g g @ w");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "a;\nb;\nc;\nd;\ne\n\n");
+    cx.simulate_keystrokes("@ z");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "no macro in @z"));
+}
+
+#[gpui::test]
+fn vim_block_visual_mode(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "abcdef\nab\nabcdef\nabcdef\n";
+    std::fs::write(dir.path().join("b.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("b.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(view, cx)
+    };
+    run("l ctrl-v j j l l", &view, cx);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("VISUAL BLOCK"));
+        assert_eq!(v.vim_block_fills(), [1..4, 8..9, 11..14]);
+    });
+    assert_eq!(run("d", &view, cx), "aef\na\naef\nabcdef\n");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("NORMAL"));
+        assert!(v.vim_block_fills().is_empty(), "the fills go with the mode");
+    });
+    assert_eq!(cursor(&view, cx), (0, 1));
+    assert_eq!(run("u", &view, cx), source);
+
+    // `I` and `A` type on each line; `A` fills a short line to the block's edge.
+    run("g g 0 l ctrl-v j j shift-i X Y", &view, cx);
+    assert_eq!(
+        run("escape", &view, cx),
+        "aXYbcdef\naXYb\naXYbcdef\nabcdef\n"
+    );
+    assert_eq!(run("u", &view, cx), source, "one change");
+    run("g g 0 l ctrl-v j j l shift-a !", &view, cx);
+    assert_eq!(run("escape", &view, cx), "abc!def\nab !\nabc!def\nabcdef\n");
+    run("u g g 0 ctrl-v j c Z", &view, cx);
+    assert_eq!(run("escape", &view, cx), "Zbcdef\nZb\nabcdef\nabcdef\n");
+    assert_eq!(run("u", &view, cx), source);
+
+    // Case, and copying.
+    assert_eq!(
+        run("g g 0 ctrl-v j j l shift-u", &view, cx),
+        "ABcdef\nAB\nABcdef\nabcdef\n"
+    );
+    run("u ctrl-v j l y", &view, cx);
+    view.read_with(cx, |v, _| assert_eq!(v.status, "copied block"));
+    // `gv` selects the block again.
+    run("g v", &view, cx);
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("VISUAL BLOCK")));
+}
