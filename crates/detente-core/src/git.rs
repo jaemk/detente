@@ -353,7 +353,10 @@ impl Repo {
 
     /// Marks `path` resolved by staging its work tree contents.
     pub fn add(&self, path: &Path) -> Result<(), Error> {
-        self.git(&["add", "--", &path.to_string_lossy()]).map(drop)
+        // The path as it is, not a pattern: `[id].tsx` is not `i.tsx` or `d.tsx`.
+        let path = path.to_string_lossy();
+        self.git(&["--literal-pathspecs", "add", "--", &path])
+            .map(drop)
     }
 }
 
@@ -478,6 +481,26 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn add_takes_paths_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let ok = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(d)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        for name in ["[id].tsx", "d.tsx", ":x", "x"] {
+            std::fs::write(d.join(name), "a\n").unwrap();
+        }
+        let repo = Repo::at(d);
+        repo.add(Path::new("[id].tsx")).unwrap();
+        repo.add(Path::new(":x")).unwrap();
+        let staged = repo.git(&["diff", "--cached", "--name-only"]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&staged), ":x\n[id].tsx\n");
+    }
 
     #[test]
     fn reads_a_commit_and_its_parent() {

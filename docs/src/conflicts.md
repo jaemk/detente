@@ -51,6 +51,6 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 
 `secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) in the conflicts window goes to that code view again.
 
-While a merge, rebase, cherry-pick, or revert is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them. Abort asks again first, since the resolutions are lost.
+While a merge, rebase, cherry-pick, or revert is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them. A conflict that is not a text merge (a file changed on one side and deleted on the other, or a binary file) is resolved with git first: Continue names it. Skip and Abort ask again first, since the resolutions are lost.
 
 Not built yet: non-text conflicts (delete/modify, rename/rename, binary).
