@@ -2304,15 +2304,25 @@ impl Workspace {
             .size_full()
             .min_w_0()
             .min_h_0()
-            // A left click focuses the pane; the menu of a right click and a middle click act
-            // on what they are on, and the keys stay where they were.
+            // A click focuses the pane. A left click in a view gives it the keys itself; any
+            // other button (a tab's menu, a middle click) gives them to the pane's shown view,
+            // so the keys and the focused pane stay together.
             .capture_any_mouse_down(cx.listener(
                 move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    if event.button == gpui::MouseButton::Left && this.focused != id {
-                        this.focused = id;
-                        this.refresh_title(window, cx);
-                        cx.notify();
+                    if this.focused == id {
+                        return;
                     }
+                    this.focused = id;
+                    this.refresh_title(window, cx);
+                    let shown = (this.panes().into_iter())
+                        .find(|p| p.id == id)
+                        .map(|p| p.active);
+                    if event.button != gpui::MouseButton::Left
+                        && let Some(index) = shown
+                    {
+                        this.activate(id, index, window, cx);
+                    }
+                    cx.notify();
                 },
             ))
             .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(primary.opacity(0.08)))
