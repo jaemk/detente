@@ -1447,7 +1447,9 @@ impl CodeView {
         }
         if append {
             let (text, at) = self.vim_at(cx);
-            let next = text[at.min(text.len())..].chars().next();
+            let after = &text[at.min(text.len())..];
+            // Not past a line break, nor the `\r` of a `\r\n` one.
+            let next = after.chars().next().filter(|_| !after.starts_with("\r\n"));
             if let Some(c) = next.filter(|c| *c != '\n') {
                 self.vim_go(&text, at + c.len_utf8(), window, cx);
             }

@@ -164,9 +164,10 @@ impl<'a> Cursor<'a> {
     }
 
     /// The last place the cursor rests in the line `i` is in: its last character, or its
-    /// start when it is empty.
+    /// start when it is empty. A `\r` before its line break is part of the break.
     fn line_last(&self, i: usize) -> usize {
-        let (start, end) = (self.line_start(i), self.line_break(i));
+        let start = self.line_start(i);
+        let end = before_cr(self.text, self.line_break(i)).max(start);
         match end > start {
             true => self.prev(end).unwrap_or(start),
             false => start,
@@ -603,14 +604,23 @@ pub fn line_column(text: &str, at: usize) -> (usize, usize) {
     )
 }
 
-/// The byte of character `column` of line `line` of `text`, or the line's end when it is
-/// shorter; `None` past the last line.
+/// `end`, a line break's byte in `text`, or the `\r` before it when the line ends with `\r\n`.
+fn before_cr(text: &str, end: usize) -> usize {
+    match end > 0 && text[..end].ends_with('\r') && text[end..].starts_with('\n') {
+        true => end - 1,
+        false => end,
+    }
+}
+
+/// The byte of character `column` of line `line` of `text`, or the line's end (before a
+/// `\r\n`) when it is shorter; `None` past the last line.
 pub fn line_byte(text: &str, line: usize, column: usize) -> Option<usize> {
     let start = match line {
         0 => 0,
         line => text.match_indices('\n').nth(line - 1)?.0 + 1,
     };
     let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+    let end = before_cr(text, end).max(start);
     Some(
         text[start..end]
             .char_indices()
@@ -1377,6 +1387,7 @@ pub fn paste_block(
             };
             let short = column.saturating_sub(line_len(target));
             let line_end = text[pos..].find('\n').map_or(text.len(), |e| pos + e);
+            let line_end = before_cr(text, line_end).max(pos);
             let mut new = " ".repeat(short) + &fill(piece).repeat(count);
             if pos == line_end {
                 new.truncate(new.trim_end_matches(' ').len().max(short));
@@ -1611,7 +1622,8 @@ pub fn join_as(text: &str, at: usize, count: Option<usize>, spaces: bool) -> Opt
         if newline + 1 >= text.len() {
             break;
         }
-        let line = &text[i..newline];
+        // A `\r` before the break goes with it.
+        let line = &text[i..before_cr(text, newline).max(i)];
         if !spaces {
             out.push_str(line);
             cursor = Some(start + out.len());
@@ -1626,6 +1638,7 @@ pub fn join_as(text: &str, at: usize, count: Option<usize>, spaces: bool) -> Opt
         let space = !(line.len() != kept.len()
             || rest.starts_with(')')
             || rest.starts_with('\n')
+            || rest.starts_with("\r\n")
             || rest.is_empty()
             || line.is_empty());
         cursor = Some(start + out.len());
@@ -1936,6 +1949,29 @@ mod tests {
         let edit = increment_ranges(columns, &[3..5, 9..11], 1).unwrap();
         assert_eq!(edited(columns, &edit), "a1 b2\na2 b3\n");
         assert_eq!(edit.cursor, 3);
+    }
+
+    #[test]
+    fn crlf_lines_end_before_the_cr() {
+        let text = "ab\r\ncd\r\n\r\n";
+        assert_eq!(
+            apply(text, 0, Motion::LineEnd, None),
+            1,
+            "`$` on the last character"
+        );
+        assert_eq!(apply(text, 8, Motion::LineEnd, None), 8, "an empty line");
+        assert_eq!(line_byte(text, 1, 99), Some(6), "a line's end is its `\\r`");
+        let joined = join_as(text, 0, None, true).unwrap();
+        assert_eq!(edited(text, &joined), "ab cd\r\n\r\n");
+        let joined = join_as(text, 0, None, false).unwrap();
+        assert_eq!(edited(text, &joined), "abcd\r\n\r\n");
+        // A block put past the lines' ends goes before their `\r`.
+        let (edits, _) = paste_block(text, 1, "x\ny", false, 1);
+        let mut put = text.to_owned();
+        for (pos, new) in edits.iter().rev() {
+            put.insert_str(*pos, new);
+        }
+        assert_eq!(put, "abx\r\ncdy\r\n\r\n");
     }
 
     #[test]
