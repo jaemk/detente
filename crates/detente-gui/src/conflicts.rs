@@ -58,12 +58,27 @@ pub fn display(text: &str, collapse: bool) -> String {
     out
 }
 
+/// The line number of each line of `display(text, collapse)` for a text starting on line
+/// `first` (from 0), from 1: `None` for the count of the lines hidden.
+pub fn display_numbers(text: &str, collapse: bool, first: usize) -> Vec<Option<usize>> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let lines = text.split('\n').count();
+    if !collapse || lines <= COLLAPSE_LINES {
+        return (first + 1..=first + lines).map(Some).collect();
+    }
+    let head = (first + 1..=first + CONTEXT_LINES).map(Some);
+    let tail = (first + lines - CONTEXT_LINES + 1..=first + lines).map(Some);
+    head.chain([None]).chain(tail).collect()
+}
+
 /// One side of a file's regions as one text, highlighted as a whole.
 struct Column {
     highlighter: SyntaxHighlighter,
     text: String,
     /// Where each region starts in `text`.
     starts: Vec<usize>,
+    /// The line each region starts on, from 0.
+    first_lines: Vec<usize>,
     /// The theme `styles` are in.
     theme: Arc<HighlightTheme>,
     /// Sorted and not overlapping.
@@ -81,6 +96,15 @@ impl Column {
             .styles(&(0..text.len()), &**theme)
             .into_iter()
             .filter(|(r, _)| !r.is_empty() && r.end <= text.len())
+            .collect();
+        let mut line = 0;
+        let mut at = 0;
+        self.first_lines = (starts.iter())
+            .map(|&start| {
+                line += text[at..start].matches('\n').count();
+                at = start;
+                line
+            })
             .collect();
         self.text = text;
         self.starts = starts;
@@ -159,6 +183,16 @@ pub fn identifiers(text: &str) -> Vec<Range<usize>> {
 }
 
 /// A column of a row whose identifiers open their definitions on secondary-click (CONFLI-6).
+/// A line number gutter for a cell: each line's number (none for a line that is not the
+/// file's), as wide as `digits` digits.
+pub struct Gutter {
+    pub numbers: Vec<Option<usize>>,
+    pub digits: usize,
+    pub color: Hsla,
+}
+
+/// One cell of a row: `text` with its syntax `styles`, each line beside its number when there
+/// is a `gutter`; `secondary-click` on an identifier opens its definition.
 fn code_cell(
     id: (&'static str, usize),
     text: String,
@@ -166,28 +200,66 @@ fn code_cell(
     bg: Option<Hsla>,
     side: Side,
     view: WeakEntity<ConflictView>,
+    gutter: Option<Gutter>,
 ) -> gpui::Div {
-    let ranges = identifiers(&text);
-    let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
-    let text = InteractiveText::new(id, StyledText::new(text).with_highlights(styles)).on_click(
-        ranges,
-        move |ix, window, cx| {
-            if !window.modifiers().secondary(cx) {
-                return;
-            }
-            let Some(name) = names.get(ix).cloned() else {
-                return;
-            };
-            let _ = view.update(cx, |view, cx| view.open_definition(side, name, cx));
-        },
-    );
-    div()
+    let line =
+        |n: usize, text: String, styles: Vec<(Range<usize>, gpui::HighlightStyle)>| {
+            let ranges = identifiers(&text);
+            let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
+            let view = view.clone();
+            let element_id = gpui::ElementId::Name(format!("{}-{}-{n}", id.0, id.1).into());
+            InteractiveText::new(element_id, StyledText::new(text).with_highlights(styles))
+                .on_click(ranges, move |ix, window, cx| {
+                    if !window.modifiers().secondary(cx) {
+                        return;
+                    }
+                    let Some(name) = names.get(ix).cloned() else {
+                        return;
+                    };
+                    let _ = view.update(cx, |view, cx| view.open_definition(side, name, cx));
+                })
+        };
+    let cell = div()
         .flex_1()
         .min_w_0()
         .px_2()
         .overflow_hidden()
-        .when_some(bg, |d, bg| d.bg(bg))
-        .child(text)
+        .when_some(bg, |d, bg| d.bg(bg));
+    let Some(gutter) = gutter else {
+        return cell.child(line(0, text, styles));
+    };
+    // Line by line, so a wrapped line keeps its number at its top.
+    let mut start = 0;
+    let rows = text.split('\n').enumerate().map(|(n, part)| {
+        let range = start..start + part.len();
+        start = range.end + 1;
+        let styles = (styles.iter())
+            .filter(|(r, _)| r.start < range.end && r.end > range.start)
+            .map(|(r, style)| {
+                let from = r.start.max(range.start) - range.start;
+                let to = r.end.min(range.end) - range.start;
+                (from..to, *style)
+            })
+            .collect();
+        let number = gutter.numbers.get(n).copied().flatten();
+        h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                div()
+                    .flex_none()
+                    .min_w(gpui::rems(0.6 * gutter.digits as f32))
+                    .text_right()
+                    .text_color(gutter.color)
+                    .child(number.map(|n| n.to_string()).unwrap_or_default()),
+            )
+            // An empty text has no height; a space keeps the line's.
+            .child(div().min_w_0().flex_1().child(match part {
+                "" => line(n, " ".to_owned(), Vec::new()),
+                part => line(n, part.to_owned(), styles),
+            }))
+    });
+    cell.child(v_flex().children(rows))
 }
 
 /// Pixels of rows laid out beyond each edge of the viewport.
@@ -1076,6 +1148,7 @@ impl ConflictView {
             highlighter: SyntaxHighlighter::new(language),
             text: String::new(),
             starts: Vec::new(),
+            first_lines: Vec::new(),
             theme: theme.clone(),
             styles: Vec::new(),
         };
@@ -1103,6 +1176,22 @@ impl ConflictView {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The line numbers of region `region`'s cell in `side` of file `file`, shown as
+    /// `display(text, collapse)`, and how many digits the column's numbers take.
+    pub fn cell_numbers(
+        &self,
+        file: usize,
+        region: usize,
+        side: Side,
+        text: &str,
+        collapse: bool,
+    ) -> Option<(Vec<Option<usize>>, usize)> {
+        let column = self.columns.get(&(file, side))?;
+        let first = *column.first_lines.get(region)?;
+        let digits = (column.text.matches('\n').count() + 1).to_string().len();
+        Some((display_numbers(text, collapse, first), digits))
     }
 
     /// Row `i` of the shown file: region `i`'s ours, result, and theirs cells.
@@ -1160,10 +1249,23 @@ impl ConflictView {
             true => Vec::new(),
             false => self.cell_styles(file, i, Side::Result, &result, collapse),
         };
+        let muted = theme.muted_foreground;
+        let gutter = |side: Side, text: &str| {
+            (self.cell_numbers(file, i, side, text, collapse)).map(|(numbers, digits)| Gutter {
+                numbers,
+                digits,
+                color: muted.opacity(0.7),
+            })
+        };
+        let ours_gutter = gutter(Side::Ours, region.ours());
+        let theirs_gutter = gutter(Side::Theirs, region.theirs());
+        let result_gutter = match unresolved {
+            true => None,
+            false => gutter(Side::Result, &result),
+        };
         let ours = display(region.ours(), collapse);
         let theirs = display(region.theirs(), collapse);
         let result = display(&result, collapse);
-        let muted = theme.muted_foreground;
         let view = cx.entity().downgrade();
         // Full width, so the three columns line up with the header's.
         let row = h_flex()
@@ -1184,6 +1286,7 @@ impl ConflictView {
                 side_bg,
                 Side::Ours,
                 view.clone(),
+                ours_gutter,
             ))
             .child(
                 code_cell(
@@ -1193,6 +1296,7 @@ impl ConflictView {
                     result_bg,
                     Side::Result,
                     view.clone(),
+                    result_gutter,
                 )
                 // The placeholder is not code.
                 .when(unresolved, |d| d.text_color(muted).italic()),
@@ -1204,6 +1308,7 @@ impl ConflictView {
                 side_bg,
                 Side::Theirs,
                 view,
+                theirs_gutter,
             ));
         if conflict {
             row.on_click(cx.listener(move |this, _, _, cx| {
