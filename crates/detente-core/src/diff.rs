@@ -261,6 +261,9 @@ pub struct Diff {
     pub rows: Vec<Row>,
     /// The byte range in `text` of each row, without its line break.
     pub spans: Vec<Range<usize>>,
+    /// What changed when the versions differ but no line does: line rows compare lines
+    /// without their breaks.
+    pub unseen: Option<&'static str>,
 }
 
 /// The indexes of the tokens `old` and `new` share, each pair after the one before in both.
@@ -297,9 +300,23 @@ pub(crate) fn shared(algorithm: Algorithm, old: &[&str], new: &[&str]) -> Vec<(u
     pairs
 }
 
+/// What changed from `old` to `new` that `diff`, of their lines, shows no row for.
+fn unseen_change(old: &str, new: &str, diff: &Diff) -> Option<&'static str> {
+    let changed = (diff.rows.iter()).any(|row| !matches!(row, Row::Same { .. }));
+    if changed || old == new {
+        return None;
+    }
+    let lf = |text: &str| text.replace("\r\n", "\n");
+    Some(match lf(old) == lf(new) {
+        true => "Only line endings changed",
+        false => "Only the line break at the end changed",
+    })
+}
+
 impl Diff {
     /// The diff of `old` to `new` by lines.
     pub fn lines(old: &str, new: &str) -> Diff {
+        let (old_text, new_text) = (old, new);
         let old: Vec<&str> = old.lines().collect();
         let new: Vec<&str> = new.lines().collect();
         let mut diff = Diff::default();
@@ -320,6 +337,7 @@ impl Diff {
             }
             (was, now) = (at_old + 1, at_new + 1);
         }
+        diff.unseen = unseen_change(old_text, new_text, &diff);
         diff
     }
 
@@ -459,6 +477,20 @@ fn tokens(line: &str) -> Vec<(Range<usize>, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_no_line_shows_are_named() {
+        assert_eq!(
+            Diff::lines("a\r\nb\r\n", "a\nb\n").unseen,
+            Some("Only line endings changed")
+        );
+        assert_eq!(
+            Diff::lines("a\nb", "a\nb\n").unseen,
+            Some("Only the line break at the end changed")
+        );
+        assert_eq!(Diff::lines("a\n", "a\n").unseen, None, "nothing changed");
+        assert_eq!(Diff::lines("a\r\n", "b\n").unseen, None, "a line changed");
+    }
 
     #[test]
     fn words_that_differ_are_found_in_replaced_lines() {

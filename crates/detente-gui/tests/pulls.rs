@@ -82,6 +82,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         checks_state: None,
         checks: Vec::new(),
         timeline: Vec::new(),
+        updated_at: None,
     }
 }
 
@@ -718,6 +719,24 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
             "read again"
         );
     });
+
+    // A pull request read with when it changed compares the first answer against that: a
+    // change between the read and the first check is seen.
+    let mut read = vcx.update(|_, cx| diff.read(cx).pull.clone().unwrap());
+    read.updated_at = Some("T9".into());
+    let reopen = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(read),
+        base: vcx.update(|_, cx| diff.read(cx).base.clone()),
+        pane: None,
+    };
+    run(vcx, reopen).unwrap();
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.sync_error = None));
+    let (error, _) = polled(vcx, "T10");
+    assert!(
+        error.unwrap().starts_with("could not refresh"),
+        "read again"
+    );
 }
 
 #[gpui::test]

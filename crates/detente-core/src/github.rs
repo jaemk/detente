@@ -848,6 +848,9 @@ pub struct PullRequest {
     /// Events oldest first: commits, force-pushes, reviews, comments, and changes.
     #[serde(default)]
     pub timeline: Vec<TimelineItem>,
+    /// When it last changed on GitHub, as read with it: what later checks compare against.
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }
 
 /// The side of a diff a review thread is on.
@@ -956,7 +959,7 @@ fn pull_query() -> String {
   $timelineAfter: String) {{
   repository(owner: $owner, name: $name) {{
     pullRequest(number: $number) {{
-      id number title body url state isDraft
+      id number title body url state isDraft updatedAt
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
       headRepository {{ nameWithOwner }}
@@ -1648,6 +1651,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         checks_state: timeline::checks(node).0,
         checks: timeline::checks(node).1,
         timeline: Vec::new(),
+        updated_at: node["updatedAt"].as_str().map(str::to_owned),
     })
 }
 
@@ -2809,6 +2813,7 @@ mod tests {
             checks_state: None,
             checks: Vec::new(),
             timeline: Vec::new(),
+            updated_at: None,
         }
     }
 
