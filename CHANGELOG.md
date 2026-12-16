@@ -50,10 +50,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Vim: an operator whose motion fails (`dfz` with no `z`, `d%` with no bracket, `dj` on the last line) does nothing; it deleted the character or line under the cursor.
-- Vim: `dw` on the text's last word and `d}` in its last paragraph take the last character.
-- Vim: `dd` on a last line with no line break keeps it as a line, so `p` puts it back without a blank line, and a CRLF file keeps no stray `\r`.
-- Vim: a count on `$` (`2$`, `2D`) goes to the end of a later line.
 - Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
 - Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
 - Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.
