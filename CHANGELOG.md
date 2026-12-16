@@ -60,9 +60,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A diff listed again (refresh, or a change on disk) keeps the cursor's line, the unfolded rows, and the scroll, instead of going to the first change.
 - Unchanged diff rows an agent highlights without a note are no longer folded away.
 - Extending a pull request's commit range toward an earlier commit marks every commit in it on the timeline, not only the one clicked first.
-- Open to the Side opens a new pane when the focused pane has one tab; it did nothing.
-- A right-click or middle click in another pane gives that pane's view the keys too, so the keys and the window's commands act on the same pane.
-- Find Everywhere and Problems are offered only with a code view or a diff shown; in an empty window they did nothing.
 - Vim `p` over a block visual selection replaces the block, not the text from one corner to the other; a block put past the last line keeps its columns, and `gp` of a block leaves the cursor after it.
 - Fetching a pull request's commits over ssh fails rather than asking for a passphrase or host key on the terminal (which may be an agent's), unless `core.sshCommand` or `GIT_SSH_COMMAND` names a command.
 - A suggestion written on GitHub's site is committed with the file's line endings, not CRLF.
