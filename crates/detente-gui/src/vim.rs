@@ -2465,6 +2465,7 @@ impl CodeView {
             let saved = self.saved.clone();
             self.editor
                 .update(cx, |state, cx| state.set_value(saved, window, cx));
+            self.vim_text_replaced();
         }
         window.dispatch_action(Box::new(crate::CloseTab), cx);
     }
@@ -2587,6 +2588,23 @@ impl CodeView {
         if !self.vim.replaying && !self.vim.recording.is_empty() {
             self.vim.edited = true;
         }
+    }
+
+    /// Forgets what vim knew of the text after it was replaced as a whole (another file shown,
+    /// a reload from disk): its history and the places in it belong to the old text.
+    pub(crate) fn vim_text_replaced(&mut self) {
+        let vim = &mut self.vim;
+        vim.shadow = None;
+        vim.changed = false;
+        vim.undo.clear();
+        vim.redo.clear();
+        vim.change_index = None;
+        vim.last_insert = None;
+        vim.block_insert = None;
+        vim.visual = None;
+        vim.last_visual = None;
+        vim.operator = None;
+        vim.replacing = None;
     }
 
     /// Adds what changed in the text since the last change `u` knows of to its history. The
