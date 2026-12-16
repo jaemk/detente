@@ -463,6 +463,9 @@ pub struct CodeView {
     lsp_synced: bool,
     /// The file and the server's count of publications whose diagnostics are shown.
     diagnostics_shown: Option<(PathBuf, u64)>,
+    /// Whether the text changed since the diagnostics were shown: the editor drops them on
+    /// each edit, so they are shown again, whether or not the server publishes anew.
+    diagnostics_stale: bool,
     /// Whether the shown file's lines are soft wrapped: by its size ([`wraps`]), or as
     /// `ToggleWrap` last set it.
     pub wrapped: bool,
@@ -567,6 +570,7 @@ impl CodeView {
             if matches!(event, InputEvent::Change) {
                 this.vim_text_changed();
                 this.lsp_synced = false;
+                this.diagnostics_stale = true;
                 this.follow_edits(cx);
             }
         })
@@ -638,6 +642,7 @@ impl CodeView {
             peek_focus: cx.focus_handle(),
             lsp_synced: false,
             diagnostics_shown: None,
+            diagnostics_stale: false,
             // The editor's default.
             wrapped: true,
             scratch: scratch.is_some(),
@@ -700,10 +705,11 @@ impl CodeView {
             .detach();
         }
         let shown = Some((path.clone(), client.published()));
-        if self.diagnostics_shown == shown {
+        if self.diagnostics_shown == shown && !self.diagnostics_stale {
             return;
         }
         self.diagnostics_shown = shown;
+        self.diagnostics_stale = false;
         let text = self.editor.read(cx).text().to_string();
         let found = client.diagnostics(&path, &text);
         self.editor.update(cx, |state, cx| {

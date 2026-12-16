@@ -296,10 +296,15 @@ fn published_diagnostics_are_kept_in_characters() {
     let (client, log) = fake(&root, "utf-16", move |method, params| {
         // An error at `target` when the file is opened, none once it changes.
         let diagnostics = match method {
+            // A later line's first, as servers may publish them.
             "textDocument/didOpen" => json!([{
                 "range": {"start": {"line": 1, "character": 13},
                           "end": {"line": 1, "character": 19}},
                 "severity": 1, "source": "fake", "message": "no `target`",
+            }, {
+                "range": {"start": {"line": 0, "character": 0},
+                          "end": {"line": 0, "character": 2}},
+                "severity": 2, "message": "first",
             }]),
             "textDocument/didChange" => json!([]),
             _ => return Some(Value::Null),
@@ -316,7 +321,10 @@ fn published_diagnostics_are_kept_in_characters() {
 
     client.sync(path, A).unwrap();
     wait_published(&client, 1);
-    let found = client.diagnostics(path, A);
+    let mut found = client.diagnostics(path, A);
+    // In order of place, as the editor looks them up.
+    let first = found.remove(0);
+    assert_eq!(first.message, "first");
     assert_eq!(found.len(), 1);
     let range = found[0].range;
     assert_eq!((range.start.line, range.start.character), (1, 12));

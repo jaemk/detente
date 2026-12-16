@@ -295,6 +295,18 @@ fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
         assert_eq!(problem.range, 16..22);
     });
 
+    // An edit undone before the server is told keeps them: the editor dropped them, and the
+    // server publishes nothing new.
+    view.update_in(cx, |v, window, cx| {
+        let at = gpui::component::input::Position::new(1, 6);
+        v.editor
+            .update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+    });
+    cx.simulate_keystrokes("x backspace");
+    poll(cx, &client, 1);
+    view.read_with(cx, |v, cx| assert_eq!(v.problem_counts(cx), (1, 1)));
+    assert!(changes().is_empty());
+
     // An edit goes to the server, whose diagnostics replace the old ones.
     cx.simulate_keystrokes("x");
     poll(cx, &client, 2);
@@ -568,8 +580,8 @@ fn work_tree_diffs_show_diagnostics_on_their_rows(cx: &mut TestAppContext) {
     assert_eq!(
         problems.iter().map(at).collect::<Vec<_>>(),
         vec![
-            (row(3), 5..11, "no `hélper`".to_owned()),
             (row(2), 4..13, "spans".to_owned()),
+            (row(3), 5..11, "no `hélper`".to_owned()),
         ]
     );
 

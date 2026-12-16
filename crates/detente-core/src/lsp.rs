@@ -501,6 +501,9 @@ impl Client {
         for diagnostic in &mut found {
             self.in_characters(&lines, &mut diagnostic.range);
         }
+        // In order of place, as the editor's set of them looks them up; servers publish them
+        // in their own order (rust-analyzer's own, then cargo check's).
+        found.sort_by_key(|d| (d.range.start.line, d.range.start.character));
         found
     }
 
