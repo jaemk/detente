@@ -77,6 +77,19 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
 }
 
 /// A short label in a rounded fill of `color`, e.g. a revision or a state.
+/// The keys a text box takes to send what is written, `secondary-enter`, as the platform
+/// writes them, muted beside its buttons.
+pub fn send_hint(cx: &App) -> impl IntoElement + use<> {
+    let keys = match cx.platform_info().os {
+        gpui::OperatingSystem::Mac => "\u{2318}\u{21a9}",
+        _ => "ctrl-enter",
+    };
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(keys)
+}
+
 pub fn chip(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
     div()
         .flex_none()

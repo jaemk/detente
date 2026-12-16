@@ -492,6 +492,7 @@ impl Workspace {
                                     this.post_issue_comment(window, cx)
                                 })),
                         )
+                        .child(crate::chrome::send_hint(cx))
                 });
         } else if shown.loading {
             body = body.child(
