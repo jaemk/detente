@@ -948,9 +948,12 @@ fn mcp() -> ExitCode {
     let label = std::cell::RefCell::new(session_label(&cwd));
     // Reconnecting restarts the app if it exited.
     let mut client = Reconnecting::new(connect);
+    // A watched selection is read from a running app only: one the user quit stays closed.
+    let mut watching = Reconnecting::new(reach);
     let mut server = Server::new(cwd, |target, command| {
         client.call(&label.borrow(), target, command)
     })
+    .with_watch(|target, command| watching.call(&label.borrow(), target, command))
     .with_recent(detente_core::recent::path())
     .with_relabel(|new| *label.borrow_mut() = new);
     // Pending results name this program, which may not be on the agent's `PATH`.
@@ -1210,8 +1213,8 @@ fn open(_paths: &[String], _rev: Option<String>, _target: Target) -> ExitCode {
 /// Connects to the app, starting it with `detente serve` when nothing answers.
 #[cfg(unix)]
 fn connect() -> std::io::Result<detente_core::ipc::Client> {
-    use detente_core::ipc::{self, Client};
-    use std::time::{Duration, Instant};
+    use detente_core::ipc;
+    use std::time::Duration;
 
     let path = ipc::socket_path()?;
     match reach() {
@@ -1219,14 +1222,47 @@ fn connect() -> std::io::Result<detente_core::ipc::Client> {
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return Err(error),
         Err(_) => {}
     }
-    start_app()?;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let log = path.with_file_name("serve.log");
+    let mut app = start_app(&log)?;
+    await_app(&path, &mut app, &log, Duration::from_secs(10))
+}
+
+/// Connects to the app at socket `path` that `app` is starting, its errors written to `log`:
+/// when it exits first, the error is what it wrote, and after `wait`, that it did not start.
+#[cfg(unix)]
+fn await_app(
+    path: &std::path::Path,
+    app: &mut std::process::Child,
+    log: &std::path::Path,
+    wait: std::time::Duration,
+) -> std::io::Result<detente_core::ipc::Client> {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + wait;
     loop {
-        match Client::connect(&path) {
+        let error = match detente_core::ipc::Client::connect(path) {
             Ok(client) => return Ok(client),
-            Err(error) if Instant::now() >= deadline => return Err(error),
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => error,
+        };
+        if let Ok(Some(status)) = app.try_wait() {
+            let wrote = std::fs::read_to_string(log).unwrap_or_default();
+            let wrote = wrote.trim();
+            return Err(std::io::Error::other(match wrote.is_empty() {
+                true => format!("`detente serve` {status}"),
+                false => format!("`detente serve` {status}: {wrote}"),
+            }));
         }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                error.kind(),
+                format!(
+                    "the app did not start within {}s ({error}); see {}",
+                    wait.as_secs(),
+                    log.display()
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -1256,11 +1292,13 @@ fn blocked(path: &std::path::Path, error: std::io::Error) -> std::io::Error {
     )
 }
 
+/// Starts the app with `detente serve`, its errors written to `log`.
 #[cfg(all(unix, feature = "gui"))]
-fn start_app() -> std::io::Result<()> {
+fn start_app(log: &std::path::Path) -> std::io::Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
+    let log = std::fs::File::create(log)?;
     std::process::Command::new(std::env::current_exe()?)
         .arg("serve")
         // Its own process group: a ctrl-c in the terminal, or a signal to the agent's process
@@ -1268,13 +1306,12 @@ fn start_app() -> std::io::Result<()> {
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(log)
         .spawn()
-        .map(drop)
 }
 
 #[cfg(all(unix, not(feature = "gui")))]
-fn start_app() -> std::io::Result<()> {
+fn start_app(_log: &std::path::Path) -> std::io::Result<std::process::Child> {
     Err(std::io::Error::other(
         "the app is not running, and this build has no GUI to start",
     ))
@@ -1342,6 +1379,37 @@ fn open_gui(_path: Option<PathBuf>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_exits_while_starting_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, log) = (
+            dir.path().join("detente.sock"),
+            dir.path().join("serve.log"),
+        );
+        let start = |script: &str| {
+            std::process::Command::new("sh")
+                .args(["-c", script])
+                .stderr(std::fs::File::create(&log).unwrap())
+                .spawn()
+                .unwrap()
+        };
+        let mut app = start("echo 'error: no display' >&2; exit 2");
+        let wait = std::time::Duration::from_secs(10);
+        let error = await_app(&socket, &mut app, &log, wait).err().unwrap();
+        let error = error.to_string();
+        assert!(error.contains("error: no display"), "{error}");
+        assert!(error.contains('2'), "the exit status: {error}");
+
+        // One that does not answer in time names its log.
+        let mut app = start("sleep 5");
+        let wait = std::time::Duration::from_millis(100);
+        let error = await_app(&socket, &mut app, &log, wait).err().unwrap();
+        assert!(error.to_string().contains("serve.log"), "{error}");
+        app.kill().unwrap();
+        app.wait().unwrap();
+    }
 
     #[test]
     fn first_sentences_skip_abbreviations() {

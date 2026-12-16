@@ -26,6 +26,10 @@ pub type Call<'a> = dyn FnMut(Target, Command) -> io::Result<Result<Outcome, Str
 
 pub struct Server<'a> {
     call: Box<Call<'a>>,
+    /// Sends the commands of a watched selection, when other than `call`: one that does not
+    /// start an app that is not running, so a watch does not start it again after the user
+    /// quit it.
+    watch: Option<Box<Call<'a>>>,
     /// Where relative paths start.
     dir: PathBuf,
     /// The session's window, once its first `open` or `ask` made one.
@@ -59,6 +63,7 @@ impl<'a> Server<'a> {
     ) -> Self {
         Server {
             call: Box::new(call),
+            watch: None,
             dir,
             window: None,
             poll: Duration::from_millis(200),
@@ -138,6 +143,15 @@ impl<'a> Server<'a> {
     /// Lets `set_label` change the session's label with `relabel`.
     pub fn with_relabel(mut self, relabel: impl FnMut(String) + 'a) -> Self {
         self.relabel = Some(Box::new(relabel));
+        self
+    }
+
+    /// Sends a watched selection's commands with `watch` instead of the server's call.
+    pub fn with_watch(
+        mut self,
+        watch: impl FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + 'a,
+    ) -> Self {
+        self.watch = Some(Box::new(watch));
         self
     }
 
@@ -293,7 +307,7 @@ impl<'a> Server<'a> {
     pub fn changes(&mut self) -> Option<Value> {
         let seen = self.watched.as_ref()?.clone();
         // An unreachable app or a refusal reads as no selection.
-        let now = self.selection().unwrap_or(Value::Null);
+        let now = self.watched_selection().unwrap_or(Value::Null);
         if now == seen {
             return None;
         }
@@ -309,6 +323,19 @@ impl<'a> Server<'a> {
     fn selection(&mut self) -> Result<Value, String> {
         let target = self.window.map_or(Target::Focused, Target::Window);
         let outcome = self.send(target, Command::GetSelection { view: None })?;
+        serde_json::to_value(&outcome).map_err(|e| e.to_string())
+    }
+
+    /// [`Server::selection`] for a watch, sent with its own call when there is one.
+    fn watched_selection(&mut self) -> Result<Value, String> {
+        let Some(watch) = self.watch.as_mut() else {
+            return self.selection();
+        };
+        let target = self.window.map_or(Target::Focused, Target::Window);
+        let outcome = match watch(target, Command::GetSelection { view: None }) {
+            Ok(result) => result?,
+            Err(error) => return Err(error.to_string()),
+        };
         serde_json::to_value(&outcome).map_err(|e| e.to_string())
     }
 
@@ -2655,6 +2682,34 @@ mod tests {
         assert_eq!(out[3], json!({"jsonrpc": "2.0", "id": 3, "result": {}}));
         assert_eq!(out[4]["error"]["code"], -32002);
         assert_eq!(out.len(), 5, "nothing is watched once unsubscribed");
+    }
+
+    #[test]
+    fn a_watch_sends_with_its_own_call() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let app = app(&sent);
+        let watched = RefCell::new(0);
+        let mut server = Server::new(dir.path().to_path_buf(), app)
+            .with_watch(|_, _| {
+                *watched.borrow_mut() += 1;
+                Err(io::Error::from(io::ErrorKind::ConnectionRefused))
+            })
+            .with_watch_every(Duration::ZERO);
+        let lines = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "resources/subscribe", "params": {"uri": "detente://selection"}}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+        ];
+        let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        server.run(input.as_bytes(), &mut Vec::new()).unwrap();
+        drop(server);
+        assert!(*watched.borrow() > 0, "the watch's call");
+        let selections = sent
+            .borrow()
+            .iter()
+            .filter(|c| matches!(c, (_, Command::GetSelection { .. })))
+            .count();
+        assert_eq!(selections, 1, "only the subscription's own read");
     }
 
     #[test]
