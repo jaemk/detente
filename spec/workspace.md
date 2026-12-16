@@ -451,8 +451,12 @@ same context, and when the file changes they replace the ones it made before.
 Vim mode (`detente_core::vim` for where motions go, `crates/detente-gui/src/vim.rs`; tests there
 and in `crates/detente-gui/tests/code.rs`): with `vim = true` a code view is in normal mode,
 where keys type nothing, and its status line names the mode. Normal mode has `h j k l`,
-`w b e`, `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u` (half the lines in view, or the count), `ctrl-e ctrl-y` (scroll a line, or the count, moving the cursor only to keep it in view),
-and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work tree file, and escape returns.
+`w b e ge`, `W B E gE` (runs of non-blank characters), `f F t T` with `; ,` to repeat them,
+`H M L` (lines in view), `0 ^ $`, `gg`, `G`, `{ }`, `%`, `ctrl-d ctrl-u` (half the lines in view,
+or the count), `ctrl-e ctrl-y` (scroll a line, or the count, moving the cursor only to keep it in
+view), `zt zz zb` (scroll the cursor's line to the view's top, middle, or bottom), `gv` (the last
+visual selection), and counts (`3w`, `12G`). Searches, marks, and `H M L` are motions an operator
+covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`); `i` and `a` enter insert mode in a work tree file, and escape returns.
 `gd` goes to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.

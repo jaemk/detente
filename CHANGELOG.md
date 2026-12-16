@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Vim motions `W B E ge gE`, `f F t T` with `; ,`, `H M L`, `zt zz zb`, and `gv`; operators take searches, marks, and `H M L` as motions (`d/foo`, `y'a`).
 - Tab keys: `ctrl-tab` and `ctrl-shift-tab` (also `cmd-}` `cmd-{` on macOS, `ctrl-pagedown` `ctrl-pageup` elsewhere) for the next and previous tab, `secondary-1` to `secondary-8` and `secondary-9` (last), and `gt` `gT` in vim mode; Window > Next Tab and Previous Tab.
 - `secondary-p` opens find everywhere, for quick open.
 - An empty pane lists Open Folder..., Open File..., Settings, and Documentation with their current keys.
