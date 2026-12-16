@@ -84,8 +84,10 @@ actions!(
         EditResult,
         /// Resolve the current conflict with the edited result.
         ApplyEdit,
-        /// Close the result editor without changing the conflict.
+        /// Close the result editor without changing the conflict; asks first when it was edited.
         CancelEdit,
+        /// Close the result editor and drop its edits.
+        DiscardEdit,
         /// Stage every resolved file and continue the operation in progress (GITOPS-6).
         ContinueOperation,
         /// Skip the commit the operation in progress stopped on.

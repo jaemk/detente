@@ -289,6 +289,11 @@ fn escape_cancels_the_edit(cx: &mut TestAppContext) {
     cx.simulate_input("q");
     cx.simulate_keystrokes("escape");
     view.read_with(cx, |v, _| {
+        assert!(v.editing.is_some(), "edited: escape asks first");
+        assert!(v.status.contains("escape again"), "{}", v.status);
+    });
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
         assert!(v.editing.is_none());
         assert_eq!(state(v, 0, 0), State::Open);
         assert_eq!(v.status, "4 conflicts left");
@@ -296,6 +301,39 @@ fn escape_cancels_the_edit(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-left");
     view.read_with(cx, |v, _| {
         assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+    });
+}
+
+#[gpui::test]
+fn an_open_edit_is_kept(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(EditResult);
+    cx.simulate_input("z");
+    // Editing again, or stepping the operation, keeps the edit.
+    cx.update(|window, cx| view.update(cx, |v, cx| v.edit(window, cx)));
+    cx.dispatch_action(detente_gui::ContinueOperation);
+    view.read_with(cx, |v, cx| {
+        let open = v.editing.as_ref().expect("still editing");
+        assert!(open.editor.read(cx).editor.read(cx).value().contains('z'));
+        assert!(v.status.starts_with("finish editing"), "{}", v.status);
+    });
+}
+
+#[gpui::test]
+fn an_unchanged_edit_keeps_blank_lines(cx: &mut TestAppContext) {
+    let file = FileResolution::new("one".into(), "a\n", "a\nb\n\n", "a\nc\n");
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    cx.dispatch_action(EditResult);
+    cx.simulate_keystrokes("alt-enter");
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            state(v, 0, 1),
+            State::Chosen(Choice::Custom("b\n\n".into()))
+        );
     });
 }
 
@@ -804,8 +842,8 @@ fn the_result_editor_is_modal_with_vim(cx: &mut TestAppContext) {
     };
     let result = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |v, cx| {
-            let (_, editor) = v.editing.as_ref().expect("editing");
-            editor.read(cx).editor.read(cx).value().to_string()
+            let open = v.editing.as_ref().expect("editing");
+            open.editor.read(cx).editor.read(cx).value().to_string()
         })
     };
     cx.simulate_keystrokes("i");
@@ -830,11 +868,16 @@ fn the_result_editor_is_modal_with_vim(cx: &mut TestAppContext) {
         );
         assert_eq!(v.cursor, at(0, 2));
     });
-    // `:q` closes it unchanged.
+    // `:q` asks when the text changed; `:q!` closes it unchanged.
     cx.simulate_keystrokes("i d d");
     cx.run_until_parked();
     assert_eq!(result(&view, cx), "");
     ex("q", cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_some());
+        assert!(v.status.contains(":q! drops"), "{}", v.status);
+    });
+    ex("q!", cx);
     view.read_with(cx, |v, _| {
         assert!(v.editing.is_none());
         assert_eq!(state(v, 0, 2), State::Open);
