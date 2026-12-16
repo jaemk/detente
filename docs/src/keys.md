@@ -233,10 +233,6 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-n` | `vim::SearchPrevious` | Repeat the search the other way (`N`). |
 | `*` | `vim::SearchWord` | Search for the word at the cursor (`*`). |
 | `#` | `vim::SearchWordBackward` | Search backward for the word at the cursor (`#`). |
-| `g *` | `vim::SearchText` | Search for the word at the cursor, also inside other words (`g*`). |
-| `g #` | `vim::SearchTextBackward` | Search backward for the word at the cursor, also inside other words (`g#`). |
-| `g ;` | `vim::OlderChange` | Go to the place of an older change, or the count's older (`g;`). |
-| `g ,` | `vim::NewerChange` | Go to the place of a newer change, after `g;` (`g,`). |
 | `m` | `vim::SetMark` | Set the mark of the letter typed next at the cursor (`m`). |
 | `'` | `vim::GoToMarkLine` | Go to the line of the mark of the letter typed next (`'`). |
 | ``` | `vim::GoToMark` | Go to the mark of the letter typed next (`` ` ``). |
@@ -275,9 +271,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `g v` | `vim::ReselectVisual` | Select the last visual selection again (`gv`). |
-| `g i` | `vim::InsertAgain` | Enter insert mode where it was last left (`gi`). |
-| `&` | `vim::RepeatSubstitute` | Repeat the last `:s` on the cursor's line, without its flags (`&`). |
-| `g &` | `vim::RepeatSubstituteEverywhere` | Repeat the last `:s` on every line, with its flags (`g&`). |
+| `shift-r` | `vim::ReplaceMode` | Enter replace mode, where each character typed replaces the one at the cursor (`R`). |
 | `~` | `vim::ToggleCaseHere` | Swap the case of the cursor's character, and the count's after it, moving past them (`~`). |
 | `q` | `vim::RecordMacro` | Record the keys typed next in the register typed next, until `q` again (`q`). |
 | `@` | `vim::PlayMacro` | Type the keys recorded in the register typed next, or the count's times (`@`; `@@` for the last one played). |
@@ -361,6 +355,13 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-w` | `input::DeleteToPreviousWordStart` |  |
 | `ctrl-u` | `input::DeleteToBeginningOfLine` |  |
 | `ctrl-h` | `input::Backspace` |  |
+
+## `VimReplace > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `backspace` | `vim::ReplaceBackspace` | In replace mode, move back, putting back the character replaced there (`backspace`). |
+| `ctrl-h` | `vim::ReplaceBackspace` | In replace mode, move back, putting back the character replaced there (`backspace`). |
 
 ## `VimTree`
 

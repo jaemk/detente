@@ -2407,3 +2407,31 @@ fn vim_change_list_insert_again_and_repeated_substitutes(cx: &mut TestAppContext
     run("g *", &view, cx);
     assert_eq!(cursor(&view, cx), (3, 4));
 }
+
+#[gpui::test]
+fn vim_replace_mode_types_over_characters(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("r.txt"), "abcd\nxy\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("r.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(view, cx)
+    };
+    assert_eq!(run("l shift-r 1 2", &view, cx), "a12d\nxy\n");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("REPLACE")));
+    // Past the line's end, characters are added.
+    assert_eq!(run("3 4", &view, cx), "a1234\nxy\n");
+    // Backspace takes those away and puts back what was replaced.
+    assert_eq!(
+        run("backspace backspace backspace", &view, cx),
+        "a1cd\nxy\n"
+    );
+    assert_eq!(cursor(&view, cx), (0, 2));
+    assert_eq!(run("escape", &view, cx), "a1cd\nxy\n");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    // One change for `u` and `.`.
+    assert_eq!(run("j 0 .", &view, cx), "a1cd\n1y\n");
+    assert_eq!(run("u", &view, cx), "a1cd\nxy\n");
+}
