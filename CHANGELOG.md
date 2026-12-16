@@ -50,9 +50,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Window ids continue from the app's last run, so an agent session that held window 1 before a restart no longer takes over another window given that id.
-- Commands for the focused window go to the window focused last when none is focused now, as documented, not to the newest one.
-- An agent session without a window of its own no longer reads and clears another session's messages through the focused window.
 - Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
 - Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
 - Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.
