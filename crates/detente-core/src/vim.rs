@@ -33,6 +33,25 @@ pub enum Motion {
     ParagraphBack,
     /// `%`: the bracket matching the first one at or after the cursor in its line.
     MatchingBracket,
+    /// `W`: the next run of characters that are not blank.
+    NextBigWord,
+    /// `B`: the start of the previous run of characters that are not blank.
+    PreviousBigWord,
+    /// `E`: the end of a run of characters that are not blank.
+    BigWordEnd,
+    /// `ge`: the end of the previous word.
+    WordEndBack,
+    /// `gE`: the end of the previous run of characters that are not blank.
+    BigWordEndBack,
+    /// `f` (`forward`) and `F`: `target` in the cursor's line, after or before it; `t` and
+    /// `T` (`till`): the character before (or after) it. `again` is a repeat (`;` `,`), which
+    /// does not stop where `t` and `T` already are.
+    Find {
+        target: char,
+        forward: bool,
+        till: bool,
+        again: bool,
+    },
 }
 
 impl Motion {
@@ -106,6 +125,14 @@ impl<'a> Cursor<'a> {
 
     fn kind(&self, i: usize) -> Option<Kind> {
         self.char(i).map(kind)
+    }
+
+    /// [`Cursor::kind`], with punctuation as a word's when `big` (`W`, `B`, `E`).
+    fn kind_of(&self, i: usize, big: bool) -> Option<Kind> {
+        self.kind(i).map(|k| match (big, k) {
+            (true, Kind::Punctuation) => Kind::Word,
+            (_, k) => k,
+        })
     }
 
     /// The character after the one at `i`; past the text, one byte further.
@@ -242,10 +269,11 @@ impl<'a> Cursor<'a> {
                 end if end + 1 >= len => at,
                 end => self.same_column(end + 1),
             },
-            Motion::NextWord => {
+            Motion::NextWord | Motion::NextBigWord => {
+                let big = motion == Motion::NextBigWord;
                 let mut i = at;
-                if let Some(first) = self.kind(i).filter(|k| *k != Kind::Space) {
-                    while self.kind(i) == Some(first) {
+                if let Some(first) = self.kind_of(i, big).filter(|k| *k != Kind::Space) {
+                    while self.kind_of(i, big) == Some(first) {
                         i = self.next(i);
                     }
                 }
@@ -254,33 +282,60 @@ impl<'a> Cursor<'a> {
                 }
                 self.rest(i)
             }
-            Motion::PreviousWord => {
+            Motion::PreviousWord | Motion::PreviousBigWord => {
+                let big = motion == Motion::PreviousBigWord;
                 let Some(mut i) = self.prev(at) else {
                     return 0;
                 };
                 while i > 0 && self.kind(i) == Some(Kind::Space) && !self.empty_line(i) {
                     i = self.prev(i).unwrap_or(0);
                 }
-                let run = self.kind(i);
+                let run = self.kind_of(i, big);
                 while let Some(before) = self.prev(i)
                     && run != Some(Kind::Space)
-                    && self.kind(before) == run
+                    && self.kind_of(before, big) == run
                 {
                     i = before;
                 }
                 i
             }
-            Motion::WordEnd => {
+            Motion::WordEnd | Motion::BigWordEnd => {
+                let big = motion == Motion::BigWordEnd;
                 let mut i = self.next(at);
                 while self.kind(i) == Some(Kind::Space) {
                     i = self.next(i);
                 }
-                let run = self.kind(i);
-                while run.is_some() && self.kind(self.next(i)) == run {
+                let run = self.kind_of(i, big);
+                while run.is_some() && self.kind_of(self.next(i), big) == run {
                     i = self.next(i);
                 }
                 self.rest(i)
             }
+            Motion::WordEndBack | Motion::BigWordEndBack => {
+                let big = motion == Motion::BigWordEndBack;
+                // Out of the word the cursor is in, to its start.
+                let mut i = at;
+                if let Some(run) = self.kind_of(at, big).filter(|k| *k != Kind::Space) {
+                    while let Some(before) = self.prev(i)
+                        && self.kind_of(before, big) == Some(run)
+                    {
+                        i = before;
+                    }
+                }
+                let Some(mut i) = self.prev(i) else {
+                    return 0;
+                };
+                // Back over blanks, stopping at an empty line.
+                while self.kind(i) == Some(Kind::Space) && !self.empty_line(i) {
+                    match self.prev(i) {
+                        Some(before) => i = before,
+                        None => return 0,
+                    }
+                }
+                i
+            }
+            // Found with its count in [`apply`].
+            Motion::Find { .. } => at,
             Motion::LineStart => self.line_start(at),
             Motion::FirstNonBlank => self.first_non_blank(at),
             Motion::LineEnd => self.line_last(at),
@@ -321,11 +376,70 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// `f F t T`: the `count`th `target` after (`forward`) or before the cursor in its line, or
+/// for `till` the character before (or after) it; the cursor when there is none. A repeat
+/// (`again`) of `t` or `T` passes a `target` right beside the cursor.
+fn find(
+    cursor: &Cursor,
+    target: char,
+    forward: bool,
+    till: bool,
+    again: bool,
+    count: usize,
+) -> usize {
+    let (text, at) = (cursor.text, cursor.at);
+    let found = match forward {
+        true => {
+            let from = cursor.next(at).min(text.len());
+            let end = cursor.line_break(at).max(from);
+            text[from..end]
+                .char_indices()
+                .map(|(i, c)| (from + i, c))
+                .filter(|&(i, c)| c == target && !(till && again && i == from))
+                .nth(count - 1)
+                .map(|(i, _)| match till {
+                    true => cursor.prev(i).unwrap_or(i),
+                    false => i,
+                })
+        }
+        false => {
+            let start = cursor.line_start(at);
+            text[start..at]
+                .char_indices()
+                .rev()
+                .map(|(i, c)| (start + i, c))
+                .filter(|&(i, c)| c == target && !(till && again && cursor.next(i) == at))
+                .nth(count - 1)
+                .map(|(i, _)| match till {
+                    true => cursor.next(i),
+                    false => i,
+                })
+        }
+    };
+    found.unwrap_or(at)
+}
+
 /// Where `motion` takes a cursor at byte `at` of `text`, done `count` times (once when
 /// `None`). `gg` and `G` with a count go to that line (from 1) instead. The cursor rests on a
 /// character, not after a line's last one, as in vim's normal mode.
 pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usize {
     let mut cursor = Cursor::new(text, at);
+    if let Motion::Find {
+        target,
+        forward,
+        till,
+        again,
+    } = motion
+    {
+        return find(
+            &cursor,
+            target,
+            forward,
+            till,
+            again,
+            count.unwrap_or(1).max(1),
+        );
+    }
     if let (Motion::FileStart | Motion::FileEnd, Some(line)) = (motion, count) {
         let start = cursor.line(line.saturating_sub(1));
         return cursor.byte(cursor.first_non_blank(start));
@@ -609,22 +723,31 @@ pub fn motion_range(
                 .map_or(line_end(at), |(i, _)| at + i);
             return (at..end, false);
         }
-        Motion::NextWord
+        Motion::NextWord | Motion::NextBigWord
             if operator == Operator::Change
                 && next_char(at).is_some_and(|c| kind(c) != Kind::Space) =>
         {
             // The end of the word the cursor is in, then of the count's next words.
-            let same = kind(next_char(at).unwrap_or(' '));
+            let big = motion == Motion::NextBigWord;
+            let kind_of = |c: char| match (big, kind(c)) {
+                (true, Kind::Punctuation) => Kind::Word,
+                (_, k) => k,
+            };
+            let same = kind_of(next_char(at).unwrap_or(' '));
             let mut last = at;
             for (i, c) in text[at..].char_indices() {
-                if kind(c) != same {
+                if kind_of(c) != same {
                     break;
                 }
                 last = at + i;
             }
             let more = count.unwrap_or(1).max(1) - 1;
             if more > 0 {
-                last = apply(text, last, Motion::WordEnd, Some(more));
+                let end = match big {
+                    true => Motion::BigWordEnd,
+                    false => Motion::WordEnd,
+                };
+                last = apply(text, last, end, Some(more));
             }
             return (at..last + next_char(last).map_or(0, char::len_utf8), false);
         }
@@ -634,18 +757,24 @@ pub fn motion_range(
     let (first, last) = (at.min(to), at.max(to));
     let inclusive = matches!(
         motion,
-        Motion::WordEnd | Motion::LineEnd | Motion::MatchingBracket
+        Motion::WordEnd
+            | Motion::BigWordEnd
+            | Motion::WordEndBack
+            | Motion::BigWordEndBack
+            | Motion::LineEnd
+            | Motion::MatchingBracket
+            | Motion::Find { forward: true, .. }
     );
     let mut end = match next_char(last) {
         Some(c) if inclusive && c != '\n' => last + c.len_utf8(),
         _ => last,
     };
-    if motion == Motion::NextWord {
+    if matches!(motion, Motion::NextWord | Motion::NextBigWord) {
         // The last word of a line ends there, as far as the count's last step goes: `2dw` from
         // an empty line takes the line break and the next word too.
         let before_last = match count.unwrap_or(1) {
             0 | 1 => first,
-            n => apply(text, first, Motion::NextWord, Some(n - 1)),
+            n => apply(text, first, motion, Some(n - 1)),
         };
         end = end.min(line_end(before_last));
         // `dw` on an empty line deletes it.
@@ -656,6 +785,38 @@ pub fn motion_range(
         }
     }
     (first..end, false)
+}
+
+/// What an operator covers from the cursor to a place a jump finds: the characters before it
+/// (searches and `` ` `` marks), through it, or the whole lines (`'` marks, `H` `M` `L`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Span {
+    Exclusive,
+    Inclusive,
+    Lines,
+}
+
+/// The bytes of `text` `operator` covers from byte `at` to byte `to`, as `span` says, and
+/// whether they are whole lines.
+pub fn span_range(
+    text: &str,
+    at: usize,
+    to: usize,
+    span: Span,
+    operator: Operator,
+) -> (std::ops::Range<usize>, bool) {
+    let (first, last) = (at.min(to).min(text.len()), at.max(to).min(text.len()));
+    match span {
+        Span::Lines => (line_range(text, first, last, operator), true),
+        Span::Exclusive => (first..last, false),
+        Span::Inclusive => {
+            let end = match text[last..].chars().next() {
+                Some(c) if c != '\n' => last + c.len_utf8(),
+                _ => last,
+            };
+            (first..end, false)
+        }
+    }
 }
 
 /// The whole lines from byte `first` to byte `last` of `text`, as an operator covers them:
@@ -996,6 +1157,81 @@ pub fn change(before: &str, after: &str) -> Option<Change> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn big_words_and_backward_word_ends() {
+        let text = "a.b c-d  e\n\nf";
+        assert_eq!(
+            apply(text, 0, Motion::NextBigWord, None),
+            4,
+            "W over punctuation"
+        );
+        assert_eq!(apply(text, 0, Motion::NextWord, None), 1, "w stops at it");
+        assert_eq!(apply(text, 9, Motion::PreviousBigWord, None), 4);
+        assert_eq!(apply(text, 0, Motion::BigWordEnd, None), 2);
+        assert_eq!(
+            apply(text, 9, Motion::WordEndBack, None),
+            6,
+            "ge: the previous word's end"
+        );
+        assert_eq!(apply(text, 9, Motion::BigWordEndBack, None), 6);
+        assert_eq!(apply(text, 6, Motion::BigWordEndBack, None), 2);
+        assert_eq!(
+            apply(text, 12, Motion::WordEndBack, None),
+            11,
+            "stops at an empty line"
+        );
+        let (range, _) = motion_range(text, 0, Motion::NextBigWord, None, Operator::Change);
+        assert_eq!(&text[range], "a.b", "cW is cE");
+    }
+
+    #[test]
+    fn finds_characters_in_the_line() {
+        let text = "fn f(a, b, c)\nx, y";
+        let find = |forward, till, again| Motion::Find {
+            target: ',',
+            forward,
+            till,
+            again,
+        };
+        assert_eq!(apply(text, 0, find(true, false, false), None), 6);
+        assert_eq!(apply(text, 0, find(true, false, false), Some(2)), 9);
+        assert_eq!(
+            apply(text, 0, find(true, false, false), Some(3)),
+            0,
+            "not past the line"
+        );
+        assert_eq!(apply(text, 0, find(true, true, false), None), 5);
+        assert_eq!(
+            apply(text, 5, find(true, true, false), None),
+            5,
+            "t beside it stays"
+        );
+        assert_eq!(
+            apply(text, 5, find(true, true, true), None),
+            8,
+            "; passes it"
+        );
+        assert_eq!(apply(text, 12, find(false, false, false), None), 9);
+        assert_eq!(apply(text, 12, find(false, true, false), None), 10);
+        // f and t cover their target; F and T stop before the cursor.
+        let (range, _) = motion_range(text, 0, find(true, false, false), None, Operator::Delete);
+        assert_eq!(&text[range], "fn f(a,");
+        let (range, _) = motion_range(text, 0, find(true, true, false), None, Operator::Delete);
+        assert_eq!(&text[range], "fn f(a");
+        let (range, _) = motion_range(text, 12, find(false, false, false), None, Operator::Delete);
+        assert_eq!(&text[range], ", c");
+    }
+
+    #[test]
+    fn spans_cover_to_a_jump() {
+        let text = "one two\nthree\nfour\n";
+        let span = |to, span| span_range(text, 4, to, span, Operator::Delete);
+        assert_eq!(span(10, Span::Exclusive), (4..10, false));
+        assert_eq!(span(10, Span::Inclusive), (4..11, false));
+        assert_eq!(span(10, Span::Lines), (0..14, true));
+        assert_eq!(span(0, Span::Exclusive), (0..4, false), "backward");
+    }
 
     #[test]
     fn changes_between_texts() {

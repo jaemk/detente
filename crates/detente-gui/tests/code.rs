@@ -1855,3 +1855,113 @@ fn vim_edit_keys_leave_a_revisions_file_alone(cx: &mut TestAppContext) {
         assert_eq!(v.status, "a revision's file is read-only");
     });
 }
+
+#[gpui::test]
+fn vim_motions_find_words_and_jump_for_operators(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "let a.b = f(x, y) + g(z);\nsecond line here\nthird\nfourth\n";
+    std::fs::write(dir.path().join("m.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("m.txt", 0, 0));
+    vim(cx);
+    let first = |view: &Entity<CodeView>, cx: &mut VisualTestContext| -> String {
+        cx.run_until_parked();
+        text(view, cx).lines().next().unwrap_or_default().to_owned()
+    };
+    for (keys, expected) in [
+        ("shift-w", (0, 4)),
+        ("shift-w", (0, 8)),
+        ("shift-b", (0, 4)),
+        ("shift-e", (0, 6)),
+        ("g e", (0, 5)),
+        ("g shift-e", (0, 2)),
+        ("0 f (", (0, 11)),
+        (";", (0, 21)),
+        (",", (0, 11)),
+        ("t )", (0, 15)),
+        ("0 2 f (", (0, 21)),
+        ("0 3 f (", (0, 0)),
+        ("$ shift-f (", (0, 21)),
+        ("shift-t f", (0, 11)),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(cursor(&view, cx), expected, "after {keys}");
+    }
+    // Operators over finds: `dt)` keeps the `)`, `df,` takes the `,`.
+    cx.simulate_keystrokes("0 f x d t )");
+    assert_eq!(first(&view, cx), "let a.b = f() + g(z);");
+    cx.simulate_keystrokes("u 0 f x d f ,");
+    assert_eq!(first(&view, cx), "let a.b = f( y) + g(z);");
+    cx.simulate_keystrokes("u");
+
+    // Searches and marks are motions too: `d/` deletes up to what it finds, `d'a` whole lines.
+    cx.simulate_keystrokes("0 d / s e c");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(first(&view, cx), "second line here");
+    cx.simulate_keystrokes("u g g");
+    cx.simulate_keystrokes("j j m a g g d ' a");
+    assert_eq!(first(&view, cx), "fourth");
+    cx.simulate_keystrokes("u g g w y ` a");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "copied 2 lines"));
+}
+
+#[gpui::test]
+fn vim_screen_lines_scroll_and_reselect(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source: String = (1..=300).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(dir.path().join("long.txt"), &source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("long.txt", 0, 0));
+    vim(cx);
+    cx.run_until_parked();
+    let first_in_view = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            // The first line wholly in view, from the scroll offset (the layout's rows include
+            // one above it).
+            let editor = v.editor.read(cx);
+            let height = f64::from(f32::from(editor.line_height().unwrap()));
+            (-editor.scroll_y_f64() / height).round() as usize
+        })
+    };
+
+    cx.simulate_keystrokes("shift-l");
+    let (bottom, _) = cursor(&view, cx);
+    assert!(bottom > 5, "L: the last line in view, {bottom}");
+    cx.simulate_keystrokes("shift-m");
+    let (middle, _) = cursor(&view, cx);
+    assert!(middle > 0 && middle < bottom, "M: between, {middle}");
+    cx.simulate_keystrokes("shift-h");
+    assert_eq!(cursor(&view, cx), (0, 0), "H");
+    cx.simulate_keystrokes("3 shift-h");
+    assert_eq!(cursor(&view, cx), (2, 0), "3H: the third line in view");
+
+    // zt puts the cursor's line at the top, zb at the bottom, zz in the middle.
+    cx.simulate_keystrokes("1 0 0 shift-g z t");
+    assert_eq!(first_in_view(&view, cx), 99);
+    cx.simulate_keystrokes("z b");
+    let top = first_in_view(&view, cx);
+    assert!(top < 99, "zb scrolls the line to the bottom, {top}");
+    cx.simulate_keystrokes("z z");
+    let top = first_in_view(&view, cx);
+    assert!(
+        top < 99 && top > 99 - bottom as usize,
+        "zz: the middle, {top}"
+    );
+    assert_eq!(cursor(&view, cx), (99, 0), "the cursor stays");
+
+    // gv selects the last visual selection again.
+    cx.simulate_keystrokes("g g v l l escape j g v");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("VISUAL"));
+        assert_eq!(v.editor.read(cx).selected_range(), 0..3);
+    });
+    // dL deletes to the last line in view, whole lines.
+    cx.simulate_keystrokes("escape g g d shift-l");
+    cx.run_until_parked();
+    let left = text(&view, cx);
+    assert!(
+        left.starts_with(&format!("line {}\n", bottom + 2)),
+        "{}",
+        &left[..20]
+    );
+}

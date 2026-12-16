@@ -212,6 +212,42 @@ actions!(
         InsertAtStart,
         /// Join the cursor's line with the next, or the count's lines (`J`).
         JoinLines,
+        /// The next run of characters that are not blank (`W`).
+        NextBigWord,
+        /// The start of the previous run of characters that are not blank (`B`).
+        PreviousBigWord,
+        /// The end of a run of characters that are not blank (`E`).
+        BigWordEnd,
+        /// The end of the previous word (`ge`).
+        WordEndBack,
+        /// The end of the previous run of characters that are not blank (`gE`).
+        BigWordEndBack,
+        /// The next of the character typed next in the line (`f`).
+        FindForward,
+        /// The previous of the character typed next in the line (`F`).
+        FindBackward,
+        /// Before the next of the character typed next in the line (`t`).
+        TillForward,
+        /// After the previous of the character typed next in the line (`T`).
+        TillBackward,
+        /// Repeat the last `f F t T` (`;`).
+        RepeatFind,
+        /// Repeat the last `f F t T` the other way (`,`).
+        RepeatFindBack,
+        /// The first line in view, or the count's from it (`H`).
+        ScreenTop,
+        /// The middle line in view (`M`).
+        ScreenMiddle,
+        /// The last line in view, or the count's before it (`L`).
+        ScreenBottom,
+        /// Scroll the cursor's line to the middle of the view (`zz`).
+        ScrollCursorCenter,
+        /// Scroll the cursor's line to the top of the view (`zt`).
+        ScrollCursorTop,
+        /// Scroll the cursor's line to the bottom of the view (`zb`).
+        ScrollCursorBottom,
+        /// Select the last visual selection again (`gv`).
+        ReselectVisual,
         /// Enter insert mode at the cursor (`i`).
         Insert,
         /// Enter insert mode after the cursor (`a`).
@@ -243,6 +279,24 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("w", NextWord, normal),
         KeyBinding::new("b", PreviousWord, normal),
         KeyBinding::new("e", WordEnd, normal),
+        KeyBinding::new("shift-w", NextBigWord, normal),
+        KeyBinding::new("shift-b", PreviousBigWord, normal),
+        KeyBinding::new("shift-e", BigWordEnd, normal),
+        KeyBinding::new("g e", WordEndBack, normal),
+        KeyBinding::new("g shift-e", BigWordEndBack, normal),
+        KeyBinding::new("f", FindForward, normal),
+        KeyBinding::new("shift-f", FindBackward, normal),
+        KeyBinding::new("t", TillForward, normal),
+        KeyBinding::new("shift-t", TillBackward, normal),
+        KeyBinding::new(";", RepeatFind, normal),
+        KeyBinding::new(",", RepeatFindBack, normal),
+        KeyBinding::new("shift-h", ScreenTop, normal),
+        KeyBinding::new("shift-m", ScreenMiddle, normal),
+        KeyBinding::new("shift-l", ScreenBottom, normal),
+        KeyBinding::new("z z", ScrollCursorCenter, normal),
+        KeyBinding::new("z t", ScrollCursorTop, normal),
+        KeyBinding::new("z b", ScrollCursorBottom, normal),
+        KeyBinding::new("g v", ReselectVisual, Some(PLAIN_NORMAL)),
         KeyBinding::new("0", LineStart, normal),
         KeyBinding::new("^", FirstNonBlank, normal),
         KeyBinding::new("$", LineEnd, normal),
@@ -452,6 +506,10 @@ pub struct Vim {
     pub redo: Vec<vim::Change>,
     /// Whether the text changed since [`Vim::shadow`] was taken.
     pub changed: bool,
+    /// The last `f F t T`: its character, and whether it went forward and stopped before it.
+    pub find: Option<(char, bool, bool)>,
+    /// The last visual selection, which `gv` selects again.
+    pub last_visual: Option<Selecting>,
 }
 
 /// Text a yank or delete kept, and whether it is whole lines.
@@ -474,6 +532,8 @@ pub enum Pending {
     Register,
     /// `r`, with the count typed before it.
     Replace(Option<usize>),
+    /// `f F t T`: forward, and before (or after) the character; with the count typed before.
+    Find(bool, bool, Option<usize>),
 }
 
 /// A visual mode's selection: from the character at `anchor` to the one at `head`, the
@@ -750,6 +810,7 @@ impl CodeView {
         let at = Position::new(line as u32, character as u32);
         if let Some(visual) = &mut self.vim.visual {
             visual.head = to;
+            self.vim.last_visual = Some(*visual);
             let range = vim::visual_range(text, visual.anchor, to, visual.line);
             let reversed = to < visual.anchor;
             self.editor.update(cx, |state, cx| {
@@ -766,7 +827,7 @@ impl CodeView {
     /// Opens the box to type a search in.
     pub fn vim_search_start(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.count = None;
-        self.vim.operator = None;
+        // An operator waiting covers to what the search finds (`d/foo`).
         self.vim.typing = Some(forward);
         self.vim_search.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -809,18 +870,22 @@ impl CodeView {
     /// Repeats the last search as many times as the count typed, the other way when
     /// `reverse`. A search is a jump.
     pub fn vim_search_again(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.vim.operator = None;
         self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let Some(search) = self.vim.search.clone() else {
+            self.vim.operator = None;
             self.status = "no search to repeat".into();
             cx.notify();
             return;
         };
         let pattern = match vim::search_pattern(&search.pattern, search.word) {
             Ok(Some(pattern)) => pattern,
-            Ok(None) => return,
+            Ok(None) => {
+                self.vim.operator = None;
+                return;
+            }
             Err(why) => {
+                self.vim.operator = None;
                 self.status = format!("bad pattern {}: {why}", search.pattern);
                 cx.notify();
                 return;
@@ -830,17 +895,13 @@ impl CodeView {
         let forward = search.forward != reverse;
         let found = vim::search_count(&text, at, &pattern, forward, count);
         let Some(to) = found else {
+            self.vim.operator = None;
             self.status = format!("not found: {}", search.pattern);
             cx.notify();
             return;
         };
-        if to != at {
-            let here = self.here(cx);
-            self.back.push(here);
-            self.forward.clear();
-        }
         self.status = format!("{}{}", if forward { '/' } else { '?' }, search.pattern);
-        self.vim_go(&text, to, window, cx);
+        self.vim_jump(&text, at, to, vim::Span::Exclusive, window, cx);
     }
 
     /// Searches for the word at the cursor, or the next one in its line, as a whole word.
@@ -1291,7 +1352,10 @@ impl CodeView {
     /// Waits for the letter of the mark `pending` is for.
     pub fn vim_pend(&mut self, pending: Pending, cx: &mut Context<Self>) {
         self.vim.count = None;
-        self.vim.operator = None;
+        // Going to a mark is a motion an operator covers to; setting one is not.
+        if pending == Pending::SetMark {
+            self.vim.operator = None;
+        }
         self.vim.pending = Some(pending);
         cx.notify();
     }
@@ -1308,6 +1372,30 @@ impl CodeView {
         };
         cx.notify();
         let mut chars = key.chars();
+        if let Pending::Find(forward, till, count) = pending {
+            match (chars.next(), chars.next()) {
+                (Some(target), None) => {
+                    self.vim.find = Some((target, forward, till));
+                    self.vim.count = count;
+                    let again = false;
+                    self.vim_move(
+                        Motion::Find {
+                            target,
+                            forward,
+                            till,
+                            again,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                _ => {
+                    self.vim.operator = None;
+                    self.status = format!("not a character: {key}");
+                }
+            }
+            return true;
+        }
         if let Pending::Replace(count) = pending {
             match (chars.next(), chars.next()) {
                 (Some(with), None) => self.vim_replace(with, count, window, cx),
@@ -1354,6 +1442,7 @@ impl CodeView {
         // A mark is a jump. One in another file shows that file.
         if to.path != self.location.path {
             self.navigate(to, window, cx);
+            self.vim.operator = None;
             if pending == Pending::MarkLine {
                 self.vim_move(Motion::FirstNonBlank, window, cx);
             }
@@ -1375,17 +1464,136 @@ impl CodeView {
             })
             .map(char::len_utf8)
             .sum::<usize>();
-        let to = match pending {
-            Pending::MarkLine => vim::apply(&text, line, Motion::FirstNonBlank, None),
-            _ => line + within,
+        let (to, span) = match pending {
+            Pending::MarkLine => (
+                vim::apply(&text, line, Motion::FirstNonBlank, None),
+                vim::Span::Lines,
+            ),
+            _ => (line + within, vim::Span::Exclusive),
         };
+        self.vim_jump(&text, at, to, span, window, cx);
+        true
+    }
+
+    /// Goes from byte `at` of `text` to byte `to`, a jump; with an operator waiting, operates
+    /// on what `span` covers between them instead.
+    fn vim_jump(
+        &mut self,
+        text: &str,
+        at: usize,
+        to: usize,
+        span: vim::Span,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((operator, _)) = self.vim.operator.take() {
+            let (range, line) = vim::span_range(text, at, to, span, operator);
+            self.vim_operate(operator, text, range, line, window, cx);
+            return;
+        }
         if to != at {
             let here = self.here(cx);
             self.back.push(here);
             self.forward.clear();
         }
-        self.vim_go(&text, to, window, cx);
-        true
+        self.vim_go(text, to, window, cx);
+    }
+
+    /// Waits for the character of `f F t T`, keeping the count and any operator waiting.
+    pub fn vim_find_start(&mut self, forward: bool, till: bool, cx: &mut Context<Self>) {
+        let count = self.vim.count.take();
+        self.vim.pending = Some(Pending::Find(forward, till, count));
+        cx.notify();
+    }
+
+    /// Repeats the last `f F t T`, the other way when `reverse` (`;` `,`).
+    pub fn vim_find_again(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((target, forward, till)) = self.vim.find else {
+            self.vim.count = None;
+            self.vim.operator = None;
+            self.status = "no f, F, t, or T to repeat".into();
+            cx.notify();
+            return;
+        };
+        let motion = Motion::Find {
+            target,
+            forward: forward != reverse,
+            till,
+            again: true,
+        };
+        self.vim_move(motion, window, cx);
+    }
+
+    /// Goes to the first line in view (`H`, the count's from it), the middle one (`M`), or the
+    /// last (`L`, the count's before it), at its first character that is not blank.
+    pub fn vim_screen_line(
+        &mut self,
+        place: std::cmp::Ordering,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take().unwrap_or(1).max(1) - 1;
+        let Some((first, last)) = self.vim_lines_in_view(cx) else {
+            self.vim.operator = None;
+            return;
+        };
+        let line = match place {
+            std::cmp::Ordering::Less => (first + count).min(last),
+            std::cmp::Ordering::Equal => first + (last - first) / 2,
+            std::cmp::Ordering::Greater => last.saturating_sub(count).max(first),
+        };
+        let (text, at) = self.vim_at(cx);
+        let to = vim::apply(&text, at, Motion::FileStart, Some(line + 1));
+        self.vim_jump(&text, at, to, vim::Span::Lines, window, cx);
+    }
+
+    /// Scrolls the cursor's line to the top of the view (`zt`), its middle (`zz`), or its
+    /// bottom (`zb`), leaving the cursor where it is.
+    pub fn vim_scroll_cursor(&mut self, place: std::cmp::Ordering, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        self.vim.operator = None;
+        let Some((first, last)) = self.vim_lines_in_view(cx) else {
+            return;
+        };
+        let Some(height) = self.editor.read(cx).line_height() else {
+            return;
+        };
+        let at = self.editor.read(cx).cursor_position().line as isize;
+        let target = match place {
+            std::cmp::Ordering::Less => first,
+            std::cmp::Ordering::Equal => first + (last - first) / 2,
+            std::cmp::Ordering::Greater => last,
+        } as isize;
+        // Lines down to scroll: the cursor's line goes up the view by as many.
+        let by = f64::from(f32::from(height)) * (at - target) as f64;
+        self.editor
+            .update(cx, |state, cx| state.scroll_by_y_f64(-by, cx));
+        cx.notify();
+    }
+
+    /// Selects the last visual selection again (`gv`).
+    pub fn vim_reselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        let Some(last) = self.vim.last_visual else {
+            self.status = "no visual selection to select again".into();
+            cx.notify();
+            return;
+        };
+        let text = self.editor.read(cx).text().to_string();
+        let fit = |i: usize| {
+            let mut i = i.min(text.len());
+            while !text.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        self.vim.visual = Some(Selecting {
+            anchor: fit(last.anchor),
+            head: fit(last.head),
+            line: last.line,
+        });
+        self.vim_go(&text, fit(last.head), window, cx);
     }
 
     /// Whether the view is in plain normal mode, waiting for a command: where a change's keys
@@ -1701,6 +1909,11 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         ParagraphForward => Motion::ParagraphForward,
         ParagraphBack => Motion::ParagraphBack,
         MatchingBracket => Motion::MatchingBracket,
+        NextBigWord => Motion::NextBigWord,
+        PreviousBigWord => Motion::PreviousBigWord,
+        BigWordEnd => Motion::BigWordEnd,
+        WordEndBack => Motion::WordEndBack,
+        BigWordEndBack => Motion::BigWordEndBack,
     );
     let element = counts!(
         element,
@@ -1867,6 +2080,45 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             if this.vim.operator.is_some() {
                 this.vim_move(Motion::LineEnd, window, cx);
             }
+        }))
+        .on_action(cx.listener(|this, _: &FindForward, _, cx| {
+            this.vim_find_start(true, false, cx);
+        }))
+        .on_action(cx.listener(|this, _: &FindBackward, _, cx| {
+            this.vim_find_start(false, false, cx);
+        }))
+        .on_action(cx.listener(|this, _: &TillForward, _, cx| {
+            this.vim_find_start(true, true, cx);
+        }))
+        .on_action(cx.listener(|this, _: &TillBackward, _, cx| {
+            this.vim_find_start(false, true, cx);
+        }))
+        .on_action(cx.listener(|this, _: &RepeatFind, window, cx| {
+            this.vim_find_again(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &RepeatFindBack, window, cx| {
+            this.vim_find_again(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScreenTop, window, cx| {
+            this.vim_screen_line(std::cmp::Ordering::Less, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScreenMiddle, window, cx| {
+            this.vim_screen_line(std::cmp::Ordering::Equal, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScreenBottom, window, cx| {
+            this.vim_screen_line(std::cmp::Ordering::Greater, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScrollCursorCenter, _, cx| {
+            this.vim_scroll_cursor(std::cmp::Ordering::Equal, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScrollCursorTop, _, cx| {
+            this.vim_scroll_cursor(std::cmp::Ordering::Less, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ScrollCursorBottom, _, cx| {
+            this.vim_scroll_cursor(std::cmp::Ordering::Greater, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ReselectVisual, window, cx| {
+            this.vim_reselect(window, cx);
         }))
         .on_action(cx.listener(|this, _: &Undo, window, cx| {
             this.vim_undo(false, window, cx);

@@ -9,7 +9,11 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | Keys | Does |
 |------|------|
 | `h j k l` | left, down, up, right |
-| `w b e` | next word, previous word, word end |
+| `w b e ge` | next word, previous word, word end, previous word's end |
+| `W B E gE` | the same over runs of non-blank characters (`a.b` is one) |
+| `f F t T` + character | the next or previous one in the line, or up to it (or the count's) |
+| `; ,` | repeat the last `f F t T`, the same way or the other |
+| `H M L` | the first, middle, or last line in view (`3H`: the third) |
 | `0 ^ $` | line start, first non-blank, line end |
 | `gg G` | first line, last line (or the count's) |
 | `:` + number | go to the line, e.g. `:42` or `:42:5` for a column |
@@ -18,6 +22,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `ctrl-d ctrl-u` | half the lines in view (or the count) |
 | `ctrl-e ctrl-y` | scroll the view a line down or up (or the count's), keeping the cursor unless it would leave the view |
 | `ctrl-f ctrl-b` | a page down or up (or the count's pages) |
+| `zt zz zb` | scroll the cursor's line to the top, middle, or bottom of the view |
 | `ctrl-w` + `h l`, `w W` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
 | `ctrl-w` + `v s c` | split right, split down, close the tab |
 | `gt gT` | the next and previous tab |
@@ -31,6 +36,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `] a`, `[ a` | next and previous agent activity |
 | `i`, `a` | insert before or after the cursor |
 | `v`, `V` | visual and visual line mode |
+| `gv` | select the last visual selection again |
 | `y y`, `Y` | copy the cursor's line |
 | `~` | swap the case of the cursor's character and move past it |
 | `x X` | delete the character at or before the cursor (or the count's) |
@@ -58,7 +64,7 @@ Motions and searches move one end of the selection, and a text object (`iw`, `a(
 | `>`, `<` | indent, outdent the lines by one level |
 | `gu`, `gU`, `g~` | lowercase, uppercase, swap case |
 
-An operator works on what the motion or text object typed after it covers, and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
+An operator works on what the motion, search, mark, or text object typed after it covers (`dt)`, `d/end` then enter, `` y`a ``, `d'a`, `dL`), and doubled (`dd`, `yy`, `>>`, `guu` or `gugu`) on the cursor's line. Indenting uses the file's level: a tab, or its least indentation, else 4 spaces.
 
 Text objects:
 
