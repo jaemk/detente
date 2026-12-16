@@ -1054,6 +1054,23 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     let (_, status) = definition(cx, added, "nowhere");
     assert_eq!(status, "no definition of nowhere in the work tree");
 
+    // A search a later one replaced opens nothing.
+    let shown = |cx: &mut TestAppContext| cx.update(|cx| w.workspace.read(cx).shown());
+    let before = shown(cx);
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.open_definition(removed, "main".into(), None, cx);
+            v.open_definition(added, "nowhere".into(), None, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(shown(cx), before);
+    let status = cx.update(|cx| view.read(cx).status.clone());
+    assert_eq!(
+        status.as_deref(),
+        Some("no definition of nowhere in the work tree")
+    );
+
     // F12 shows the cursor's line in a code view at the row's revision.
     let scroll = Command::Scroll {
         view: 1,
@@ -1118,6 +1135,7 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
         (code.choices.len(), code.status.clone())
     });
     assert_eq!((choices, status.as_str()), (3, "3 references to fresh"));
+
     // Escape removes the caret, and F12 shows the line again.
     assert_eq!(
         at_caret(vcx, added, 4, "escape f12"),
@@ -1157,6 +1175,31 @@ fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
         ws.active_view().unwrap().code().unwrap().read(cx).finding
     });
     assert!(finding);
+
+    // An answer that comes once the user went to another view opens nothing there.
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.focus_view(Some(1), None, window, cx).unwrap();
+        });
+        view.update(cx, |v, cx| {
+            v.open_definition(added, "fresh".into(), None, cx)
+        });
+    });
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.focus_view(Some(2), None, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let (shown, status) = vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        (ws.shown(), view.read(cx).status.clone().unwrap_or_default())
+    });
+    assert_eq!(shown, Some(2));
+    assert_eq!(
+        status,
+        "fresh: 2 definitions in the work tree (not opened: the focus moved)"
+    );
 }
 
 #[gpui::test]

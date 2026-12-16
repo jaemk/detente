@@ -196,6 +196,9 @@ pub struct DiffView {
     pub status: Option<String>,
     /// The name being searched for, while a definition or reference search runs.
     pub searching: Option<String>,
+    /// Counts the definition and reference searches asked for: an answer to one that a later
+    /// one replaced is dropped.
+    pub(crate) definitions_asked: u64,
     /// The work tree language server's diagnostics on the shown file's rows (NAVIGA-10).
     pub problems: Vec<RowProblem>,
     /// The file and the server's count of publications `problems` are from.
@@ -513,6 +516,7 @@ impl DiffView {
             pull_files: HashMap::new(),
             label: None,
             status: None,
+            definitions_asked: 0,
             searching: None,
             description: false,
             sync_error: None,

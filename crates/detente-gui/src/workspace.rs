@@ -1322,19 +1322,31 @@ impl Workspace {
             };
             found.map(|found| (false, found))
         });
-        diff.update(cx, |diff, cx| {
+        let asked = diff.update(cx, |diff, cx| {
             diff.searching = Some(name.clone());
             diff.status = None;
+            diff.definitions_asked += 1;
             cx.notify();
+            diff.definitions_asked
         });
+        // Where the user was: the answer opens nothing once they have gone elsewhere.
+        let focused = window.focused(cx);
         let diff = diff.downgrade();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
-            let _ = diff.update(cx, |diff, cx| {
-                diff.searching = None;
-                cx.notify();
+            let latest = diff.update(cx, |diff, cx| {
+                let latest = diff.definitions_asked == asked;
+                if latest {
+                    diff.searching = None;
+                    cx.notify();
+                }
+                latest
             });
+            if !latest.unwrap_or(false) {
+                return;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
+                let moved = window.focused(cx) != focused;
                 let shown = rev
                     .as_deref()
                     .map_or("the work tree".into(), crate::short_rev);
@@ -1358,23 +1370,28 @@ impl Workspace {
                             }
                             many => format!("{name}: {} definitions in {shown}", many.len()),
                         };
-                        match this.show(repo, rev, found[0].clone(), None, window, cx) {
-                            Ok(view) => {
-                                if found.len() > 1
-                                    && let Some(code) = this.view(view).cloned()
-                                {
-                                    code.update(cx, |code, cx| {
-                                        let count = found.len();
-                                        code.choose(found, window, cx);
-                                        if references {
-                                            code.status = format!("{count} references to {name}");
-                                            code.choices_title = code.status.clone();
-                                        }
-                                    });
+                        if moved {
+                            format!("{status} (not opened: the focus moved)")
+                        } else {
+                            match this.show(repo, rev, found[0].clone(), None, window, cx) {
+                                Ok(view) => {
+                                    if found.len() > 1
+                                        && let Some(code) = this.view(view).cloned()
+                                    {
+                                        code.update(cx, |code, cx| {
+                                            let count = found.len();
+                                            code.choose(found, window, cx);
+                                            if references {
+                                                code.status =
+                                                    format!("{count} references to {name}");
+                                                code.choices_title = code.status.clone();
+                                            }
+                                        });
+                                    }
+                                    status
                                 }
-                                status
+                                Err(error) => error,
                             }
-                            Err(error) => error,
                         }
                     }
                 };
