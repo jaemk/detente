@@ -2200,6 +2200,26 @@ fn vim_block_visual_mode(cx: &mut TestAppContext) {
     assert_eq!(run("escape", &view, cx), "Zbcdef\nZb\nabcdef\nabcdef\n");
     assert_eq!(run("u", &view, cx), source);
 
+    // `$` reaches each line's end, `j` keeps it, and `A` then appends at each end.
+    run("g g 0 l ctrl-v j $ j", &view, cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.vim_block_fills(), [1..6, 8..9, 11..16]);
+    });
+    run("shift-a ;", &view, cx);
+    assert_eq!(
+        run("escape", &view, cx),
+        "abcdef;
+ab;
+abcdef;
+abcdef
+"
+    );
+    assert_eq!(run("u", &view, cx), source);
+    // Another motion across the line ends it.
+    run("g g 0 l ctrl-v j $ h", &view, cx);
+    view.read_with(cx, |v, _| assert_eq!(v.vim_block_fills(), [0..2, 7..9]));
+    run("escape", &view, cx);
+
     // Case, and copying.
     assert_eq!(
         run("g g 0 ctrl-v j j l shift-u", &view, cx),

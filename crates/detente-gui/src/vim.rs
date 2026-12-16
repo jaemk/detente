@@ -638,6 +638,8 @@ pub struct Selecting {
     pub line: bool,
     /// Block visual mode: the columns between the two ends, on each line between them.
     pub block: bool,
+    /// Block visual mode after `$`: each line to its end, until a motion across lines.
+    pub to_end: bool,
 }
 
 /// Insert mode started on a block (`I`, `A`, `c`): what is typed in its first line goes in
@@ -654,6 +656,8 @@ pub struct BlockInsert {
     pub column: usize,
     /// Whether a line too short is filled with spaces to the column (`A`), or skipped.
     pub pad: bool,
+    /// After `$`: the typed text goes at each line's end, not at `column`.
+    pub to_end: bool,
 }
 
 /// A search to repeat.
@@ -789,6 +793,7 @@ impl CodeView {
             Some(visual) => Some(Selecting {
                 line,
                 block: false,
+                to_end: false,
                 ..visual
             }),
             None => Some(Selecting {
@@ -796,6 +801,7 @@ impl CodeView {
                 head: at,
                 line,
                 block: false,
+                to_end: false,
             }),
         };
         self.vim_go(&text, at, window, cx);
@@ -812,6 +818,7 @@ impl CodeView {
             Some(visual) => Some(Selecting {
                 line: false,
                 block: true,
+                to_end: false,
                 ..visual
             }),
             None => Some(Selecting {
@@ -819,6 +826,7 @@ impl CodeView {
                 head: at,
                 line: false,
                 block: true,
+                to_end: false,
             }),
         };
         self.vim_go(&text, at, window, cx);
@@ -830,7 +838,7 @@ impl CodeView {
         let ranges: Vec<std::ops::Range<usize>> = match self.vim.visual {
             Some(visual) if visual.block => {
                 let text = self.editor.read(cx).text().to_string();
-                vim::block_ranges(&text, visual.anchor, visual.head)
+                vim::block_ranges(&text, visual.anchor, visual.head, visual.to_end)
                     .into_iter()
                     .filter(|r| !r.is_empty())
                     .collect()
@@ -867,7 +875,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ranges = vim::block_ranges(text, visual.anchor, visual.head);
+        let ranges = vim::block_ranges(text, visual.anchor, visual.head, visual.to_end);
         let (Some(first), Some(last)) = (ranges.first().cloned(), ranges.last().cloned()) else {
             return;
         };
@@ -910,6 +918,7 @@ impl CodeView {
                 lines: (line + 1..line + lines).collect(),
                 column,
                 pad: false,
+                to_end: false,
             });
             self.vim.insert = true;
         }
@@ -944,13 +953,15 @@ impl CodeView {
             vim::line_column(&text, visual.head),
         );
         let (first, last) = (a.0.min(b.0), a.0.max(b.0));
-        let column = match append {
-            true => a.1.max(b.1) + 1,
-            false => a.1.min(b.1),
+        let to_end = append && visual.to_end;
+        let column = match (append, to_end) {
+            (true, true) => usize::MAX,
+            (true, false) => a.1.max(b.1) + 1,
+            (false, _) => a.1.min(b.1),
         };
         let mut at = vim::line_byte(&text, first, column).unwrap_or(text.len());
         let short = column.saturating_sub(vim::line_column(&text, at).1);
-        if append && short > 0 {
+        if append && !to_end && short > 0 {
             let fill = " ".repeat(short);
             self.editor.update(cx, |state, cx| {
                 state.set_selected_range_with_direction(at..at, false, cx);
@@ -965,6 +976,7 @@ impl CodeView {
             lines: (first + 1..=last).collect(),
             column,
             pad: append,
+            to_end,
         });
         self.vim.insert = true;
         self.vim_go(&text, at, window, cx);
@@ -992,7 +1004,10 @@ impl CodeView {
             let Some(at) = vim::line_byte(&text, line, block.column) else {
                 continue;
             };
-            let short = block.column.saturating_sub(vim::line_column(&text, at).1);
+            let short = match block.to_end {
+                true => 0,
+                false => block.column.saturating_sub(vim::line_column(&text, at).1),
+            };
             let new = match (short, block.pad) {
                 (0, _) => typed.clone(),
                 (_, true) => format!("{}{typed}", " ".repeat(short)),
@@ -1023,6 +1038,14 @@ impl CodeView {
             return;
         }
         let to = vim::apply(&text, at, motion, count);
+        // `$` in block mode reaches each line's end; `j` and `k` keep it, others end it.
+        if let Some(visual) = self.vim.visual.as_mut().filter(|v| v.block) {
+            match motion {
+                Motion::LineEnd => visual.to_end = true,
+                Motion::Up | Motion::Down => {}
+                _ => visual.to_end = false,
+            }
+        }
         if motion.is_jump() && to != at {
             let here = self.here(cx);
             self.back.push(here);
@@ -1982,6 +2005,7 @@ impl CodeView {
             head: fit(last.head),
             line: last.line,
             block: last.block,
+            to_end: last.to_end,
         });
         self.vim_go(&text, fit(last.head), window, cx);
     }

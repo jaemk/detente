@@ -54,7 +54,7 @@ A change for `u` and `.` runs from one normal mode command to the next, so `cw` 
 
 Motions and searches move one end of the selection, and a text object (`iw`, `a(`, ...) selects it. `o` moves the cursor to the other end, `y` copies and returns to normal mode, `d` and `c` delete and change the selection, `>` and `<` indent it, and `u`, `U`, and `~` lowercase, uppercase, and swap its case. Escape, or the mode's own key, leaves the mode.
 
-Block visual mode (`ctrl-v`) selects the same columns on each line between the cursor and where the mode started. `d`, `x`, `c`, `y`, and the case operators work on each line's part; `>`, `<`, `gc`, and `=` on the whole lines. `I` and `A` insert before or after the block in its first line, and on escape the text typed goes in the other lines too (`A` fills a short line with spaces to reach the block). A copied block puts as plain text.
+Block visual mode (`ctrl-v`) selects the same columns on each line between the cursor and where the mode started. `d`, `x`, `c`, `y`, and the case operators work on each line's part; `>`, `<`, `gc`, and `=` on the whole lines. `I` and `A` insert before or after the block in its first line, and on escape the text typed goes in the other lines too (`A` fills a short line with spaces to reach the block). `$` takes each line to its own end, through `j` and `k`, until another motion; `A` then appends at each line's end. A copied block puts as plain text.
 
 ## Operators
 
@@ -154,4 +154,4 @@ In every picker (the command palette, find everywhere, the outline), `ctrl-n` an
 
 ## Not built yet
 
-Blockwise puts, `$` in block visual mode, and modal editing in the conflict view's result editor.
+Blockwise puts, and modal editing in the conflict view's result editor.
