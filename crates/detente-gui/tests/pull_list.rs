@@ -57,6 +57,58 @@ fn rows_name_the_pull_request() {
 }
 
 #[gpui::test]
+fn opening_another_repository_lists_its_pull_requests(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let repo = |name: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a.rs"), "one\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let url = format!("https://github.com/o/{name}.git");
+        git(d, &["remote", "add", "origin", &url]);
+        dir
+    };
+    let (a, b) = (repo("a"), repo("b"));
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(|| {
+            Ok(Client::new(Box::new(|_: Value| {
+                Ok(json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}))
+            })))
+        })));
+    });
+    let open = |d: &Path| Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open(a.path())).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref()?;
+            list.repository.as_ref().map(|r| r.to_string())
+        })
+    };
+    let show = |vcx: &mut VisualTestContext, d: &Path| {
+        let repo = detente_core::git::Repo::discover(d).unwrap();
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_repository(repo, None, window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    show(vcx, a.path());
+    assert_eq!(listed(vcx).as_deref(), Some("o/a"));
+    show(vcx, b.path());
+    assert_eq!(listed(vcx).as_deref(), Some("o/b"), "listed, not closed");
+}
+
+#[gpui::test]
 fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

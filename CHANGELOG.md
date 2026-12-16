@@ -50,6 +50,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- With `follow_agent = false`, an agent closing a view, or cancelling a question or a proposal, no longer moves the focus while the user is busy; closing the view the user is in still hands the focus on.
+- Opening a pull request again keeps its reply box on the thread it was on; it could move to another thread when the threads changed order.
+- A tour step or finding in pull request #N goes to #N of its own repository when two shown repositories have one.
+- Opening a repository with the pull request list open lists its pull requests instead of closing the list, and a list read for the repository shown before no longer fills it.
 - Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
 - Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
 - Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.

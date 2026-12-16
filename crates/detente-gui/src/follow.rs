@@ -45,6 +45,7 @@ impl Workspace {
     ) -> T {
         self.holding = !crate::settings::settings(cx).follow_agent && self.busy();
         self.held = self.holding;
+        self.refocused = false;
         if !self.holding {
             self.pending = None;
             return run(self, window, cx);
@@ -53,7 +54,7 @@ impl Workspace {
         let focused = window.focused(cx);
         let ran = run(self, window, cx);
         self.holding = false;
-        if let Some(focused) = focused {
+        if let Some(focused) = focused.filter(|_| !std::mem::take(&mut self.refocused)) {
             window.focus(&focused, cx);
         }
         cx.notify();

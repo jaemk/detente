@@ -647,7 +647,10 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                         let answer = ws.cancel_question(question, cx);
                         match typing {
                             true => ws.focus_after_question(window, cx),
-                            false => ws.close_option_views(window, cx),
+                            // Held as other moves are: the user stays where they are.
+                            false => ws.moving(window, cx, |ws, window, cx| {
+                                ws.close_option_views(window, cx)
+                            }),
                         }
                         answer
                     })
@@ -726,7 +729,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 .handle
                 .update(cx, |_, window, cx| {
                     workspace.update(cx, |ws, cx| {
-                        ws.decide(proposal, ProposalStatus::Cancelled, window, cx)
+                        ws.moving(window, cx, |ws, window, cx| {
+                            ws.decide(proposal, ProposalStatus::Cancelled, window, cx)
+                        })
                     })
                 })
                 .map_err(|e| e.to_string())?
@@ -749,7 +754,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             target
                 .handle
                 .update(cx, |_, window, cx| {
-                    workspace.update(cx, |ws, cx| ws.close(view, window, cx))
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| ws.close(view, window, cx))
+                    })
                 })
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))

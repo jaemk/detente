@@ -2221,6 +2221,38 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
     vcx.update(|_, cx| detente_gui::settings::set(following, cx));
     run(vcx, Target::Focused, focus(3)).unwrap();
     assert_eq!(state(vcx), (Some(3), 3, None));
+
+    // Held, the agent closing a view the user is not in leaves the focus where it is.
+    let held = Settings::parse("follow_agent = false").unwrap();
+    vcx.update(|_, cx| detente_gui::settings::set(held, cx));
+    let tree_focused = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| workspace.update(cx, |ws, cx| ws.tree_focus(cx).is_focused(window)))
+    };
+    let view_focused = |vcx: &mut VisualTestContext, id| {
+        vcx.update(|window, cx| {
+            let ws = workspace.read(cx);
+            let tab = ws.tabs().find(|t| t.id == id).unwrap();
+            tab.view.focus_handle(cx).is_focused(window)
+        })
+    };
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.run_until_parked();
+    assert!(tree_focused(vcx));
+    vcx.update(|_, cx| workspace.update(cx, |ws, _| ws.touched()));
+    run(vcx, Target::Focused, Command::Close { view: 2 }).unwrap();
+    vcx.run_until_parked();
+    assert!(tree_focused(vcx), "the tree keeps the focus");
+    // Closing the view the user is in hands the focus on.
+    vcx.update(|window, cx| {
+        workspace.update(cx, |ws, cx| ws.focus_view(Some(3), None, window, cx))
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    assert!(view_focused(vcx, 3));
+    vcx.update(|_, cx| workspace.update(cx, |ws, _| ws.touched()));
+    run(vcx, Target::Focused, Command::Close { view: 3 }).unwrap();
+    vcx.run_until_parked();
+    assert!(view_focused(vcx, 1), "to the view shown next");
 }
 
 #[gpui::test]
