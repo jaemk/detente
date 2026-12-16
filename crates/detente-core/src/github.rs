@@ -871,6 +871,10 @@ pub struct ReviewThread {
     pub line: Option<u64>,
     /// The first line, for a thread on several lines.
     pub start_line: Option<u64>,
+    /// The side of the first line, when another than `side`: a thread from a removed line
+    /// to an added one.
+    #[serde(default)]
+    pub start_side: Option<Side>,
     /// The last line at the commit commented on.
     pub original_line: Option<u64>,
     pub resolved: bool,
@@ -878,6 +882,13 @@ pub struct ReviewThread {
     pub outdated: bool,
     /// The first 100 comments, oldest first.
     pub comments: Vec<ReviewComment>,
+}
+
+impl ReviewThread {
+    /// The first line, when it is on [`ReviewThread::side`] as the last is.
+    pub fn start_on_side(&self) -> Option<u64> {
+        self.start_line.filter(|_| self.start_side.is_none())
+    }
 }
 
 /// A comment of a review thread.
@@ -941,7 +952,7 @@ const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body crea
 /// The fields of a review thread read into a [`ReviewThread`].
 fn thread_fields() -> String {
     format!(
-        "id path diffSide line startLine originalLine isResolved isOutdated \
+        "id path diffSide line startLine startDiffSide originalLine isResolved isOutdated \
          comments(first: 100) {{ nodes {{ {COMMENT_FIELDS} }} }}"
     )
 }
@@ -1652,10 +1663,15 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
 }
 
 fn review_thread(node: &Value) -> Result<ReviewThread, String> {
-    let side = match node["diffSide"].as_str() {
-        Some("LEFT") => Side::Left,
-        Some("RIGHT") => Side::Right,
-        other => return Err(format!("unknown diff side {other:?}")),
+    let side_of = |value: &Value| match value.as_str() {
+        Some("LEFT") => Ok(Side::Left),
+        Some("RIGHT") => Ok(Side::Right),
+        other => Err(format!("unknown diff side {other:?}")),
+    };
+    let side = side_of(&node["diffSide"])?;
+    let start_side = match &node["startDiffSide"] {
+        Value::Null => None,
+        start => Some(side_of(start)?).filter(|&start| start != side),
     };
     let comments = node["comments"]["nodes"]
         .as_array()
@@ -1669,6 +1685,7 @@ fn review_thread(node: &Value) -> Result<ReviewThread, String> {
         side,
         line: node["line"].as_u64(),
         start_line: node["startLine"].as_u64(),
+        start_side,
         original_line: node["originalLine"].as_u64(),
         resolved: node["isResolved"].as_bool().unwrap_or(false),
         outdated: node["isOutdated"].as_bool().unwrap_or(false),
@@ -1704,6 +1721,25 @@ fn pull_file(node: &Value) -> Result<PullFile, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn threads_from_removed_to_added_lines_keep_their_start_side() {
+        let node = |start: Value| {
+            json!({"id": "T_1", "path": "a.rs", "diffSide": "RIGHT", "line": 4,
+                "startLine": 2, "startDiffSide": start, "originalLine": 4,
+                "isResolved": false, "isOutdated": false, "comments": {"nodes": []}})
+        };
+        let thread = review_thread(&node(json!("LEFT"))).unwrap();
+        assert_eq!(
+            (thread.start_side, thread.start_on_side()),
+            (Some(Side::Left), None)
+        );
+        let thread = review_thread(&node(json!("RIGHT"))).unwrap();
+        assert_eq!((thread.start_side, thread.start_on_side()), (None, Some(2)));
+        let thread = review_thread(&node(Value::Null)).unwrap();
+        assert_eq!(thread.start_side, None);
+        assert!(review_thread(&node(json!("UP"))).is_err());
+    }
     use std::process::Command as Std;
     use std::sync::{Arc, Mutex};
 

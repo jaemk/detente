@@ -158,7 +158,7 @@ impl gpui::EventEmitter<UserDid> for DiffView {}
 /// The lines thread `thread` is on, in the version of its side.
 pub(crate) fn thread_lines(thread: &ReviewThread) -> Option<Lines> {
     let end = thread.line.or(thread.original_line)? as usize;
-    let start = thread.start_line.map_or(end, |s| s as usize);
+    let start = thread.start_on_side().map_or(end, |s| s as usize);
     Some(Lines { start, end })
 }
 
@@ -791,19 +791,21 @@ impl DiffView {
 
     /// The rows of the shown diff thread `thread` is on, unless it is outdated.
     fn thread_rows(&self, thread: &ReviewThread) -> Option<Range<usize>> {
-        let row_of = |line: u64| {
+        let row_of = |line: u64, side: Side| {
             let line = line as usize;
-            self.diff
-                .rows
-                .iter()
-                .position(|row| match (thread.side, row) {
-                    (Side::Right, Row::Same { new, .. } | Row::Added { new }) => *new == line,
-                    (Side::Left, Row::Same { old, .. } | Row::Removed { old }) => *old == line,
-                    _ => false,
-                })
+            self.diff.rows.iter().position(|row| match (side, row) {
+                (Side::Right, Row::Same { new, .. } | Row::Added { new }) => *new == line,
+                (Side::Left, Row::Same { old, .. } | Row::Removed { old }) => *old == line,
+                _ => false,
+            })
         };
-        let end = row_of(thread.line?)?;
-        let start = thread.start_line.and_then(row_of).unwrap_or(end).min(end);
+        let end = row_of(thread.line?, thread.side)?;
+        // The first line is in the old version when the thread starts on a removed line.
+        let start_side = thread.start_side.unwrap_or(thread.side);
+        let start = (thread.start_line)
+            .and_then(|line| row_of(line, start_side))
+            .unwrap_or(end)
+            .min(end);
         Some(start..end + 1)
     }
 
@@ -2195,7 +2197,7 @@ impl DiffView {
             .clone()
             .ok_or("the pull request's head repository is gone")?;
         let end = thread.line.unwrap_or_default();
-        let start = thread.start_line.unwrap_or(end);
+        let start = thread.start_on_side().unwrap_or(end);
         let path = thread.path.clone();
         let text = self
             .repo
@@ -3364,11 +3366,16 @@ impl DiffView {
         );
         {
             let line = |l: Option<u64>| l.map_or("?".into(), |l| l.to_string());
-            let side = match thread.side {
+            let old = |side: Side| match side {
                 Side::Left => "old ",
                 Side::Right => "",
             };
+            let side = old(thread.side);
             let lines = match (thread.start_line, thread.line) {
+                (Some(start), Some(end)) if thread.start_side.is_some() => {
+                    let start_side = old(thread.start_side.unwrap_or(thread.side));
+                    format!("{start_side}line {start} to {side}line {end}")
+                }
                 (Some(start), Some(end)) if start != end => format!("{side}lines {start}-{end}"),
                 (_, Some(end)) => format!("{side}line {end}"),
                 (_, None) => format!("was {side}line {}", line(thread.original_line)),
