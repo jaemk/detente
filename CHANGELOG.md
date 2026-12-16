@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `secondary-p` opens find everywhere, for quick open.
 - An empty pane lists Open Folder..., Open File..., Settings, and Documentation with their current keys.
 - A diff of one commit is titled by its short hash and subject, with the commit message on hover.
+- Command palette (`secondary-shift-p`, View > Command Palette...): the focused view's actions with their keys, filtered as you type.
 - Vim mode: `ctrl-f` and `ctrl-b` page, `ctrl-w` window commands (`h j k l w W v s c q`), and in insert mode `ctrl-[` (escape), `ctrl-w`, `ctrl-u`, and `ctrl-h`.
 - Vim mode: `u` and `ctrl-r` undo and redo, `.` repeats the last change, and `x X s S r o O A I J` edit.
 

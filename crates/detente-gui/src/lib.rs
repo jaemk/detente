@@ -26,6 +26,7 @@ pub mod issue;
 pub mod lsp;
 pub mod menu_bar;
 pub mod messages;
+pub mod palette;
 pub mod proposals;
 pub mod pulls;
 pub mod questions;
@@ -53,6 +54,9 @@ actions!(
     [
         /// Quit the application.
         Quit,
+        /// List the actions the focused view can take, with their keys, to run one by typing
+        /// its name (WORKSP-12).
+        CommandPalette,
         /// Open an empty workspace window (WORKSP-1).
         NewWindow,
         /// Settle every conflict that merges cleanly word by word (CONFLI-3).
@@ -439,6 +443,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("left", CloseDirectory, Some(TREE_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
+        KeyBinding::new(secondary("cmd-shift-p", "ctrl-shift-p"), CommandPalette, w),
         KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new(secondary("cmd-p", "ctrl-p"), FindEverywhere, w),
         KeyBinding::new(secondary("cmd-o", "ctrl-o"), OpenFile, w),
@@ -659,6 +664,8 @@ pub fn menus() -> Vec<Menu> {
         menu(
             "View",
             vec![
+                MenuItem::action("Command Palette...", CommandPalette),
+                MenuItem::separator(),
                 MenuItem::action("File Tree", ToggleFileTree),
                 MenuItem::action("Reveal in File Tree", RevealInTree),
                 MenuItem::action("Side Panel", ToggleSidePanel),

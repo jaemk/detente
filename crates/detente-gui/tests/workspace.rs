@@ -2798,3 +2798,70 @@ fn the_start_page_shows_the_keys_bound(cx: &mut TestAppContext) {
     });
     assert!(keys.is_some_and(|k| k.to_lowercase().contains('o') && k != "ctrl-k ctrl-o"));
 }
+
+#[gpui::test]
+fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let tabs = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).panes()[0].tabs.len());
+
+    vcx.simulate_keystrokes("secondary-shift-p");
+    vcx.run_until_parked();
+    let close = vcx.update(|_, cx| {
+        let palette = ws.read(cx).palette.as_ref().expect("open");
+        assert!(
+            !palette.entries.iter().any(|e| e.title.starts_with("Vim:")),
+            "vim's actions only with vim on"
+        );
+        let entry = palette
+            .entries
+            .iter()
+            .find(|e| e.title == "Close Tab")
+            .unwrap();
+        (entry.keys.clone(), entry.doc.clone())
+    });
+    let secondary = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    if !cfg!(target_os = "macos") {
+        assert_eq!(close.0.as_deref(), Some(format!("{secondary}-w").as_str()));
+    }
+    assert_eq!(
+        close.1.as_deref(),
+        Some("Close the focused pane's shown tab (WORKSP-2).")
+    );
+
+    // Typing filters; enter runs the best match on the view that had the keys.
+    vcx.simulate_input("clos tab");
+    vcx.run_until_parked();
+    let first = vcx.update(|_, cx| {
+        let palette = ws.read(cx).palette.as_ref().unwrap();
+        palette.entries[palette.shown[0]].title.clone()
+    });
+    assert_eq!(first, "Close Tab");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| ws.read(cx).palette.is_none()), "closed");
+    assert_eq!(tabs(vcx), 1);
+
+    // Escape closes it, and the keys go back.
+    vcx.simulate_keystrokes("secondary-shift-p");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| ws.read(cx).palette.is_none()));
+    let focused = vcx.update(|window, cx| {
+        let view = ws.read(cx).active_view().unwrap().focus_handle(cx);
+        view.is_focused(window)
+    });
+    assert!(focused, "the view has the keys again");
+}

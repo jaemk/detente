@@ -380,6 +380,14 @@ without it) and apply when the file changes, without a restart. They hold the th
 overrides (WORKSP-11), whether the agent may raise windows and move them while they are in use
 (WORKSP-7), and key bindings.
 
+The command palette (`CommandPalette`, secondary-shift-p; `crates/detente-gui/src/palette.rs`,
+`detente_core::palette`) lists the actions available where the keys were (`detente::` actions,
+and `vim::` ones with vim mode on), titled from their names (`MoveTabToNextPane` is "Move Tab to
+Next Pane"), with the first sentence of their documentation and the binding that wins there.
+Typing ranks them: titles starting with the text, then holding each word, then with each word's
+characters in order, closest first. Enter or a click gives the keys back and runs the action
+there; escape or a click outside gives them back.
+
 Key bindings map keystrokes, including multi-key sequences (`g g`, `] a`), to actions, per
 context (code view, conflicts, picker). The defaults are the bindings of CONFLI-4 and NAVIGA-*;
 the settings file adds, replaces, or removes any of them.

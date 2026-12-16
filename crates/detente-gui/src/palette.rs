@@ -1,0 +1,295 @@
+//! The command palette (WORKSP-12): every action the focused view can take, by title, with the
+//! key bound to it there. Typing filters them (`detente_core::palette::rank`), and enter or a
+//! click runs one on what had the keys before.
+
+use detente_core::palette;
+use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui::{
+    Action, AnyElement, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, Window, div,
+    prelude::*, px,
+};
+
+use crate::workspace::Workspace;
+use crate::{Cancel, Confirm, PICKER_CONTEXT, SelectNext, SelectPrevious};
+
+/// Actions the palette does not list: its own, and the keys of pickers.
+const HIDDEN: [&str; 5] = [
+    "detente::CommandPalette",
+    "detente::Confirm",
+    "detente::Cancel",
+    "detente::SelectNext",
+    "detente::SelectPrevious",
+];
+
+/// The open palette.
+pub struct Palette {
+    input: Entity<InputState>,
+    /// Every action listed, by title.
+    pub entries: Vec<Entry>,
+    /// The entries matching what is typed, best first, as indices into `entries`.
+    pub shown: Vec<usize>,
+    /// The highlighted one, an index into `shown`.
+    pub chosen: usize,
+    /// What had the keys before: they go back to it, and the action runs on it.
+    restore: Option<FocusHandle>,
+    scroll: ScrollHandle,
+    _typed: gpui::Subscription,
+}
+
+pub struct Entry {
+    pub action: Box<dyn Action>,
+    pub title: String,
+    /// The first sentence of the action's documentation.
+    pub doc: Option<String>,
+    /// The keys bound to it where the keys were.
+    pub keys: Option<String>,
+}
+
+/// A binding's keys as the platform writes them: `ctrl-k ctrl-o`, or symbols on macOS.
+pub fn binding_text(binding: &KeyBinding, cx: &gpui::App) -> String {
+    let os = cx.platform_info().os;
+    binding
+        .keystrokes()
+        .iter()
+        .map(|k| match os {
+            gpui::OperatingSystem::Mac => k.display(os).to_string(),
+            _ => k.unparse(os),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The first sentence of `doc`, on one line.
+fn first_sentence(doc: &str) -> String {
+    let doc = doc.split_whitespace().collect::<Vec<_>>().join(" ");
+    match doc.find(". ") {
+        Some(end) => doc[..=end].to_owned(),
+        None => doc,
+    }
+}
+
+impl Workspace {
+    /// Opens the palette on the actions the focused element can take, or closes it when open.
+    pub fn palette_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.palette_close(window, cx);
+            return;
+        }
+        let restore = window.focused(cx);
+        let vim = crate::settings::settings(cx).vim;
+        let docs = cx.action_documentation().clone();
+        let mut entries: Vec<Entry> = window
+            .available_actions(cx)
+            .into_iter()
+            .filter(|action| {
+                let name = action.name();
+                (name.starts_with("detente::") || (vim && name.starts_with("vim::")))
+                    && !HIDDEN.contains(&name)
+            })
+            .map(|action| {
+                let name = action.name();
+                // The last binding wins, as the keymap's precedence goes.
+                let keys = match &restore {
+                    Some(focus) => window.bindings_for_action_in(action.as_ref(), focus).pop(),
+                    None => gpui::KeyContext::parse(crate::WORKSPACE_CONTEXT)
+                        .ok()
+                        .and_then(|context| {
+                            window.highest_precedence_binding_for_action_in_context(
+                                action.as_ref(),
+                                context,
+                            )
+                        }),
+                }
+                .map(|binding| binding_text(&binding, cx));
+                Entry {
+                    title: palette::title(name),
+                    doc: docs.get(name).map(|doc| first_sentence(doc)),
+                    keys,
+                    action,
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| a.title.cmp(&b.title));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command"));
+        let typed =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => this.palette_filter(cx),
+                    InputEvent::PressEnter { .. } => this.palette_run(None, window, cx),
+                    _ => {}
+                },
+            );
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.palette = Some(Palette {
+            input,
+            shown: (0..entries.len()).collect(),
+            entries,
+            chosen: 0,
+            restore,
+            scroll: ScrollHandle::new(),
+            _typed: typed,
+        });
+        cx.notify();
+    }
+
+    /// Lists the entries matching what is typed, highlighting the best.
+    fn palette_filter(&mut self, cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_mut() else {
+            return;
+        };
+        let query = palette.input.read(cx).value().to_string();
+        let titles: Vec<String> = palette.entries.iter().map(|e| e.title.clone()).collect();
+        palette.shown = palette::rank(&query, &titles);
+        palette.chosen = 0;
+        palette.scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    /// Highlights the entry `by` after the highlighted one, wrapping.
+    fn palette_move(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_mut() else {
+            return;
+        };
+        let len = palette.shown.len() as isize;
+        if len > 0 {
+            palette.chosen = (palette.chosen as isize + by).rem_euclid(len) as usize;
+            palette.scroll.scroll_to_item(palette.chosen);
+        }
+        cx.notify();
+    }
+
+    /// Closes the palette and runs the entry shown at `index`, or the highlighted one, on what
+    /// had the keys before.
+    pub fn palette_run(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(palette) = self.palette.take() else {
+            return;
+        };
+        let entry = palette
+            .shown
+            .get(index.unwrap_or(palette.chosen))
+            .map(|&i| &palette.entries[i]);
+        if let Some(focus) = &palette.restore {
+            window.focus(focus, cx);
+        }
+        if let Some(entry) = entry {
+            window.dispatch_action(entry.action.boxed_clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Closes the palette, giving the keys back.
+    pub fn palette_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = self.palette.take()
+            && let Some(focus) = &palette.restore
+        {
+            window.focus(focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// The palette over the window's top, when open.
+    pub fn render_palette(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let palette = self.palette.as_ref()?;
+        let theme = cx.theme();
+        let (muted, active, hover) = (theme.muted_foreground, theme.list_active, theme.list_hover);
+        let width = px(560.);
+        let left = ((window.viewport_size().width - width) / 2.).max(px(0.));
+        let rows =
+            palette.shown.iter().enumerate().map(|(i, &at)| {
+                let entry = &palette.entries[at];
+                h_flex()
+                    .id(("palette-row", i))
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .when(i == palette.chosen, |d| d.bg(active))
+                    .hover(|d| d.bg(hover))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(entry.title.clone())
+                            .children(entry.doc.clone().map(|doc| {
+                                div().text_xs().text_color(muted).truncate().child(doc)
+                            })),
+                    )
+                    .children(
+                        entry
+                            .keys
+                            .clone()
+                            .map(|keys| div().flex_none().text_xs().text_color(muted).child(keys)),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.palette_run(Some(i), window, cx);
+                    }))
+            });
+        let empty = palette.shown.is_empty().then(|| {
+            div()
+                .px_2()
+                .py_1()
+                .text_color(muted)
+                .child("no commands match")
+        });
+        let panel = v_flex()
+            .id("palette")
+            .key_context(PICKER_CONTEXT)
+            .w(width)
+            .max_h(px(420.))
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .border_1()
+            .border_color(theme.border)
+            .rounded_md()
+            .shadow_lg()
+            .overflow_hidden()
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.palette_move(-1, cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.palette_move(1, cx)))
+            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+                this.palette_run(None, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+                this.palette_close(window, cx);
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                this.palette_close(window, cx);
+            }))
+            .child(
+                div()
+                    .p_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(Input::new(&palette.input).small()),
+            )
+            .child(
+                v_flex()
+                    .id("palette-list")
+                    .flex_1()
+                    .min_h_0()
+                    .p_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&palette.scroll)
+                    .children(rows)
+                    .children(empty),
+            );
+        Some(
+            gpui::deferred(
+                gpui::anchored()
+                    .position(gpui::point(left, px(48.)))
+                    .snap_to_window()
+                    .child(panel),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+}
