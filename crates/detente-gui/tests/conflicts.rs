@@ -787,3 +787,66 @@ fn vim_keys_choose_sides(cx: &mut TestAppContext) {
         assert!(v.editing.is_some(), "i edits the result")
     });
 }
+
+#[gpui::test]
+fn the_result_editor_is_modal_with_vim(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    let ex = |command: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    };
+    let result = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let (_, editor) = v.editing.as_ref().expect("editing");
+            editor.read(cx).editor.read(cx).value().to_string()
+        })
+    };
+    cx.simulate_keystrokes("i");
+    view.read_with(cx, |v, _| {
+        assert!(v.status.contains(":w applies, :q cancels"), "{}", v.status)
+    });
+    // Normal mode keys are commands; escape leaves insert mode and keeps the editor open.
+    cx.simulate_keystrokes("w c w");
+    cx.simulate_input("B");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(result(&view, cx), "A B c");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(v.editing.is_some(), "escape stays"));
+    ex("w", cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none());
+        assert_eq!(
+            state(v, 0, 0),
+            State::Chosen(Choice::Custom("A B c\n".into()))
+        );
+        assert_eq!(v.cursor, at(0, 2));
+    });
+    // `:q` closes it unchanged.
+    cx.simulate_keystrokes("i d d");
+    cx.run_until_parked();
+    assert_eq!(result(&view, cx), "");
+    ex("q", cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none());
+        assert_eq!(state(v, 0, 2), State::Open);
+    });
+    // Saving applies it too.
+    cx.simulate_keystrokes("i x");
+    cx.dispatch_action(detente_gui::Save);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            state(v, 0, 2),
+            State::Chosen(Choice::Custom(" = 2\n".into()))
+        );
+    });
+}

@@ -10,7 +10,7 @@ use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::{HighlightTheme, SyntaxHighlighter};
-use gpui::component::input::{Editor, EditorState, Escape};
+use gpui::component::input::Escape;
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use std::ops::Range;
 use std::sync::Arc;
@@ -26,8 +26,8 @@ use crate::code::CodeView;
 
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
-    AcceptTheirsThenOurs, ApplyEdit, ContinueOperation, EditResult, GoForward, MagicWand,
-    MarkResolved, NextConflict, PreviousConflict, Reopen, SkipOperation,
+    AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, EditResult, GoForward,
+    MagicWand, MarkResolved, NextConflict, PreviousConflict, Reopen, SkipOperation,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -283,7 +283,7 @@ pub struct ConflictView {
     /// Rows built since the view opened.
     pub rows_built: usize,
     /// The conflict being edited and its editor.
-    pub editing: Option<(Cursor, Entity<EditorState>)>,
+    pub editing: Option<(Cursor, Entity<crate::code::CodeView>)>,
     /// The code view last opened by `open_definition`.
     pub code: Option<Entity<CodeView>>,
     /// The window this view is in, which a code view opened from it goes back to.
@@ -610,19 +610,13 @@ impl ConflictView {
         };
         let text = region.result().unwrap_or_else(|| region.ours().to_owned());
         let text = text.strip_suffix('\n').unwrap_or(&text).to_owned();
-        let language = crate::language_for(&file.path);
-        let editor = cx.new(|cx| {
-            let state = EditorState::new(window, cx);
-            let mut state = match language {
-                Some(language) => state.language(language),
-                None => state,
-            };
-            state.set_value(text, window, cx);
-            state
-        });
-        window.focus(&editor.focus_handle(cx), cx);
+        let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
+        let path = file.path.clone();
+        let editor = cx.new(|cx| crate::code::CodeView::scratch(repo, path, text, window, cx));
+        let focus = editor.read(cx).editor.focus_handle(cx);
+        window.focus(&focus, cx);
         self.editing = Some((c, editor));
-        self.status = "editing the result: alt-enter applies, escape cancels".into();
+        self.status = format!("editing the result: {}", self.edit_keys(cx));
     }
 
     /// Resolves the edited conflict with the editor's text and closes the editor.
@@ -630,7 +624,7 @@ impl ConflictView {
         let Some((at, editor)) = self.editing.take() else {
             return;
         };
-        let mut text = editor.read(cx).value().to_string();
+        let mut text = editor.read(cx).editor.read(cx).value().to_string();
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
@@ -648,8 +642,17 @@ impl ConflictView {
         window.focus(&self.focus, cx);
     }
 
+    /// The keys that end the result editor.
+    fn edit_keys(&self, cx: &App) -> &'static str {
+        match crate::settings::settings(cx).vim {
+            true => ":w applies, :q cancels",
+            false => "alt-enter applies, escape cancels",
+        }
+    }
+
     fn editor_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (_, editor) = self.editing.as_ref()?;
+        let keys = self.edit_keys(cx);
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         Some(
@@ -659,15 +662,19 @@ impl ConflictView {
                     this.cancel_edit(window, cx);
                     cx.notify();
                 }))
+                .on_action(cx.listener(|this, _: &CancelEdit, window, cx| {
+                    this.cancel_edit(window, cx);
+                    cx.notify();
+                }))
                 .border_t_1()
                 .border_color(border)
                 .child(
                     div()
                         .px_2()
                         .text_color(muted)
-                        .child("Result (alt-enter applies, escape cancels)"),
+                        .child(format!("Result ({keys})")),
                 )
-                .child(Editor::new(editor).h(px(240.0))),
+                .child(div().h(px(280.0)).child(editor.clone())),
         )
     }
 

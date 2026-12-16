@@ -418,6 +418,9 @@ pub struct CodeView {
     /// Whether the shown file's lines are soft wrapped: by its size ([`wraps`]), or as
     /// `ToggleWrap` last set it.
     pub wrapped: bool,
+    /// Text that is no file: the conflict view's result editor. It has no header, language
+    /// server, saving, or going to other files; `ApplyEdit` and `CancelEdit` end it.
+    pub scratch: bool,
 }
 
 impl CodeView {
@@ -426,6 +429,33 @@ impl CodeView {
         repo: Repo,
         rev: Option<String>,
         location: Location,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(repo, rev, location, None, window, cx)
+    }
+
+    /// A view editing `text`, highlighted as the file at `path` is: see [`CodeView::scratch`].
+    pub fn scratch(
+        repo: Repo,
+        path: PathBuf,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let location = Location {
+            path,
+            line: 0,
+            column: 0,
+        };
+        Self::build(repo, None, location, Some(text), window, cx)
+    }
+
+    fn build(
+        repo: Repo,
+        rev: Option<String>,
+        location: Location,
+        scratch: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -441,6 +471,9 @@ impl CodeView {
         });
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx);
+            if scratch.is_some() {
+                return state;
+            }
             state.lsp_mut().definition_provider = Some(provider);
             if rev.is_none() {
                 state.lsp_mut().hover_provider = Some(Rc::new(crate::lsp::Hovers {
@@ -556,7 +589,18 @@ impl CodeView {
             diagnostics_shown: None,
             // The editor's default.
             wrapped: true,
+            scratch: scratch.is_some(),
         };
+        if let Some(text) = scratch {
+            let language = crate::language_for(&location.path).unwrap_or("text");
+            code.editor.update(cx, |state, cx| {
+                state.set_highlighter(language, cx);
+                state.set_value(text.clone(), window, cx);
+            });
+            code.saved = text;
+            *code.shown.borrow_mut() = location.path;
+            return code;
+        }
         // A file that cannot be read says so in the status.
         let _ = code.show(location, window, cx);
         if code.rev.is_none() {
@@ -2080,7 +2124,7 @@ impl CodeView {
     /// Whether the shown file has unsaved edits. Only the work tree is editable.
     pub fn modified(&self, cx: &App) -> bool {
         // The rope is compared in place: this runs on every frame.
-        self.rev.is_none() && *self.editor.read(cx).text() != self.saved.as_str()
+        self.rev.is_none() && !self.scratch && *self.editor.read(cx).text() != self.saved.as_str()
     }
 
     /// Whether the shown file or one navigated away from has unsaved edits.
@@ -2190,6 +2234,10 @@ impl CodeView {
         // A peek belongs to the place it was opened at.
         self.peek = None;
         let same_file = *self.shown.borrow() == to.path;
+        if !same_file && self.scratch {
+            self.status = "the result editor has no other files".into();
+            return false;
+        }
         if !same_file {
             // Unsaved edits are restored with the text they were made to, so saving them
             // notices a change made on disk since.
@@ -2265,7 +2313,9 @@ impl CodeView {
         self.location = to;
         // The status line shows where the cursor is.
         self.status.clear();
-        window.set_window_title(&self.title());
+        if !self.scratch {
+            window.set_window_title(&self.title());
+        }
         true
     }
 
@@ -2520,104 +2570,31 @@ impl Render for CodeView {
         let problem = self.problem(cx);
         let (errors, warnings) = self.problem_counts(cx);
         let contexts = self.key_contexts(cx);
-        crate::vim::handlers(v_flex(), cx)
+        let scratch = self.scratch;
+        let view = crate::vim::handlers(v_flex(), cx)
             .size_full()
             .bg(bg)
             .text_color(fg)
             .key_context(contexts.as_str())
-            // With nothing to go back or forward to in the view, the workspace goes to the view
-            // shown before (NAVIGA-3).
-            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
-                if this.back.is_empty() {
-                    if let Some(back) = this.came_from.clone() {
-                        let here = window.window_handle();
-                        cx.defer(move |cx| back(here, cx));
-                        return;
-                    }
-                    cx.propagate();
-                }
-                this.go_back(window, cx);
-                cx.notify();
-            }))
-            // Opened from another window, mouse button 4 goes back to it as the keys do; in a
-            // workspace the workspace sends the buttons.
-            .when(self.came_from.is_some(), |d| {
-                d.on_mouse_down(
-                    gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
-                    |_, window, cx| window.dispatch_action(Box::new(GoBack), cx),
-                )
-                .on_mouse_down(
-                    gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
-                    |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
-                )
-            })
-            .on_action(cx.listener(|this, _: &FindReferences, window, cx| {
-                this.find_references(window, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &crate::PeekDefinition, window, cx| {
-                this.peek_definition(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
-                this.show_problems(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
-                this.find_start(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::Outline, window, cx| {
-                this.outline_start(window, cx);
-            }))
             .on_action(cx.listener(|this, _: &crate::ToggleWrap, window, cx| {
                 this.toggle_wrap(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::GoToLine, window, cx| {
                 this.go_to_line_start(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &GoForward, window, cx| {
-                if this.forward.is_empty() {
-                    cx.propagate();
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                match this.scratch {
+                    true => window.dispatch_action(Box::new(crate::ApplyEdit), cx),
+                    false => this.save(cx),
                 }
-                this.go_forward(window, cx);
                 cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &Save, _, cx| {
-                this.save(cx);
-                cx.notify();
-            }))
-            .child(
-                h_flex()
-                    .h(px(28.))
-                    .gap_2()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(crate::chrome::breadcrumb(
-                        self.repo.root(),
-                        &self.location.path,
-                        cx,
-                    ))
-                    .when(modified, |d| {
-                        d.child(
-                            div()
-                                .id("modified")
-                                .flex_none()
-                                .size(px(7.))
-                                .rounded_full()
-                                .bg(muted)
-                                .tooltip(|window, cx| {
-                                    gpui::component::tooltip::Tooltip::new("Unsaved edits")
-                                        .build(window, cx)
-                                }),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .child(crate::chrome::chip(
-                        self.rev
-                            .as_deref()
-                            .map_or("work tree".into(), crate::short_rev),
-                        muted,
-                    )),
-            )
+            }));
+        // The result editor leaves going elsewhere to the view holding it.
+        let view = match scratch {
+            true => view,
+            false => self.navigation(view, cx),
+        };
+        view.when(!scratch, |d| d.child(self.header(modified, cx)))
             .when(!self.choices.is_empty() || self.finding, |d| {
                 d.child(self.picker(cx))
             })
@@ -2645,9 +2622,14 @@ impl Render for CodeView {
                                 let editor = self.editor.clone();
                                 move |menu, _, cx| {
                                     let can = editor.read(cx).context_menu_capabilities();
-                                    gpui::component::input::default_context_menu(menu, can)
-                                        .separator()
-                                        .menu("Open in GitHub", Box::new(crate::OpenInGitHub))
+                                    let menu =
+                                        gpui::component::input::default_context_menu(menu, can);
+                                    match scratch {
+                                        true => menu,
+                                        false => menu
+                                            .separator()
+                                            .menu("Open in GitHub", Box::new(crate::OpenInGitHub)),
+                                    }
                                 }
                             }),
                     )
@@ -2737,6 +2719,101 @@ impl Render for CodeView {
                             )
                     }),
             )
+    }
+}
+
+impl CodeView {
+    /// The actions that go elsewhere: back and forward, references, definitions, problems,
+    /// and the pickers.
+    fn navigation(&self, view: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        view
+            // With nothing to go back or forward to in the view, the workspace goes to the view
+            // shown before (NAVIGA-3).
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                if this.back.is_empty() {
+                    if let Some(back) = this.came_from.clone() {
+                        let here = window.window_handle();
+                        cx.defer(move |cx| back(here, cx));
+                        return;
+                    }
+                    cx.propagate();
+                }
+                this.go_back(window, cx);
+                cx.notify();
+            }))
+            // Opened from another window, mouse button 4 goes back to it as the keys do; in a
+            // workspace the workspace sends the buttons.
+            .when(self.came_from.is_some(), |d| {
+                d.on_mouse_down(
+                    gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+                    |_, window, cx| window.dispatch_action(Box::new(GoBack), cx),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                    |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
+                )
+            })
+            .on_action(cx.listener(|this, _: &FindReferences, window, cx| {
+                this.find_references(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &crate::PeekDefinition, window, cx| {
+                this.peek_definition(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
+                this.show_problems(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
+                this.find_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::Outline, window, cx| {
+                this.outline_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| {
+                if this.forward.is_empty() {
+                    cx.propagate();
+                }
+                this.go_forward(window, cx);
+                cx.notify();
+            }))
+    }
+
+    /// The path, an unsaved-edits dot, and the revision.
+    fn header(&self, modified: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        h_flex()
+            .h(px(28.))
+            .gap_2()
+            .px_3()
+            .border_b_1()
+            .border_color(border)
+            .child(crate::chrome::breadcrumb(
+                self.repo.root(),
+                &self.location.path,
+                cx,
+            ))
+            .when(modified, |d| {
+                d.child(
+                    div()
+                        .id("modified")
+                        .flex_none()
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(muted)
+                        .tooltip(|window, cx| {
+                            gpui::component::tooltip::Tooltip::new("Unsaved edits")
+                                .build(window, cx)
+                        }),
+                )
+            })
+            .child(div().flex_1())
+            .child(crate::chrome::chip(
+                self.rev
+                    .as_deref()
+                    .map_or("work tree".into(), crate::short_rev),
+                muted,
+            ))
     }
 }
 

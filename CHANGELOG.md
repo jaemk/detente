@@ -10,6 +10,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - File > Open Recent lists the last ten repositories shown. The in-window menu bar (Linux, Windows) opens submenus.
 - Vim: `ctrl-a` and `ctrl-x` add to and take from numbers, `gJ` joins lines as they are, and `gp` and `gP` put with the cursor after the text.
+- Vim: the conflict view's result editor is modal; `:w` applies the result and `:q` closes the editor.
 - An empty pane lists the last five repositories shown; click one to open it.
 - Vim block visual mode: `$` takes each line to its own end, and `A` then appends at each end.
 - A tab's right-click menu: Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree.

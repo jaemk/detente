@@ -74,6 +74,11 @@ impl Repo {
         })
     }
 
+    /// The work tree at `root`, taken as it is: nothing runs git to check it.
+    pub fn at(root: impl Into<PathBuf>) -> Repo {
+        Repo { root: root.into() }
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
