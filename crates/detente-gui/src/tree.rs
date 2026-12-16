@@ -242,6 +242,23 @@ impl Workspace {
         Some((info.repo, rev, info.path))
     }
 
+    /// The tree's heading: the listed repository's directory name (`Files` before one is
+    /// listed), and `@ REV` when it lists a revision, a hash shortened.
+    pub fn tree_heading(&self) -> (String, Option<String>) {
+        let Some((root, rev)) = &self.tree.shown else {
+            return ("Files".into(), None);
+        };
+        let name = root.file_name().map_or_else(
+            || root.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let rev = rev.as_ref().map(|rev| {
+            let hash = rev.len() >= 12 && rev.chars().all(|c| c.is_ascii_hexdigit());
+            format!("@ {}", if hash { &rev[..7] } else { rev })
+        });
+        (name, rev)
+    }
+
     /// The repository the tree lists: the shown view's, else the one listed last.
     pub fn tree_repository(&self, cx: &gpui::App) -> Option<PathBuf> {
         self.tree_subject(cx).map(|(root, _, _)| root)
@@ -616,7 +633,23 @@ impl Workspace {
                     .pt_1()
                     .text_sm()
                     .text_color(muted)
-                    .child("Files")
+                    .child({
+                        let (name, rev) = self.tree_heading();
+                        let full =
+                            (self.tree.shown.as_ref()).map(|(root, _)| root.display().to_string());
+                        h_flex()
+                            .id("tree-heading")
+                            .min_w_0()
+                            .gap_1()
+                            .child(div().truncate().child(name))
+                            .children(rev.map(|rev| div().flex_none().text_xs().child(rev)))
+                            .when_some(full, |d, full| {
+                                d.tooltip(move |window, cx| {
+                                    gpui::component::tooltip::Tooltip::new(full.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                    })
                     .child(
                         h_flex()
                             .gap_1()

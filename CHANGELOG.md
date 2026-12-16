@@ -11,6 +11,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The conflict view numbers the lines of ours, the result, and theirs.
 - The code view's status line shows the cursor's line and column, and how much is selected; clicking it goes to a line.
 - The command palette lists the last five commands run first, marked `recent`, and its descriptions no longer show spec references.
+- The file tree's header names the listed repository, and the revision when it lists one.
 - Vim macros (`q`, `@`, `@@`), `gc` to comment lines out and in, `=` to reindent lines, and block visual mode (`ctrl-v`, with `I` and `A`).
 - Vim text objects `ip ap it at`, ex commands (`:w`, `:q`, `:q!`, `:wq`, `:s`, `:%s`, `:'<,'>s`, `:noh`, line numbers), and `ctrl-o` in insert mode.
 - Vim keys in the file tree (`j k h l o gg G`) and the conflict view (`] x [ x co ct cb cB ca u i`); `ctrl-n` and `ctrl-p` in every picker.
