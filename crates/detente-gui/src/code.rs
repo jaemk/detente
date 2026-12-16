@@ -537,6 +537,13 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        // The server reads the shown file from disk again once the view is gone.
+        cx.on_release(|this: &mut Self, cx| {
+            if this.rev.is_none() {
+                crate::lsp::close(this.repo.root(), &this.shown.borrow(), cx);
+            }
+        })
+        .detach();
         let vim_search = crate::vim::search_box(window, cx);
         let vim_keys = {
             let view = cx.entity().downgrade();
@@ -686,6 +693,12 @@ impl CodeView {
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
         let path = self.shown.borrow().clone();
         let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) else {
+            // A server that ran for the file stopped: it starts again, and is given the text
+            // once it runs. One that stops before it publishes is not started again.
+            if self.rev.is_none() && self.diagnostics_shown.take().is_some() {
+                self.lsp_synced = false;
+                crate::lsp::start(self.repo.root(), &path, cx);
+            }
             return;
         };
         if !self.lsp_synced {
@@ -745,16 +758,28 @@ impl CodeView {
             })
     }
 
+    /// The text of `path` as going there shows it: the editor's for the shown file, the
+    /// unsaved edits of one left with them, else the revision's or the disk's.
+    fn text_of(&self, path: &Path, cx: &App) -> Option<String> {
+        if path == self.location.path {
+            return Some(self.editor.read(cx).text().to_string());
+        }
+        if let Some((_, edited)) = self.unsaved.get(path) {
+            return Some(edited.clone());
+        }
+        self.repo.read(self.rev.as_deref(), path).ok()
+    }
+
     /// Lists `choices` in the picker with each one's line and the lines around it, highlighting
     /// the first.
-    fn load_choices(&mut self, choices: Vec<Location>) {
+    fn load_choices(&mut self, choices: Vec<Location>, cx: &App) {
         let mut files: HashMap<PathBuf, Option<String>> = HashMap::new();
         self.previews = choices
             .iter()
             .map(|l| {
                 let text = files
                     .entry(l.path.clone())
-                    .or_insert_with(|| self.repo.read(self.rev.as_deref(), &l.path).ok());
+                    .or_insert_with(|| self.text_of(&l.path, cx));
                 text.as_deref()
                     .and_then(|t| t.lines().nth(l.line))
                     .unwrap_or_default()
@@ -789,7 +814,7 @@ impl CodeView {
         self.status = format!("{} definitions", choices.len());
         self.choices_title = self.status.clone();
         self.found_query.clear();
-        self.load_choices(choices);
+        self.load_choices(choices, cx);
         window.focus(&self.picker, cx);
     }
 
@@ -1002,8 +1027,7 @@ impl CodeView {
         .detach();
     }
 
-    /// Reads the lines of the peeked definition shown: from the editor for the shown file,
-    /// which may have unsaved edits.
+    /// Reads the lines of the peeked definition shown, as [`CodeView::text_of`] has them.
     fn peek_load(&mut self, cx: &App) {
         let Some(peek) = self.peek.as_ref() else {
             return;
@@ -1011,10 +1035,7 @@ impl CodeView {
         let Some(to) = peek.choices.get(peek.chosen) else {
             return;
         };
-        let text = match to.path == self.location.path {
-            true => Some(self.editor.read(cx).text().to_string()),
-            false => self.repo.read(self.rev.as_deref(), &to.path).ok(),
-        };
+        let text = self.text_of(&to.path, cx);
         let from = to.line.saturating_sub(PEEK_BEFORE);
         let lines = text
             .map(|t| {
@@ -1330,7 +1351,7 @@ impl CodeView {
                             column: 0,
                         });
                         let all: Vec<Location> = places.chain(found.text).collect();
-                        this.load_choices(all);
+                        this.load_choices(all, cx);
                         if pick && !this.choices.is_empty() {
                             this.pick(0, window, cx);
                         }
@@ -2356,7 +2377,11 @@ impl CodeView {
                             state.set_soft_wrap(true, window, cx);
                         }
                     });
-                    *self.shown.borrow_mut() = to.path.clone();
+                    let was = self.shown.replace(to.path.clone());
+                    // The server reads the file left from disk again: its unsaved edits are gone.
+                    if self.rev.is_none() && was != to.path {
+                        crate::lsp::close(self.repo.root(), &was, cx);
+                    }
                     self.vim_text_replaced();
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;

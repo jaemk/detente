@@ -210,6 +210,21 @@ fn installed_server(command: &[String], installed: Result<(), String>, cx: &mut 
     cx.refresh_windows();
 }
 
+/// Closes `path` in the running server of the work tree at `root`, when it was opened there,
+/// off the UI thread.
+pub fn close(root: &Path, path: &Path, cx: &App) {
+    let Some(client) = running(root, path, cx) else {
+        return;
+    };
+    let path = path.to_owned();
+    cx.background_spawn(async move {
+        if let Err(error) = client.close(&path) {
+            log::debug!("language server: {error}");
+        }
+    })
+    .detach();
+}
+
 /// The running server for `path` in the work tree at `root`.
 pub fn running(root: &Path, path: &Path, cx: &App) -> Option<Arc<Client>> {
     servers(cx)?.running(root, path)

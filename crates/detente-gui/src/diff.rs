@@ -182,6 +182,9 @@ pub struct DiffView {
     pub problems: Vec<RowProblem>,
     /// The file and the server's count of publications `problems` are from.
     problems_from: Option<(PathBuf, u64)>,
+    /// The file this view opened in its language server, which it closes there when it shows
+    /// another or is gone.
+    lsp_opened: Option<PathBuf>,
     /// The files changed, by path.
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
@@ -545,8 +548,15 @@ impl DiffView {
             collapsed_dirs: HashSet::new(),
             problems: Vec::new(),
             problems_from: None,
+            lsp_opened: None,
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
+        cx.on_release(|this: &mut Self, cx| {
+            if let Some(path) = &this.lsp_opened {
+                crate::lsp::close(this.repo.root(), path, cx);
+            }
+        })
+        .detach();
         // secondary-enter in a box sends it as its leading button does: into the pending
         // review when there is one, else at once.
         let sent = |event: &InputEvent| {
@@ -1150,6 +1160,9 @@ impl DiffView {
         self.loading = None;
         self.problems.clear();
         self.problems_from = None;
+        if let Some(opened) = self.lsp_opened.take_if(|p| *p != self.files[index].path) {
+            crate::lsp::close(self.repo.root(), &opened, cx);
+        }
         // A work tree file's language server answers its definitions and references (NAVIGA-8).
         if self.rev.is_none() {
             crate::lsp::start(self.repo.root(), &self.files[index].path, cx);
@@ -1781,12 +1794,18 @@ impl DiffView {
             return;
         };
         let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) else {
+            // A server that ran for the file stopped: it starts again. One that stops before
+            // it publishes is not started again.
+            if self.problems_from.take().is_some() {
+                crate::lsp::start(self.repo.root(), &path, cx);
+            }
             return;
         };
         let file = self.repo.root().join(&path);
         if !client.is_open(&path)
             && let Ok(text) = std::fs::read_to_string(&file)
         {
+            self.lsp_opened = Some(path.clone());
             let (client, path) = (client.clone(), path.clone());
             cx.background_spawn(async move {
                 if let Err(error) = client.sync(&path, &text) {
