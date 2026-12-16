@@ -826,7 +826,13 @@ impl DiffView {
                         .border_t_1()
                         .border_color(border)
                         .child(Textarea::new(&self.comment))
-                        .child(h_flex().child(post)),
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(post)
+                                .child(crate::chrome::send_hint(cx)),
+                        ),
                 )
                 .into_any_element(),
         )

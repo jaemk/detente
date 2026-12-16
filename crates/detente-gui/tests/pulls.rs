@@ -1264,8 +1264,8 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         .unwrap();
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text("agreed", window, cx)));
     assert!(!focused(vcx));
-    vcx.update(|window, cx| diff.update(cx, |d, cx| d.send_reply(true, window, cx)))
-        .unwrap();
+    // secondary-enter in the box sends it, into the pending review.
+    vcx.simulate_keystrokes("secondary-enter");
     vcx.run_until_parked();
     assert_eq!(state(vcx).2, 2, "the reply is pending too");
     assert!(focused(vcx));
