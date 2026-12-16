@@ -562,6 +562,7 @@ impl Workspace {
                 .into_any_element();
         }
         let shown = self.tree_subject(cx).map(|(_, _, path)| path);
+        let root = subject.as_ref().map(|(root, _, _)| root.clone());
         let rows = self.tree.rows.clone();
         let list = if let Some(error) = &self.tree.error {
             div()
@@ -584,7 +585,9 @@ impl Workspace {
                 cx.processor(move |this, range: Range<usize>, _window, cx| {
                     range
                         .filter_map(|at| rows.get(at))
-                        .map(|row| this.tree_row(row, shown.as_deref(), focused, cx))
+                        .map(|row| {
+                            this.tree_row(row, shown.as_deref(), focused, root.as_deref(), cx)
+                        })
                         .collect::<Vec<_>>()
                 }),
             )
@@ -720,6 +723,7 @@ impl Workspace {
         row: &Row,
         shown: Option<&Path>,
         focused: bool,
+        root: Option<&Path>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -780,7 +784,17 @@ impl Workspace {
             .when(at_cursor, |d| d.border_color(ring))
             .children(guides)
             .child(div().flex_none().w(px(INDENT)).child(icon))
-            .child(div().flex_none().w(px(4.)));
+            .child(div().flex_none().w(px(4.)))
+            .on_mouse_down(gpui::MouseButton::Right, {
+                let (path, dir) = (row.path.clone(), row.dir);
+                let absolute = root.map(|root| root.join(&row.path));
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.tree.cursor = Some(path.clone());
+                    tree_menu(&path, absolute.as_deref(), dir).show(event.position, window, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                })
+            });
         let name = div()
             .min_w_0()
             .overflow_hidden()
@@ -805,6 +819,46 @@ impl Workspace {
                 .into_any_element()
         }
     }
+}
+
+/// A tree row's right-click menu: for a file, opening it here or beside; for both, copying
+/// its path and showing it in the system's file manager.
+pub fn tree_menu(
+    path: &Path,
+    absolute: Option<&Path>,
+    dir: bool,
+) -> gpui::component::native_menu::NativeMenu {
+    let mut menu = gpui::component::native_menu::NativeMenu::new();
+    if !dir {
+        let open = |beside| {
+            Box::new(crate::OpenFromTree {
+                path: path.to_path_buf(),
+                beside,
+            })
+        };
+        menu = menu
+            .menu("Open", open(false))
+            .menu("Open to the Side", open(true))
+            .separator();
+    }
+    let text = |path: &Path| {
+        Box::new(crate::CopyText {
+            text: path.to_string_lossy().into_owned(),
+        })
+    };
+    if let Some(absolute) = absolute {
+        menu = menu.menu("Copy Path", text(absolute));
+    }
+    menu = menu.menu("Copy Relative Path", text(path));
+    if let Some(absolute) = absolute {
+        let reveal = crate::RevealInFileManager {
+            path: absolute.to_path_buf(),
+        };
+        menu = menu
+            .separator()
+            .menu("Reveal in File Manager", Box::new(reveal));
+    }
+    menu
 }
 
 #[cfg(test)]
