@@ -46,23 +46,16 @@ pub fn socket_path() -> io::Result<PathBuf> {
         Some(runtime) if !runtime.is_empty() => PathBuf::from(runtime).join("detente"),
         _ => {
             let tmp = std::env::temp_dir();
-            tmp.join(format!("detente-{}", current_uid(&tmp)?))
+            tmp.join(format!("detente-{}", current_uid()))
         }
     };
     private_dir(&dir)?;
     Ok(dir.join("detente.sock"))
 }
 
-/// The uid files this process creates in `dir` get: the user's.
-fn current_uid(dir: &Path) -> io::Result<u32> {
-    let probe = dir.join(format!("detente-uid-{}", std::process::id()));
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe);
-    let uid = file.and_then(|file| file.metadata()).map(|meta| meta.uid());
-    let _ = fs::remove_file(&probe);
-    uid
+/// The user's uid, which the files this process creates get.
+fn current_uid() -> u32 {
+    rustix::process::geteuid().as_raw()
 }
 
 /// Creates `dir` readable only by the user, or checks that an existing one is.
@@ -72,11 +65,9 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
         Err(err) => return Err(err),
     }
-    let parent = dir.parent().unwrap_or(Path::new("/"));
     let meta = fs::symlink_metadata(dir)?;
-    let private = meta.is_dir()
-        && meta.uid() == current_uid(parent)?
-        && meta.permissions().mode() & 0o077 == 0;
+    let private =
+        meta.is_dir() && meta.uid() == current_uid() && meta.permissions().mode() & 0o077 == 0;
     if private {
         Ok(())
     } else {
@@ -711,5 +702,16 @@ mod tests {
         fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
         let err = private_dir(&open).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        // An existing private directory is fine though its parent cannot be written, as
+        // `/run/user/UID` under `/run/user`.
+        let parent = dir.path().join("locked");
+        let inner = parent.join("detente");
+        fs::create_dir(&parent).unwrap();
+        private_dir(&inner).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).unwrap();
+        let checked = private_dir(&inner);
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        checked.unwrap();
     }
 }

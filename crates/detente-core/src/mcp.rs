@@ -14,6 +14,9 @@ use crate::github;
 
 /// The protocol version answered when the client asks for none.
 const PROTOCOL_VERSION: &str = "2025-06-18";
+
+/// The MCP revisions this server speaks: a client asking for another gets [`PROTOCOL_VERSION`].
+const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// The resource of the user's selection (AGENT-9).
 const SELECTION: &str = "detente://selection";
 
@@ -359,11 +362,7 @@ impl<'a> Server<'a> {
                 .and_then(|t| self.send(t, Command::Raise))
                 .and_then(to_value),
             "get_selection" => int(args, "view")
-                .and_then(|view| {
-                    // Before the session has a window, the one the user last focused.
-                    let target = self.window.map_or(Target::Focused, Target::Window);
-                    self.send(target, Command::GetSelection { view })
-                })
+                .and_then(|view| self.send_own_or_focused(Command::GetSelection { view }))
                 .and_then(to_value),
             "set_label" => self.set_label(args),
             "ask" => self.ask(args),
@@ -434,11 +433,9 @@ impl<'a> Server<'a> {
             "propose_patch" => self.propose_patch(args),
             "await_patch" => self.await_patch(args),
             "cancel_patch" => self.cancel_patch(args),
-            "get_messages" => {
-                // Before the session has a window, the one the user last focused.
-                let target = self.window.map_or(Target::Focused, Target::Window);
-                self.send(target, Command::GetMessages).and_then(to_value)
-            }
+            "get_messages" => self
+                .send_own_or_focused(Command::GetMessages)
+                .and_then(to_value),
             "get_visible" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::GetVisible))
@@ -448,10 +445,33 @@ impl<'a> Server<'a> {
     }
 
     fn send(&mut self, target: Target, command: Command) -> Result<Outcome, String> {
-        match (self.call)(target, command) {
+        let result = match (self.call)(target, command) {
             Ok(result) => result,
             Err(e) => Err(format!("could not reach the detente app: {e}")),
+        };
+        // The user closed the session's window: it is forgotten, and the next open makes one.
+        match (target, self.window) {
+            (Target::Window(id), Some(own)) if id == own => match result {
+                Err(e) if e == format!("no window {id}") => {
+                    self.window = None;
+                    Err("the session's window was closed; call open to show something again".into())
+                }
+                other => other,
+            },
+            _ => result,
         }
+    }
+
+    /// Sends `command` to the session's window, or before it has one (or once it was closed)
+    /// to the window the user focused last.
+    fn send_own_or_focused(&mut self, command: Command) -> Result<Outcome, String> {
+        if let Some(id) = self.window {
+            match self.send(Target::Window(id), command.clone()) {
+                Err(_) if self.window.is_none() => {}
+                other => return other,
+            }
+        }
+        self.send(Target::Focused, command)
     }
 
     /// Changes the session's label, and retitles its window by sending it a request.
@@ -467,7 +487,7 @@ impl<'a> Server<'a> {
         relabel(label.clone());
         if let Some(id) = self.window {
             match self.send(Target::Window(id), Command::GetLayout) {
-                Err(e) if e == format!("no window {id}") => self.window = None,
+                Err(_) if self.window.is_none() => {}
                 other => {
                     other?;
                 }
@@ -575,7 +595,7 @@ impl<'a> Server<'a> {
     fn send_making_window(&mut self, command: Command) -> Result<Outcome, String> {
         let outcome = match self.window {
             Some(id) => match self.send(Target::Window(id), command.clone()) {
-                Err(e) if e == format!("no window {id}") => self.send(Target::New, command),
+                Err(_) if self.window.is_none() => self.send(Target::New, command),
                 other => other,
             },
             None => self.send(Target::New, command),
@@ -991,9 +1011,8 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 }
 
 fn initialize(params: &Value) -> Value {
-    let version = params
-        .get("protocolVersion")
-        .and_then(Value::as_str)
+    let version = (params.get("protocolVersion").and_then(Value::as_str))
+        .filter(|asked| PROTOCOL_VERSIONS.contains(asked))
         .unwrap_or(PROTOCOL_VERSION);
     json!({
         "protocolVersion": version,
@@ -1998,6 +2017,9 @@ mod tests {
             .collect();
         assert_eq!(replies.len(), 3, "notifications get no reply");
         assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+        // One it does not speak gets the latest it does.
+        let unknown = initialize(&json!({"protocolVersion": "2099-01-01"}));
+        assert_eq!(unknown["protocolVersion"], PROTOCOL_VERSION);
         assert_eq!(replies[0]["result"]["serverInfo"]["name"], "detente");
         let names: Vec<&str> = replies[1]["result"]["tools"]
             .as_array()
@@ -2313,6 +2335,29 @@ mod tests {
         );
         drop(server);
         assert_eq!(*labels.borrow(), ["review", "fix"]);
+    }
+
+    #[test]
+    fn a_closed_session_window_is_forgotten() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        // The stand-in has no window 9: the user closed it.
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent)).with_window(Some(9));
+        let lost = call(&mut server, 1, "list_highlights", json!({}));
+        assert_eq!(
+            lost["content"][0]["text"],
+            "the session's window was closed; call open to show something again"
+        );
+        let early = call(&mut server, 2, "list_highlights", json!({}));
+        assert_eq!(
+            early["content"][0]["text"],
+            "nothing is open yet; call open first"
+        );
+        // Reading messages falls back to the focused window, at once.
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent)).with_window(Some(9));
+        let read = call(&mut server, 3, "get_messages", json!({}));
+        assert_eq!(read["isError"], false, "{read}");
+        assert_eq!(sent.borrow().last().unwrap().0, Target::Focused);
     }
 
     #[test]

@@ -50,6 +50,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A `socket` setting in a private directory whose parent the user cannot write (e.g. `/run/user/UID`), or a sandbox that allows no writes there, no longer fails: the socket directory check wrote a probe file beside it.
+- An MCP session whose window the user closed says so once and starts over: `open` makes a new window, and `get_selection` and `get_messages` read the window focused last.
+- The MCP `initialize` answers with a protocol version it speaks when asked for one it does not.
 - Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
 - Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
 - Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.
