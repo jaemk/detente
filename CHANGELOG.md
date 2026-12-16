@@ -50,10 +50,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Text typed into an empty conflict (one side deleted the lines) ends its line; it ran into the next line of the result.
-- Marking a file resolved stages that path only: a name like `[id].tsx` no longer stages files it matches as a pattern, and `:x` no longer stages `x`.
-- Skip asks again before it drops the commit and its resolutions, as Abort does.
-- Continue names a conflict git has to resolve (a modify/delete conflict, or a binary file) instead of failing with "the merge stopped again".
 - Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
 - Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
 - Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.
