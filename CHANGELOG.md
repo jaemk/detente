@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
+- Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
+- Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.
 - Vim `p` over a block visual selection replaces the block, not the text from one corner to the other; a block put past the last line keeps its columns, and `gp` of a block leaves the cursor after it.
 - Fetching a pull request's commits over ssh fails rather than asking for a passphrase or host key on the terminal (which may be an agent's), unless `core.sshCommand` or `GIT_SSH_COMMAND` names a command.
 - A suggestion written on GitHub's site is committed with the file's line endings, not CRLF.
