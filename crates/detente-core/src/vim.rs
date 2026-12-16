@@ -619,6 +619,29 @@ pub fn line_byte(text: &str, line: usize, column: usize) -> Option<usize> {
     )
 }
 
+/// Where `j` and `k` put the cursor in line `line` of `text` for the column they keep:
+/// character `column`, or the line's last character when it is shorter (`usize::MAX` for the
+/// last, as after `$`); `None` past the last line.
+pub fn line_place(text: &str, line: usize, column: usize) -> Option<usize> {
+    let at = line_byte(text, line, column)?;
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    if at == start || text[at..].chars().next().is_some_and(|c| c != '\n') {
+        return Some(at);
+    }
+    let last = |i: usize| {
+        text[..i]
+            .char_indices()
+            .next_back()
+            .map_or(start, |(j, _)| j)
+    };
+    let at = last(at);
+    // Not on the `\r` of a CRLF line break.
+    Some(match text[at..].starts_with('\r') && at > start {
+        true => last(at),
+        false => at,
+    })
+}
+
 /// A block visual selection from byte `anchor` to byte `head` of `text`: for each line from
 /// the first's to the last's, the bytes of its characters between the two columns, both in.
 /// A line too short to reach the left column has an empty range at its end. With `to_end`
@@ -1024,12 +1047,63 @@ pub fn object_range(
                 }
                 None
             })?;
-            Some(match around {
-                true => start..end + close.len_utf8(),
-                false => body..end,
-            })
+            if around {
+                return Some(start..end + close.len_utf8());
+            }
+            // As in vim, a block whose brackets end and start lines is its lines between them:
+            // the line break after the opening one and the indent before the closing one are
+            // left out.
+            let from = match &text[body..end] {
+                t if t.starts_with("\r\n") => body + 2,
+                t if t.starts_with('\n') => body + 1,
+                _ => body,
+            };
+            let close_line = text[..end].rfind('\n').map_or(0, |i| i + 1);
+            let indent = text[close_line..end].chars().all(|c| c == ' ' || c == '\t');
+            let to = match close_line > from && indent {
+                // The line break before the closing line stays unless whole lines are taken.
+                true if starts_line(text, from) => close_line,
+                true => close_line - 1 - usize::from(text[..close_line - 1].ends_with('\r')),
+                false => end,
+            };
+            Some(from..to.max(from))
         }
     }
+}
+
+/// Whether byte `at` of `text` starts a line.
+fn starts_line(text: &str, at: usize) -> bool {
+    at == 0 || text[..at].ends_with('\n')
+}
+
+/// Whether `range` of `text` is whole lines: it is not empty, and starts and ends at the starts
+/// of lines (or the text's end after a line break).
+pub fn whole_lines_in(text: &str, range: &std::ops::Range<usize>) -> bool {
+    !range.is_empty() && starts_line(text, range.start) && text[..range.end].ends_with('\n')
+}
+
+/// An exclusive range from byte `first` to `end` of `text`, as an operator covers it
+/// (`:help exclusive`): one ending at the start of a line after `first`'s ends at the end of
+/// the line before instead, and is whole lines when `first` is at or before its line's first
+/// character that is not blank.
+fn exclusive(
+    text: &str,
+    first: usize,
+    end: usize,
+    operator: Operator,
+) -> (std::ops::Range<usize>, bool) {
+    if end <= first || !starts_line(text, end) {
+        return (first..end, false);
+    }
+    let line_start = text[..first].rfind('\n').map_or(0, |i| i + 1);
+    if text[line_start..first]
+        .chars()
+        .all(|c| c == ' ' || c == '\t')
+    {
+        return (line_range(text, first, end - 1, operator), true);
+    }
+    let end = end - 1 - usize::from(text[..end - 1].ends_with('\r'));
+    (first..end.max(first), false)
 }
 
 /// The bytes of `text` an operator covers with `motion` from byte `at`, done `count` times,
@@ -1138,8 +1212,12 @@ pub fn motion_range(
         if empty && before_last == first && operator == Operator::Delete {
             end = first + 1;
         }
+        return (first..end, false);
     }
-    (first..end, false)
+    match inclusive {
+        true => (first..end, false),
+        false => exclusive(text, first, end, operator),
+    }
 }
 
 /// Whether `motion` from byte `at` fails, as vim's does, so that an operator with it does
@@ -1202,7 +1280,7 @@ pub fn span_range(
     let (first, last) = (at.min(to).min(text.len()), at.max(to).min(text.len()));
     match span {
         Span::Lines => (line_range(text, first, last, operator), true),
-        Span::Exclusive => (first..last, false),
+        Span::Exclusive => exclusive(text, first, last, operator),
         Span::Inclusive => {
             let end = match text[last..].chars().next() {
                 Some(c) if c != '\n' => last + c.len_utf8(),
@@ -2445,6 +2523,42 @@ mod tests {
         assert_eq!(obj(0, quote, false), Some("s \\\" t"));
         assert_eq!(obj(0, Object::Quote('\''), false), None);
         assert_eq!(object_range("()", 0, paren, false, None), Some(1..1));
+    }
+
+    #[test]
+    fn inner_blocks_over_lines_leave_the_brackets_lines() {
+        let brace = Object::Pair('{', '}');
+        fn inner(text: &str, at: usize) -> Option<&str> {
+            object_range(text, at, Object::Pair('{', '}'), false, None).map(|r| &text[r])
+        }
+        let text = "f {\n    a;\n  }\n";
+        assert_eq!(inner(text, 8), Some("    a;\n"));
+        assert!(whole_lines_in(
+            text,
+            &object_range(text, 8, brace, false, None).unwrap()
+        ));
+        assert_eq!(inner("f {\r\n  a;\r\n}", 6), Some("  a;\r\n"));
+        // Text after the opening bracket: up to the line break before the closing one.
+        assert_eq!(inner("{ a\n  b\n}", 2), Some(" a\n  b"));
+        assert_eq!(inner("{\n}", 0), Some(""));
+        assert_eq!(inner("{\n  a }", 3), Some("  a "));
+    }
+
+    #[test]
+    fn exclusive_motions_ending_at_a_lines_start_follow_vim() {
+        let text = "xa\nb\n\nc\n";
+        let range = |at, motion| {
+            let (range, lines) = motion_range(text, at, motion, None, Operator::Delete);
+            (&text[range], lines)
+        };
+        assert_eq!(range(1, Motion::ParagraphForward), ("a\nb", false));
+        assert_eq!(range(0, Motion::ParagraphForward), ("xa\nb\n", true));
+        // `db` at a line's start does not take the line break; from a word at the line before's
+        // start, it takes that line.
+        assert_eq!(range(3, Motion::PreviousWord), ("xa\n", true));
+        let text = "x ab\nc";
+        let (range, lines) = motion_range(text, 5, Motion::PreviousWord, None, Operator::Delete);
+        assert_eq!((&text[range], lines), ("ab", false));
     }
 
     #[test]

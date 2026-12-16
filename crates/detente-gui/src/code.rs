@@ -517,8 +517,9 @@ impl CodeView {
                     if !this.vim_on(cx) {
                         return;
                     }
+                    // `.` types the keys of a search an operator waited for (`d/x`) too.
+                    this.vim_record(&event.keystroke, cx);
                     if in_editor {
-                        this.vim_record(&event.keystroke, cx);
                         this.vim_replace_typed(&event.keystroke, cx);
                     }
                     // A macro has the keys typed in the search box too.
