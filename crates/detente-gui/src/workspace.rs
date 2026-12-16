@@ -2804,22 +2804,34 @@ impl Render for Workspace {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
             )
-            .on_action(cx.listener(|this, _: &NextStep, window, cx| this.step_tour(1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &PreviousStep, window, cx| this.step_tour(-1, window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &NextFinding, window, cx| this.step_finding(1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &PreviousFinding, window, cx| {
-                this.step_finding(-1, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &AcceptFinding, _, cx| {
-                this.triage_selected(Triage::Accepted, cx)
-            }))
-            .on_action(cx.listener(|this, _: &DismissFinding, _, cx| {
-                this.triage_selected(Triage::Dismissed, cx)
-            }))
+            // A tour's, a finding's, and a question's commands only while there is one, so
+            // the palette lists them only then.
+            .when(self.open_tour().is_some(), |root| {
+                root.on_action(
+                    cx.listener(|this, _: &NextStep, window, cx| this.step_tour(1, window, cx)),
+                )
+                .on_action(
+                    cx.listener(|this, _: &PreviousStep, window, cx| {
+                        this.step_tour(-1, window, cx)
+                    }),
+                )
+            })
+            .when(!self.findings.is_empty(), |root| {
+                root.on_action(
+                    cx.listener(|this, _: &NextFinding, window, cx| {
+                        this.step_finding(1, window, cx)
+                    }),
+                )
+                .on_action(cx.listener(|this, _: &PreviousFinding, window, cx| {
+                    this.step_finding(-1, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &AcceptFinding, _, cx| {
+                    this.triage_selected(Triage::Accepted, cx)
+                }))
+                .on_action(cx.listener(|this, _: &DismissFinding, _, cx| {
+                    this.triage_selected(Triage::Dismissed, cx)
+                }))
+            })
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
@@ -2860,7 +2872,9 @@ impl Render for Workspace {
                     log::info!("{error}");
                 }
             }))
-            .map(|root| self.question_keys(root, cx))
+            .when(self.open_question().is_some(), |root| {
+                self.question_keys(root, cx)
+            })
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedSide>, window, cx| {
                     let width = window.viewport_size().width - event.event.position.x;

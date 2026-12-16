@@ -2833,6 +2833,17 @@ fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
             !palette.entries.iter().any(|e| e.title.starts_with("Vim:")),
             "vim's actions only with vim on"
         );
+        for title in [
+            "Choose Option 1",
+            "Answer Question",
+            "Accept Finding",
+            "Next Step",
+        ] {
+            assert!(
+                !palette.entries.iter().any(|e| e.title == title),
+                "{title} only with a question, a finding, or a tour"
+            );
+        }
         let entry = palette
             .entries
             .iter()
