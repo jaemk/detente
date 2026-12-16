@@ -73,7 +73,7 @@ pub fn record(path: &Path, pull: &PullRequest) -> Result<(), String> {
 }
 
 /// How many folders are kept.
-const FOLDERS_KEPT: usize = 10;
+pub const FOLDERS_KEPT: usize = 10;
 
 /// The file the folders opened lately are kept in: `folders.json` beside the pull requests'.
 pub fn folders_path() -> Option<PathBuf> {
