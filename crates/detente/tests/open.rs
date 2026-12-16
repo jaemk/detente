@@ -198,7 +198,9 @@ fn review_refuses_what_is_not_a_pull_request_of_a_github_repository() {
             .env(ipc::SOCKET_ENV, &socket)
             .assert()
             .code(2)
-            .stderr(predicates::str::contains("required arguments were not provided"));
+            .stderr(predicates::str::contains(
+                "required arguments were not provided",
+            ));
     }
     assert!(seen.lock().unwrap().is_empty());
 }
