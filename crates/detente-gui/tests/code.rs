@@ -138,7 +138,7 @@ fn go_to_definition_then_back_and_forward(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(v.location, at("lib.rs", 0, 7));
         assert_eq!(v.back, vec![at("main.rs", 1, 6)]);
-        assert_eq!(v.status, "lib.rs:1");
+        assert_eq!(v.status, "");
     });
     assert_eq!(text(&view, cx), "pub fn helper() {}\n");
     assert_eq!(
@@ -523,7 +523,7 @@ fn escape_closes_the_picker(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert!(v.choices.is_empty());
         assert_eq!(v.location, at("main.rs", 1, 6));
-        assert_eq!(v.status, "main.rs:2");
+        assert_eq!(v.status, "");
     });
     cx.dispatch_action(GoToDefinition);
     cx.run_until_parked();
@@ -2208,4 +2208,27 @@ fn vim_block_visual_mode(cx: &mut TestAppContext) {
     // `gv` selects the block again.
     run("g v", &view, cx);
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("VISUAL BLOCK")));
+}
+
+#[gpui::test]
+fn the_status_line_shows_the_cursor(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let position = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| v.position_text(cx))
+    };
+    assert_eq!(position(cx), "Ln 2, Col 5");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "", "no message of where it opened")
+    });
+    vim(cx);
+    cx.simulate_keystrokes("l l");
+    assert_eq!(position(cx), "Ln 2, Col 7");
+    cx.simulate_keystrokes("v l l");
+    assert_eq!(position(cx), "Ln 2, Col 9 (3 selected)");
+    cx.simulate_keystrokes("escape shift-v");
+    assert_eq!(position(cx), "Ln 2, Col 9 (1 line selected)");
+    cx.simulate_keystrokes("k");
+    assert_eq!(position(cx), "Ln 1, Col 9 (2 lines selected)");
 }
