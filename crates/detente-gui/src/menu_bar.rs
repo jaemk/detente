@@ -28,7 +28,7 @@ impl MenuBar {
             return None;
         }
         let theme = cx.theme();
-        let menus = crate::menus().into_iter().enumerate();
+        let menus = crate::menus(cx).into_iter().enumerate();
         let shown = menus.filter(|(_, menu)| !skip.contains(&menu.name.as_ref()));
         let buttons = shown.map(|(i, menu)| {
             let focus = self.focus.clone();
@@ -45,7 +45,7 @@ impl MenuBar {
                         .xsmall()
                         .label(name)
                         .dropdown_menu(move |popup, window, cx| {
-                            let items = crate::menus()
+                            let items = crate::menus(cx)
                                 .into_iter()
                                 .nth(i)
                                 .map(|menu| menu.items)
@@ -72,13 +72,13 @@ impl MenuBar {
 }
 
 /// `popup` with `items`, whose actions go to `focus` when there is one; those nothing there
-/// handles are disabled.
+/// handles are disabled. A submenu opens beside its item.
 fn fill(
     mut popup: PopupMenu,
     items: Vec<MenuItem>,
     focus: Option<FocusHandle>,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopupMenu>,
 ) -> PopupMenu {
     if let Some(focus) = &focus {
         popup = popup.action_context(focus.clone());
@@ -93,7 +93,15 @@ fn fill(
                 popup.menu_with_disabled(name, action, !available)
             }
             MenuItem::Separator => popup.separator(),
-            MenuItem::Submenu(_) | MenuItem::SystemMenu(_) => popup,
+            MenuItem::Submenu(menu) => {
+                let focus = focus.clone();
+                let items = std::cell::RefCell::new(Some(menu.items));
+                popup.submenu(menu.name, window, cx, move |popup, window, cx| {
+                    let items = items.borrow_mut().take().unwrap_or_default();
+                    fill(popup, items, focus.clone(), window, cx)
+                })
+            }
+            MenuItem::SystemMenu(_) => popup,
         };
     }
     popup
