@@ -130,9 +130,10 @@ impl Repo {
     /// The files of the work tree (tracked, and untracked but not ignored), or of the commit
     /// `rev`, sorted, relative to the root.
     pub fn files(&self, rev: Option<&str>) -> Result<Vec<PathBuf>, Error> {
+        // A repository inside the work tree, not added, is listed as its directory (`sub/`).
         let paths = |out: Vec<u8>| -> std::collections::BTreeSet<PathBuf> {
             out.split(|b| *b == 0)
-                .filter(|p| !p.is_empty())
+                .filter(|p| !p.is_empty() && !p.ends_with(b"/"))
                 .map(|p| PathBuf::from(String::from_utf8_lossy(p).into_owned()))
                 .collect()
         };
@@ -172,14 +173,15 @@ impl Repo {
                 continue;
             };
             let (x, y) = (x as char, y as char);
-            if matches!(x, 'R' | 'C') {
-                // The source path follows.
+            if matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C') {
+                // The source path follows: a rename staged, or one in the work tree of a file
+                // added with `git add -N`.
                 entries.next();
             }
             let mark = match (x, y) {
                 ('?', '?') => '?',
                 ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D') => 'U',
-                ('R', _) => 'R',
+                ('R', _) | (_, 'R') => 'R',
                 ('A', _) | ('C', _) => 'A',
                 ('D', _) | (_, 'D') => 'D',
                 _ => 'M',
@@ -266,13 +268,12 @@ impl Repo {
             let mut merged = Vec::new();
             for style in [None, Some("--diff3"), Some("--zdiff3")] {
                 for algorithm in [None, Some("--diff-algorithm=histogram")] {
-                    let out = Command::new("git")
+                    let out = git_command()
                         .args(["merge-file", "-p"])
                         .args(style)
                         .args(algorithm)
                         .args(["ours", "base", "theirs"])
                         .current_dir(&dir)
-                        .envs(QUIET)
                         .stdin(std::process::Stdio::null())
                         .output()
                         .map_err(failed)?;
@@ -295,8 +296,29 @@ impl Repo {
     /// with a reflog of the earlier ones. Returns the commit.
     pub fn mark_reviewed(&self) -> Result<String, Error> {
         let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_owned();
+        // A repository inside the work tree with no commit cannot be added; it is left out.
+        let others = self.git(&[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--directory",
+        ])?;
+        let nested: Vec<String> = (others.split(|b| *b == 0))
+            .filter(|p| {
+                p.ends_with(b"/")
+                    && self
+                        .root
+                        .join(String::from_utf8_lossy(p).as_ref())
+                        .join(".git")
+                        .exists()
+            })
+            .map(|p| format!(":(exclude,literal){}", String::from_utf8_lossy(p)))
+            .collect();
+        let mut add = vec!["add", "-A", "--", ":/"];
+        add.extend(nested.iter().map(String::as_str));
         let tree = self.with_index_copy(|env| {
-            self.git_with(&["add", "-A"], env, b"")?;
+            self.git_with(&add, env, b"")?;
             Ok(text(self.git_with(&["write-tree"], env, b"")?))
         })?;
         let rev = |spec: &str| self.git(&["rev-parse", "--verify", "-q", spec]).map(text);
@@ -375,10 +397,9 @@ impl Repo {
             command: command.clone(),
             message: e.to_string(),
         };
-        let mut child = Command::new("git")
+        let mut child = git_command()
             .args(args)
             .current_dir(&self.root)
-            .envs(QUIET)
             .envs(env.iter().copied())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -405,14 +426,34 @@ const QUIET: [(&str, &str); 3] = [
     ("GIT_OPTIONAL_LOCKS", "0"),
 ];
 
+/// Variables naming a repository that a parent process (a git hook, say) may have set: git
+/// would use them over the directory it runs in.
+const REPOSITORY_ENV: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_NAMESPACE",
+];
+
+/// A `git` command that cannot prompt, and finds its repository from its directory alone.
+fn git_command() -> Command {
+    let mut command = Command::new("git");
+    command.envs(QUIET);
+    for name in REPOSITORY_ENV {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// Runs `git` in `dir`. Commands that would open an editor (a merge or rebase continuing)
 /// keep the message git prepared instead.
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
     let command = args.join(" ");
-    let out = Command::new("git")
+    let out = git_command()
         .args(args)
         .current_dir(dir)
-        .envs(QUIET)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| Error {
@@ -529,6 +570,59 @@ mod tests {
             want.map(|(p, m)| (p.to_string(), m)),
             "untracked directories are listed by file, renames by their new path"
         );
+
+        // A rename in the work tree to a file added with `git add -N` (` R new\0old`): its
+        // source is not an entry of its own.
+        git(&["commit", "-q", "-am", "two"]);
+        std::fs::write(
+            d.join("intent.rs"),
+            "a long enough line to be found renamed\n",
+        )
+        .unwrap();
+        git(&["add", "intent.rs"]);
+        git(&["commit", "-q", "-m", "three"]);
+        std::fs::rename(d.join("intent.rs"), d.join("renamed.rs")).unwrap();
+        git(&["add", "-N", "renamed.rs"]);
+        let marks = Repo::discover(d).unwrap().status().unwrap();
+        let paths: Vec<String> = marks.keys().map(|p| p.display().to_string()).collect();
+        assert_eq!(paths, ["new/a.rs", "renamed.rs"]);
+        assert_eq!(marks[Path::new("renamed.rs")], 'R');
+    }
+
+    #[test]
+    fn a_repository_inside_the_work_tree_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str], at: &Path| {
+            let ok = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(at)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"], d);
+        std::fs::write(d.join("a.rs"), "a\n").unwrap();
+        git(&["add", "."], d);
+        git(&["commit", "-q", "-m", "one"], d);
+        std::fs::create_dir(d.join("scratch")).unwrap();
+        git(&["init", "-q"], &d.join("scratch"));
+        std::fs::write(d.join("scratch/x"), "x\n").unwrap();
+        std::fs::write(d.join("a.rs"), "a longer line\n").unwrap();
+        std::fs::write(d.join("new.rs"), "n\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let files = repo.files(None).unwrap();
+        assert_eq!(files, [PathBuf::from("a.rs"), PathBuf::from("new.rs")]);
+        let changed: Vec<PathBuf> = (repo.changed("HEAD", None, None).unwrap())
+            .into_iter()
+            .map(|c| c.path)
+            .collect();
+        assert_eq!(changed, [PathBuf::from("a.rs"), PathBuf::from("new.rs")]);
+        repo.mark_reviewed().unwrap();
     }
 
     #[test]

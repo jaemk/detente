@@ -212,8 +212,19 @@ impl Repo {
     pub fn fetch_pull(&self, source: &str, pull: &PullRequest) -> Result<String, String> {
         // Each fetch is a connection to the remote, so commits are fetched together when they
         // can be, and one by one when that fails (one of them is not served).
+        // ssh asks for a passphrase or a host key on the terminal, which may be an agent's:
+        // unless the user picked a command, it runs in batch mode and fails instead.
+        let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
+            || self.git(&["config", "core.sshCommand"]).is_ok();
+        let batch = match own_ssh {
+            true => Vec::new(),
+            false => vec!["-c", "core.sshCommand=ssh -o BatchMode=yes"],
+        };
         let fetch = |specs: &[&str]| {
-            let mut args = vec!["fetch", "--no-tags", "--quiet", "--", source];
+            let mut args = batch.clone();
+            args.extend(["fetch", "--no-tags", "--quiet", "--", source]);
             args.extend(specs);
             self.git(&args).is_ok()
         };
@@ -1553,10 +1564,10 @@ pub fn suggestion(body: &str) -> Option<String> {
         if line.trim_start().starts_with("```") {
             return Some(suggested);
         }
+        // Comments written on GitHub's site end their lines in CRLF.
+        let line = line.trim_end_matches(['\r', '\n']);
         suggested.push_str(line);
-        if !line.ends_with('\n') {
-            suggested.push('\n');
-        }
+        suggested.push('\n');
     }
     None
 }
@@ -1575,7 +1586,11 @@ pub fn apply_suggestion(
         return Err(format!("lines {start}-{end} are not in the file"));
     }
     let mut out: String = lines[..start - 1].concat();
-    let mut replacement = replacement.to_owned();
+    // The lines keep the file's line ending.
+    let mut replacement = match lines[start - 1].ends_with("\r\n") {
+        true => replacement.replace("\r\n", "\n").replace('\n', "\r\n"),
+        false => replacement.to_owned(),
+    };
     if end == lines.len() && !lines[end - 1].ends_with('\n') && replacement.ends_with('\n') {
         // Keep a file without a last line break without one.
         replacement.pop();
@@ -2840,6 +2855,17 @@ mod tests {
         assert_eq!(
             apply_suggestion(text, 3, 4, "x\n"),
             Err("lines 3-4 are not in the file".into())
+        );
+        // A comment from GitHub's site ends its lines in CRLF; the file's ending is kept.
+        let crlf = suggestion("```suggestion\r\nx\r\ny\r\n```\r\n").unwrap();
+        assert_eq!(crlf, "x\ny\n");
+        assert_eq!(
+            apply_suggestion(text, 1, 1, &crlf).unwrap(),
+            "x\ny\ntwo\nthree\n"
+        );
+        assert_eq!(
+            apply_suggestion("one\r\ntwo\r\n", 1, 1, &crlf).unwrap(),
+            "x\r\ny\r\ntwo\r\n"
         );
     }
 

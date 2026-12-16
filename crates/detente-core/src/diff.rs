@@ -65,7 +65,13 @@ impl Repo {
             None => {
                 let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
                 args.extend(scope.as_deref());
-                self.git(&args)?
+                // A repository inside the work tree, listed as its directory (`sub/`), cannot
+                // be added.
+                let listed = self.git(&args)?;
+                (listed.split(|b| *b == 0))
+                    .filter(|p| !p.is_empty() && !p.ends_with(b"/"))
+                    .flat_map(|p| p.iter().copied().chain([0]))
+                    .collect()
             }
             Some(_) => Vec::new(),
         };
