@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Vim mode: `ctrl-f` and `ctrl-b` page, `ctrl-w` window commands (`h j k l w W v s c q`), and in insert mode `ctrl-[` (escape), `ctrl-w`, `ctrl-u`, and `ctrl-h`.
+
+### Fixed
+
+- Vim mode on Linux: `ctrl-w` no longer closes the tab, `ctrl-[` in insert mode returns to normal mode instead of going back, and `ctrl-b` no longer hides the file tree.
+
 ## [0.8.0] - 2026-12-15
 
 ### Added

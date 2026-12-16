@@ -2423,6 +2423,88 @@ fn the_shown_file_and_path_parts_are_revealed_in_the_tree(cx: &mut TestAppContex
     );
 }
 
+/// The first action bound to `keys` in the key contexts `stack`, outermost first.
+fn first_bound(vcx: &mut VisualTestContext, stack: &[&str], keys: &'static str) -> Option<String> {
+    let stack: Vec<gpui::KeyContext> = stack
+        .iter()
+        .map(|c| gpui::KeyContext::parse(c).unwrap())
+        .collect();
+    let keystrokes: Vec<gpui::Keystroke> = keys
+        .split(' ')
+        .map(|k| gpui::Keystroke::parse(k).unwrap())
+        .collect();
+    vcx.update(move |_, cx| {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let (bindings, _) = keymap.bindings_for_input(&keystrokes, &stack);
+        bindings.first().map(|b| b.action().name().to_owned())
+    })
+}
+
+#[gpui::test]
+fn vim_keys_win_over_the_window_and_the_editor(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+
+    let normal = ["Workspace", "Code VimNormal", "Input"];
+    let insert = ["Workspace", "Code VimInsert", "Input"];
+    let diff = ["Workspace", "Diff VimDiff"];
+    for (stack, keys, action) in [
+        (&normal[..], "ctrl-f", "vim::PageForward"),
+        (&normal[..], "ctrl-b", "vim::PageBack"),
+        (&normal[..], "ctrl-w", "vim::WindowCommand"),
+        (&normal[..], "ctrl-w v", "detente::SplitRight"),
+        (&normal[..], "ctrl-w s", "detente::SplitDown"),
+        (&normal[..], "ctrl-w l", "detente::NextPane"),
+        (&normal[..], "ctrl-w h", "detente::PreviousPane"),
+        (&normal[..], "ctrl-w c", "detente::CloseTab"),
+        (&diff[..], "ctrl-f", "detente::PageDown"),
+        (&diff[..], "ctrl-w w", "detente::NextPane"),
+        (&insert[..], "ctrl-[", "vim::Normal"),
+        (&insert[..], "ctrl-w", "input::DeleteToPreviousWordStart"),
+        (&insert[..], "ctrl-u", "input::DeleteToBeginningOfLine"),
+        (&insert[..], "ctrl-h", "input::Backspace"),
+    ] {
+        assert_eq!(
+            first_bound(vcx, stack, keys).as_deref(),
+            Some(action),
+            "{keys} in {stack:?}"
+        );
+    }
+
+    // `ctrl-w` alone waits for a window command and, when none comes, closes nothing.
+    let tabs = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            ws.read(cx)
+                .panes()
+                .iter()
+                .map(|p| p.tabs.len())
+                .sum::<usize>()
+        })
+    };
+    let panes = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).panes().len());
+    assert_eq!((tabs(vcx), panes(vcx)), (2, 1));
+    vcx.simulate_keystrokes("ctrl-w");
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 2, "the tab stays open");
+    vcx.simulate_keystrokes("ctrl-w v");
+    vcx.run_until_parked();
+    assert_eq!(panes(vcx), 2, "split");
+}
+
 #[gpui::test]
 fn the_file_tree_is_walked_with_keys_and_lists_deleted_files(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

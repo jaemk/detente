@@ -449,6 +449,13 @@ and counts (`3w`, `12G`); `i` and `a` enter insert mode in a work tree file, and
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.
 
+Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` move a page (the
+lines in view less two, or the count's pages; in a diff view, a page of rows), and `ctrl-w`
+waits for a window command (`h k W` the previous pane, `l j w ctrl-w` the next, `v` and `s`
+split right and down, `c` and `q` close the tab) and alone does nothing, in normal mode and a
+diff view's vim keys. In insert mode `ctrl-[` returns to normal mode as escape does, `ctrl-w`
+deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-h` a character.
+
 `/` and `?` open a box to type a search in (enter searches, escape leaves), `n` and `N` repeat
 it, and `*` and `#` search for the word at the cursor as a whole word, as written. What is typed
 is a regular expression (the `regex` crate's syntax, `^` and `$` at each line's start and end;
