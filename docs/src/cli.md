@@ -34,7 +34,7 @@ Calls one [agent API](agents.md#without-mcp) tool with ARGS, a JSON object (`-` 
 
 ## `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`
 
-Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none answers.
+Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none is running (it does not start one).
 
 ## `detente auth (set-token | clear-token | status)`
 

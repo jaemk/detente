@@ -258,7 +258,15 @@ fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
         .ok()
         .and_then(|ms| ms.parse().ok())
         .unwrap_or(WAIT_POLL_MS);
-    let mut client = match connect() {
+    // A running app holds what is waited on: a new one would not.
+    let path = match detente_core::ipc::socket_path() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("error: could not reach the detente app: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut client = match detente_core::ipc::Client::connect(&path) {
         Ok(client) => client,
         Err(error) => {
             eprintln!("error: could not reach the detente app: {error}");

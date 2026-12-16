@@ -104,3 +104,16 @@ fn waits_for_tours_and_gives_up_on_patches_after_the_timeout() {
         .code(2)
         .stderr("error: no question 9\n");
 }
+
+#[test]
+fn does_not_start_an_app() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    wait(&socket, &["question", "7", "--window", "5"])
+        .code(2)
+        .stderr(predicates::str::starts_with(
+            "error: could not reach the detente app",
+        ));
+    // A started app would listen there.
+    assert!(!socket.exists());
+}
