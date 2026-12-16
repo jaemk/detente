@@ -1225,7 +1225,8 @@ pub fn paste_block(
             }
             edits.push((pos, new));
         } else {
-            let new = " ".repeat(column) + piece.repeat(count).as_str();
+            let pieces = fill(piece).repeat(count);
+            let new = " ".repeat(column) + pieces.trim_end_matches(' ');
             added.push_str(&match text.ends_with('\n') || text.is_empty() {
                 true => format!("{new}\n"),
                 false => format!("\n{new}"),
@@ -1239,6 +1240,32 @@ pub fn paste_block(
     let short = column.saturating_sub(line_len(line));
     let cursor = edits.first().map_or(at, |(pos, _)| pos + short);
     (edits, cursor)
+}
+
+/// Where `gp` of the block `register`, put `count` times across with its top left at byte
+/// `top_left` of `text` (the text after the put), leaves the cursor: just after the block on
+/// its last line, or that line's end when it is shorter.
+pub fn block_end(text: &str, top_left: usize, register: &str, count: usize) -> usize {
+    let pieces = register.split('\n').count();
+    let width = register
+        .split('\n')
+        .map(|p| p.chars().count())
+        .max()
+        .unwrap_or(0);
+    let (line, column) = line_column(text, top_left.min(text.len()));
+    let last = line + pieces - 1;
+    let column = column + width * count.max(1);
+    line_byte(text, last, column).unwrap_or_else(|| {
+        let start = text
+            .split_inclusive('\n')
+            .take(last)
+            .map(str::len)
+            .sum::<usize>();
+        let start = start.min(text.len());
+        text[start..]
+            .find('\n')
+            .map_or(text.len(), |end| start + end)
+    })
 }
 
 /// `p` (after the cursor, or below its line when `linewise`) or, when `before`, `P`, of `count`
@@ -1671,6 +1698,11 @@ mod tests {
         );
         // Across, `count` times.
         assert_eq!(apply("ab\n", 0, "X", false, 3).0, "aXXXb\n");
+        // Lines added past the end keep the columns.
+        assert_eq!(apply("x\n", 0, "ab\nc", true, 3).0, "abababx\nc c c\n");
+        // `gp` ends after the block on its last line, or at a shorter line's end.
+        assert_eq!(block_end("aXYbc\naZ bc\n", 1, "XY\nZ", 1), 9);
+        assert_eq!(block_end("aXY\nb\n", 1, "XY\nZ", 2), 5);
     }
 
     #[test]

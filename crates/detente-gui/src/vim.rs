@@ -1800,6 +1800,51 @@ impl CodeView {
                 }
             });
             let text = self.editor.read(cx).text().to_string();
+            let cursor = match moving {
+                true => vim::block_end(&text, cursor, &register.text, count),
+                false => cursor,
+            };
+            self.vim_go(&text, cursor, window, cx);
+            return;
+        }
+        // Over a block: a one-line register goes in place of each line's part, anything else
+        // in place of the block, as a block.
+        if let Some(visual) = self.vim.visual.take_if(|visual| visual.block) {
+            let ranges = vim::block_ranges(&text, visual.anchor, visual.head, visual.to_end);
+            let Some(top_left) = ranges.first().map(|range| range.start) else {
+                return;
+            };
+            let copied: Vec<&str> = ranges.iter().map(|range| &text[range.clone()]).collect();
+            let each = !register.linewise && !register.block && !register.text.contains('\n');
+            let new = match each {
+                true => register.text.repeat(count),
+                false => String::new(),
+            };
+            self.vim.register = None;
+            self.vim_store_as(&copied.join("\n"), false, true, false, cx);
+            self.editor.update(cx, |state, cx| {
+                for range in ranges.iter().rev() {
+                    state.set_selected_range_with_direction(range.clone(), false, cx);
+                    state.replace(&new, window, cx);
+                }
+            });
+            let mut text = self.editor.read(cx).text().to_string();
+            let mut cursor = top_left;
+            if !each {
+                let block = register.text.strip_suffix('\n').unwrap_or(&register.text);
+                let (edits, at) = vim::paste_block(&text, top_left, block, true, count);
+                self.editor.update(cx, |state, cx| {
+                    for (pos, new) in edits.iter().rev() {
+                        state.set_selected_range_with_direction(*pos..*pos, false, cx);
+                        state.replace(new, window, cx);
+                    }
+                });
+                text = self.editor.read(cx).text().to_string();
+                cursor = match moving {
+                    true => vim::block_end(&text, at, block, count),
+                    false => at,
+                };
+            }
             self.vim_go(&text, cursor, window, cx);
             return;
         }
