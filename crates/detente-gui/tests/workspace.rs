@@ -2837,7 +2837,8 @@ fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
     }
     assert_eq!(
         close.1.as_deref(),
-        Some("Close the focused pane's shown tab (WORKSP-2).")
+        Some("Close the focused pane's shown tab."),
+        "without the spec reference"
     );
 
     // Typing filters; enter runs the best match on the view that had the keys.
@@ -2853,9 +2854,15 @@ fn the_command_palette_lists_and_runs_actions(cx: &mut TestAppContext) {
     assert!(vcx.update(|_, cx| ws.read(cx).palette.is_none()), "closed");
     assert_eq!(tabs(vcx), 1);
 
-    // Escape closes it, and the keys go back.
+    // Escape closes it, and the keys go back. What ran last is listed first.
     vcx.simulate_keystrokes("secondary-shift-p");
     vcx.run_until_parked();
+    let top = vcx.update(|_, cx| {
+        let palette = ws.read(cx).palette.as_ref().unwrap();
+        let entry = &palette.entries[palette.shown[0]];
+        (entry.title.clone(), entry.recent)
+    });
+    assert_eq!(top, ("Close Tab".to_owned(), true));
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert!(vcx.update(|_, cx| ws.read(cx).palette.is_none()));

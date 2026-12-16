@@ -44,7 +44,18 @@ pub struct Entry {
     pub doc: Option<String>,
     /// The keys bound to it where the keys were.
     pub keys: Option<String>,
+    /// Run lately, so listed first.
+    pub recent: bool,
 }
+
+/// The actions the palette ran, by name, most recent first.
+#[derive(Default)]
+pub struct RecentCommands(pub Vec<String>);
+
+impl gpui::Global for RecentCommands {}
+
+/// How many recently run commands the palette lists first.
+const RECENT: usize = 5;
 
 /// A binding's keys as the platform writes them: `ctrl-k ctrl-o`, or symbols on macOS.
 pub fn binding_text(binding: &KeyBinding, cx: &gpui::App) -> String {
@@ -104,13 +115,25 @@ impl Workspace {
                 .map(|binding| binding_text(&binding, cx));
                 Entry {
                     title: palette::title(name),
-                    doc: docs.get(name).map(|doc| first_sentence(doc)),
+                    doc: docs
+                        .get(name)
+                        .map(|doc| palette::without_refs(&first_sentence(doc))),
                     keys,
+                    recent: false,
                     action,
                 }
             })
             .collect();
         entries.sort_by(|a, b| a.title.cmp(&b.title));
+        let recent = cx.try_global::<RecentCommands>().map(|r| r.0.clone());
+        let first = palette::recent_first(
+            &mut entries,
+            |e| e.action.name(),
+            recent.as_deref().unwrap_or_default(),
+        );
+        for entry in &mut entries[..first] {
+            entry.recent = true;
+        }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command"));
         let typed =
             cx.subscribe_in(
@@ -180,6 +203,11 @@ impl Workspace {
             window.focus(focus, cx);
         }
         if let Some(entry) = entry {
+            let name = entry.action.name().to_owned();
+            let recent = &mut cx.default_global::<RecentCommands>().0;
+            recent.retain(|r| *r != name);
+            recent.insert(0, name);
+            recent.truncate(RECENT);
             window.dispatch_action(entry.action.boxed_clone(), cx);
         }
         cx.notify();
@@ -223,6 +251,15 @@ impl Workspace {
                                 div().text_xs().text_color(muted).truncate().child(doc)
                             })),
                     )
+                    .when(entry.recent, |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(muted)
+                                .child("recent"),
+                        )
+                    })
                     .children(
                         entry
                             .keys
