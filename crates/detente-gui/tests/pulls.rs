@@ -1625,6 +1625,35 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     let comment = vcx.update(|_, cx| ws.read(cx).finding_comment.clone().unwrap());
     vcx.update(|window, cx| comment.update(cx, |c, cx| c.set_value("agreed", window, cx)));
 
+    // Nor are the lines of another pull request, or of another revision.
+    let mut thirteen = pull(&base_tip, &head, "Other");
+    (thirteen.number, thirteen.id) = (13, "PR_13".into());
+    let open = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(thirteen),
+        base: base_tip.clone(),
+        pane: None,
+    };
+    run(vcx, open).unwrap();
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.focus_view(Some(1), None, window, cx))
+            .unwrap()
+    });
+    let mut other_pull = finding("a.rs", 1, 1);
+    other_pull.place.pull = Some(13);
+    let mut other_rev = finding("a.rs", 1, 1);
+    other_rev.place.rev = Some(base_tip.clone());
+    let findings = vec![other_pull, other_rev];
+    run(vcx, Command::AddFindings { findings }).unwrap();
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            for id in [6, 7] {
+                ws.triage(id, Triage::Accepted, cx).unwrap();
+            }
+        })
+    });
+
     assert_eq!(review(vcx), Ok(vec![1, 2, 5]));
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {

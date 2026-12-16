@@ -70,7 +70,15 @@ impl Workspace {
                 let place = &state.finding.place;
                 let path = place.path.to_string_lossy();
                 let lines = place.lines?;
+                // Lines of another pull request, or of a revision other than this one's head,
+                // are not its lines.
+                let of_pull = place.pull.is_none_or(|number| number == pull.number);
+                let at_head = place.rev.as_deref().is_none_or(|rev| {
+                    rev == pull.head_ref || (rev.len() >= 7 && pull.head_oid.starts_with(rev))
+                });
                 let changed = place.repo == diff.repo().root()
+                    && of_pull
+                    && at_head
                     && pull.files.iter().any(|file| file.path == path);
                 changed.then(|| {
                     let new = NewThread {
