@@ -387,8 +387,20 @@ fn find(
     again: bool,
     count: usize,
 ) -> usize {
+    find_at(cursor, target, forward, till, again, count).unwrap_or(cursor.at)
+}
+
+/// [`find`], or `None` when the line has no `count`th `target`.
+fn find_at(
+    cursor: &Cursor,
+    target: char,
+    forward: bool,
+    till: bool,
+    again: bool,
+    count: usize,
+) -> Option<usize> {
     let (text, at) = (cursor.text, cursor.at);
-    let found = match forward {
+    match forward {
         true => {
             let from = cursor.next(at).min(text.len());
             let end = cursor.line_break(at).max(from);
@@ -415,8 +427,7 @@ fn find(
                     false => i,
                 })
         }
-    };
-    found.unwrap_or(at)
+    }
 }
 
 /// Where `motion` takes a cursor at byte `at` of `text`, done `count` times (once when
@@ -443,6 +454,12 @@ pub fn apply(text: &str, at: usize, motion: Motion, count: Option<usize>) -> usi
     if let (Motion::FileStart | Motion::FileEnd, Some(line)) = (motion, count) {
         let start = cursor.line(line.saturating_sub(1));
         return cursor.byte(cursor.first_non_blank(start));
+    }
+    // `2$` is the end of the next line.
+    if let (Motion::LineEnd, Some(n @ 2..)) = (motion, count) {
+        let line = text[..cursor.at].matches('\n').count();
+        let start = cursor.line(line.saturating_add(n - 1));
+        return cursor.byte(cursor.line_last(start));
     }
     // `%` with a count is not a repeat in vim; it goes to the match once.
     let times = match motion {
@@ -1027,6 +1044,9 @@ pub fn motion_range(
     operator: Operator,
 ) -> (std::ops::Range<usize>, bool) {
     let at = at.min(text.len());
+    if motion_fails(text, at, motion, count) {
+        return (at..at, false);
+    }
     let next_char = |i: usize| text[i..].chars().next();
     let line_end = |i: usize| text[i..].find('\n').map_or(text.len(), |n| i + n);
     match motion {
@@ -1084,8 +1104,24 @@ pub fn motion_range(
             | Motion::MatchingBracket
             | Motion::Find { forward: true, .. }
     );
+    // A motion that runs into the text's end stops on its last character: `dw` on the last
+    // word and `d}` in the last paragraph take that character too.
+    let cursor = Cursor::new(text, 0);
+    let ran_out = to == cursor.rest(text.len())
+        && match motion {
+            Motion::NextWord | Motion::NextBigWord => {
+                let big = motion == Motion::NextBigWord;
+                let started = cursor.kind_of(to, big).is_some_and(|k| k != Kind::Space)
+                    && cursor
+                        .prev(to)
+                        .is_none_or(|p| cursor.kind_of(p, big) != cursor.kind_of(to, big));
+                (to > at && !started) || to == at
+            }
+            Motion::ParagraphForward => !cursor.empty_line(to),
+            _ => false,
+        };
     let mut end = match next_char(last) {
-        Some(c) if inclusive && c != '\n' => last + c.len_utf8(),
+        Some(c) if (inclusive || ran_out) && c != '\n' => last + c.len_utf8(),
         _ => last,
     };
     if matches!(motion, Motion::NextWord | Motion::NextBigWord) {
@@ -1104,6 +1140,45 @@ pub fn motion_range(
         }
     }
     (first..end, false)
+}
+
+/// Whether `motion` from byte `at` fails, as vim's does, so that an operator with it does
+/// nothing: `f` `t` `F` `T` with no such character in the line, `%` with no bracket, and `j`
+/// on the last line or `k` on the first.
+pub fn motion_fails(text: &str, at: usize, motion: Motion, count: Option<usize>) -> bool {
+    let cursor = Cursor::new(text, at.min(text.len()));
+    match motion {
+        Motion::Find {
+            target,
+            forward,
+            till,
+            again,
+        } => {
+            let count = count.unwrap_or(1).max(1);
+            find_at(&cursor, target, forward, till, again, count).is_none()
+        }
+        Motion::MatchingBracket | Motion::Up | Motion::Down => {
+            apply(text, at, motion, count) == cursor.at
+        }
+        _ => false,
+    }
+}
+
+/// The text of whole lines an operator took, as a register keeps it: ending in a line break.
+/// The last line of a text that does not end in one is taken with the break before it, which
+/// moves to its end.
+pub fn whole_lines(taken: &str) -> String {
+    if taken.ends_with('\n') {
+        return taken.to_owned();
+    }
+    let (rest, eol) = match taken.strip_prefix("\r\n") {
+        Some(rest) => (rest, "\r\n"),
+        None => match taken.strip_prefix('\n') {
+            Some(rest) => (rest, "\n"),
+            None => (taken, "\n"),
+        },
+    };
+    format!("{rest}{eol}")
 }
 
 /// What an operator covers from the cursor to a place a jump finds: the characters before it
@@ -1151,7 +1226,12 @@ pub fn line_range(
     let broken = text[range.clone()].ends_with('\n');
     match operator {
         Operator::Change if broken => range.end -= 1,
-        Operator::Delete if !broken && range.start > 0 => range.start -= 1,
+        Operator::Delete if !broken && range.start > 0 => {
+            range.start -= 1;
+            if text[..range.start].ends_with('\r') {
+                range.start -= 1;
+            }
+        }
         _ => {}
     }
     range
@@ -1840,6 +1920,50 @@ mod tests {
         let text = "  if x {\ny\n";
         assert_eq!(reindent(text, 9..text.len(), "  "), "    y\n");
         assert_eq!(reindent("a\n   \nb", 0..7, "\t"), "a\n\nb");
+    }
+
+    #[test]
+    fn operators_at_the_ends_of_motions() {
+        let d = |text: &str, at, motion, count| {
+            let (range, line) = motion_range(text, at, motion, count, Operator::Delete);
+            (text[range].to_owned(), line)
+        };
+        let f = |target| Motion::Find {
+            target,
+            forward: true,
+            till: false,
+            again: false,
+        };
+        // A motion that fails takes nothing.
+        assert!(motion_fails("abc", 0, f('z'), None));
+        assert_eq!(d("abc", 0, f('z'), None), (String::new(), false));
+        assert!(motion_fails("abc", 0, f('c'), Some(2)));
+        assert!(!motion_fails("abc", 0, f('c'), None));
+        assert!(motion_fails("a b", 0, Motion::MatchingBracket, None));
+        assert!(motion_fails("a\nb", 2, Motion::Down, None));
+        assert!(motion_fails("a\nb", 0, Motion::Up, None));
+        assert!(!motion_fails("a\nb", 0, Motion::Down, Some(5)));
+        // `dw` and `d}` that run into the text's end take its last character.
+        assert_eq!(d("foo bar", 4, Motion::NextWord, None).0, "bar");
+        assert_eq!(d("foo bar\n", 4, Motion::NextWord, None).0, "bar");
+        assert_eq!(d("foo bar", 6, Motion::NextWord, None).0, "r");
+        assert_eq!(d("foo b", 0, Motion::NextWord, None).0, "foo ");
+        assert_eq!(d("foo b", 4, Motion::NextWord, None).0, "b");
+        assert_eq!(
+            d("a\n\nb c\nd", 3, Motion::ParagraphForward, None).0,
+            "b c\nd"
+        );
+        assert_eq!(d("a\n\nb\n\nc", 0, Motion::ParagraphForward, None).0, "a\n");
+        // `2$` ends on the next line.
+        assert_eq!(apply("ab\ncd\ne", 0, Motion::LineEnd, Some(2)), 4);
+        assert_eq!(apply("ab\ncd", 0, Motion::LineEnd, Some(9)), 4);
+        assert_eq!(d("ab\ncd\ne", 1, Motion::LineEnd, Some(2)).0, "b\ncd");
+        // The last line without a line break, kept as a whole line.
+        assert_eq!(line_range("a\r\nb", 3, 3, Operator::Delete), 1..4);
+        assert_eq!(whole_lines("\nb"), "b\n");
+        assert_eq!(whole_lines("\r\nb"), "b\r\n");
+        assert_eq!(whole_lines("b"), "b\n");
+        assert_eq!(whole_lines("a\nb\n"), "a\nb\n");
     }
 
     #[test]

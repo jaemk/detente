@@ -1114,6 +1114,11 @@ impl CodeView {
                 (Some(a), Some(b)) => Some(a.saturating_mul(b)),
                 (a, b) => a.or(b),
             };
+            // As in vim, an operator whose motion fails (`dfz` with no `z`) does nothing.
+            if vim::motion_fails(&text, at, motion, count) {
+                cx.notify();
+                return;
+            }
             let (range, line) = vim::motion_range(&text, at, motion, count, operator);
             self.vim_operate(operator, &text, range, line, window, cx);
             return;
@@ -1833,6 +1838,14 @@ impl CodeView {
         if name == Some('_') {
             return;
         }
+        let lines;
+        let text = match linewise && !block {
+            true => {
+                lines = vim::whole_lines(text);
+                lines.as_str()
+            }
+            false => text,
+        };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
         let mut kept = Register {
             text: text.to_owned(),

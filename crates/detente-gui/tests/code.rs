@@ -1627,6 +1627,33 @@ fn vim_swaps_ends_and_copies(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_operators_at_the_text_ends(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("end.txt"), "ab(c\nlast word").unwrap();
+    let (view, cx) = open(cx, repo, None, at("end.txt", 0, 0));
+    vim(cx);
+    // A motion that fails deletes nothing, not the character under the cursor.
+    cx.simulate_keystrokes("d f z d t z d %");
+    assert_eq!(text(&view, cx), "ab(c\nlast word");
+    cx.simulate_keystrokes("shift-g d j");
+    assert_eq!(text(&view, cx), "ab(c\nlast word", "dj on the last line");
+
+    // dw on the last word takes all of it.
+    cx.simulate_keystrokes("w d w");
+    assert_eq!(text(&view, cx), "ab(c\nlast ");
+
+    // dd on the last line keeps it as a line: p puts it back below, with no blank line.
+    cx.simulate_keystrokes("d d");
+    assert_eq!(text(&view, cx), "ab(c");
+    cx.simulate_keystrokes("p");
+    assert_eq!(text(&view, cx), "ab(c\nlast ");
+
+    // 2D deletes to the end of the next line.
+    cx.simulate_keystrokes("g g l 2 shift-d");
+    assert_eq!(text(&view, cx), "a");
+}
+
+#[gpui::test]
 fn vim_deletes_and_changes(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
