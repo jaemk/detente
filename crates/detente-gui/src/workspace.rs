@@ -1723,10 +1723,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Closes view `view`, unless it has unsaved edits. A pane left without tabs closes too,
-    /// unless it is the only one.
-    /// Closes `which` tabs of the pane holding view `view`, each as `close` does; those
-    /// with unsaved work stay, each with its error.
+    /// Closes `which` tabs of the pane holding view `view`, as `close_asking` does. Returns the
+    /// errors of views not found.
     pub fn close_tabs(
         &mut self,
         view: u64,
@@ -1751,14 +1749,60 @@ impl Workspace {
         }) else {
             return vec![format!("no view {view}")];
         };
-        (ids.into_iter())
-            .filter_map(|id| self.close(id, window, cx).err())
-            .collect()
+        self.close_asking(ids, window, cx)
     }
 
+    /// Closes views `ids` at the user's request: those with unsaved edits or text not sent
+    /// after asking once whether to discard it. Returns the errors of views not found.
+    pub fn close_asking(
+        &mut self,
+        ids: Vec<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let mut errors = Vec::new();
+        let mut kept = Vec::new();
+        for id in ids {
+            let modified = self
+                .tabs()
+                .find(|t| t.id == id)
+                .map(|t| t.view.modified(cx));
+            match modified {
+                Some(true) => kept.push(id),
+                _ => errors.extend(self.close(id, window, cx).err()),
+            }
+        }
+        if !kept.is_empty() {
+            let this = cx.entity().downgrade();
+            crate::guard::confirm_discard(window, cx, move |window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    for id in kept {
+                        if let Err(error) = this.close_view(id, true, window, cx) {
+                            log::warn!("{error}");
+                        }
+                    }
+                });
+            });
+        }
+        errors
+    }
+
+    /// Closes view `view`, unless it has unsaved edits or text not sent. A pane left without
+    /// tabs closes too, unless it is the only one.
     pub fn close(
         &mut self,
         view: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.close_view(view, false, window, cx)
+    }
+
+    /// `close`, dropping unsaved edits and text not sent when `discard`.
+    fn close_view(
+        &mut self,
+        view: u64,
+        discard: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -1770,7 +1814,7 @@ impl Workspace {
         let Some(p) = self.pane_mut(pane) else {
             return Err(format!("no view {view}"));
         };
-        if p.tabs[index].view.modified(cx) {
+        if !discard && p.tabs[index].view.modified(cx) {
             return Err(match p.tabs[index].view {
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
@@ -2166,9 +2210,7 @@ impl Workspace {
                 .on_mouse_up(
                     gpui::MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| {
-                        if let Err(error) = this.close(view, window, cx) {
-                            log::warn!("{error}");
-                        }
+                        this.close_asking(vec![view], window, cx);
                     }),
                 )
                 .on_drag(
@@ -2203,9 +2245,7 @@ impl Workspace {
                         .child(Icon::from(IconName::X).xsmall())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            if let Err(error) = this.close(view, window, cx) {
-                                log::warn!("{error}");
-                            }
+                            this.close_asking(vec![view], window, cx);
                         })),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(id, i, window, cx)))
@@ -2510,9 +2550,14 @@ fn start_page(window: &Window, cx: &gpui::App) -> gpui::Div {
 /// What tells apart tabs whose `labels` are the same: the directory of each one's file in
 /// `paths`, from the repository root (`.` at the root). Others get none.
 pub fn tab_hints(labels: &[String], paths: &[Option<std::path::PathBuf>]) -> Vec<Option<String>> {
-    (labels.iter().zip(paths))
+    // The ` *` of unsaved edits does not tell two tabs apart.
+    let bare: Vec<&str> = labels
+        .iter()
+        .map(|l| l.strip_suffix(" *").unwrap_or(l))
+        .collect();
+    (bare.iter().zip(paths))
         .map(|(l, path)| {
-            let shared = labels.iter().filter(|other| *other == l).count() > 1;
+            let shared = bare.iter().filter(|other| *other == l).count() > 1;
             let dir = path.as_ref()?.parent()?.display().to_string();
             shared.then(|| if dir.is_empty() { ".".into() } else { dir })
         })
@@ -2696,10 +2741,8 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let shown = this.panes().into_iter().find(|p| p.id == this.focused);
-                if let Some(view) = shown.and_then(|p| p.tabs.get(p.active)).map(|t| t.id)
-                    && let Err(error) = this.close(view, window, cx)
-                {
-                    log::warn!("{error}");
+                if let Some(view) = shown.and_then(|p| p.tabs.get(p.active)).map(|t| t.id) {
+                    this.close_asking(vec![view], window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {

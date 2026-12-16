@@ -41,6 +41,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Closing a tab with unsaved edits or text not sent (its close button, a middle click, `secondary-w`, or the tab menu) asks whether to discard them; it used to do nothing.
 - The command palette lists a tour's, a finding's, and a question's commands only while there is one.
 - A diff's folded unchanged lines show an expand icon and a tooltip.
 - The agent message box, a question's answer, and an issue comment show `ctrl-enter` (`cmd-enter` on macOS) beside their buttons, the key that sends.
@@ -58,6 +59,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A repository created inside the work tree and not added no longer breaks the work tree's diff, Mark Work Tree Reviewed, or the file tree.
 - A rename in the work tree of a file added with `git add -N` no longer adds a wrong path to the file tree's marks.
 - git ignores `GIT_DIR` and the like inherited from the environment, so an app started from a git hook reads the repositories it opens.
+- Tabs of files with the same name keep showing their directories when one has unsaved edits.
 - The conflict result editor keeps its edits: editing again or continuing the operation while it is open says to finish it first, and escape or `:q` ask once when its text changed (`:q!` drops it). Applying unchanged text no longer drops a trailing blank line, and escape in vim mode reaches the editor's find box.
 - A diff keeps its scroll position when a thread is resolved, expanded, or replied to, or a comment box opens or closes; it used to jump to the top.
 - A new comment's text is kept when the diff shows another file or the box opens on other lines; Cancel drops it, and closing the tab asks about it.

@@ -3055,6 +3055,12 @@ fn tabs_with_one_name_show_their_directories() {
         tab_hints(&labels, &paths),
         [Some("a/src".into()), Some(".".into()), None, None]
     );
+    // An edited one (`lib.rs *`) keeps them.
+    let labels: Vec<String> = ["lib.rs *", "lib.rs"].map(String::from).into();
+    assert_eq!(
+        tab_hints(&labels, &paths[..2]),
+        [Some("a/src".into()), Some(".".into())]
+    );
 }
 
 #[gpui::test]
@@ -3196,4 +3202,27 @@ fn hiding_the_tree_with_the_keys_gives_them_to_the_pane(cx: &mut TestAppContext)
     vcx.dispatch_action(detente_gui::ToggleFileTree);
     vcx.run_until_parked();
     assert!(!vcx.update(|_, cx| ws.read(cx).tree.hidden));
+}
+
+#[gpui::test]
+fn closing_an_edited_tab_asks_first(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    vcx.simulate_input("edit");
+    let tabs = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tabs().count());
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 1, "kept");
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Discard");
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 0);
 }

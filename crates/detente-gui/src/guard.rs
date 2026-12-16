@@ -59,7 +59,7 @@ fn quit_now(cx: &mut App) {
 }
 
 /// Asks whether to discard unsaved edits, and runs `then` on Discard.
-fn confirm_discard(
+pub(crate) fn confirm_discard(
     window: &mut Window,
     cx: &mut App,
     then: impl FnOnce(&mut Window, &mut App) + 'static,
