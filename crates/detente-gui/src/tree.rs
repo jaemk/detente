@@ -576,7 +576,16 @@ impl Workspace {
         };
         column
             .track_focus(&focus)
-            .key_context(crate::TREE_CONTEXT)
+            .key_context(match crate::settings::settings(cx).vim {
+                true => concat!("FileTree", " ", "VimTree"),
+                false => crate::TREE_CONTEXT,
+            })
+            .on_action(cx.listener(|this, _: &crate::vim::FileStart, _, cx| {
+                this.tree_move(isize::MIN / 2, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::vim::FileEnd, _, cx| {
+                this.tree_move(isize::MAX / 2, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::SelectNext, _, cx| this.tree_move(1, cx)))
             .on_action(cx.listener(|this, _: &crate::SelectPrevious, _, cx| this.tree_move(-1, cx)))
             .on_action(cx.listener(|this, _: &crate::OpenDirectory, _, cx| this.tree_right(cx)))

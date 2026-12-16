@@ -140,6 +140,18 @@ h = "vim::Right"
 l = ""
 ```
 
+## File tree
+
+With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory then goes into it, `h` goes out then closes it, `o` is enter, and `gg G` go to the first and last row.
+
+## Conflict view
+
+Outside the result editor: `] x [ x` (or `] c [ c`) go to the next and previous open conflict, `co` takes ours, `ct` theirs, `cb` both (ours first), `cB` both (theirs first), `ca` the base, `u` reopens the conflict, and `i` edits the result. The result editor itself is not modal.
+
+## Pickers
+
+In every picker (the command palette, find everywhere, the outline), `ctrl-n` and `ctrl-p` choose the next and previous entry, with or without vim mode.
+
 ## Not built yet
 
 Blockwise puts, `$` in block visual mode, and modal editing in the conflict view's result editor.

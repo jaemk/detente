@@ -77,7 +77,10 @@ count of the conflicts open in all. Unchanged text longer than 8 lines shows its
 | ApplyEdit | alt-enter (in the editor) |
 
 These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
-never resolve a conflict.
+never resolve a conflict. With vim mode on that context also has `VimConflicts`, which adds
+`] x [ x` and `] c [ c` (NextConflict, PreviousConflict), `co ct cb cB ca` (AcceptOurs,
+AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (Reopen), `i`
+(EditResult), and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
 
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit

@@ -306,6 +306,9 @@ pub const CODE_CONTEXT: &str = "Code";
 /// Key context of the code view's editor (gpui-kit's `Input` context).
 const CODE_EDITOR_CONTEXT: &str = "Code > Input";
 
+/// A picker's box.
+const PICKER_INPUT_CONTEXT: &str = "Picker > Input";
+
 /// Key context of the conflict view, outside the result editor.
 pub const CONFLICTS_CONTEXT: &str = "Conflicts";
 /// Key context of the result editor panel.
@@ -404,6 +407,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PICKER_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(PICKER_CONTEXT)),
+        // Over the box's own keys (on macOS, line moves).
+        KeyBinding::new("ctrl-n", SelectNext, Some(PICKER_INPUT_CONTEXT)),
+        KeyBinding::new("ctrl-p", SelectPrevious, Some(PICKER_INPUT_CONTEXT)),
         KeyBinding::new("f7", NextChange, d),
         KeyBinding::new("alt-down", NextChange, d),
         KeyBinding::new("shift-f7", PreviousChange, d),

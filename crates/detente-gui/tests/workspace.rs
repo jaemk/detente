@@ -2904,3 +2904,70 @@ fn vim_quit_closes_the_tab(cx: &mut TestAppContext) {
     assert_eq!(tabs(vcx), 0);
     assert_eq!(std::fs::read_to_string(d.join("a.rs")).unwrap(), a[1..]);
 }
+
+#[gpui::test]
+fn the_file_tree_takes_vim_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/lib.rs"), "lib\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let cursor = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            ws.read(cx)
+                .tree
+                .cursor
+                .as_ref()
+                .map(|c| c.display().to_string())
+        })
+        .unwrap()
+    };
+    let rows = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tree.rows().len());
+    vcx.simulate_keystrokes(&format!("{}-shift-e", detente_gui::SECONDARY));
+    assert_eq!(cursor(vcx), "a.rs");
+    vcx.simulate_keystrokes("j");
+    assert_eq!(cursor(vcx), "b.rs");
+    vcx.simulate_keystrokes("g g");
+    assert_eq!(cursor(vcx), "src");
+    vcx.simulate_keystrokes("shift-g");
+    assert_eq!(cursor(vcx), "b.rs");
+    vcx.simulate_keystrokes("k k l");
+    assert_eq!(rows(vcx), 4, "l opens the directory");
+    vcx.simulate_keystrokes("l");
+    assert_eq!(cursor(vcx), "src/lib.rs");
+    vcx.simulate_keystrokes("h h");
+    assert_eq!((cursor(vcx), rows(vcx)), ("src".into(), 3), "h closes it");
+    vcx.simulate_keystrokes("o");
+    assert_eq!(rows(vcx), 4, "o is enter");
+}
+
+#[gpui::test]
+fn pickers_move_with_ctrl_n_and_ctrl_p(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("secondary-shift-p");
+    vcx.run_until_parked();
+    let chosen = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).palette.as_ref().unwrap().chosen)
+    };
+    assert_eq!(chosen(vcx), 0);
+    vcx.simulate_keystrokes("ctrl-n ctrl-n");
+    assert_eq!(chosen(vcx), 2);
+    vcx.simulate_keystrokes("ctrl-p");
+    assert_eq!(chosen(vcx), 1);
+}
