@@ -2242,6 +2242,13 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
 
     // Directories are closed until a file inside is shown; untracked files are listed.
     assert_eq!(rows(vcx), ["src", "a.rs", "b.rs", "new.rs"]);
+    let name = d.file_name().unwrap().to_string_lossy().into_owned();
+    let heading = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tree_heading());
+    assert_eq!(
+        heading(vcx),
+        (name.clone(), None),
+        "headed by the repository"
+    );
     let marks = |vcx: &mut VisualTestContext| -> Vec<(String, char)> {
         vcx.update(|_, cx| {
             let marks = &ws.read(cx).tree.marks;
@@ -2277,6 +2284,12 @@ fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContex
         "the edit is marked"
     );
     std::fs::write(d.join("b.rs"), "b\n").unwrap();
+
+    // A revision's files are headed by it.
+    run(vcx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    rows(vcx);
+    assert_eq!(heading(vcx), (name.clone(), Some("@ HEAD".into())));
+    vcx.simulate_keystrokes("secondary-w");
 
     // Showing a file opens its directories.
     run(vcx, Target::Focused, open(d, "src/lib.rs", None, None)).unwrap();
