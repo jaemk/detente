@@ -1751,3 +1751,40 @@ fn vim_puts_what_was_yanked_or_deleted(cx: &mut TestAppContext) {
     assert_eq!(&text(&view, cx)[..13], "fnmain () {\n ");
     assert_eq!(cursor(&view, cx), (0, 5));
 }
+
+#[gpui::test]
+fn vim_insert_keys_edit_and_ctrl_f_pages(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let mut source = String::from("one two three\n");
+    source.extend((1..=200).map(|n| format!("line {n}\n")));
+    std::fs::write(dir.path().join("long.txt"), &source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("long.txt", 0, 0));
+    vim(cx);
+    let line = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        text(view, cx).lines().next().unwrap().to_owned()
+    };
+
+    // `ctrl-w` deletes the word before the cursor, `ctrl-u` the line before it, and `ctrl-[`
+    // returns to normal mode, as escape does.
+    cx.simulate_keystrokes("$ a");
+    cx.simulate_keystrokes("ctrl-w");
+    assert_eq!(line(&view, cx), "one two ");
+    cx.simulate_keystrokes("ctrl-h");
+    assert_eq!(line(&view, cx), "one two");
+    cx.simulate_keystrokes("ctrl-u");
+    assert_eq!(line(&view, cx), "");
+    cx.simulate_input("new");
+    cx.simulate_keystrokes("ctrl-[");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    assert_eq!(line(&view, cx), "new");
+    assert_eq!(cursor(&view, cx), (0, 2));
+
+    // `ctrl-f` and `ctrl-b` move a page, the count's pages.
+    cx.simulate_keystrokes("ctrl-f");
+    let page = cursor(&view, cx).0;
+    assert!(page > 5, "a page down: {page}");
+    cx.simulate_keystrokes("ctrl-b");
+    assert_eq!(cursor(&view, cx).0, 0);
+    cx.simulate_keystrokes("2 ctrl-f");
+    assert_eq!(cursor(&view, cx).0, 2 * page);
+}

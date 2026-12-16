@@ -5,7 +5,8 @@ use detente_core::navigate::Location;
 use detente_core::vim::{self, Motion, Operator};
 use gpui::component::Sizable;
 use gpui::component::input::{
-    Escape, GoToDefinition, Input, InputEvent, InputState, Position, ShowHover,
+    Backspace, DeleteToBeginningOfLine, DeleteToPreviousWordStart, Escape, GoToDefinition, Input,
+    InputEvent, InputState, Position, ShowHover,
 };
 use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
 
@@ -30,6 +31,10 @@ pub const INSERT_CONTEXT: &str = "VimInsert";
 /// The key context a code view has beside [`NORMAL_CONTEXT`] while an operator waits for its
 /// motion or text object.
 pub const OPERATOR_CONTEXT: &str = "VimOperator";
+/// The editor of a code view in insert mode: for keys the editor binds itself.
+const INSERT_EDITOR_CONTEXT: &str = "VimInsert > Input";
+/// Normal mode, or a diff view's vim keys: where `ctrl-w` starts a window command.
+const WINDOW_CONTEXT: &str = "VimNormal || VimDiff";
 /// Normal mode outside the visual modes.
 const NOT_VISUAL: &str = "VimNormal && !VimVisual";
 /// Normal mode with no operator waiting, outside the visual modes.
@@ -77,6 +82,13 @@ actions!(
         ScrollDown,
         /// Scroll the view up a line, or the count's, the same way (`ctrl-y`).
         ScrollUp,
+        /// Move down the lines in view, or the count's pages (`ctrl-f`).
+        PageForward,
+        /// Move up the lines in view, or the count's pages (`ctrl-b`).
+        PageBack,
+        /// Wait for a window command: `h j k l w W v s c q` after `ctrl-w`. On its own, nothing,
+        /// so it never closes the tab (`ctrl-w`).
+        WindowCommand,
         /// Type a search for the text after the cursor (`/`).
         SearchForward,
         /// Type a search for the text before the cursor (`?`).
@@ -218,6 +230,38 @@ pub fn bindings() -> Vec<KeyBinding> {
         // win from deeper.
         KeyBinding::new("ctrl-e", ScrollDown, Some(NORMAL_EDITOR_CONTEXT)),
         KeyBinding::new("ctrl-y", ScrollUp, Some(NORMAL_EDITOR_CONTEXT)),
+        // Also at the editor's depth: it binds `ctrl-f` (search, or right on macOS) and `ctrl-b`
+        // (left on macOS), and the window's `ctrl-b` shows the file tree.
+        KeyBinding::new("ctrl-f", PageForward, Some(NORMAL_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-b", PageBack, Some(NORMAL_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-f", crate::PageDown, Some(DIFF_CONTEXT)),
+        KeyBinding::new("ctrl-b", crate::PageUp, Some(DIFF_CONTEXT)),
+        // Window commands, in place of closing the tab (WORKSP-4).
+        KeyBinding::new("ctrl-w", WindowCommand, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w h", crate::PreviousPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w k", crate::PreviousPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w shift-w", crate::PreviousPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w l", crate::NextPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w j", crate::NextPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w w", crate::NextPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w ctrl-w", crate::NextPane, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w v", crate::SplitRight, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w s", crate::SplitDown, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w c", crate::CloseTab, Some(WINDOW_CONTEXT)),
+        KeyBinding::new("ctrl-w q", crate::CloseTab, Some(WINDOW_CONTEXT)),
+        // Insert mode's keys, over the editor's and the window's.
+        KeyBinding::new("ctrl-[", Normal, Some(INSERT_EDITOR_CONTEXT)),
+        KeyBinding::new(
+            "ctrl-w",
+            DeleteToPreviousWordStart,
+            Some(INSERT_EDITOR_CONTEXT),
+        ),
+        KeyBinding::new(
+            "ctrl-u",
+            DeleteToBeginningOfLine,
+            Some(INSERT_EDITOR_CONTEXT),
+        ),
+        KeyBinding::new("ctrl-h", Backspace, Some(INSERT_EDITOR_CONTEXT)),
         KeyBinding::new("g d", GoToDefinition, normal),
         KeyBinding::new("shift-k", ShowHover, normal),
         // Jumps are the view's locations to go back to (WORKSP-6).
@@ -548,6 +592,23 @@ impl CodeView {
                 half => half,
             });
         }
+        let motion = match down {
+            true => Motion::Down,
+            false => Motion::Up,
+        };
+        self.vim_move(motion, window, cx);
+    }
+
+    /// Moves the lines in view down or up, as many pages as the count typed (`ctrl-f`,
+    /// `ctrl-b`), less two lines kept in view as vim keeps them.
+    pub fn vim_page(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let pages = self.vim.count.take().unwrap_or(1).max(1);
+        let rows = self.editor.read(cx).visible_row_range();
+        let page = rows
+            .map_or(2 * HALF_PAGE, |rows| rows.len())
+            .saturating_sub(2)
+            .max(1);
+        self.vim.count = Some(page.saturating_mul(pages));
         let motion = match down {
             true => Motion::Down,
             false => Motion::Up,
@@ -1363,6 +1424,17 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &HalfPageUp, window, cx| {
             this.vim_half_page(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PageForward, window, cx| {
+            this.vim_page(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PageBack, window, cx| {
+            this.vim_page(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &WindowCommand, _, cx| {
+            this.vim.count = None;
+            this.vim.operator = None;
+            cx.notify();
         }))
         .on_action(cx.listener(|this, _: &ScrollDown, window, cx| {
             this.vim_scroll(true, window, cx);
