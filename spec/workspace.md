@@ -478,7 +478,13 @@ opens a box for an ex command (`vim::parse_ex`): a line number, `w` (save), `q` 
 refused with unsaved edits), `q!` (drop them and close), `wq` and `x`, `noh`, and
 `[range]s/pattern/replacement/[gi]` (`vim::substitute`; ranges `%`, `.`, `$`, numbers, and
 `'<,'>`, which `:` in a visual mode starts with). `ctrl-o` in insert mode runs one normal mode
-command and returns to insert mode.
+command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's
+extension (`vim::comment_style`, `vim::toggle_comment`), and `=` (`==`) indents lines from the
+line above and their brackets (`vim::reindent`). `q` and a register records the keys typed in
+the view and its search box until `q`; `@` plays them, `@@` the last played. `ctrl-v` enters
+block visual mode: the editor shows the cursor alone and the block's columns on each line are
+filled (`vim::block_ranges`); operators work per line, `I` and `A` repeat what is typed in the
+first line on the others.
 
 Vim's keys come before the window's and the editor's: `ctrl-f` and `ctrl-b` move a page (the
 lines in view less two, or the count's pages; in a diff view, a page of rows), and `ctrl-w`
