@@ -1186,6 +1186,61 @@ pub struct Paste {
     pub cursor: usize,
 }
 
+/// The edits that put the block `register` (its lines, one per line of text) at byte `at`
+/// of `text`, after the cursor's column or at it when `before`, `count` times across: each
+/// line goes in the column on the cursor's line and those below, a short line filled with
+/// spaces to it, and lines past the end added. A piece followed by text is filled with spaces
+/// to the block's width. The edits are by byte of `text`, in order; the cursor goes to the
+/// block's top left, as a byte of the text after them.
+pub fn paste_block(
+    text: &str,
+    at: usize,
+    register: &str,
+    before: bool,
+    count: usize,
+) -> (Vec<(usize, String)>, usize) {
+    let pieces: Vec<&str> = register.split('\n').collect();
+    let width = pieces.iter().map(|p| p.chars().count()).max().unwrap_or(0);
+    let (line, column) = line_column(text, at.min(text.len()));
+    let line_len = |l: usize| text.lines().nth(l).map_or(0, |t| t.chars().count());
+    let column = match before || line_len(line) == 0 {
+        true => column,
+        false => column + 1,
+    };
+    let lines = text.lines().count();
+    let mut edits = Vec::new();
+    let mut added = String::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        let target = line + i;
+        let fill = |p: &str| format!("{p}{}", " ".repeat(width - p.chars().count()));
+        if target < lines {
+            let Some(pos) = line_byte(text, target, column) else {
+                continue;
+            };
+            let short = column.saturating_sub(line_len(target));
+            let line_end = text[pos..].find('\n').map_or(text.len(), |e| pos + e);
+            let mut new = " ".repeat(short) + &fill(piece).repeat(count);
+            if pos == line_end {
+                new.truncate(new.trim_end_matches(' ').len().max(short));
+            }
+            edits.push((pos, new));
+        } else {
+            let new = " ".repeat(column) + piece.repeat(count).as_str();
+            added.push_str(&match text.ends_with('\n') || text.is_empty() {
+                true => format!("{new}\n"),
+                false => format!("\n{new}"),
+            });
+        }
+    }
+    if !added.is_empty() {
+        edits.push((text.len(), added));
+    }
+    // The top left: the first edit's start, past the spaces filling a short line.
+    let short = column.saturating_sub(line_len(line));
+    let cursor = edits.first().map_or(at, |(pos, _)| pos + short);
+    (edits, cursor)
+}
+
 /// `p` (after the cursor, or below its line when `linewise`) or, when `before`, `P`, of `count`
 /// copies of `register` in `text` with the cursor at byte `at`. Whole lines go above or below the
 /// cursor's line, with the cursor on the first one's first non-blank character; other text
@@ -1476,6 +1531,30 @@ pub fn change(before: &str, after: &str) -> Option<Change> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks_put_down_a_column() {
+        let apply = |text: &str, at, register, before, count| {
+            let (edits, cursor) = paste_block(text, at, register, before, count);
+            let mut out = text.to_owned();
+            for (pos, new) in edits.iter().rev() {
+                out.insert_str(*pos, new);
+            }
+            (out, cursor)
+        };
+        // After the cursor's column, a short piece filled when text follows.
+        assert_eq!(
+            apply("abc\nabc\nabc\n", 0, "XY\nZ", false, 1),
+            ("aXYbc\naZ bc\nabc\n".into(), 1)
+        );
+        // At it, a short line filled to the column, and lines added past the end.
+        assert_eq!(
+            apply("abc\nx\n", 2, "1\n2\n3", true, 1),
+            ("ab1c\nx 2\n  3\n".into(), 2)
+        );
+        // Across, `count` times.
+        assert_eq!(apply("ab\n", 0, "X", false, 3).0, "aXXXb\n");
+    }
 
     #[test]
     fn blocks_are_columns_of_lines() {

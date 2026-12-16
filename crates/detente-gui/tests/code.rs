@@ -2288,3 +2288,29 @@ fn identifiers_match_as_whole_words() {
     assert!(word_matches("u320 xu32", "u32").is_empty());
     assert!(word_matches("U32", "u32").is_empty(), "as typed");
 }
+
+#[gpui::test]
+fn vim_blocks_put_down_a_column(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("b.txt"), "abc\nabc\nx\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("b.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(view, cx)
+    };
+    // Copy the `bc` column of the first two lines, then put it after the first column.
+    run("l ctrl-v j l y", &view, cx);
+    assert_eq!(run("g g 0 p", &view, cx), "abcbc\nabcbc\nx\n");
+    assert_eq!(cursor(&view, cx), (0, 1));
+    assert_eq!(run("u", &view, cx), "abc\nabc\nx\n", "one change");
+    // Before the cursor, adding lines past the end.
+    assert_eq!(run("j j shift-p", &view, cx), "abc\nabc\nbcx\nbc\n");
+    // A short line is filled with spaces to the column.
+    assert_eq!(run("u g g j $ p", &view, cx), "abc\nabcbc\nx  bc\n");
+    // A delete in block mode keeps a block too.
+    run("u g g 0 ctrl-v j d", &view, cx);
+    assert_eq!(text(&view, cx), "bc\nbc\nx\n");
+    assert_eq!(run("$ p", &view, cx), "bca\nbca\nx\n");
+}
