@@ -148,12 +148,10 @@ With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory t
 
 ## Conflict view
 
-Outside the result editor: `] x [ x` (or `] c [ c`) go to the next and previous open conflict, `co` takes ours, `ct` theirs, `cb` both (ours first), `cB` both (theirs first), `ca` the base, `u` reopens the conflict, and `i` edits the result. The result editor itself is not modal.
+Outside the result editor: `] x [ x` (or `] c [ c`) go to the next and previous open conflict, `co` takes ours, `ct` theirs, `cb` both (ours first), `cB` both (theirs first), `ca` the base, `u` reopens the conflict, and `i` edits the result.
+
+The result editor is modal like a code view: escape goes to normal mode and keeps the editor open, `:w` (or `:x`, `:wq`, `secondary-s`) applies the result, and `:q` closes the editor without a change.
 
 ## Pickers
 
 In every picker (the command palette, find everywhere, the outline), `ctrl-n` and `ctrl-p` choose the next and previous entry, with or without vim mode.
-
-## Not built yet
-
-Modal editing in the conflict view's result editor.
