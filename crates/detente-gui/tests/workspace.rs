@@ -3140,3 +3140,35 @@ fn a_tab_s_menu_closes_others_and_those_to_its_right(cx: &mut TestAppContext) {
     assert!(close(vcx, b, TabsToClose::All).is_empty());
     assert!(labels(vcx).is_empty());
 }
+
+#[gpui::test]
+fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let panes = |vcx: &mut VisualTestContext| -> Vec<Vec<String>> {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            ws.panes()
+                .iter()
+                .map(|p| p.tabs.iter().map(|t| t.view.label(cx)).collect())
+                .collect()
+        })
+    };
+    let open_from_tree = |vcx: &mut VisualTestContext, path: &str, beside: bool| {
+        vcx.dispatch_action(detente_gui::OpenFromTree {
+            path: path.into(),
+            beside,
+        });
+        vcx.run_until_parked();
+    };
+    open_from_tree(vcx, "b.rs", true);
+    assert_eq!(panes(vcx), [vec!["a.rs"], vec!["b.rs"]]);
+    open_from_tree(vcx, "a.rs", false);
+    assert_eq!(panes(vcx), [vec!["a.rs"], vec!["b.rs"]], "its open tab");
+}

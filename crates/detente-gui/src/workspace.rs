@@ -2685,6 +2685,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, open: &crate::OpenPath, window, cx| {
                 this.open_path(&open.path, window, cx)
             }))
+            .on_action(cx.listener(|this, open: &crate::OpenFromTree, window, cx| {
+                this.open_from_tree(open.path.clone(), window, cx);
+                if open.beside {
+                    this.split(Direction::Row, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
                 this.choose_and_open(true, window, cx)
             }))

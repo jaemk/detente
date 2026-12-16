@@ -286,6 +286,22 @@ pub struct RevealPath {
     pub dir: bool,
 }
 
+/// Open file `path` (from the repository root) as the file tree does, in a pane beside the
+/// focused one when `beside`: a tree row's right-click menu.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct OpenFromTree {
+    pub path: std::path::PathBuf,
+    pub beside: bool,
+}
+
+/// Show `path` in the system's file manager.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct RevealInFileManager {
+    pub path: std::path::PathBuf,
+}
+
 /// Open a file or folder as `detente PATH` does: the empty pane's recent folders.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
@@ -850,6 +866,7 @@ pub fn init(cx: &mut App) {
         },
     );
     cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
+    cx.on_action(|reveal: &RevealInFileManager, cx| cx.reveal_path(&reveal.path));
     cx.on_action(|_: &Quit, cx| guard::quit(cx));
     cx.on_action(|_: &NewWindow, cx| {
         cx.spawn(async move |cx| {
