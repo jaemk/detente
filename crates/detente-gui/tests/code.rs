@@ -2230,6 +2230,17 @@ abcdef
     // `gv` selects the block again.
     run("g v", &view, cx);
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("VISUAL BLOCK")));
+
+    // `p` over a block: a block goes in its place, and a word in each line's part.
+    run("escape g g 0 ctrl-v j l y", &view, cx);
+    assert_eq!(
+        run("g g j j 0 l l ctrl-v j l p", &view, cx),
+        "abcdef\nab\nababef\nababef\n"
+    );
+    assert_eq!(run("u", &view, cx), source);
+    run("g g 0 y w j j 0 l ctrl-v j l", &view, cx);
+    assert_eq!(run("p", &view, cx), "abcdef\nab\naabcdefdef\naabcdefdef\n");
+    assert_eq!(run("u", &view, cx), source);
 }
 
 #[gpui::test]
