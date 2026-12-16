@@ -30,7 +30,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `* #` | search for the word at the cursor, forward and backward |
 | `g* g#` | the same, also matching inside other words |
 | `g; g,` | the place of an older and newer change (or the count's) |
-| `m` + letter | set a mark |
+| `m` + letter | set a mark (a lowercase one in its file, an uppercase one in any; marks move with the lines around them) |
 | `` ` `` + letter, `'` + letter | go to a mark, go to its line |
 | `ctrl-o ctrl-i` | back and forward through jumps |
 | `gd` | go to definition |
