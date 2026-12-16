@@ -2499,3 +2499,31 @@ fn vim_moves_past_wide_characters(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "\u{1F600}b\n");
 }
+
+#[gpui::test]
+fn vim_undo_stays_with_its_file(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root = repo.root().to_owned();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+    cx.simulate_keystrokes("x");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "n main() {\n    helper();\n}\n");
+    // Another file: `u` has nothing of its to undo.
+    cx.update(|window, cx| view.update(cx, |v, cx| v.navigate(at("lib.rs", 0, 0), window, cx)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "pub fn helper() {}\n");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "already at the oldest change")
+    });
+    // A reload from disk: `x` then `u` puts back the reloaded text, not the old one.
+    std::fs::write(root.join("lib.rs"), "fn other() {}\n").unwrap();
+    cx.update(|window, cx| view.update(cx, |v, cx| v.check_disk(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "fn other() {}\n");
+    cx.simulate_keystrokes("x u");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), "fn other() {}\n");
+}

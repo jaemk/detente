@@ -2222,6 +2222,7 @@ impl CodeView {
             state.set_cursor_position(at, window, cx);
         });
         // `set_value` is not an edit the editor reports.
+        self.vim_text_replaced();
         self.lsp_synced = false;
         self.decorate(cx);
         self.status = format!("{} changed on disk; reloaded", path.display());
@@ -2277,6 +2278,7 @@ impl CodeView {
                         }
                     });
                     *self.shown.borrow_mut() = to.path.clone();
+                    self.vim_text_replaced();
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;
                     self.decorate(cx);
