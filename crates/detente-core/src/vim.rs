@@ -857,9 +857,218 @@ pub fn word_at(text: &str, at: usize) -> Option<(usize, &str)> {
     Some((start, &text[start..end]))
 }
 
+/// An edit to a text: replace bytes `range` with `text`, then put the cursor on byte `cursor`
+/// of the result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub range: std::ops::Range<usize>,
+    pub text: String,
+    pub cursor: usize,
+}
+
+/// `J`: joins the line byte `at` is in with the `count` minus one lines after it (with the
+/// next one for a count under 2). Each line break and the blanks after it become one space,
+/// or nothing before a `)` or after blanks; the cursor goes where the last join was made.
+/// `None` on the last line.
+pub fn join(text: &str, at: usize, count: Option<usize>) -> Option<Edit> {
+    let at = at.min(text.len());
+    let joins = count.unwrap_or(2).max(2) - 1;
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let mut out = String::new();
+    let mut i = start;
+    let mut cursor = None;
+    for _ in 0..joins {
+        let Some(newline) = text[i..].find('\n').map(|n| i + n) else {
+            break;
+        };
+        // A line break ending the text has no line after it.
+        if newline + 1 >= text.len() {
+            break;
+        }
+        let line = &text[i..newline];
+        let next = &text[newline + 1..];
+        let blanks = next.len() - next.trim_start_matches([' ', '\t']).len();
+        let rest = &next[blanks..];
+        let kept = line.trim_end_matches([' ', '\t']);
+        out.push_str(line);
+        let space = !(line.len() != kept.len()
+            || rest.starts_with(')')
+            || rest.starts_with('\n')
+            || rest.is_empty()
+            || line.is_empty());
+        cursor = Some(start + out.len());
+        if space {
+            out.push(' ');
+        }
+        i = newline + 1 + blanks;
+    }
+    let cursor = cursor?;
+    Some(Edit {
+        range: start..i,
+        text: out,
+        cursor,
+    })
+}
+
+/// `o` (below) or `O` (above): an empty line beside the one byte `at` is in, indented as it is,
+/// with the cursor at its end.
+pub fn open_line(text: &str, at: usize, above: bool) -> Edit {
+    let at = at.min(text.len());
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |n| at + n);
+    let line = &text[start..end];
+    let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    match above {
+        true => Edit {
+            range: start..start,
+            text: format!("{indent}\n"),
+            cursor: start + indent.len(),
+        },
+        false => Edit {
+            range: end..end,
+            text: format!("\n{indent}"),
+            cursor: end + 1 + indent.len(),
+        },
+    }
+}
+
+/// `r`: replaces the character at byte `at` and the `count` minus one after it with `with`,
+/// the cursor on the last one. `None` when the line has fewer characters left.
+pub fn replace_chars(text: &str, at: usize, with: char, count: Option<usize>) -> Option<Edit> {
+    let at = at.min(text.len());
+    let count = count.unwrap_or(1).max(1);
+    let end = text[at..].find('\n').map_or(text.len(), |n| at + n);
+    let chars: Vec<(usize, char)> = text[at..end].char_indices().take(count).collect();
+    if chars.len() < count {
+        return None;
+    }
+    let (last, c) = chars[count - 1];
+    let replacement: String = std::iter::repeat_n(with, count).collect();
+    Some(Edit {
+        range: at..at + last + c.len_utf8(),
+        cursor: at + (count - 1) * with.len_utf8(),
+        text: replacement,
+    })
+}
+
+/// A change from one text to another: bytes `at..at + old.len()` held `old` and now hold `new`.
+/// What `u` undoes and `ctrl-r` redoes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub at: usize,
+    pub old: String,
+    pub new: String,
+}
+
+/// The change from `before` to `after`: what lies between their common start and end. `None`
+/// when they are the same.
+pub fn change(before: &str, after: &str) -> Option<Change> {
+    if before == after {
+        return None;
+    }
+    let mut start = before
+        .bytes()
+        .zip(after.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(start) || !after.is_char_boundary(start) {
+        start -= 1;
+    }
+    let room = before.len().min(after.len()) - start;
+    let mut end = before
+        .bytes()
+        .rev()
+        .zip(after.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(before.len() - end) || !after.is_char_boundary(after.len() - end)
+    {
+        end -= 1;
+    }
+    Some(Change {
+        at: start,
+        old: before[start..before.len() - end].to_owned(),
+        new: after[start..after.len() - end].to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_between_texts() {
+        assert_eq!(change("same", "same"), None);
+        let c = change("one two three", "one 2 three").unwrap();
+        assert_eq!((c.at, c.old.as_str(), c.new.as_str()), (4, "two", "2"));
+        let c = change("aaa", "aaaa").unwrap();
+        assert_eq!((c.at, c.old.as_str(), c.new.as_str()), (3, "", "a"));
+        let c = change("x\ny\n", "").unwrap();
+        assert_eq!((c.at, c.old.as_str(), c.new.as_str()), (0, "x\ny\n", ""));
+        // On character boundaries: é and è share their first byte.
+        let c = change("é", "è").unwrap();
+        assert_eq!((c.at, c.old.as_str(), c.new.as_str()), (0, "é", "è"));
+    }
+
+    /// `text` with `edit` made.
+    fn edited(text: &str, edit: &Edit) -> String {
+        let mut out = text.to_owned();
+        out.replace_range(edit.range.clone(), &edit.text);
+        out
+    }
+
+    #[test]
+    fn joins_lines_with_one_space() {
+        let text = "a = f(\n    b,\n    c\n)\nlast\n";
+        let edit = join(text, 0, None).unwrap();
+        assert_eq!(edited(text, &edit), "a = f( b,\n    c\n)\nlast\n");
+        assert_eq!(edit.cursor, 6, "where the join was made");
+        // A count joins that many lines; none before a `)`.
+        let edit = join(text, 2, Some(4)).unwrap();
+        assert_eq!(edited(text, &edit), "a = f( b, c)\nlast\n");
+        // Trailing blanks take the space's place; an empty line adds none.
+        assert_eq!(
+            edited("x  \ny\n", &join("x  \ny\n", 0, None).unwrap()),
+            "x  y\n"
+        );
+        assert_eq!(
+            edited("x\n\ny\n", &join("x\n\ny\n", 0, None).unwrap()),
+            "x\ny\n"
+        );
+        // Not on the last line.
+        assert_eq!(join(text, text.len() - 2, None), None);
+    }
+
+    #[test]
+    fn opens_indented_lines() {
+        let text = "fn f() {\n    body\n}\n";
+        let at = text.find("body").unwrap();
+        let below = open_line(text, at, false);
+        assert_eq!(edited(text, &below), "fn f() {\n    body\n    \n}\n");
+        assert_eq!(below.cursor, text.find("}").unwrap() + 4);
+        let above = open_line(text, at, true);
+        assert_eq!(edited(text, &above), "fn f() {\n    \n    body\n}\n");
+        assert_eq!(above.cursor, 13);
+        let last = open_line("x", 0, false);
+        assert_eq!((edited("x", &last), last.cursor), ("x\n".to_owned(), 2));
+    }
+
+    #[test]
+    fn replaces_characters_in_the_line() {
+        let edit = replace_chars("abc\nd", 0, 'x', Some(2)).unwrap();
+        assert_eq!(
+            (edited("abc\nd", &edit), edit.cursor),
+            ("xxc\nd".to_owned(), 1)
+        );
+        assert_eq!(
+            replace_chars("abc\nd", 1, 'x', Some(3)),
+            None,
+            "past the line"
+        );
+        let edit = replace_chars("héllo", 1, 'e', None).unwrap();
+        assert_eq!(edited("héllo", &edit), "hello");
+    }
 
     const TEXT: &str = "fn main() {\n    let x = a_b + 10;\n\n}\n";
 

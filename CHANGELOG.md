@@ -11,6 +11,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tab keys: `ctrl-tab` and `ctrl-shift-tab` (also `cmd-}` `cmd-{` on macOS, `ctrl-pagedown` `ctrl-pageup` elsewhere) for the next and previous tab, `secondary-1` to `secondary-8` and `secondary-9` (last), and `gt` `gT` in vim mode; Window > Next Tab and Previous Tab.
 - `secondary-p` opens find everywhere, for quick open.
 - Vim mode: `ctrl-f` and `ctrl-b` page, `ctrl-w` window commands (`h j k l w W v s c q`), and in insert mode `ctrl-[` (escape), `ctrl-w`, `ctrl-u`, and `ctrl-h`.
+- Vim mode: `u` and `ctrl-r` undo and redo, `.` repeats the last change, and `x X s S r o O A I J` edit.
 
 ### Fixed
 

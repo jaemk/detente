@@ -1096,7 +1096,7 @@ fn vim_normal_mode_moves_and_insert_mode_types(cx: &mut TestAppContext) {
         assert_eq!(text(&view, cx), source, "{keys} typed nothing");
     }
     // Keys that are not commands type nothing either.
-    cx.simulate_input("x");
+    cx.simulate_input("!");
     assert_eq!(text(&view, cx), source);
 
     cx.simulate_keystrokes("w i");
@@ -1604,9 +1604,6 @@ fn vim_swaps_ends_and_copies(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("fn main() {\n"), "one line");
     cx.simulate_keystrokes("shift-g shift-y");
     assert_eq!(clipboard(cx).as_deref(), Some("}\n"));
-    // o outside a visual mode does nothing.
-    cx.simulate_keystrokes("o");
-    assert_eq!(text(&view, cx), "fn main() {\n    helper();\n}\n");
 }
 
 #[gpui::test]
@@ -1787,4 +1784,74 @@ fn vim_insert_keys_edit_and_ctrl_f_pages(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx).0, 0);
     cx.simulate_keystrokes("2 ctrl-f");
     assert_eq!(cursor(&view, cx).0, 2 * page);
+}
+
+#[gpui::test]
+fn vim_edit_keys_undo_and_repeat(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "alpha beta gamma delta\n    second line\nthird\n";
+    std::fs::write(dir.path().join("edit.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("edit.txt", 0, 0));
+    vim(cx);
+    let lines = |view: &Entity<CodeView>, cx: &mut VisualTestContext| -> Vec<String> {
+        cx.run_until_parked();
+        text(view, cx).lines().map(str::to_owned).collect()
+    };
+
+    // `x` deletes, `u` undoes, `ctrl-r` redoes, and `.` repeats with the count it had.
+    cx.simulate_keystrokes("x");
+    assert_eq!(lines(&view, cx)[0], "lpha beta gamma delta");
+    cx.simulate_keystrokes("u");
+    assert_eq!(lines(&view, cx)[0], "alpha beta gamma delta");
+    cx.simulate_keystrokes("ctrl-r");
+    assert_eq!(lines(&view, cx)[0], "lpha beta gamma delta");
+    cx.simulate_keystrokes("u 3 x");
+    assert_eq!(lines(&view, cx)[0], "ha beta gamma delta");
+    cx.simulate_keystrokes(".");
+    assert_eq!(lines(&view, cx)[0], "beta gamma delta");
+    // An undo is not a change to repeat: `.` repeats the `3x` still.
+    cx.simulate_keystrokes("u .");
+    assert_eq!(lines(&view, cx)[0], "beta gamma delta");
+
+    // `cw` and what was typed, repeated on the next word.
+    cx.simulate_keystrokes("c w N E W escape w .");
+    assert_eq!(lines(&view, cx)[0], "NEW NEW delta");
+    assert_eq!(cursor(&view, cx), (0, 6));
+
+    // `r`, `X`, `s`, and `J`.
+    cx.simulate_keystrokes("0 2 r z");
+    assert_eq!(lines(&view, cx)[0], "zzW NEW delta");
+    cx.simulate_keystrokes("$ X");
+    assert_eq!(lines(&view, cx)[0], "zzW NEW dela");
+    cx.simulate_keystrokes("0 s Y escape");
+    assert_eq!(lines(&view, cx)[0], "YzW NEW dela");
+    cx.simulate_keystrokes("shift-j");
+    assert_eq!(lines(&view, cx)[0], "YzW NEW dela second line");
+
+    // `o` and `O` open indented lines; `A` and `I` insert at the line's ends; `S` changes
+    // the line keeping its indentation.
+    cx.simulate_keystrokes("j o n e x t escape");
+    assert_eq!(lines(&view, cx)[1..], ["third", "next"]);
+    cx.simulate_keystrokes("shift-o p r e v escape");
+    assert_eq!(lines(&view, cx)[1..], ["third", "prev", "next"]);
+    cx.simulate_keystrokes("shift-a ! escape shift-i # escape");
+    assert_eq!(lines(&view, cx)[2], "#prev!");
+    cx.simulate_keystrokes("shift-s a l l escape");
+    assert_eq!(lines(&view, cx)[2], "all");
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+}
+
+#[gpui::test]
+fn vim_edit_keys_leave_a_revisions_file_alone(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let (view, cx) = open(cx, repo, Some("HEAD"), at("main.rs", 0, 0));
+    vim(cx);
+    let before = text(&view, cx);
+    cx.simulate_keystrokes("x r z o shift-j shift-a");
+    cx.run_until_parked();
+    assert_eq!(text(&view, cx), before);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.vim_mode(cx), Some("NORMAL"));
+        assert_eq!(v.status, "a revision's file is read-only");
+    });
 }

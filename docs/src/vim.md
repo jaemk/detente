@@ -33,8 +33,16 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `v`, `V` | visual and visual line mode |
 | `y y`, `Y` | copy the cursor's line |
 | `~` | swap the case of the cursor's character and move past it |
+| `x X` | delete the character at or before the cursor (or the count's) |
+| `s S` | change the character at the cursor, change the line |
+| `r` + character | replace the character at the cursor (or the count's) |
+| `o O` | open a line below or above, indented as the cursor's |
+| `A I` | insert at the line's end, before its first non-blank character |
+| `J` | join the line with the next (or the count's lines) |
+| `u ctrl-r` | undo, redo (or the count's changes) |
+| `.` | repeat the last change (or the count's times) |
 
-Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
+A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
 
 ## Visual modes
 
