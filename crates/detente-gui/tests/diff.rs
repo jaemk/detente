@@ -230,6 +230,45 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_reload_keeps_the_shown_file_in_its_new_place(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    git(d, &["add", "b.rs"]);
+    git(d, &["commit", "-qm", "b"]);
+    std::fs::write(d.join("b.rs"), "B\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.select(1, window, cx)));
+    vcx.run_until_parked();
+    let path = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).path().to_owned());
+    let reload = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| view.update(cx, |v, cx| v.reload(window, cx)))
+            .unwrap();
+    };
+    assert_eq!(path(vcx), Path::new("b.rs"));
+
+    // a.rs is no longer changed: b.rs moves up, and is still the file acted on while its
+    // diff is read again.
+    git(d, &["checkout", "-q", "--", "a.rs"]);
+    reload(vcx);
+    assert_eq!(path(vcx), Path::new("b.rs"), "before the diff is read");
+    vcx.run_until_parked();
+    assert_eq!(path(vcx), Path::new("b.rs"));
+
+    // The shown file is no longer changed: no other file is taken for it meanwhile.
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    git(d, &["checkout", "-q", "--", "b.rs"]);
+    reload(vcx);
+    assert_eq!(path(vcx), Path::new(""), "before the diff is read");
+    vcx.run_until_parked();
+    assert_eq!(path(vcx), Path::new("a.rs"));
+}
+
+#[gpui::test]
 fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

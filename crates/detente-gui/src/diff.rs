@@ -1121,8 +1121,12 @@ impl DiffView {
             Some(Row::Removed { old }) => (Some(*old), None),
             None => (None, None),
         };
+        // The shown file's place in the new list, until the chosen one shows; none when it is
+        // no longer listed, so nothing done meanwhile goes to the file now at its old place.
+        let listed = files.iter().position(|f| f.path == shown);
         self.reloading = Some((shown, old, new));
         self.files = files;
+        self.selected = listed.unwrap_or(self.files.len());
         self.select_later(selected, false, window, cx);
         Ok(())
     }
