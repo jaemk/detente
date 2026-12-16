@@ -420,7 +420,8 @@ impl Workspace {
                                 Ok(_) => this.focus_after_question(window, cx),
                                 Err(error) => log::warn!("{error}"),
                             }),
-                        )),
+                        ))
+                        .child(crate::chrome::send_hint(cx)),
                 )
                 .into_any_element(),
         )

@@ -151,7 +151,8 @@ impl Workspace {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.cancel_message(window, cx)
                                 })),
-                        ),
+                        )
+                        .child(crate::chrome::send_hint(cx)),
                 )
         });
         Some(
