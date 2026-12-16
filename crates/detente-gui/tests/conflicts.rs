@@ -6,7 +6,7 @@ use std::process::Command;
 use detente_core::git::Repo;
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
-use detente_gui::conflicts::{self, ConflictView, Side, display, display_styles};
+use detente_gui::conflicts::{self, ConflictView, Side, display, display_numbers, display_styles};
 use detente_gui::{
     AbortOperation, AcceptOurs, AcceptTheirs, ContinueOperation, EditResult, GoBack, GoForward,
     MagicWand, MarkResolved, SkipOperation,
@@ -90,6 +90,38 @@ fn cells_are_highlighted_by_the_file_s_language(cx: &mut TestAppContext) {
     view.update(cx, |v, _| {
         let result = styled(v, Side::Result, "let x = 3;\n");
         assert!(result.contains(&"3".to_owned()), "{result:?}");
+    });
+}
+
+#[test]
+fn collapsed_text_numbers_the_lines_it_shows() {
+    let text: String = (0..10).map(|i| format!("{i}\n")).collect();
+    assert_eq!(display_numbers("a\nb\n", false, 4), [Some(5), Some(6)]);
+    assert_eq!(
+        display_numbers(&text, true, 0),
+        [Some(1), Some(2), Some(3), None, Some(8), Some(9), Some(10)]
+    );
+    assert_eq!(display(&text, true).lines().count(), 7);
+}
+
+#[gpui::test]
+fn cells_are_numbered_by_their_side_s_lines(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    view.update(cx, |v, cx| {
+        v.highlight(0, Side::Ours, cx);
+        v.highlight(0, Side::Theirs, cx);
+        let regions = v.session.files[0].regions.clone();
+        let numbers = |v: &ConflictView, side: Side, i: usize| {
+            let text = match side {
+                Side::Ours => regions[i].ours(),
+                _ => regions[i].theirs(),
+            };
+            v.cell_numbers(0, i, side, text, false).map(|(n, _)| n)
+        };
+        // a b c / keep / x = 1: a conflict, the unchanged line, a conflict.
+        assert_eq!(numbers(v, Side::Ours, 0), Some(vec![Some(1)]));
+        assert_eq!(numbers(v, Side::Ours, 1), Some(vec![Some(2)]));
+        assert_eq!(numbers(v, Side::Theirs, 2), Some(vec![Some(3)]));
     });
 }
 

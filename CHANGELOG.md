@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The conflict view numbers the lines of ours, the result, and theirs.
 - The code view's status line shows the cursor's line and column, and how much is selected; clicking it goes to a line.
 - Vim macros (`q`, `@`, `@@`), `gc` to comment lines out and in, `=` to reindent lines, and block visual mode (`ctrl-v`, with `I` and `A`).
 - Vim text objects `ip ap it at`, ex commands (`:w`, `:q`, `:q!`, `:wq`, `:s`, `:%s`, `:'<,'>s`, `:noh`, line numbers), and `ctrl-o` in insert mode.
