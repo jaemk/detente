@@ -887,6 +887,17 @@ fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
 
+    // An abort git refuses says why, and the merge stays.
+    let lock = d.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    cx.dispatch_action(AbortOperation);
+    cx.run_until_parked();
+    let refused = status(&view, cx);
+    assert!(refused.contains("index.lock"), "{refused}");
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+    std::fs::remove_file(&lock).unwrap();
+
+    cx.dispatch_action(AbortOperation);
     cx.dispatch_action(AbortOperation);
     cx.run_until_parked();
     assert_eq!(status(&view, cx), "merge aborted");
@@ -900,7 +911,7 @@ fn steps_need_an_operation(cx: &mut TestAppContext) {
     cx.dispatch_action(ContinueOperation);
     assert_eq!(
         status(&view, cx),
-        "no merge, rebase, cherry-pick, or revert in progress"
+        "no merge, rebase, cherry-pick, revert, or am in progress"
     );
 }
 

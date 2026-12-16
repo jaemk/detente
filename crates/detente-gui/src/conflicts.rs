@@ -524,7 +524,7 @@ impl ConflictView {
         }
         .map(str::to_owned);
         if side == Side::Theirs && rev.is_none() {
-            self.status = "no merge, rebase, cherry-pick, or revert in progress".into();
+            self.status = "no merge, rebase, cherry-pick, revert, or am in progress".into();
             cx.notify();
             return;
         }
@@ -818,7 +818,7 @@ impl ConflictView {
             return;
         }
         let (Some(repo), Some(op)) = (self.repo.clone(), self.operation) else {
-            self.status = "no merge, rebase, cherry-pick, or revert in progress".into();
+            self.status = "no merge, rebase, cherry-pick, revert, or am in progress".into();
             return;
         };
         match step {
@@ -883,8 +883,10 @@ impl ConflictView {
         cx.spawn(async move |this, cx| {
             let (done, session, now, sides) = task.await;
             let _ = this.update(cx, |this, cx| {
+                // On to another commit: what stopped it are that one's conflicts.
+                let moved = this.sides.1 != sides.1;
                 this.sides = sides;
-                this.stepped(op, step, done, session, now);
+                this.stepped(op, step, done, session, now, moved);
                 cx.notify();
             });
         })
@@ -898,6 +900,7 @@ impl ConflictView {
         done: Result<(), git::Error>,
         session: Result<Session, git::Error>,
         now: Option<Operation>,
+        moved: bool,
     ) {
         self.busy = false;
         self.operation = now;
@@ -911,8 +914,12 @@ impl ConflictView {
         let conflicts = !session.files.is_empty() || !session.other.is_empty();
         self.replace(session);
         self.status = match (done, now) {
-            _ if conflicts => format!("the {op} stopped again; {}", self.summary()),
+            (Err(_), Some(_)) | (Ok(()), _) if conflicts && moved => {
+                format!("the {op} stopped again; {}", self.summary())
+            }
+            // Where it was: git refused, and says why.
             (Err(error), _) => error.to_string(),
+            _ if conflicts => format!("the {op} stopped again; {}", self.summary()),
             (Ok(()), Some(now)) => format!("the {now} stopped without conflicts"),
             (Ok(()), None) if step == Step::Abort => format!("{op} aborted"),
             (Ok(()), None) => format!("{op} finished"),
