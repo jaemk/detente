@@ -272,10 +272,26 @@ fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
         ]
     );
 
-    // The cursor still moves by row, and a note goes under the pair its row is in.
-    vcx.simulate_keystrokes("pageup down down");
-    let cursor = vcx.update(|_, cx| view.read(cx).cursor_row());
-    assert_eq!(cursor, Some(Row::Added { new: 1 }));
+    // The cursor moves down and up its column, to the other where it has no row.
+    let cursor = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).cursor_row());
+    let mut went = Vec::new();
+    for keys in ["pageup", "down", "down", "down", "up", "up"] {
+        vcx.simulate_keystrokes(keys);
+        went.push(cursor(vcx).unwrap());
+    }
+    let (same, last) = (Row::Same { old: 3, new: 3 }, Row::Added { new: 4 });
+    let (removed, added) = (|old| Row::Removed { old }, |new| Row::Added { new });
+    assert_eq!(went, [removed(1), removed(2), same, last, same, removed(2)]);
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.scroll_to_line(1, window, cx)))
+        .unwrap();
+    let mut went = Vec::new();
+    for keys in ["down", "down", "up", "up"] {
+        vcx.simulate_keystrokes(keys);
+        went.push(cursor(vcx).unwrap());
+    }
+    assert_eq!(went, [added(2), same, added(2), added(1)]);
+
+    // A note goes under the pair its row is in.
     let annotate = Command::Annotate {
         view: 1,
         lines: Lines { start: 1, end: 1 },
