@@ -2712,9 +2712,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &PreviousPane, window, cx| this.focus_pane(-1, window, cx)),
             )
-            .on_action(
-                cx.listener(|this, _: &crate::ToggleFileTree, _, cx| this.toggle_file_tree(cx)),
-            )
+            .on_action(cx.listener(|this, _: &crate::ToggleFileTree, window, cx| {
+                this.toggle_file_tree(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::RevealInTree, window, cx| {
                 this.reveal_in_tree(None, false, window, cx)
             }))

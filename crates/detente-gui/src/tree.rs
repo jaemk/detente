@@ -184,9 +184,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Collapses the file tree to a strip, or shows it again.
-    pub fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
+    /// Collapses the file tree to a strip, or shows it again. Hiding it while it has the keys
+    /// gives them to the focused pane.
+    pub fn toggle_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tree.hidden = !self.tree.hidden;
+        if self.tree.hidden && self.tree_focus(cx).contains_focused(window, cx) {
+            self.focus_pane(0, window, cx);
+            if let Some(focus) = self
+                .focus
+                .clone()
+                .filter(|_| self.tree_focus(cx).is_focused(window))
+            {
+                window.focus(&focus, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -557,7 +568,9 @@ impl Workspace {
                         .xsmall()
                         .icon(IconName::PanelLeftOpen)
                         .tooltip("Show the file tree")
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_file_tree(cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_file_tree(window, cx)),
+                        ),
                 )
                 .into_any_element();
         }
@@ -708,9 +721,9 @@ impl Workspace {
                                     .xsmall()
                                     .icon(IconName::PanelLeftClose)
                                     .tooltip("Hide the file tree")
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.toggle_file_tree(cx)),
-                                    ),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_file_tree(window, cx)
+                                    })),
                             ),
                     ),
             )
