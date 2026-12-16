@@ -2388,10 +2388,10 @@ fn the_shown_file_and_path_parts_are_revealed_in_the_tree(cx: &mut TestAppContex
         })
     };
     tree(vcx);
-    vcx.update(|_, cx| {
+    vcx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.collapse_file_tree(cx);
-            ws.toggle_file_tree(cx);
+            ws.toggle_file_tree(window, cx);
         })
     });
     assert!(tree(vcx).2, "hidden");
@@ -3171,4 +3171,29 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
     assert_eq!(panes(vcx), [vec!["a.rs"], vec!["b.rs"]]);
     open_from_tree(vcx, "a.rs", false);
     assert_eq!(panes(vcx), [vec!["a.rs"], vec!["b.rs"]], "its open tab");
+}
+
+#[gpui::test]
+fn hiding_the_tree_with_the_keys_gives_them_to_the_pane(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.run_until_parked();
+    let tree_has_keys = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.tree_focus(cx).is_focused(window)))
+    };
+    assert!(tree_has_keys(vcx));
+    vcx.dispatch_action(detente_gui::ToggleFileTree);
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    assert!(!tree_has_keys(vcx));
+    // The window's keys work: the tree comes back.
+    vcx.dispatch_action(detente_gui::ToggleFileTree);
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| ws.read(cx).tree.hidden));
 }
