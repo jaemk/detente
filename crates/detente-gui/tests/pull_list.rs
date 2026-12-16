@@ -439,7 +439,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                     }
                     return Ok(json!({"data": {}}));
                 }
-                if query.contains("labels(first: 100") {
+                if query.contains("labels(first: 100, after") {
                     return Ok(json!({"data": {"repository": {"labels": {"nodes": [
                         {"id": "L1", "name": "bug"}, {"id": "L2", "name": "ui"}]}}}}));
                 }
