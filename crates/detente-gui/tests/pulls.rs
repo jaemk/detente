@@ -1243,7 +1243,22 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         post(vcx, "later", false),
         Err("a review is pending: add the comment to it, or submit it first".into())
     );
+    // The box keeps its text when opened again on other rows; Cancel drops it.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_draft_text("keep", window, cx)));
+    vcx.update(|window, cx| {
+        let focus = diff.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    vcx.simulate_keystrokes("shift-down alt-c");
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert_eq!(d.drafting, Some(1..2), "other rows");
+        assert_eq!(d.draft_text(cx), "keep");
+        assert!(d.has_unsent(cx));
+    });
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.close_draft(window, cx)));
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).draft_text(cx)), "");
 
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(Some(0), window, cx)))
         .unwrap();

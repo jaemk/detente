@@ -577,7 +577,7 @@ impl DiffView {
         self.pull = Some(pull);
         self.full_range = None;
         self.range_start = None;
-        self.lay_out();
+        self.lay_out_from_top();
         window.set_window_title(&self.title());
         if !self.polling {
             self.polling = true;
@@ -783,9 +783,9 @@ impl DiffView {
         }
     }
 
-    /// Lists the shown diff's rows with the threads after the rows they end on, keeping the
-    /// scroll position's row.
-    fn lay_out(&mut self) {
+    /// Lists the shown diff's rows with the threads after the rows they end on, scrolled to the
+    /// top: for a newly shown diff. [`Self::lay_out`] keeps the scroll position's row.
+    fn lay_out_from_top(&mut self) {
         let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut outdated = Vec::new();
         for (i, rows) in self.threads() {
@@ -903,14 +903,14 @@ impl DiffView {
     /// Shows the folded rows `rows`.
     pub fn unfold(&mut self, rows: Range<usize>, cx: &mut Context<Self>) {
         self.unfolded.push(rows);
-        self.lay_out_in_place();
+        self.lay_out();
         cx.notify();
     }
 
     /// Adds highlight `mark`.
     pub fn add_mark(&mut self, mark: Mark, cx: &mut Context<Self>) {
         self.marks.push(mark);
-        self.lay_out_in_place();
+        self.lay_out();
         cx.notify();
     }
 
@@ -918,13 +918,13 @@ impl DiffView {
     pub fn remove_marks(&mut self, gone: impl Fn(&Mark) -> bool, cx: &mut Context<Self>) -> usize {
         let before = self.marks.len();
         self.marks.retain(|m| !gone(m));
-        self.lay_out_in_place();
+        self.lay_out();
         cx.notify();
         before - self.marks.len()
     }
 
     /// Lays the list out again with the row at the top of the view kept there.
-    fn lay_out_in_place(&mut self) {
+    fn lay_out(&mut self) {
         let top = self.lines.logical_scroll_top();
         let row = self.items[..self.items.len().min(top.item_ix + 1)]
             .iter()
@@ -935,7 +935,7 @@ impl DiffView {
                 Item::Pair(left, right) => left.or(*right),
                 _ => None,
             });
-        self.lay_out();
+        self.lay_out_from_top();
         if let Some(&item) = row.and_then(|row| self.item_of_row.get(row)) {
             self.lines.scroll_to(ListOffset {
                 item_ix: item,
@@ -1109,9 +1109,11 @@ impl DiffView {
         self.diff = prepared.diff;
         self.unfolded.clear();
         self.error = error;
-        self.drafting = None;
+        if self.drafting.take().is_some() && !self.draft.read(cx).value().trim().is_empty() {
+            self.notice = Some("the new comment is kept: Comment on Lines opens it again".into());
+        }
         self.caret = None;
-        self.lay_out();
+        self.lay_out_from_top();
         self.move_to(first, window, cx);
         self.reveal_selected(cx);
         window.set_window_title(&self.title());
@@ -1555,12 +1557,12 @@ impl DiffView {
         }
     }
 
-    /// Whether closing would lose text written for GitHub and not sent: in an open reply, new
-    /// comment, or review summary box, or the conversation's comment box.
+    /// Whether closing would lose text written for GitHub and not sent: in an open reply or
+    /// review summary box, the new comment box (open or not), or the conversation's comment box.
     pub fn has_unsent(&self, cx: &App) -> bool {
         let written = |state: &Entity<TextareaState>| !state.read(cx).value().trim().is_empty();
         (self.replying.is_some() && written(&self.reply))
-            || (self.drafting.is_some() && written(&self.draft))
+            || written(&self.draft)
             || (self.finishing && written(&self.summary))
             || written(&self.comment)
     }
@@ -3063,7 +3065,7 @@ impl DiffView {
     /// Shows the diff side by side, or unified again.
     pub fn toggle_split(&mut self, cx: &mut Context<Self>) {
         self.split = !self.split;
-        self.lay_out_in_place();
+        self.lay_out();
         cx.notify();
     }
 
