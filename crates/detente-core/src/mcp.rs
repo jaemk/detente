@@ -916,12 +916,7 @@ impl<'a> Server<'a> {
     fn highlight(&mut self, args: &Value) -> Result<Value, String> {
         let view = int(args, "view")?.ok_or("highlight needs a view")?;
         let lines = lines(args)?.ok_or("highlight needs start_line")?;
-        let style = match args.get("style") {
-            Some(style) => {
-                serde_json::from_value::<Style>(style.clone()).map_err(|e| format!("style: {e}"))?
-            }
-            None => Style::default(),
-        };
+        let style = style(args)?.unwrap_or_default();
         let columns = match (int(args, "start_column")?, int(args, "end_column")?) {
             (None, None) => None,
             (Some(start), Some(end)) if start > 0 && end > 0 => Some(command::Columns {
@@ -948,13 +943,7 @@ impl<'a> Server<'a> {
         let view = int(args, "view")?.ok_or("annotate needs a view")?;
         let lines = lines(args)?.ok_or("annotate needs start_line")?;
         let note = string(args, "note")?.ok_or("annotate needs a note")?;
-        let style = match args.get("style") {
-            Some(style) => Some(
-                serde_json::from_value::<Style>(style.clone())
-                    .map_err(|e| format!("style: {e}"))?,
-            ),
-            None => None,
-        };
+        let style = style(args)?;
         let target = self.own_window()?;
         let outcome = self.send(
             target,
@@ -1041,6 +1030,16 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
+/// The `style` argument; `None` when missing or null.
+fn style(args: &Value) -> Result<Option<Style>, String> {
+    match args.get("style") {
+        None | Some(Value::Null) => Ok(None),
+        Some(style) => serde_json::from_value::<Style>(style.clone())
+            .map(Some)
+            .map_err(|e| format!("style: {e}")),
+    }
+}
+
 fn string(args: &Value, key: &str) -> Result<Option<String>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -1112,13 +1111,7 @@ fn marks(step: &Value) -> Result<Vec<command::Mark>, String> {
     let mut marks = Vec::new();
     for (i, item) in items.iter().enumerate() {
         let lines = lines(item)?.ok_or(format!("highlight {i} needs start_line"))?;
-        let style = match item.get("style") {
-            Some(style) => Some(
-                serde_json::from_value::<Style>(style.clone())
-                    .map_err(|e| format!("highlight {i}: style: {e}"))?,
-            ),
-            None => None,
-        };
+        let style = style(item).map_err(|e| format!("highlight {i}: {e}"))?;
         let note = string(item, "note")?.filter(|n| !n.trim().is_empty());
         marks.push(command::Mark { lines, style, note });
     }
@@ -2403,7 +2396,7 @@ mod tests {
             &mut server,
             5,
             "annotate",
-            json!({"view": 1, "start_line": 3, "note": "Reads the *cache*"}),
+            json!({"view": 1, "start_line": 3, "note": "Reads the *cache*", "style": null}),
         );
         assert_eq!(annotated["structuredContent"]["highlight"], 3);
         let unnoted = call(
