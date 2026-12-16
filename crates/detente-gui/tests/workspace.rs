@@ -204,6 +204,13 @@ fn new_windows_and_window_ids(cx: &mut TestAppContext) {
         opened(3, 1)
     );
     assert_eq!(open_windows(cx), 3);
+
+    // A closed window leaves the list (and its views go) without waiting for a command.
+    let first = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(first, cx).into_mut();
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.global::<Instance>().windows.len()), 2);
 }
 
 #[gpui::test]

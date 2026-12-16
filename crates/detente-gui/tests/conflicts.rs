@@ -893,3 +893,29 @@ fn the_result_editor_is_modal_with_vim(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn opening_a_path_from_a_conflict_window_opens_a_workspace(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+    let (_view, cx) = open(cx, session(), None);
+    let path = std::fs::canonicalize(dir.path().join("a.txt")).unwrap();
+    cx.dispatch_action(detente_gui::OpenPath { path });
+    cx.run_until_parked();
+    let tabs = cx.update(|_, cx| {
+        let instance = cx.global::<detente_gui::instance::Instance>();
+        let windows = &instance.windows;
+        assert_eq!(windows.len(), 1, "a workspace window opened");
+        windows[0].workspace.read(cx).panes()[0].tabs.len()
+    });
+    assert_eq!(tabs, 1, "showing the file");
+}

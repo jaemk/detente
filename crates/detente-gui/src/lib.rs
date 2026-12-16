@@ -880,6 +880,11 @@ pub fn init(cx: &mut App) {
         })
         .detach();
     });
+    // A workspace window handles these; from another window (a conflict window's menu), they
+    // open in a new one.
+    cx.on_action(|open: &OpenPath, cx| open_elsewhere(open.path.clone(), cx));
+    cx.on_action(|_: &OpenFile, cx| choose_elsewhere(false, cx));
+    cx.on_action(|_: &OpenFolder, cx| choose_elsewhere(true, cx));
     // A key press in a workspace window is the user using it (WORKSP-7).
     cx.observe_keystrokes(|_, window, cx| {
         let handle = window.window_handle();
@@ -889,6 +894,54 @@ pub fn init(cx: &mut App) {
         });
         if let Some(workspace) = workspace {
             workspace.update(cx, |ws, _| ws.touched());
+        }
+    })
+    .detach();
+}
+
+/// Asks for a file, or a folder when `folder`, then opens it as [`open_elsewhere`] does.
+fn choose_elsewhere(folder: bool, cx: &mut App) {
+    let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: !folder,
+        directories: folder,
+        multiple: false,
+        prompt: Some("Open".into()),
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(paths))) = chosen.await
+            && let Some(path) = paths.into_iter().next()
+        {
+            cx.update(|cx| open_elsewhere(path, cx));
+        }
+    })
+    .detach();
+}
+
+/// Opens `path` as `detente PATH` does, outside a workspace window: its conflicts in a
+/// conflict window, else in a new workspace window, which says what stops it.
+fn open_elsewhere(path: std::path::PathBuf, cx: &mut App) {
+    if let conflicts @ Start::Conflicts(..) = Start::for_path(&path) {
+        let opening = conflicts.open(cx);
+        cx.spawn(async move |_| {
+            if let Err(error) = opening.await {
+                log::error!("could not open a window: {error:#}");
+            }
+        })
+        .detach();
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let window = match instance::new_window(cx).await {
+            Ok(window) => window,
+            Err(error) => return log::error!("{error}"),
+        };
+        let shown = window.handle.update(cx, |_, w, cx| {
+            window
+                .workspace
+                .update(cx, |ws, cx| ws.open_path(&path, w, cx))
+        });
+        if let Err(error) = shown {
+            log::error!("{error:#}");
         }
     })
     .detach();
