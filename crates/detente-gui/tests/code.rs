@@ -173,6 +173,22 @@ fn go_to_definition_then_back_and_forward(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_peek_found_after_leaving_the_file_is_dropped(cx: &mut TestAppContext) {
+    let (_dir, repo) = two_definitions();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    view.update_in(cx, |v, window, cx| {
+        v.peek_definition(window, cx);
+        v.navigate(at("util.rs", 0, 0), window, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.peek.is_none(), "not on a line of util.rs");
+        assert_eq!(v.searching, None);
+        assert_eq!(v.location, at("util.rs", 0, 0));
+    });
+}
+
+#[gpui::test]
 fn peek_shows_definitions_without_leaving(cx: &mut TestAppContext) {
     let (_dir, repo) = two_definitions();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));

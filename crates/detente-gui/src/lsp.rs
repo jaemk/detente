@@ -308,7 +308,8 @@ pub enum Ask {
 
 /// What `client` answers to `ask` about the symbol at byte `offset` of `path` (holding
 /// `text`), when it finds some; none when it finds none, fails, or takes longer than [`WAIT`],
-/// to search instead. Blocks.
+/// to search instead. Definitions only outside the work tree (a library's) are an empty
+/// answer: a search would find another symbol of the name. Blocks.
 pub fn ask(
     client: Option<Arc<Client>>,
     ask: Ask,
@@ -318,11 +319,11 @@ pub fn ask(
 ) -> Option<Vec<Location>> {
     let client = client?;
     let found = match ask {
-        Ask::Definitions => client.definitions(path, text, offset, WAIT),
-        Ask::References => client.references(path, text, offset, WAIT),
+        Ask::Definitions => client.definitions_and_outside(path, text, offset, WAIT),
+        Ask::References => (client.references(path, text, offset, WAIT)).map(|f| (f, false)),
     };
     match found {
-        Ok(found) if !found.is_empty() => Some(found),
+        Ok((found, outside)) if !found.is_empty() || outside => Some(found),
         Ok(_) => None,
         Err(error) => {
             log::debug!("language server: {error}");

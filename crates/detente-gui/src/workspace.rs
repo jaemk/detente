@@ -1310,16 +1310,17 @@ impl Workspace {
                     true => crate::lsp::Ask::References,
                     false => crate::lsp::Ask::Definitions,
                 };
+                // An empty answer from the server: defined outside the work tree only.
                 if let Some(found) = crate::lsp::ask(Some(client), ask, &path, &text, start + byte)
                 {
-                    return Ok(found);
+                    return Ok((found.is_empty(), found));
                 }
             }
-            if references {
-                search.references(wanted.as_deref(), &query)
-            } else {
-                search.definitions(wanted.as_deref(), &query)
-            }
+            let found = match references {
+                true => search.references(wanted.as_deref(), &query),
+                false => search.definitions(wanted.as_deref(), &query),
+            };
+            found.map(|found| (false, found))
         });
         diff.update(cx, |diff, cx| {
             diff.searching = Some(name.clone());
@@ -1339,11 +1340,14 @@ impl Workspace {
                     .map_or("the work tree".into(), crate::short_rev);
                 let status = match found {
                     Err(error) => error.to_string(),
-                    Ok(found) if found.is_empty() && references => {
+                    Ok((true, _)) => format!("{name} is defined outside the work tree"),
+                    Ok((_, found)) if found.is_empty() && references => {
                         format!("no references to {name} in {shown}")
                     }
-                    Ok(found) if found.is_empty() => format!("no definition of {name} in {shown}"),
-                    Ok(mut found) => {
+                    Ok((_, found)) if found.is_empty() => {
+                        format!("no definition of {name} in {shown}")
+                    }
+                    Ok((_, mut found)) => {
                         found.sort_by_key(|l| l.path != here);
                         let status = match found.as_slice() {
                             many if references => {

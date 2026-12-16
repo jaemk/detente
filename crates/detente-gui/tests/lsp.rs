@@ -234,6 +234,31 @@ fn without_an_answer_or_in_other_revisions_names_are_searched(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_definition_only_outside_the_work_tree_is_not_searched_for(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // The server knows `helper` from a library; the work tree has another of that name.
+    let library = tempfile::tempdir().unwrap();
+    let outside = library.path().join("lib.rs");
+    let (servers, _) = fakes(move |_, method| match method {
+        "textDocument/definition" => json!([place(&outside, 0, 0)]),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.location,
+            at("main.rs", 1, 6),
+            "not the work tree's helper"
+        );
+        assert_eq!(v.status, "helper is defined outside the work tree");
+    });
+}
+
+#[gpui::test]
 fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let root: PathBuf = repo.root().to_owned();

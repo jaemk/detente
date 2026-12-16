@@ -68,6 +68,33 @@ fn positions_are_counted_in_the_encoding_the_server_chose() {
 }
 
 #[test]
+fn definitions_say_when_one_was_outside_the_work_tree() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("lib.rs");
+    let shape = Arc::new(AtomicUsize::new(0));
+    let asked = shape.clone();
+    let b = root.join("b.rs");
+    let (client, _) = fake(&root, "utf-16", move |_, _| {
+        Some(match asked.load(Ordering::SeqCst) {
+            0 => place(&outside, 0, 0),
+            1 => json!([place(&b, 0, 3), place(&outside, 0, 0)]),
+            _ => Value::Null,
+        })
+    });
+    let answer = |n| {
+        shape.store(n, Ordering::SeqCst);
+        let (found, outside) =
+            (client.definitions_and_outside(Path::new("a.rs"), A, 0, WAIT)).unwrap();
+        (found.len(), outside)
+    };
+    assert_eq!(answer(0), (0, true), "only a library's");
+    assert_eq!(answer(1), (1, true));
+    assert_eq!(answer(2), (0, false), "none");
+}
+
+#[test]
 fn definitions_take_every_answer_shape_and_leave_out_other_trees() {
     let dir = work_tree();
     let root = dir.path().to_owned();
