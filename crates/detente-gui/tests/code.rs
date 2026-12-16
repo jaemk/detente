@@ -420,6 +420,21 @@ fn several_definitions_open_a_picker(cx: &mut TestAppContext) {
     });
 }
 
+#[test]
+fn offsets_of_lines_and_columns() {
+    let text = "ab\nc\u{e9}d\n\nx";
+    assert_eq!(code::offset_at(text, 0, 1), 1);
+    assert_eq!(code::offset_at(text, 1, 2), 6, "columns are characters");
+    assert_eq!(code::offset_at(text, 1, 9), 7, "to the line's end");
+    assert_eq!(code::offset_at(text, 2, 3), 8);
+    assert_eq!(code::offset_at(text, 3, 0), 9);
+    assert_eq!(
+        code::offset_at(text, 7, 0),
+        text.len(),
+        "past the last line"
+    );
+}
+
 #[gpui::test]
 fn clicking_a_choice_goes_there_and_keeps_the_picker_open(cx: &mut TestAppContext) {
     let (_dir, repo) = two_definitions();
@@ -669,6 +684,18 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
     view.read_with(cx, |v, cx| {
         assert_eq!(v.find_box.read(cx).value().as_ref(), "main() {")
     });
+
+    // Enter before the search of what was typed ends opens its first result, not one of the
+    // search before.
+    settle(cx);
+    cx.simulate_input("helper");
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |v, _| assert!(v.finding, "waiting for the search"));
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert!(!v.finding);
+        assert_eq!(v.location, at("helper_notes.md", 0, 0));
+    });
 }
 
 #[gpui::test]
@@ -817,7 +844,13 @@ fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestA
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
     let file = dir.path().join("main.rs");
 
-    // The poll picks it up by itself, with the cursor where it was.
+    // The poll picks it up by itself, with the cursor where it was, leaving the focus where
+    // it is.
+    let elsewhere = cx.update(|window, cx| {
+        let handle = cx.focus_handle();
+        window.focus(&handle, cx);
+        handle
+    });
     std::fs::write(&file, "// new\nfn main() {\n    helper();\n}\n").unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
@@ -831,6 +864,15 @@ fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestA
             1,
             "the cursor stays on its line"
         );
+    });
+    cx.update(|window, cx| {
+        let editor = gpui::Focusable::focus_handle(view.read(cx).editor.read(cx), cx);
+        assert!(
+            !editor.is_focused(window),
+            "the editor did not take the focus"
+        );
+        assert!(elsewhere.is_focused(window));
+        window.focus(&editor, cx);
     });
 
     // Unsaved edits are kept, and the change is said once.

@@ -50,6 +50,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A file reloaded from disk in the background no longer takes the keyboard focus from the box or panel the user is in, and clicking through the picker's choices keeps the focus in the picker.
+- Moving the pointer off a ctrl-hover while its definition lookup runs no longer leaves the view "searching", where escape went to cancelling it.
+- Enter in the search everywhere before the search of what was typed ends opens that search's first result, not one of the search before.
 - Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
 - Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
 - Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.

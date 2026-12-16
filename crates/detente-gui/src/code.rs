@@ -94,6 +94,9 @@ impl DefinitionProvider for Definitions {
         });
         let shared = self.found.clone();
         let view = self.view.clone();
+        // The editor drops its task when the pointer moves on from a ctrl-hover: the search
+        // runs on by itself, so the view stops saying it is searching when it ends.
+        let (sent, result) = async_channel::bounded(1);
         cx.spawn(async move |cx| {
             let id = view
                 .update(cx, |view, cx| {
@@ -117,14 +120,22 @@ impl DefinitionProvider for Definitions {
                     current
                 })
                 .unwrap_or(true);
-            if !current {
+            let links = match (current, found) {
                 // Cancelled, or another search started: its result is not shown.
-                return Ok(Vec::new());
-            }
-            let mut found = found?;
-            found.sort_by_key(|l| l.path != here);
-            *shared.borrow_mut() = found.clone();
-            Ok(links(found))
+                (false, _) => Ok(Vec::new()),
+                (true, Err(error)) => Err(error),
+                (true, Ok(mut found)) => {
+                    found.sort_by_key(|l| l.path != here);
+                    *shared.borrow_mut() = found.clone();
+                    Ok(links(found))
+                }
+            };
+            let _ = sent.send(links).await;
+        })
+        .detach();
+        cx.spawn(async move |_| {
+            let links = result.recv().await.unwrap_or_else(|_| Ok(Vec::new()));
+            links.map_err(anyhow::Error::msg)
         })
     }
 }
@@ -380,6 +391,9 @@ pub struct CodeView {
     found_query: String,
     /// Whether `found_query` is an identifier, filled where it is a whole word as typed.
     found_word: bool,
+    /// Whether Enter was pressed in the search everywhere while its search ran: the first
+    /// result opens when it arrives.
+    pick_found: bool,
     /// The box a search everywhere is typed in.
     pub find_box: Entity<InputState>,
     /// The shown file's text as last read or saved.
@@ -570,6 +584,7 @@ impl CodeView {
             name_matches: 0,
             found_query: String::new(),
             found_word: false,
+            pick_found: false,
             find_box: find_box(window, cx),
             saved: String::new(),
             unsaved: HashMap::new(),
@@ -1214,6 +1229,7 @@ impl CodeView {
         }
         self.search_id += 1;
         let id = self.search_id;
+        self.pick_found = false;
         if query.is_empty() {
             self.searching = None;
             self.name_matches = 0;
@@ -1239,11 +1255,12 @@ impl CodeView {
                 .background_executor()
                 .spawn(async move { repo.find(rev.as_deref(), &asked, FIND_LIMIT) })
                 .await;
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.search_id != id {
                     return;
                 }
                 this.searching = None;
+                let pick = std::mem::take(&mut this.pick_found);
                 match found {
                     Ok(found) => {
                         this.name_matches = found.files.len();
@@ -1264,6 +1281,9 @@ impl CodeView {
                         });
                         let all: Vec<Location> = places.chain(found.text).collect();
                         this.load_choices(all);
+                        if pick && !this.choices.is_empty() {
+                            this.pick(0, window, cx);
+                        }
                     }
                     Err(error) => this.status = error.to_string(),
                 }
@@ -1275,6 +1295,11 @@ impl CodeView {
 
     /// Goes to the highlighted result of a search everywhere and closes it.
     fn find_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The results shown are of what was typed before: the ones on the way open instead.
+        if self.searching.is_some() && !self.outlining {
+            self.pick_found = true;
+            return;
+        }
         if self.choices.is_empty() {
             return;
         }
@@ -1297,6 +1322,7 @@ impl CodeView {
             self.outline.clear();
             self.name_matches = 0;
             self.searching = None;
+            self.pick_found = false;
             self.search_id += 1;
         }
     }
@@ -1563,7 +1589,10 @@ impl CodeView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {
-                this.pick(this.chosen, window, cx);
+                match this.finding {
+                    true => this.find_pick(window, cx),
+                    false => this.pick(this.chosen, window, cx),
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| {
@@ -2217,10 +2246,10 @@ impl CodeView {
         self.saved = disk.clone();
         self.stale = None;
         self.overwrite = None;
-        self.editor.update(cx, |state, cx| {
-            state.set_value(disk, window, cx);
-            state.set_cursor_position(at, window, cx);
-        });
+        self.editor
+            .update(cx, |state, cx| state.set_value(disk, window, cx));
+        // A file reloaded in the background leaves the focus where it is.
+        place_cursor(&self.editor, at, cx);
         // `set_value` is not an edit the editor reports.
         self.lsp_synced = false;
         self.decorate(cx);
@@ -2305,10 +2334,15 @@ impl CodeView {
             .saturating_sub(1);
         let below = Position::new((to.line + CONTEXT_BELOW).min(last) as u32, 0);
         let editor = self.editor.downgrade();
+        // Without the focus: the picker, going on to its choices, keeps it.
         window.on_next_frame(move |window, cx| {
-            let _ = editor.update(cx, |state, cx| state.set_cursor_position(below, window, cx));
-            window.on_next_frame(move |window, cx| {
-                let _ = editor.update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+            if let Some(editor) = editor.upgrade() {
+                place_cursor(&editor, below, cx);
+            }
+            window.on_next_frame(move |_, cx| {
+                if let Some(editor) = editor.upgrade() {
+                    place_cursor(&editor, at, cx);
+                }
             });
         });
         self.location = to;
@@ -2398,6 +2432,36 @@ impl CodeView {
             }
         }
     }
+}
+
+/// The byte of `text` at `line` and `column` (from 0, in characters), clamped to the text and
+/// to the line's end.
+pub fn offset_at(text: &str, line: usize, column: usize) -> usize {
+    let start = match line {
+        0 => 0,
+        n => match text.match_indices('\n').nth(n - 1) {
+            Some((i, _)) => i + 1,
+            None => return text.len(),
+        },
+    };
+    let rest = &text[start..];
+    let end = rest.find('\n').unwrap_or(rest.len());
+    start
+        + rest[..end]
+            .char_indices()
+            .nth(column)
+            .map_or(end, |(i, _)| i)
+}
+
+/// Puts `editor`'s cursor at `at` without moving the focus, which
+/// `InputState::set_cursor_position` takes: a box the user is typing in, or the picker, keeps
+/// it.
+fn place_cursor(editor: &Entity<EditorState>, at: Position, cx: &mut App) {
+    editor.update(cx, |state, cx| {
+        let text = state.value();
+        let offset = offset_at(&text, at.line as usize, at.character as usize);
+        state.set_selected_range_with_direction(offset..offset, false, cx);
+    });
 }
 
 /// Shows a definition the editor follows, or a picker when `found` has several: in `view`,
