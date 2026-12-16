@@ -11,6 +11,8 @@ pub enum Operation {
     Rebase,
     CherryPick,
     Revert,
+    /// `git am` applying patches.
+    Am,
 }
 
 impl Operation {
@@ -21,6 +23,7 @@ impl Operation {
             Operation::Rebase => "rebase",
             Operation::CherryPick => "cherry-pick",
             Operation::Revert => "revert",
+            Operation::Am => "am",
         }
     }
 
@@ -37,18 +40,19 @@ impl fmt::Display for Operation {
 }
 
 impl Repo {
-    /// The operation in progress, if any. A rebase is checked first, since its steps can leave
-    /// the refs of the other operations behind.
+    /// The operation in progress, if any. A rebase (or `git am`) is checked first, since its
+    /// steps can leave the refs of the other operations behind.
     pub fn operation(&self) -> Option<Operation> {
-        let rebasing = ["rebase-merge", "rebase-apply"].into_iter().any(|dir| {
-            self.git(&["rev-parse", "--git-path", dir])
-                .map(|out| {
-                    let path = String::from_utf8_lossy(&out).trim_end().to_owned();
-                    self.root().join(path).is_dir()
-                })
-                .unwrap_or(false)
-        });
-        if rebasing {
+        let path = |name: &str| {
+            let out = self.git(&["rev-parse", "--git-path", name]).ok()?;
+            Some(self.root().join(String::from_utf8_lossy(&out).trim_end()))
+        };
+        let present = |name: &str| path(name).is_some_and(|p| p.exists());
+        // `git am` shares rebase-apply with the apply backend of rebase, and marks it its own.
+        if present("rebase-apply/applying") {
+            return Some(Operation::Am);
+        }
+        if present("rebase-merge") || present("rebase-apply") {
             return Some(Operation::Rebase);
         }
         [
@@ -229,6 +233,36 @@ mod tests {
         repo.abort_operation(Operation::Rebase).unwrap();
         assert_eq!(repo.operation(), None);
         assert_eq!(head(d), "topic g");
+    }
+
+    #[test]
+    fn am_is_not_taken_for_a_rebase() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        let patches = tempfile::tempdir().unwrap();
+        let out = patches.path().to_str().unwrap();
+        git(d, &["format-patch", "-q", "-o", out, "main..topic"]);
+        let first = patches.path().join("0001-topic-f.patch");
+        let first = first.to_str().unwrap();
+        assert!(!try_git(d, &["am", "-q", "-3", first]), "conflicts");
+        assert_eq!(repo.operation(), Some(Operation::Am));
+
+        std::fs::write(d.join("f"), "both\n").unwrap();
+        repo.add(Path::new("f")).unwrap();
+        repo.continue_operation(Operation::Am).unwrap();
+        assert_eq!(repo.operation(), None);
+        assert_eq!(head(d), "topic f");
+
+        git(d, &["reset", "-q", "--hard", "HEAD~1"]);
+        assert!(!try_git(d, &["am", "-q", "-3", first]));
+        repo.abort_operation(Operation::Am).unwrap();
+        assert_eq!(repo.operation(), None);
+        assert_eq!(head(d), "main f");
+
+        // The apply backend of rebase is still a rebase.
+        git(d, &["checkout", "-q", "topic"]);
+        assert!(!try_git(d, &["rebase", "-q", "--apply", "main"]));
+        assert_eq!(repo.operation(), Some(Operation::Rebase));
     }
 
     #[test]
