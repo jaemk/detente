@@ -1,0 +1,447 @@
+# Key bindings
+
+<!-- Written by `DETENTE_BLESS=1 cargo test -p detente-gui --test keys`; edit `key_bindings_for` in crates/detente-gui/src/lib.rs and vim's in vim.rs instead. -->
+
+Every default binding, by the key context it applies in. `secondary` is Cmd on macOS and Ctrl elsewhere; `A / B` is A on macOS and B elsewhere. The [command palette](views.md#command-palette) shows the keys in effect, and [settings](settings.md#key-bindings) change them.
+
+## `global`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `secondary-q` | `Quit` | Quit the application. |
+| `secondary-shift-n` | `NewWindow` | Open an empty workspace window (WORKSP-1). |
+| `secondary-,` | `OpenSettings` | Open the settings file in the system's editor, first writing one with every option commented out when there is none (WORKSP-12). |
+
+## `Conflicts`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `secondary-shift-m` | `MagicWand` | Settle every conflict that merges cleanly word by word (CONFLI-3). |
+| `f7` | `NextConflict` | Go to the next open conflict, across files. |
+| `alt-down` | `NextConflict` | Go to the next open conflict, across files. |
+| `shift-f7` | `PreviousConflict` | Go to the previous open conflict, across files. |
+| `alt-up` | `PreviousConflict` | Go to the previous open conflict, across files. |
+| `alt-left` | `AcceptOurs` | Resolve the current conflict with our side. |
+| `alt-right` | `AcceptTheirs` | Resolve the current conflict with their side. |
+| `alt-shift-left` | `AcceptOursThenTheirs` | Resolve the current conflict with our side, then theirs. |
+| `alt-shift-right` | `AcceptTheirsThenOurs` | Resolve the current conflict with their side, then ours. |
+| `alt-b` | `AcceptBase` | Resolve the current conflict with the merge base. |
+| `alt-backspace` | `Reopen` | Reopen the current conflict. |
+| `secondary-s` | `MarkResolved` | Write and stage the shown file when it has no open conflicts. |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `enter` | `EditResult` | Edit the current conflict's result. |
+
+## `ResultEditor`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `alt-enter` | `ApplyEdit` | Resolve the current conflict with the edited result. |
+
+## `Code`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `f12` | `input::GoToDefinition` |  |
+| `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location (NAVIGA-3). |
+| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
+| `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view (NAVIGA-4). |
+| `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file (NAVIGA-10). |
+| `secondary-k secondary-i` | `input::ShowHover` |  |
+| `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
+| `secondary-shift-o` | `Outline` | List the shown file's declarations in a picker, filtered as one types (NAVIGA-6). |
+| `secondary-s` | `Save` | Write the shown file to the work tree (NAVIGA-9). |
+| `alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
+| `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file (NAVIGA-3). |
+
+## `Code > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
+| `alt-cmd-f / ctrl-h` | `input::Replace` |  |
+
+## `Picker`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `up` | `SelectPrevious` | Highlight the previous item of a picker. |
+| `down` | `SelectNext` | Highlight the next item of a picker. |
+| `enter` | `Confirm` | Take the highlighted item of a picker. |
+| `escape` | `Cancel` | Close a picker. |
+
+## `Picker > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-n` | `SelectNext` | Highlight the next item of a picker. |
+| `ctrl-p` | `SelectPrevious` | Highlight the previous item of a picker. |
+
+## `Diff`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `f7` | `NextChange` | Go to the next change of a diff, across files (WORKSP-8). |
+| `alt-down` | `NextChange` | Go to the next change of a diff, across files (WORKSP-8). |
+| `shift-f7` | `PreviousChange` | Go to the previous change of a diff, across files. |
+| `alt-up` | `PreviousChange` | Go to the previous change of a diff, across files. |
+| `down` | `LineDown` | Move a diff's cursor down a line. |
+| `up` | `LineUp` | Move a diff's cursor up a line. |
+| `pagedown` | `PageDown` | Move a diff's cursor down a page. |
+| `pageup` | `PageUp` | Move a diff's cursor up a page. |
+| `f8` | `NextFile` | Show the next file of a diff. |
+| `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
+| `alt-v` | `ToggleViewed` | Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3). |
+| `f5` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
+| `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
+| `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
+| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
+| `left` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
+| `right` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
+| `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again (WORKSP-8). |
+| `shift-down` | `ExtendDown` | Move a diff's cursor down a line, selecting the lines it passes. |
+| `shift-up` | `ExtendUp` | Move a diff's cursor up a line, selecting the lines it passes. |
+| `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
+| `escape` | `ClearSelection` | Clear a diff's selection. |
+| `secondary-c` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
+
+## `Workspace`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `f9` | `NextStep` | Go to the next step of the tour under way (AGENT-5). |
+| `shift-f9` | `PreviousStep` | Go to the previous step of the tour under way. |
+| `f10` | `NextFinding` | Select the next finding, in the list's order (AGENT-6). |
+| `shift-f10` | `PreviousFinding` | Select the previous finding. |
+| `alt-cmd-a / ctrl-alt-a` | `AcceptFinding` | Accept the selected finding, or reopen it when accepted. |
+| `alt-cmd-d / ctrl-alt-d` | `DismissFinding` | Dismiss the selected finding, or reopen it when dismissed. |
+| `alt-cmd-b / ctrl-alt-b` | `ToggleSidePanel` | Hide the side panel, or show it again (WORKSP-10). |
+| `secondary-b` | `ToggleFileTree` | Collapse the file tree to a strip, or show it again (WORKSP-13). |
+| `ctrl-cmd-b / ctrl-shift-b` | `OpenInGitHub` | Open the selected lines (the cursor's when nothing is selected) of the focused view's file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree. |
+| `secondary-shift-e` | `FocusFileTree` | Give the file tree the keys, at the shown file. |
+| `secondary-shift-p` | `CommandPalette` | List the actions the focused view can take, with their keys, to run one by typing its name (WORKSP-12). |
+| `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
+| `secondary-p` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
+| `secondary-o` | `OpenFile` | Choose a file in the system's dialog and show it, in this window (WORKSP-14). |
+| `secondary-k secondary-o` | `OpenFolder` | Choose a folder in the system's dialog and open its repository as `detente PATH` does, in this window. |
+| `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file (NAVIGA-10). |
+| `alt-]` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
+| `alt-[` | `PreviousActivity` | Go to the previous entry of the activity list. |
+| `alt-cmd-m / ctrl-alt-m` | `MessageAgent` | Write a message to the agent with the selection (AGENT-9). |
+| `alt-cmd-p / ctrl-alt-p` | `ListPulls` | List the shown repository's pull requests, or close the list (REVIEW-1). |
+| `alt-cmd-o / ctrl-alt-o` | `ListIssues` | List the shown repository's issues, or close the list (REVIEW-1). |
+| `alt-cmd-r / ctrl-alt-r` | `MarkReviewed` | Record the shown repository's work tree as reviewed (WORKSP-9). |
+| `alt-h` | `ToggleHighlight` | Highlight the selected lines as the user's, or remove that highlight (WORKSP-4). |
+| `alt-g` | `GoToAgent` | Go where the agent moved while its moves were held (WORKSP-7). |
+| `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
+| `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location (NAVIGA-3). |
+| `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `secondary-w` | `CloseTab` | Close the focused pane's shown tab (WORKSP-2). |
+| `ctrl-tab` | `NextTab` | Show the focused pane's next tab, wrapping. |
+| `ctrl-shift-tab` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
+| `cmd-} / ctrl-pagedown` | `NextTab` | Show the focused pane's next tab, wrapping. |
+| `cmd-{ / ctrl-pageup` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
+| `secondary-1` | `ShowTab1` | Show the focused pane's first tab. |
+| `secondary-2` | `ShowTab2` | Show the focused pane's second tab. |
+| `secondary-3` | `ShowTab3` | Show the focused pane's third tab. |
+| `secondary-4` | `ShowTab4` | Show the focused pane's fourth tab. |
+| `secondary-5` | `ShowTab5` | Show the focused pane's fifth tab. |
+| `secondary-6` | `ShowTab6` | Show the focused pane's sixth tab. |
+| `secondary-7` | `ShowTab7` | Show the focused pane's seventh tab. |
+| `secondary-8` | `ShowTab8` | Show the focused pane's eighth tab. |
+| `secondary-9` | `ShowLastTab` | Show the focused pane's last tab. |
+| `secondary-\` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right. |
+| `alt-cmd-\ / ctrl-alt-\` | `SplitDown` | Move the focused pane's shown tab into a new pane below. |
+| `secondary-k secondary-right` | `NextPane` | Focus the next pane. |
+| `secondary-k secondary-left` | `PreviousPane` | Focus the previous pane. |
+| `secondary-k shift-right` | `MoveTabToNextPane` | Move the focused pane's shown tab to the next pane. |
+| `secondary-k shift-left` | `MoveTabToPreviousPane` | Move the focused pane's shown tab to the previous pane. |
+| `alt-1` | `ChooseOption1` | Choose the open question's first option (AGENT-4). |
+| `alt-2` | `ChooseOption2` | Choose the open question's second option. |
+| `alt-3` | `ChooseOption3` | Choose the open question's third option. |
+| `alt-4` | `ChooseOption4` | Choose the open question's fourth option. |
+| `alt-5` | `ChooseOption5` | Choose the open question's fifth option. |
+| `alt-6` | `ChooseOption6` | Choose the open question's sixth option. |
+| `alt-7` | `ChooseOption7` | Choose the open question's seventh option. |
+| `alt-8` | `ChooseOption8` | Choose the open question's eighth option. |
+| `alt-9` | `ChooseOption9` | Choose the open question's ninth option. |
+| `secondary-enter` | `AnswerQuestion` | Answer the open question with the options chosen and the text written. |
+
+## `FileTree`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `up` | `SelectPrevious` | Highlight the previous item of a picker. |
+| `down` | `SelectNext` | Highlight the next item of a picker. |
+| `right` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
+| `left` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
+| `enter` | `Confirm` | Take the highlighted item of a picker. |
+| `escape` | `Cancel` | Close a picker. |
+
+## `VimNormal`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `h` | `vim::Left` | Move left in the line (`h`). |
+| `j` | `vim::Down` | Move down a line (`j`). |
+| `k` | `vim::Up` | Move up a line (`k`). |
+| `l` | `vim::Right` | Move right in the line (`l`). |
+| `w` | `vim::NextWord` | Move to the next word's start (`w`). |
+| `b` | `vim::PreviousWord` | Move to the previous word's start (`b`). |
+| `e` | `vim::WordEnd` | Move to the word's end (`e`). |
+| `shift-w` | `vim::NextBigWord` | The next run of characters that are not blank (`W`). |
+| `shift-b` | `vim::PreviousBigWord` | The start of the previous run of characters that are not blank (`B`). |
+| `shift-e` | `vim::BigWordEnd` | The end of a run of characters that are not blank (`E`). |
+| `g e` | `vim::WordEndBack` | The end of the previous word (`ge`). |
+| `g shift-e` | `vim::BigWordEndBack` | The end of the previous run of characters that are not blank (`gE`). |
+| `f` | `vim::FindForward` | The next of the character typed next in the line (`f`). |
+| `shift-f` | `vim::FindBackward` | The previous of the character typed next in the line (`F`). |
+| `t` | `vim::TillForward` | Before the next of the character typed next in the line (`t`). |
+| `shift-t` | `vim::TillBackward` | After the previous of the character typed next in the line (`T`). |
+| `;` | `vim::RepeatFind` | Repeat the last `f F t T` (`;`). |
+| `,` | `vim::RepeatFindBack` | Repeat the last `f F t T` the other way (`,`). |
+| `shift-h` | `vim::ScreenTop` | The first line in view, or the count's from it (`H`). |
+| `shift-m` | `vim::ScreenMiddle` | The middle line in view (`M`). |
+| `shift-l` | `vim::ScreenBottom` | The last line in view, or the count's before it (`L`). |
+| `z z` | `vim::ScrollCursorCenter` | Scroll the cursor's line to the middle of the view (`zz`). |
+| `z t` | `vim::ScrollCursorTop` | Scroll the cursor's line to the top of the view (`zt`). |
+| `z b` | `vim::ScrollCursorBottom` | Scroll the cursor's line to the bottom of the view (`zb`). |
+| `0` | `vim::LineStart` | Move to the line's start, or add a 0 to the count (`0`). |
+| `^` | `vim::FirstNonBlank` | Move to the line's first character that is not blank (`^`). |
+| `$` | `vim::LineEnd` | Move to the line's end (`$`). |
+| `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
+| `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
+| `}` | `vim::ParagraphForward` | Move to the next empty line (`}`). |
+| `{` | `vim::ParagraphBack` | Move to the previous empty line (`{`). |
+| `%` | `vim::MatchingBracket` | Move to the matching bracket (`%`). |
+| `ctrl-d` | `vim::HalfPageDown` | Move down half the lines in view, or the count (`ctrl-d`). |
+| `ctrl-u` | `vim::HalfPageUp` | Move up half the lines in view, or the count (`ctrl-u`). |
+| `g d` | `input::GoToDefinition` |  |
+| `shift-k` | `input::ShowHover` |  |
+| `ctrl-o` | `GoBack` | Go back to the previous location (NAVIGA-3). |
+| `ctrl-i` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `/` | `vim::SearchForward` | Type a search for the text after the cursor (`/`). |
+| `?` | `vim::SearchBackward` | Type a search for the text before the cursor (`?`). |
+| `:` | `vim::ExCommand` | Open the box to type an ex command in (`:`): a line number, `w`, `q`, `wq`, `s`. |
+| `n` | `vim::SearchNext` | Repeat the search (`n`). |
+| `shift-n` | `vim::SearchPrevious` | Repeat the search the other way (`N`). |
+| `*` | `vim::SearchWord` | Search for the word at the cursor (`*`). |
+| `#` | `vim::SearchWordBackward` | Search backward for the word at the cursor (`#`). |
+| `m` | `vim::SetMark` | Set the mark of the letter typed next at the cursor (`m`). |
+| `'` | `vim::GoToMarkLine` | Go to the line of the mark of the letter typed next (`'`). |
+| ``` | `vim::GoToMark` | Go to the mark of the letter typed next (`` ` ``). |
+| `] a` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
+| `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
+| `v` | `vim::Visual` | Select from the cursor as it moves, or stop selecting (`v`). |
+| `shift-v` | `vim::VisualLine` | Select whole lines from the cursor's as it moves, or stop selecting (`V`). |
+| `shift-y` | `vim::Yank` | Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode, `yy` otherwise). |
+| `>` | `vim::Indent` | Indent the lines the motion typed next covers, or the selection's, by one level (`>`; `>>` the cursor's line). |
+| `<` | `vim::Outdent` | Take one level of indentation from the lines, as `>` covers them (`<`). |
+| `g c` | `vim::Comment` | Comment out the lines over the motion typed next, or the selection's, or comment them back in (`gc`). |
+| `=` | `vim::Reindent` | Indent the lines over the motion typed next, or the selection's, from the line above and their brackets (`=`). |
+| `p` | `vim::PutAfter` | Put the register's text after the cursor, or below its line for whole lines, as many times as the count; in a visual mode it replaces the selection (`p`). |
+| `shift-p` | `vim::PutBefore` | Put the register's text at the cursor, or above its line for whole lines (`P`). |
+| `"` | `vim::UseRegister` | Use the register of the letter typed next for the next yank, delete, change, or put (`"`). |
+| `d` | `vim::Delete` | Delete over the motion typed next, the selection in a visual mode, or with a second `d` the cursor's line and the count's lines after it (`d`). |
+| `c` | `vim::Change` | Delete like `d`, then enter insert mode (`c`). |
+| `shift-d` | `vim::DeleteToEnd` | Delete to the line's end (`D`). |
+| `shift-c` | `vim::ChangeToEnd` | Change to the line's end (`C`). |
+| `x` | `vim::DeleteChar` | Delete the character at the cursor and the count's after it (`x`). |
+| `s` | `vim::ChangeChar` | Change the character at the cursor and the count's after it (`s`). |
+| `1` | `vim::Count1` | Start or extend the count of the next motion (`1` to `9`). |
+| `2` | `vim::Count2` |  |
+| `3` | `vim::Count3` |  |
+| `4` | `vim::Count4` |  |
+| `5` | `vim::Count5` |  |
+| `6` | `vim::Count6` |  |
+| `7` | `vim::Count7` |  |
+| `8` | `vim::Count8` |  |
+| `9` | `vim::Count9` |  |
+
+## `VimNormal && !VimVisual && !VimOperator`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `g v` | `vim::ReselectVisual` | Select the last visual selection again (`gv`). |
+| `~` | `vim::ToggleCaseHere` | Swap the case of the cursor's character, and the count's after it, moving past them (`~`). |
+| `q` | `vim::RecordMacro` | Record the keys typed next in the register typed next, until `q` again (`q`). |
+| `@` | `vim::PlayMacro` | Type the keys recorded in the register typed next, or the count's times (`@`; `@@` for the last one played). |
+| `u` | `vim::Undo` | Undo the last change, or the count's (`u`). |
+| `.` | `vim::Repeat` | Do the last change again, the count's times (`.`). |
+| `shift-x` | `vim::DeleteCharBefore` | Delete the character before the cursor and the count's before it (`X`). |
+| `shift-s` | `vim::ChangeLine` | Change the cursor's line, keeping its indentation (`S`). |
+| `r` | `vim::ReplaceChar` | Replace the character at the cursor, and the count's after it, with the one typed next (`r`). |
+| `o` | `vim::OpenBelow` | Open a line below the cursor's, indented as it is, in insert mode (`o`). |
+| `shift-o` | `vim::OpenAbove` | Open a line above the cursor's in insert mode (`O`). |
+| `shift-a` | `vim::AppendAtEnd` | Enter insert mode at the line's end (`A`). |
+| `shift-i` | `vim::InsertAtStart` | Enter insert mode before the line's first character that is not blank (`I`). |
+| `shift-j` | `vim::JoinLines` | Join the cursor's line with the next, or the count's lines (`J`). |
+| `i` | `vim::Insert` | Enter insert mode at the cursor (`i`). |
+| `a` | `vim::Append` | Enter insert mode after the cursor (`a`). |
+
+## `VimNormal > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-e` | `vim::ScrollDown` | Scroll the view down a line, or the count's, keeping the cursor unless it would leave the view (`ctrl-e`). |
+| `ctrl-y` | `vim::ScrollUp` | Scroll the view up a line, or the count's, the same way (`ctrl-y`). |
+| `ctrl-f` | `vim::PageForward` | Move down the lines in view, or the count's pages (`ctrl-f`). |
+| `ctrl-b` | `vim::PageBack` | Move up the lines in view, or the count's pages (`ctrl-b`). |
+| `ctrl-v` | `vim::VisualBlock` | Enter block visual mode, or leave it (`ctrl-v`). |
+| `ctrl-r` | `vim::Redo` | Redo the last change undone, or the count's (`ctrl-r`). |
+
+## `VimDiff`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-f` | `PageDown` | Move a diff's cursor down a page. |
+| `ctrl-b` | `PageUp` | Move a diff's cursor up a page. |
+| `j` | `LineDown` | Move a diff's cursor down a line. |
+| `k` | `LineUp` | Move a diff's cursor up a line. |
+| `h` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
+| `l` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
+| `shift-j` | `ExtendDown` | Move a diff's cursor down a line, selecting the lines it passes. |
+| `shift-k` | `ExtendUp` | Move a diff's cursor up a line, selecting the lines it passes. |
+| `ctrl-d` | `PageDown` | Move a diff's cursor down a page. |
+| `ctrl-u` | `PageUp` | Move a diff's cursor up a page. |
+| `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
+| `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
+| `] c` | `NextChange` | Go to the next change of a diff, across files (WORKSP-8). |
+| `[ c` | `PreviousChange` | Go to the previous change of a diff, across files. |
+| `] f` | `NextFile` | Show the next file of a diff. |
+| `[ f` | `PreviousFile` | Show the previous file of a diff. |
+| `] a` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
+| `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
+| `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
+| `y` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
+
+## `VimNormal || VimDiff`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-w` | `vim::WindowCommand` | Wait for a window command: `h j k l w W v s c q` after `ctrl-w`. |
+| `ctrl-w h` | `PreviousPane` | Focus the previous pane. |
+| `ctrl-w k` | `PreviousPane` | Focus the previous pane. |
+| `ctrl-w shift-w` | `PreviousPane` | Focus the previous pane. |
+| `ctrl-w l` | `NextPane` | Focus the next pane. |
+| `ctrl-w j` | `NextPane` | Focus the next pane. |
+| `ctrl-w w` | `NextPane` | Focus the next pane. |
+| `ctrl-w ctrl-w` | `NextPane` | Focus the next pane. |
+| `g t` | `NextTab` | Show the focused pane's next tab, wrapping. |
+| `g shift-t` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
+| `ctrl-w v` | `SplitRight` | Move the focused pane's shown tab into a new pane to the right. |
+| `ctrl-w s` | `SplitDown` | Move the focused pane's shown tab into a new pane below. |
+| `ctrl-w c` | `CloseTab` | Close the focused pane's shown tab (WORKSP-2). |
+| `ctrl-w q` | `CloseTab` | Close the focused pane's shown tab (WORKSP-2). |
+
+## `VimInsert > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `ctrl-[` | `vim::Normal` | Return to normal mode (`escape`). |
+| `ctrl-o` | `vim::NormalOnce` | Run one normal mode command, then return to insert mode (`ctrl-o` in insert mode). |
+| `ctrl-w` | `input::DeleteToPreviousWordStart` |  |
+| `ctrl-u` | `input::DeleteToBeginningOfLine` |  |
+| `ctrl-h` | `input::Backspace` |  |
+
+## `VimTree`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `j` | `SelectNext` | Highlight the next item of a picker. |
+| `k` | `SelectPrevious` | Highlight the previous item of a picker. |
+| `l` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
+| `h` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
+| `o` | `Confirm` | Take the highlighted item of a picker. |
+| `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
+| `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
+
+## `VimConflicts`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `] x` | `NextConflict` | Go to the next open conflict, across files. |
+| `[ x` | `PreviousConflict` | Go to the previous open conflict, across files. |
+| `] c` | `NextConflict` | Go to the next open conflict, across files. |
+| `[ c` | `PreviousConflict` | Go to the previous open conflict, across files. |
+| `c o` | `AcceptOurs` | Resolve the current conflict with our side. |
+| `c t` | `AcceptTheirs` | Resolve the current conflict with their side. |
+| `c b` | `AcceptOursThenTheirs` | Resolve the current conflict with our side, then theirs. |
+| `c shift-b` | `AcceptTheirsThenOurs` | Resolve the current conflict with their side, then ours. |
+| `c a` | `AcceptBase` | Resolve the current conflict with the merge base. |
+| `u` | `Reopen` | Reopen the current conflict. |
+| `i` | `EditResult` | Edit the current conflict's result. |
+| `ctrl-i` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+
+## `VimVisual`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `o` | `vim::SwapEnds` | Swap the selection's ends, moving the cursor to the other one (`o` in a visual mode). |
+| `shift-i` | `vim::BlockInsertStart` | Insert before the block on each of its lines (`I` in block visual mode). |
+| `shift-a` | `vim::BlockAppend` | Append after the block on each of its lines (`A` in block visual mode). |
+| `y` | `vim::Yank` | Copy the selection, or the cursor's line, to the clipboard (`y` in a visual mode, `yy` otherwise). |
+| `u` | `vim::Lowercase` | Lowercase over the motion typed next, or the selection (`gu`, `u` in a visual mode). |
+| `shift-u` | `vim::Uppercase` | Uppercase over the motion typed next, or the selection (`gU`, `U` in a visual mode). |
+| `~` | `vim::ToggleCase` | Swap the case over the motion typed next, or the selection (`g~`, `~` in a visual mode). |
+
+## `VimNormal && !VimVisual`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `y` | `vim::YankOperator` | Copy over the motion typed next, or with a second `y` the cursor's line and the count's lines after it (`y`). |
+| `g u` | `vim::Lowercase` | Lowercase over the motion typed next, or the selection (`gu`, `u` in a visual mode). |
+| `g shift-u` | `vim::Uppercase` | Uppercase over the motion typed next, or the selection (`gU`, `U` in a visual mode). |
+| `g ~` | `vim::ToggleCase` | Swap the case over the motion typed next, or the selection (`g~`, `~` in a visual mode). |
+| `g c c` | `vim::CommentLines` | Comment out the cursor's line and the count's after it, or back in (`gcc`). |
+
+## `VimOperator`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `u` | `vim::Lowercase` | Lowercase over the motion typed next, or the selection (`gu`, `u` in a visual mode). |
+| `shift-u` | `vim::Uppercase` | Uppercase over the motion typed next, or the selection (`gU`, `U` in a visual mode). |
+| `~` | `vim::ToggleCase` | Swap the case over the motion typed next, or the selection (`g~`, `~` in a visual mode). |
+
+## `VimOperator || VimVisual`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `i p` | `vim::InnerParagraph` | The paragraph's lines (`ip`). |
+| `a p` | `vim::AroundParagraph` | The paragraph's lines and the blank lines after it (`ap`). |
+| `i t` | `vim::InnerTag` | The inside of the element around the cursor (`it`). |
+| `a t` | `vim::AroundTag` | The element around the cursor with its tags (`at`). |
+| `i w` | `vim::InnerWord` | The word, run of punctuation, or blanks at the cursor, for the operator waiting or the visual mode (`iw`). |
+| `a w` | `vim::AroundWord` | The word with the blanks after it, else before it (`aw`). |
+| `i "` | `vim::InnerDoubleQuote` | Inside the double-quoted string around the cursor, or the next in its line (`i"`). |
+| `a "` | `vim::AroundDoubleQuote` | The double-quoted string with its quotes (`a"`). |
+| `i '` | `vim::InnerSingleQuote` | Inside the single-quoted string (`i'`). |
+| `a '` | `vim::AroundSingleQuote` | The single-quoted string with its quotes (`a'`). |
+| `i `` | `vim::InnerBacktick` | Inside the backtick-quoted string (`` i` ``). |
+| `a `` | `vim::AroundBacktick` | The backtick-quoted string with its backticks (`` a` ``). |
+| `i (` | `vim::InnerParen` | Inside the parentheses around the cursor (`i(`, `i)`, `ib`). |
+| `i )` | `vim::InnerParen` | Inside the parentheses around the cursor (`i(`, `i)`, `ib`). |
+| `i b` | `vim::InnerParen` | Inside the parentheses around the cursor (`i(`, `i)`, `ib`). |
+| `a (` | `vim::AroundParen` | The parentheses and what they hold (`a(`, `a)`, `ab`). |
+| `a )` | `vim::AroundParen` | The parentheses and what they hold (`a(`, `a)`, `ab`). |
+| `a b` | `vim::AroundParen` | The parentheses and what they hold (`a(`, `a)`, `ab`). |
+| `i {` | `vim::InnerBrace` | Inside the braces around the cursor (`i{`, `i}`, `iB`). |
+| `i }` | `vim::InnerBrace` | Inside the braces around the cursor (`i{`, `i}`, `iB`). |
+| `i shift-b` | `vim::InnerBrace` | Inside the braces around the cursor (`i{`, `i}`, `iB`). |
+| `a {` | `vim::AroundBrace` | The braces and what they hold (`a{`, `a}`, `aB`). |
+| `a }` | `vim::AroundBrace` | The braces and what they hold (`a{`, `a}`, `aB`). |
+| `a shift-b` | `vim::AroundBrace` | The braces and what they hold (`a{`, `a}`, `aB`). |
+| `i [` | `vim::InnerBracket` | Inside the square brackets around the cursor (`i[`, `i]`). |
+| `i ]` | `vim::InnerBracket` | Inside the square brackets around the cursor (`i[`, `i]`). |
+| `a [` | `vim::AroundBracket` | The square brackets and what they hold (`a[`, `a]`). |
+| `a ]` | `vim::AroundBracket` | The square brackets and what they hold (`a[`, `a]`). |
+| `i <` | `vim::InnerAngle` | Inside the angle brackets around the cursor (`i<`, `i>`). |
+| `i >` | `vim::InnerAngle` | Inside the angle brackets around the cursor (`i<`, `i>`). |
+| `a <` | `vim::AroundAngle` | The angle brackets and what they hold (`a<`, `a>`). |
+| `a >` | `vim::AroundAngle` | The angle brackets and what they hold (`a<`, `a>`). |

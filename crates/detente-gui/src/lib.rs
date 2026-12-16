@@ -23,6 +23,7 @@ pub mod guard;
 pub mod highlights;
 pub mod instance;
 pub mod issue;
+pub mod keys;
 pub mod lsp;
 pub mod menu_bar;
 pub mod messages;
@@ -98,6 +99,8 @@ actions!(
         /// Show the definition of the identifier at the cursor below its line, without leaving the
         /// view (NAVIGA-4).
         PeekDefinition,
+        /// List the errors and warnings the work tree's language servers reported, by file
+        /// (NAVIGA-10).
         Problems,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
         FindEverywhere,
@@ -267,6 +270,8 @@ actions!(
         OpenFolder,
         /// Open the documentation in the browser.
         OpenDocs,
+        /// Open the documentation's list of every default key binding in the browser.
+        OpenKeyBindings,
         /// Open the issue tracker in the browser.
         ReportIssue,
     ]
@@ -314,10 +319,15 @@ pub const CONFLICTS_CONTEXT: &str = "Conflicts";
 /// Key context of the result editor panel.
 pub const RESULT_EDITOR_CONTEXT: &str = "ResultEditor";
 
-/// The key bindings (CONFLI-4). `secondary` is Cmd on macOS and Ctrl elsewhere. The conflict
-/// bindings apply outside the result editor only, so they never take keys being typed.
+/// The key bindings (CONFLI-4) on this platform.
 pub fn key_bindings() -> Vec<KeyBinding> {
-    let mac = cfg!(target_os = "macos");
+    key_bindings_for(cfg!(target_os = "macos"))
+}
+
+/// The key bindings (CONFLI-4) on macOS (`mac`) or elsewhere, in the same order either way.
+/// `secondary` is Cmd on macOS and Ctrl elsewhere. The conflict bindings apply outside the
+/// result editor only, so they never take keys being typed.
+pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
     let secondary = |cmd: &'static str, ctrl: &'static str| if mac { cmd } else { ctrl };
     let c = Some(CONFLICTS_CONTEXT);
     let w = Some(WORKSPACE_CONTEXT);
@@ -766,6 +776,7 @@ pub fn menus() -> Vec<Menu> {
             "Help",
             vec![
                 MenuItem::action("Documentation", OpenDocs),
+                MenuItem::action("Key Bindings", OpenKeyBindings),
                 MenuItem::action("Report an Issue", ReportIssue),
             ],
         ),
@@ -784,6 +795,7 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(key_bindings());
     cx.set_menus(menus());
     cx.on_action(|_: &OpenDocs, cx| cx.open_url(DOCS_URL));
+    cx.on_action(|_: &OpenKeyBindings, cx| cx.open_url(&format!("{DOCS_URL}keys.html")));
     cx.on_action(|copy: &CopyText, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.text.clone()))
     });

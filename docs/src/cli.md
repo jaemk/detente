@@ -40,9 +40,9 @@ Waits for you to answer a question, finish a tour, or decide on a proposed patch
 
 Stores, removes, and checks the [GitHub token](github-token.md).
 
-## `detente config [show | edit | path | socket]`
+## `detente config [show | edit | path | socket | keys]`
 
-Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `socket` prints the [app's socket](settings.md#socket) path in effect, and exits 2 when the setting `socket` is not a usable path. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, creating its directory first, and exits with the editor's status.
+Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `socket` prints the [app's socket](settings.md#socket) path in effect, and exits 2 when the setting `socket` is not a usable path. `keys` prints the default [key bindings](keys.md) on this platform, a line each (context, keys, action), then the settings file's `[keys]`. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, creating its directory first, and exits with the editor's status.
 
 ## `detente completions SHELL`, `detente man [--dir DIR]`
 
