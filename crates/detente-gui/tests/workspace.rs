@@ -3091,7 +3091,15 @@ fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppCo
     // An empty window takes keys.
     vcx.simulate_keystrokes("secondary-shift-p");
     vcx.run_until_parked();
-    assert!(vcx.update(|_, cx| w.workspace.read(cx).palette.is_some()));
+    vcx.update(|_, cx| {
+        let palette = w.workspace.read(cx).palette.as_ref().expect("open");
+        for title in ["Find Everywhere", "Problems"] {
+            assert!(
+                !palette.entries.iter().any(|e| e.title == title),
+                "{title} only with a view"
+            );
+        }
+    });
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
 
@@ -3184,6 +3192,10 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
     assert_eq!(panes(vcx), [vec!["a.rs"], vec!["b.rs"]]);
     open_from_tree(vcx, "a.rs", false);
     assert_eq!(panes(vcx), [vec!["a.rs"], vec!["b.rs"]], "its open tab");
+    // Beside a pane of one tab (a.rs's, focused), the file opens in a new pane right of it;
+    // its other tab stays.
+    open_from_tree(vcx, "a.rs", true);
+    assert_eq!(panes(vcx), [vec!["a.rs"], vec!["a.rs"], vec!["b.rs"]]);
 }
 
 #[gpui::test]

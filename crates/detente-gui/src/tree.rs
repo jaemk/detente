@@ -517,24 +517,32 @@ impl Workspace {
     /// Shows the file `path` of the tree, from the repository root, in the focused pane. A
     /// deleted file shows as its diff from `HEAD`, all removed.
     pub fn open_from_tree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.open_from_tree_in(path, None, window, cx) {
+            log::warn!("{error}");
+        }
+    }
+
+    /// `open_from_tree`, in pane `pane` when given.
+    pub(crate) fn open_from_tree_in(
+        &mut self,
+        path: PathBuf,
+        pane: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let Some((root, rev, _)) = self.tree_subject(cx) else {
-            return;
+            return Err("no repository is shown".into());
         };
         self.tree.cursor = Some(path.clone());
         let deleted = rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
-        let result =
-            Repo::discover(&root)
-                .map_err(|e| e.to_string())
-                .and_then(|repo| match deleted {
-                    true => self
-                        .open_diff(repo, Some(path), "HEAD".into(), None, None, window, cx)
-                        .map(|_| ()),
-                    false => self
-                        .open(repo, rev, path, None, None, window, cx)
-                        .map(|_| ()),
-                });
-        if let Err(error) = result {
-            log::warn!("{error}");
+        let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
+        match deleted {
+            true => self
+                .open_diff(repo, Some(path), "HEAD".into(), None, pane, window, cx)
+                .map(|_| ()),
+            false => self
+                .open(repo, rev, path, None, pane, window, cx)
+                .map(|_| ()),
         }
     }
 
