@@ -990,13 +990,26 @@ impl Workspace {
         })
     }
 
+    /// Whether the focused pane shows a diff with only removed lines selected: lines of the old
+    /// version alone. Unchanged lines have equal old and new numbers, so the numbers cannot tell.
+    pub(crate) fn only_old_lines_selected(&self, cx: &gpui::App) -> bool {
+        let pane = self.panes().into_iter().find(|p| p.id == self.focused);
+        match pane.and_then(|p| p.tabs.get(p.active)).map(|tab| &tab.view) {
+            Some(View::Diff(diff)) => {
+                let (new, old, _) = diff.read(cx).selection();
+                new.is_none() && old.is_some()
+            }
+            _ => false,
+        }
+    }
+
     /// The GitHub link to the focused view's selected lines (`OpenInGitHub`): at the view's
     /// revision, or `HEAD` for the work tree; in a diff, the new version's lines, or the old
     /// version's at the base when only removed lines are selected.
     pub fn github_link(&self, cx: &gpui::App) -> Result<detente_core::github::Permalink, String> {
         let selected = self.selection(None, cx)?;
         let view = &selected.view;
-        let rev = match selected.base_lines == Some(selected.lines) {
+        let rev = match self.only_old_lines_selected(cx) {
             true => view.base.as_deref(),
             false => view.rev.as_deref(),
         };

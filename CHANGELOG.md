@@ -67,6 +67,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A rename in the work tree of a file added with `git add -N` no longer adds a wrong path to the file tree's marks.
 - git ignores `GIT_DIR` and the like inherited from the environment, so an app started from a git hook reads the repositories it opens.
 - Tabs of files with the same name keep showing their directories when one has unsaved edits.
+- `alt-h` and Open in GitHub on an unchanged line of a diff use the new version; they used to refuse, or link the base, as if only removed lines were selected.
+- A diff's `file N of M` counts the files the list shows, as the arrows step through them.
 - The conflict result editor keeps its edits: editing again or continuing the operation while it is open says to finish it first, and escape or `:q` ask once when its text changed (`:q!` drops it). Applying unchanged text no longer drops a trailing blank line, and escape in vim mode reaches the editor's find box.
 - A diff keeps its scroll position when a thread is resolved, expanded, or replied to, or a comment box opens or closes; it used to jump to the top.
 - A new comment's text is kept when the diff shows another file or the box opens on other lines; Cancel drops it, and closing the tab asks about it.

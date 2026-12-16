@@ -3233,3 +3233,36 @@ fn closing_an_edited_tab_asks_first(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(tabs(vcx), 0);
 }
+
+#[gpui::test]
+fn unchanged_diff_lines_are_highlighted(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("h.rs"), "one\ntwo\nthree\n").unwrap();
+    git(d, &["add", "h.rs"]);
+    git(d, &["commit", "-qm", "h"]);
+    std::fs::write(d.join("h.rs"), "one\ntwo\nTHREE\n").unwrap();
+    let diff = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: Some("h.rs".into()),
+        base: None,
+        rev: None,
+        pane: None,
+    };
+    run(cx, Target::Focused, diff).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    // The cursor starts on the change; up goes to the unchanged line above it, whose old
+    // and new numbers are the same.
+    vcx.simulate_keystrokes("up");
+    let ws = w.workspace.clone();
+    let made = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_highlight(cx)));
+    assert!(matches!(made, Ok(Some(_))), "{made:?}");
+    let link = vcx.update(|_, cx| ws.read(cx).github_link(cx).map(|_| ()));
+    assert!(
+        !matches!(link, Err(ref e) if e.contains("new version")),
+        "{link:?}"
+    );
+}

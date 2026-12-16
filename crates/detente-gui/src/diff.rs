@@ -3644,7 +3644,13 @@ impl Render for DiffView {
                 .child(line("added".into(), muted)),
             None => h_flex(),
         };
-        let count = self.files.len();
+        // The arrows step through the files the list shows, so the place is among those; a
+        // file shown that the filter leaves out counts in all of them.
+        let listed = self.listed(cx);
+        let (place_at, count) = match listed.iter().position(|&i| i == self.selected) {
+            Some(i) => (i, listed.len()),
+            None => (self.selected, self.files.len()),
+        };
         let context = Some(crate::DIFF_CONTEXT);
         let place = (count > 1).then(|| {
             h_flex()
@@ -3662,7 +3668,7 @@ impl Render for DiffView {
                 .child(
                     div()
                         .text_color(muted)
-                        .child(format!("file {} of {count}", self.selected + 1)),
+                        .child(format!("file {} of {count}", place_at + 1)),
                 )
                 .child(
                     Button::new("next-file")
