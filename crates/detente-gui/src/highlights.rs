@@ -103,7 +103,7 @@ impl Workspace {
     /// lines of the new version only. Returns the highlight made.
     pub fn toggle_highlight(&mut self, cx: &mut Context<Self>) -> Result<Option<u64>, String> {
         let selected = self.selection(None, cx)?;
-        if selected.base_lines == Some(selected.lines) {
+        if self.only_old_lines_selected(cx) {
             return Err("the selected lines are not in the new version".into());
         }
         let (view, lines) = (selected.view.view, selected.lines);
