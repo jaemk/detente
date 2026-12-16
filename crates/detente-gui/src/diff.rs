@@ -2288,10 +2288,12 @@ impl DiffView {
     }
 
     /// The suggested change in comment `comment` of thread `index`, when it can be committed:
-    /// the thread is on the new lines, current, and not resolved.
+    /// the thread is on the new lines only (not starting on removed ones), current, and not
+    /// resolved.
     pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
         let thread = self.pull.as_ref()?.threads.get(index)?;
-        if thread.side != Side::Right || thread.outdated || thread.resolved {
+        let new_only = thread.side == Side::Right && thread.start_side.is_none();
+        if !new_only || thread.outdated || thread.resolved {
             return None;
         }
         thread.line?;

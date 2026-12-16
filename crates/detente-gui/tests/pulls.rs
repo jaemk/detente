@@ -1098,10 +1098,14 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     let (fork, head, base_tip) = forked(d);
     let mut pull = pull(&base_tip, &head, "Fix");
     let suggest = "Better:\n```suggestion\nTWO\n```\n";
+    // From a removed line to an added one: what to replace is not lines of the new file.
+    let mut across = thread("a.rs", Side::Right, Some(1), suggest);
+    (across.start_line, across.start_side) = (Some(1), Some(Side::Left));
     pull.threads = vec![
         thread("a.rs", Side::Right, Some(1), suggest),
         thread("a.rs", Side::Left, Some(1), suggest),
         thread("a.rs", Side::Right, Some(1), "no suggestion"),
+        across,
     ];
     run(
         cx,
@@ -1118,8 +1122,12 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     let suggestions =
-        vcx.update(|_, cx| [0, 1, 2].map(|i| diff.read(cx).suggestion(i, 0).is_some()));
-    assert_eq!(suggestions, [true, false, false], "only new lines take one");
+        vcx.update(|_, cx| [0, 1, 2, 3].map(|i| diff.read(cx).suggestion(i, 0).is_some()));
+    assert_eq!(
+        suggestions,
+        [true, false, false, false],
+        "only new lines take one"
+    );
     let commit = |vcx: &mut VisualTestContext, i| {
         let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.commit_suggestion(i, 0, cx)));
         vcx.run_until_parked();
