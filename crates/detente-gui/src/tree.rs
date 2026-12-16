@@ -313,6 +313,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let same_repo = self.tree.shown.as_ref().is_some_and(|(r, _)| *r == key.0);
+        if listed.is_ok() {
+            crate::start::record_recent(&key.0, cx);
+        }
         match listed {
             Ok((files, marks)) => {
                 self.tree.files = files;

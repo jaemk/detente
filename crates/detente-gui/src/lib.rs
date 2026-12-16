@@ -286,6 +286,13 @@ pub struct RevealPath {
     pub dir: bool,
 }
 
+/// Open a file or folder as `detente PATH` does: the empty pane's recent folders.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct OpenPath {
+    pub path: std::path::PathBuf,
+}
+
 /// Put `text` on the clipboard: a path bar's Copy Path and Copy Relative Path.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
@@ -939,6 +946,7 @@ pub fn serve() -> anyhow::Result<()> {
         init(cx);
         watch_settings(cx);
         lsp::init(cx);
+        start::init_recent(cx);
         match serve_socket(cx) {
             Ok(true) => {}
             Ok(false) => cx.quit(),
@@ -1017,6 +1025,7 @@ pub fn run(path: &Path) {
         init(cx);
         watch_settings(cx);
         lsp::init(cx);
+        start::init_recent(cx);
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");
         }

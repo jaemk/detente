@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- An empty pane lists the last five repositories shown; click one to open it.
 - The conflict view numbers the lines of ours, the result, and theirs.
 - Tabs close on a middle click, show their full path on hover, and show their directories when two files share a name.
 - The code view's status line shows the cursor's line and column, and how much is selected; clicking it goes to a line.
@@ -37,6 +38,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keys work in an empty window (the command palette, Open File, and the rest).
 - The conflict view's Continue button is the primary action only once no conflict is open, and the docs describe Continue, Skip, and Abort.
 - The findings panel's "Tour the open findings" looks like a button.
 - The empty window's hint no longer runs under the file tree.

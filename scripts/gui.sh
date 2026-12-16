@@ -37,6 +37,8 @@ case "$state" in /*) ;; *) state="$root/$state" ;; esac
 mkdir -p "$state"
 export DISPLAY=${GUI_DISPLAY:-:99}
 export DETENTE_SOCKET="$state/detente.sock"
+# Pull requests and folders opened here are kept here, not in the user's own state.
+export DETENTE_RECENT="$state/recent.json"
 # No GPU under Xvfb: gpui draws with Mesa's software Vulkan driver (lavapipe).
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json
 export VK_ICD_FILENAMES=$lvp VK_DRIVER_FILES=$lvp

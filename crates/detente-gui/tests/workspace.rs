@@ -3045,3 +3045,46 @@ fn tabs_with_one_name_show_their_directories() {
         [Some("a/src".into()), Some(".".into()), None, None]
     );
 }
+
+#[gpui::test]
+fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppContext) {
+    use detente_gui::start::RecentFolders;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("folders.json");
+    cx.update(|cx| {
+        cx.set_global(RecentFolders {
+            file: Some(file.clone()),
+            folders: vec!["/elsewhere".into()],
+        })
+    });
+    cx.update(|cx| cx.dispatch_action(&detente_gui::NewWindow));
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+
+    // An empty window takes keys.
+    vcx.simulate_keystrokes("secondary-shift-p");
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| w.workspace.read(cx).palette.is_some()));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+
+    // The empty pane's recent folder opens as `detente PATH` does.
+    let path = std::fs::canonicalize(dir.path()).unwrap();
+    vcx.dispatch_action(detente_gui::OpenPath { path });
+    vcx.run_until_parked();
+    let shown = vcx.update(|_, cx| w.workspace.read(cx).panes()[0].tabs.len());
+    let notice = vcx.update(|_, cx| w.workspace.read(cx).notice.clone());
+    assert!(shown > 0, "the repository opened: {notice:?}");
+
+    // Listing its files puts it first, in the file too.
+    let folders = vcx.update(|_, cx| cx.global::<RecentFolders>().folders.clone());
+    let root = vcx.update(|_, cx| w.workspace.read(cx).tree_repository(cx).unwrap());
+    assert_eq!(folders[0], root);
+    assert_eq!(folders[1], PathBuf::from("/elsewhere"));
+    vcx.executor().run_until_parked();
+    let written = detente_core::recent::load_folders(&file);
+    assert_eq!(written.first(), folders.first());
+}

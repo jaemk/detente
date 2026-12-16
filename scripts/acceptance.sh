@@ -471,6 +471,7 @@ scenario_docs() {
   (
     cd "$cr"
     DETENTE_SOCKET="$GUI_STATE/conflicts.sock" \
+    DETENTE_RECENT="$GUI_STATE/recent.json" \
       VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
       VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
       "$root/target/debug/detente" >"$out/conflicts-app.log" 2>&1 &

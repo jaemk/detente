@@ -72,7 +72,52 @@ pub fn record(path: &Path, pull: &PullRequest) -> Result<(), String> {
     )
 }
 
+/// How many folders are kept.
+const FOLDERS_KEPT: usize = 10;
+
+/// The file the folders opened lately are kept in: `folders.json` beside the pull requests'.
+pub fn folders_path() -> Option<PathBuf> {
+    path().map(|p| p.with_file_name("folders.json"))
+}
+
+/// The folders in the file at `path`, most recently opened first; none when it is missing or
+/// not what `record_folder` writes.
+pub fn load_folders(path: &Path) -> Vec<PathBuf> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Puts `folder` first in the file at `path`, dropping its earlier entry and all but the
+/// latest 10, and returns the list written.
+pub fn record_folder(path: &Path, folder: &Path) -> Result<Vec<PathBuf>, String> {
+    update(path, load_folders, |folders: &mut Vec<PathBuf>| {
+        folders.retain(|f| f != folder);
+        folders.insert(0, folder.to_path_buf());
+        folders.truncate(FOLDERS_KEPT);
+    })
+}
+
 fn put(path: &Path, new: Viewed) -> Result<(), String> {
+    update(path, load, |viewed: &mut Vec<Viewed>| {
+        viewed.retain(|v| {
+            !(v.repository.eq_ignore_ascii_case(&new.repository)
+                && v.pull.number == new.pull.number)
+        });
+        viewed.insert(0, new);
+        viewed.truncate(KEPT);
+    })
+    .map(drop)
+}
+
+/// Reads the list in the file at `path` with `read`, changes it with `change`, and writes it
+/// back, one process at a time.
+fn update<T: Serialize>(
+    path: &Path,
+    read: fn(&Path) -> Vec<T>,
+    change: impl FnOnce(&mut Vec<T>),
+) -> Result<Vec<T>, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", path.display());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(failed)?;
@@ -86,17 +131,14 @@ fn put(path: &Path, new: Viewed) -> Result<(), String> {
         .map_err(failed)?;
     // Released when the file closes, on return.
     lock.lock().map_err(failed)?;
-    let mut viewed = load(path);
-    viewed.retain(|v| {
-        !(v.repository.eq_ignore_ascii_case(&new.repository) && v.pull.number == new.pull.number)
-    });
-    viewed.insert(0, new);
-    viewed.truncate(KEPT);
-    let text = serde_json::to_string_pretty(&viewed).map_err(|e| e.to_string())?;
+    let mut list = read(path);
+    change(&mut list);
+    let text = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
     // Written beside the file and renamed, so a reader never sees half of it.
     let partial = path.with_extension("json.partial");
     std::fs::write(&partial, text).map_err(failed)?;
-    std::fs::rename(&partial, path).map_err(failed)
+    std::fs::rename(&partial, path).map_err(failed)?;
+    Ok(list)
 }
 
 #[cfg(test)]
@@ -178,5 +220,22 @@ mod tests {
         assert!(load(&path).is_empty(), "a broken file reads as none");
         put(&path, viewed("o/n", 3)).unwrap();
         assert_eq!(numbers("o/n"), [3]);
+    }
+
+    #[test]
+    fn folders_are_kept_most_recent_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state").join("folders.json");
+        assert!(load_folders(&file).is_empty());
+        for n in 0..12 {
+            record_folder(&file, Path::new(&format!("/r{n}"))).unwrap();
+        }
+        let again = record_folder(&file, Path::new("/r5")).unwrap();
+        assert_eq!(again.len(), 10);
+        assert_eq!(
+            again[..3],
+            [PathBuf::from("/r5"), "/r11".into(), "/r10".into()]
+        );
+        assert_eq!(load_folders(&file), again);
     }
 }

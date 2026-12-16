@@ -2375,12 +2375,71 @@ fn start_page(window: &Window, cx: &gpui::App) -> gpui::Div {
             .children(keys.map(|keys| div().text_xs().child(keys)))
             .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
     });
+    // The repositories shown lately, each by its name and where it is.
+    let recent: Vec<std::path::PathBuf> = (cx.try_global::<crate::start::RecentFolders>())
+        .map(|r| {
+            r.folders
+                .iter()
+                .take(crate::start::RECENT_SHOWN)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let recent_rows = recent.into_iter().enumerate().map(|(i, folder)| {
+        let name = folder.file_name().map_or_else(
+            || folder.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let place = folder
+            .parent()
+            .map(|p| {
+                // The home directory as `~`.
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
+                    Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+                    Some(rest) => format!("~/{}", rest.display()),
+                    None => p.display().to_string(),
+                }
+            })
+            .unwrap_or_default();
+        h_flex()
+            .id(("recent", i))
+            .w(px(320.))
+            .max_w_full()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(|d| d.bg(theme.list_hover))
+            .child(div().flex_none().text_color(theme.foreground).child(name))
+            .child(div().min_w_0().truncate().text_xs().child(place))
+            .on_click(move |_, window, cx| {
+                let open = crate::OpenPath {
+                    path: folder.clone(),
+                };
+                window.dispatch_action(Box::new(open), cx)
+            })
+    });
+    let recent_rows: Vec<_> = recent_rows.collect();
     v_flex()
         .w_full()
         .items_center()
         .gap_1()
         .child(div().pb_2().child("Nothing open"))
         .children(rows)
+        .when(!recent_rows.is_empty(), |d| {
+            d.child(
+                div()
+                    .w(px(320.))
+                    .max_w_full()
+                    .pt_3()
+                    .px_2()
+                    .text_xs()
+                    .child("Recent"),
+            )
+            .children(recent_rows)
+        })
         .child(
             div()
                 .pt_2()
@@ -2540,6 +2599,11 @@ impl Render for Workspace {
         let menus = self.menu_bar.render(&["Conflicts"], cx);
         let body = h_flex().flex_1().min_h_0().w_full();
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        // With nothing else focused (an empty window), the workspace takes the keys, so its
+        // bindings and actions work there too.
+        if window.focused(cx).is_none() {
+            window.focus(&focus, cx);
+        }
         v_flex()
             .key_context(WORKSPACE_CONTEXT)
             .track_focus(&focus)
@@ -2560,6 +2624,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::OpenFile, window, cx| {
                 this.choose_and_open(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, open: &crate::OpenPath, window, cx| {
+                this.open_path(&open.path, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
                 this.choose_and_open(true, window, cx)

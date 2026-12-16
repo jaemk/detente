@@ -5,9 +5,56 @@
 use std::path::{Path, PathBuf};
 
 use detente_core::git::Repo;
-use gpui::{App, Context, Task, Window};
+use gpui::{App, AppContext, Context, Task, Window};
 
 use crate::workspace::Workspace;
+
+/// The repositories shown lately, most recent first, for the empty pane, and the file they are
+/// kept in. Only the app loads and keeps them (`init_recent`); in tests there are none unless a
+/// test sets them.
+#[derive(Default, Clone)]
+pub struct RecentFolders {
+    pub file: Option<PathBuf>,
+    pub folders: Vec<PathBuf>,
+}
+
+impl gpui::Global for RecentFolders {}
+
+/// How many recent folders the empty pane lists.
+pub const RECENT_SHOWN: usize = 5;
+
+/// Loads the recent folders from their file (`detente_core::recent::folders_path`).
+pub fn init_recent(cx: &mut App) {
+    let file = detente_core::recent::folders_path();
+    let folders = (file.as_deref())
+        .map(detente_core::recent::load_folders)
+        .unwrap_or_default();
+    cx.set_global(RecentFolders { file, folders });
+}
+
+/// Puts `root` first among the recent folders, writing their file off the UI thread.
+pub fn record_recent(root: &Path, cx: &mut App) {
+    let Some(recent) = cx.try_global::<RecentFolders>() else {
+        return;
+    };
+    if recent.folders.first().map(PathBuf::as_path) == Some(root) {
+        return;
+    }
+    let file = recent.file.clone();
+    let recent = cx.global_mut::<RecentFolders>();
+    recent.folders.retain(|f| f != root);
+    recent.folders.insert(0, root.to_path_buf());
+    let Some(file) = file else {
+        return;
+    };
+    let root = root.to_path_buf();
+    cx.background_spawn(async move {
+        if let Err(error) = detente_core::recent::record_folder(&file, &root) {
+            log::warn!("{error}");
+        }
+    })
+    .detach();
+}
 
 impl Workspace {
     /// Shows `repo`'s current state: `file` (from the root) when given, else the work tree's
