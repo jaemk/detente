@@ -244,6 +244,7 @@ fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread
         side,
         line,
         start_line: None,
+        start_side: None,
         original_line: Some(1),
         resolved: false,
         outdated: line.is_none(),
@@ -256,6 +257,43 @@ fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread
             pending: false,
         }],
     }
+}
+
+#[gpui::test]
+fn a_thread_from_a_removed_line_to_an_added_one_spans_both(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    // a.rs goes from "one" to "two": row 0 is old line 1, row 1 new line 1.
+    let mut spanning = thread("a.rs", Side::Right, Some(1), "both");
+    spanning.start_line = Some(1);
+    spanning.start_side = Some(Side::Left);
+    pull.threads = vec![spanning];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let threads = vcx.update(|_, cx| diff.read(cx).threads());
+    assert_eq!(
+        threads,
+        [(0, Some(0..2))],
+        "from the old line, not the new line 1"
+    );
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_thread(0, window, cx)));
+    let row = vcx.update(|_, cx| diff.read(cx).cursor_row());
+    assert_eq!(row, Some(Row::Removed { old: 1 }));
 }
 
 #[gpui::test]

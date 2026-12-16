@@ -223,7 +223,7 @@ impl Workspace {
             .filter_map(|thread| {
                 let comment = thread.comments.iter().find(|c| c.pending)?;
                 let end = thread.line.or(thread.original_line)? as usize;
-                let start = thread.start_line.map_or(end, |line| line as usize);
+                let start = thread.start_on_side().map_or(end, |line| line as usize);
                 Some(detente_core::command::ReviewComment {
                     path: thread.path.clone().into(),
                     lines: detente_core::command::Lines { start, end },
