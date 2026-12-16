@@ -1912,6 +1912,40 @@ impl Workspace {
         self.activate(id, 0, window, cx);
     }
 
+    /// Opens the tree's file `path` in a new pane to the right of the focused one, or in the
+    /// focused pane when it has no tabs. A tab of it elsewhere stays.
+    pub fn open_beside(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self.focused;
+        let empty = (self.panes().into_iter())
+            .find(|p| p.id == focused)
+            .is_none_or(|p| p.tabs.is_empty());
+        if empty {
+            self.open_from_tree(path, window, cx);
+            return;
+        }
+        let id = self.next_pane;
+        self.next_pane += 1;
+        let mut new = Some(Pane {
+            id,
+            tabs: Vec::new(),
+            active: 0,
+        });
+        let root = std::mem::replace(&mut self.root, empty_pane(0));
+        self.root = self.insert_beside(root, focused, Direction::Row, &mut new);
+        if let Err(error) = self.open_from_tree_in(path, Some(id), window, cx) {
+            log::warn!("{error}");
+            let root = std::mem::replace(&mut self.root, empty_pane(0));
+            self.root = self.prune(root).unwrap_or_else(|| empty_pane(focused));
+            self.focused = focused;
+        }
+        cx.notify();
+    }
+
     /// `node` with `new` after pane `pane`: in its parent split when that runs in `direction`,
     /// else in a new split of the two.
     fn insert_beside(
@@ -2283,13 +2317,27 @@ impl Workspace {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
-                if this.focused != id {
+            // A click focuses the pane. A left click in a view gives it the keys itself; any
+            // other button (a tab's menu, a middle click) gives them to the pane's shown view,
+            // so the keys and the focused pane stay together.
+            .capture_any_mouse_down(cx.listener(
+                move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    if this.focused == id {
+                        return;
+                    }
                     this.focused = id;
                     this.refresh_title(window, cx);
+                    let shown = (this.panes().into_iter())
+                        .find(|p| p.id == id)
+                        .map(|p| p.active);
+                    if event.button != gpui::MouseButton::Left
+                        && let Some(index) = shown
+                    {
+                        this.activate(id, index, window, cx);
+                    }
                     cx.notify();
-                }
-            }))
+                },
+            ))
             .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(primary.opacity(0.08)))
             .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
                 if let Err(error) = this.move_tab(tab.view, id, None, window, cx) {
@@ -2713,6 +2761,7 @@ impl Render for Workspace {
         let pending = self.pending_bar(cx);
         let menus = self.menu_bar.render(&["Conflicts"], cx);
         let body = h_flex().flex_1().min_h_0().w_full();
+        let diff_shown = matches!(self.active_view(), Some(View::Diff(_)));
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         // With nothing else focused (an empty window), the workspace takes the keys, so its
         // bindings and actions work there too.
@@ -2743,12 +2792,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, open: &crate::OpenPath, window, cx| {
                 this.open_path(&open.path, window, cx)
             }))
-            .on_action(cx.listener(|this, open: &crate::OpenFromTree, window, cx| {
-                this.open_from_tree(open.path.clone(), window, cx);
-                if open.beside {
-                    this.split(Direction::Row, window, cx);
-                }
-            }))
+            .on_action(cx.listener(
+                |this, open: &crate::OpenFromTree, window, cx| match open.beside {
+                    true => this.open_beside(open.path.clone(), window, cx),
+                    false => this.open_from_tree(open.path.clone(), window, cx),
+                },
+            ))
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
                 this.choose_and_open(true, window, cx)
             }))
@@ -2785,17 +2834,21 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::FocusFileTree, window, cx| {
                 this.focus_file_tree(window, cx)
             }))
-            // A code view lists them itself; from a diff, one opens at the first.
-            .on_action(
-                cx.listener(|this, _: &crate::Problems, window, cx| this.show_problems(window, cx)),
-            )
-            // A code view handles this itself; a diff opens its line in one first.
-            .on_action(cx.listener(|this, _: &crate::FindEverywhere, _, cx| {
-                if let Some(View::Diff(diff)) = this.active_view().cloned() {
-                    this.find_on_open = true;
-                    diff.update(cx, |diff, cx| diff.open_in_code(cx));
-                }
-            }))
+            // A code view handles these itself; from a diff, a code view opens first. With
+            // neither, they are not offered.
+            .when(diff_shown, |d| {
+                d.on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
+                    this.show_problems(window, cx)
+                }))
+                .on_action(cx.listener(
+                    |this, _: &crate::FindEverywhere, _, cx| {
+                        if let Some(View::Diff(diff)) = this.active_view().cloned() {
+                            this.find_on_open = true;
+                            diff.update(cx, |diff, cx| diff.open_in_code(cx));
+                        }
+                    },
+                ))
+            })
             .on_drag_move(cx.listener(
                 |this, event: &DragMoveEvent<crate::tree::DraggedTree>, window, cx| {
                     this.set_tree_width(f32::from(event.event.position.x), window, cx);
