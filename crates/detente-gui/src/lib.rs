@@ -1108,6 +1108,7 @@ impl Start {
     pub fn open(self, cx: &mut App) -> Task<anyhow::Result<()>> {
         match self {
             Start::Conflicts(session, repo) => {
+                start::record_recent(repo.root(), cx);
                 let opening = conflicts::open(session, Some(repo), cx);
                 cx.spawn(async move |_| opening.await.map(drop))
             }

@@ -144,6 +144,8 @@ pub struct Workspace {
     /// The id of the focused pane, where `open` puts views by default.
     pub focused: u64,
     next_pane: u64,
+    /// The tab the middle button went down on: it closes when the button comes up there.
+    middle_pressed: Option<u64>,
     next_split: u64,
     next_view: u64,
     /// The views an agent session opened.
@@ -257,6 +259,7 @@ impl Workspace {
     pub fn new(id: u64) -> Self {
         Workspace {
             id,
+            middle_pressed: None,
             root: Node::Pane(Pane {
                 id: 1,
                 tabs: Vec::new(),
@@ -2206,10 +2209,18 @@ impl Workspace {
                         cx.stop_propagation();
                     }
                 })
-                // A middle click closes it, as in browsers and editors.
+                // A middle click closes it, as in browsers and editors: pressed and released on
+                // it.
+                .on_mouse_down(
+                    gpui::MouseButton::Middle,
+                    cx.listener(move |this, _, _, _| this.middle_pressed = Some(view)),
+                )
                 .on_mouse_up(
                     gpui::MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| {
+                        if this.middle_pressed.take() != Some(view) {
+                            return;
+                        }
                         this.close_asking(vec![view], window, cx);
                     }),
                 )

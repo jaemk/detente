@@ -3080,7 +3080,12 @@ fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppCo
     cx.update(|cx| {
         cx.set_global(RecentFolders {
             file: Some(file.clone()),
-            folders: vec!["/elsewhere".into()],
+            folders: (0..detente_core::recent::FOLDERS_KEPT)
+                .map(|i| match i {
+                    0 => PathBuf::from("/elsewhere"),
+                    i => PathBuf::from(format!("/folder{i}")),
+                })
+                .collect(),
         })
     });
     cx.update(|cx| cx.dispatch_action(&detente_gui::NewWindow));
@@ -3108,6 +3113,11 @@ fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppCo
     let root = vcx.update(|_, cx| w.workspace.read(cx).tree_repository(cx).unwrap());
     assert_eq!(folders[0], root);
     assert_eq!(folders[1], PathBuf::from("/elsewhere"));
+    assert_eq!(
+        folders.len(),
+        detente_core::recent::FOLDERS_KEPT,
+        "the oldest dropped"
+    );
     vcx.executor().run_until_parked();
     let written = detente_core::recent::load_folders(&file);
     assert_eq!(written.first(), folders.first());

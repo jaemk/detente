@@ -63,6 +63,7 @@ fn record_recent_folder(root: &Path, cx: &mut App) -> bool {
     let recent = cx.global_mut::<RecentFolders>();
     recent.folders.retain(|f| f != root);
     recent.folders.insert(0, root.to_path_buf());
+    recent.folders.truncate(detente_core::recent::FOLDERS_KEPT);
     let Some(file) = file else {
         return true;
     };
