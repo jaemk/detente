@@ -41,10 +41,10 @@ mod tree;
 pub use review::{new_thread, shown_body};
 pub use tree::ListRow;
 
-/// Rows the page keys move.
 /// How often a pull request in a window in use is checked for a change on GitHub.
 const PULL_POLL: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Rows the page keys move.
 const PAGE: usize = 20;
 
 /// Items kept above a row scrolled to from out of view.
@@ -268,8 +268,7 @@ pub struct DiffView {
     pub threads_open: bool,
     comment: Entity<TextareaState>,
     timeline_scroll: ScrollHandle,
-    /// Narrows the file list to paths containing its text (REVIEW-3).
-    /// The box the file list's filter is typed in.
+    /// The box the file list's filter is typed in (REVIEW-3).
     pub filter: Entity<InputState>,
     /// Whether the file list leaves out files marked viewed.
     pub unviewed_only: bool,
@@ -309,9 +308,6 @@ fn source_offset(line: &str, shown: usize) -> usize {
     line.len()
 }
 
-/// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
-/// match: `*.ext` by the file's extension, anything else as a substring of the path; a word
-/// starting with `!` must not match.
 /// A row of the file list: full width, indented `depth` levels, rounded, filled under the mouse.
 fn list_row(id: impl Into<gpui::ElementId>, depth: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
     let hover = cx.theme().list_hover;
@@ -327,6 +323,9 @@ fn list_row(id: impl Into<gpui::ElementId>, depth: usize, cx: &App) -> gpui::Sta
         .hover(move |d| d.bg(hover))
 }
 
+/// Whether file list filter `filter` matches `path`, ignoring case. Each word of the filter must
+/// match: `*.ext` by the file's extension, anything else as a substring of the path; a word
+/// starting with `!` must not match.
 pub fn filter_matches(filter: &str, path: &Path) -> bool {
     let path = path.to_string_lossy().to_lowercase();
     filter.to_lowercase().split_whitespace().all(|word| {

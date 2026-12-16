@@ -453,11 +453,11 @@ scenario_docs() {
   # The conflict view: `detente` with no command in a repository with unmerged files.
   cr="$out/conflict-repo"
   mkdir -p "$cr"
-  git -C "$cr" init -q -b main
   cgit() {
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
       git -c user.name=acceptance -c user.email=acceptance@example.com -C "$cr" "$@"
   }
+  cgit init -q -b main
   printf 'fn greet(name: &str) -> String {\n    format!("hello {name}")\n}\n\nfn scale(x: u32) -> u32 {\n    x * 2\n}\n\nfn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n' >"$cr/lib.rs"
   cgit add .
   cgit commit -qm start
@@ -474,7 +474,7 @@ scenario_docs() {
     DETENTE_RECENT="$GUI_STATE/recent.json" \
       VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
       VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
-      "$root/target/debug/detente" >"$out/conflicts-app.log" 2>&1 &
+      "$root/target/${GUI_PROFILE:-debug}/detente" >"$out/conflicts-app.log" 2>&1 &
     echo $! >"$out/conflicts.pid"
   )
   app=$(<"$out/conflicts.pid")

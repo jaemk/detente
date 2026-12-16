@@ -5,7 +5,7 @@ over MCP (or `detente agent` from the shell) to show files, diffs, and pull requ
 questions anchored to code, and walk through its findings, and the user reviews, resolves
 conflicts, and works with GitHub pull requests across repositories.
 
-Early development; nothing usable yet.
+It is early development. The docs describe what is built; `spec/` lists what is planned.
 
 ## Install
 

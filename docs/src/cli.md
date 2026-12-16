@@ -6,11 +6,11 @@ README) and, with a `github.com` remote, its pull requests. PATH may be a file, 
 
 ## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
-Opens files at a revision in the running app, starting it when none runs: in the most recently focused window, a given one, or a new one. Each file is a tab with the cursor on its first line, and lines get a focus highlight. A file already open at that revision reuses its tab. Prints `PATH: window W, view V` per file. Exits 2 when a path is outside a repository, a file is missing at the revision, or no app answers.
+Opens files at a revision in the running app, starting it when none runs: in the most recently focused window, a given one, or a new one. Each file is a tab with the cursor on its first line, and lines get a focus highlight. A file already open at that revision reuses its tab. Prints `PATH: window W, view V` per file, and `, highlight H` after it when lines were given (the id of their focus highlight). Exits 2 when a path is outside a repository, a file is missing at the revision, or no app answers.
 
 ## `detente review [--window ID | --new-window] [PR]`
 
-Opens a pull request in the running app. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
+Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
 
 ## `detente issues [--closed | --all] [QUERY...]`
 
@@ -42,7 +42,7 @@ Stores, removes, and checks the [GitHub token](github-token.md).
 
 ## `detente config [show | edit | path | socket | keys]`
 
-Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `socket` prints the [app's socket](settings.md#socket) path in effect, and exits 2 when the setting `socket` is not a usable path. `keys` prints the default [key bindings](keys.md) on this platform, a line each (context, keys, action), then the settings file's `[keys]`. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, creating its directory first, and exits with the editor's status.
+Works on the [settings file](settings.md). `show` (the default) prints it and exits 1 when there is none. `path` prints its path, whether or not it exists. `socket` prints the [app's socket](settings.md#socket) path in effect, and exits 2 when the setting `socket` is not a usable path. `keys` prints the default [key bindings](keys.md) on this platform, a line each (context, keys, action), then the settings file's `[keys]`. `edit` opens it in the editor `$VISUAL` names, else `$EDITOR`, else `vi`, and exits with the editor's status. When there is no file, it first writes one with every option commented out (creating its directory).
 
 ## `detente completions SHELL`, `detente man [--dir DIR]`
 
