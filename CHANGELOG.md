@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - The conflict view numbers the lines of ours, the result, and theirs.
+- Tabs close on a middle click, show their full path on hover, and show their directories when two files share a name.
 - The code view's status line shows the cursor's line and column, and how much is selected; clicking it goes to a line.
 - The command palette lists the last five commands run first, marked `recent`, and its descriptions no longer show spec references.
 - Vim macros (`q`, `@`, `@@`), `gc` to comment lines out and in, `=` to reindent lines, and block visual mode (`ctrl-v`, with `I` and `A`).

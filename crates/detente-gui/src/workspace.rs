@@ -2019,6 +2019,12 @@ impl Workspace {
         let marked = pane.id == self.focused && matches!(self.root, Node::Split { .. });
         let id = pane.id;
         let (tab_bar, tab_bg, tab_fg) = (theme.tab_bar, theme.background, theme.tab_foreground);
+        // Code views of files with the same name show their directories.
+        let labels: Vec<String> = pane.tabs.iter().map(|t| label(&t.view, cx)).collect();
+        let paths: Vec<Option<std::path::PathBuf>> = (pane.tabs.iter())
+            .map(|t| t.view.code().map(|c| c.read(cx).location.path.clone()))
+            .collect();
+        let hints = tab_hints(&labels, &paths);
         let tabs = pane.tabs.iter().enumerate().map(|(i, tab)| {
             let shown = i == pane.active;
             let view = tab.id;
@@ -2073,7 +2079,32 @@ impl Workspace {
                         .min_w_0()
                         .max_w(px(220.))
                         .truncate()
-                        .child(label(&tab.view, cx)),
+                        .child(labels[i].clone()),
+                )
+                .children(hints[i].clone().map(|hint| {
+                    div()
+                        .min_w_0()
+                        .max_w(px(160.))
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(hint)
+                }))
+                .tooltip({
+                    let title = tab.view.title(cx);
+                    let title = title.strip_prefix("detente: ").unwrap_or(&title).to_owned();
+                    move |window, cx| {
+                        gpui::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                    }
+                })
+                // A middle click closes it, as in browsers and editors.
+                .on_mouse_up(
+                    gpui::MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| {
+                        if let Err(error) = this.close(view, window, cx) {
+                            log::warn!("{error}");
+                        }
+                    }),
                 )
                 .on_drag(
                     DraggedTab {
@@ -2358,6 +2389,18 @@ fn start_page(window: &Window, cx: &gpui::App) -> gpui::Div {
                 .text_xs()
                 .child("or run `detente open PATH`"),
         )
+}
+
+/// What tells apart tabs whose `labels` are the same: the directory of each one's file in
+/// `paths`, from the repository root (`.` at the root). Others get none.
+pub fn tab_hints(labels: &[String], paths: &[Option<std::path::PathBuf>]) -> Vec<Option<String>> {
+    (labels.iter().zip(paths))
+        .map(|(l, path)| {
+            let shared = labels.iter().filter(|other| *other == l).count() > 1;
+            let dir = path.as_ref()?.parent()?.display().to_string();
+            shared.then(|| if dir.is_empty() { ".".into() } else { dir })
+        })
+        .collect()
 }
 
 fn label(view: &View, cx: &gpui::App) -> String {

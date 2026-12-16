@@ -87,7 +87,7 @@ Typing the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`,
 | Move tab to next or previous pane | `secondary-k shift-right`, `secondary-k shift-left` |
 | New window | `secondary-shift-n` |
 
-Drag a tab onto another tab to put it before that one, or onto a pane to put it last.
+Drag a tab onto another tab to put it before that one, or onto a pane to put it last. A middle click closes a tab. Hovering one shows its full path and revision, and tabs of files with the same name show their directories.
 
 ## File tree
 
