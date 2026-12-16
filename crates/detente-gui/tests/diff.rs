@@ -365,6 +365,24 @@ fn replaced_lines_mark_the_words_that_differ(cx: &mut TestAppContext) {
     });
     assert_eq!(words, [0..1, 11..12], "the tab and the number, in the text");
     assert_eq!(filled, [0..4, 14..15], "as shown, each tab 4 spaces");
+    // A highlight of characters, on `two`: columns 6-8 of the line.
+    let row = vcx.update(|_, cx| view.read(cx).words.iter().rposition(|w| !w.is_empty()));
+    let highlight = Command::Highlight {
+        view: 1,
+        lines: Lines { start: 2, end: 2 },
+        columns: Some(detente_core::command::Columns { start: 6, end: 9 }),
+        style: Default::default(),
+    };
+    run(vcx, highlight).unwrap();
+    let marked: Vec<usize> = vcx.update(|_, cx| {
+        let styles = view.read(cx).row_styles(row.unwrap(), true, cx);
+        (styles.into_iter())
+            .filter(|(_, s)| s.background_color.is_some())
+            .flat_map(|(r, _)| r)
+            .filter(|at| (5..14).contains(at))
+            .collect()
+    });
+    assert_eq!(marked, [8, 9, 10], "`two` as shown");
 }
 
 #[gpui::test]

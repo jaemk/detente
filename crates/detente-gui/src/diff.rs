@@ -3020,7 +3020,8 @@ impl DiffView {
                 background_color: Some(crate::code::style_color(style, theme).opacity(0.35)),
                 ..Default::default()
             };
-            (shown(&range), fill)
+            // `marked_columns` gives them as shown already.
+            (range, fill)
         })
         .collect();
         match marks.is_empty() {
