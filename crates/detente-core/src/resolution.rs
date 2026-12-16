@@ -269,6 +269,11 @@ impl FileResolution {
     /// index with LF.
     pub fn result_for_work_tree(&self, repo: &Repo) -> String {
         let result = self.result();
+        // Line breaks git converts on checkout: the versions have none of the work tree's CRs.
+        // Versions that carry their own CRs keep them as they are, mixed or not.
+        if result.contains('\r') {
+            return result;
+        }
         match std::fs::read(repo.root().join(&self.path)) {
             Ok(found) if uses_crlf(&found) => crlf(&result),
             _ => result,
@@ -503,5 +508,16 @@ mod tests {
 
         std::fs::remove_file(dir.path().join("f")).unwrap();
         assert_eq!(file.result_for_work_tree(&repo), "a\nk\n", "no file yet");
+
+        // Versions with their own CRs keep them, line by line: a file mixing line breaks is
+        // not made all CRLF.
+        let mut mixed = FileResolution::new("f".into(), "1\r\nk\n", "a\r\nk\n", "c\r\nk\n");
+        mixed.set(0, State::Chosen(Choice::Ours));
+        std::fs::write(
+            dir.path().join("f"),
+            "<<<<<<< ours\r\na\r\n=======\r\nc\r\nk\n",
+        )
+        .unwrap();
+        assert_eq!(mixed.result_for_work_tree(&repo), "a\r\nk\n");
     }
 }
