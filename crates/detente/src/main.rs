@@ -94,10 +94,10 @@ enum Command {
         /// `OWNER/NAME#N`, or a URL.
         pull: Option<String>,
         /// Open in the window with this id.
-        #[arg(long, conflicts_with = "new_window")]
+        #[arg(long, conflicts_with = "new_window", requires = "pull")]
         window: Option<u64>,
         /// Open in a new window.
-        #[arg(long)]
+        #[arg(long, requires = "pull")]
         new_window: bool,
     },
     /// List the issues of the current repository's github.com remote (CLI-10, REVIEW-1).

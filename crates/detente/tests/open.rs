@@ -188,6 +188,18 @@ fn review_refuses_what_is_not_a_pull_request_of_a_github_repository() {
         out.starts_with("error: ") && out.ends_with("has no github.com remote\n"),
         "{out}"
     );
+    // The list has no window: the flags need a pull request.
+    for flag in [&["--window", "1"][..], &["--new-window"]] {
+        Command::cargo_bin("detente")
+            .unwrap()
+            .arg("review")
+            .args(flag)
+            .current_dir(repo.path())
+            .env(ipc::SOCKET_ENV, &socket)
+            .assert()
+            .code(2)
+            .stderr(predicates::str::contains("required arguments were not provided"));
+    }
     assert!(seen.lock().unwrap().is_empty());
 }
 

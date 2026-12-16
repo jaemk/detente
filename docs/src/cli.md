@@ -10,7 +10,7 @@ Opens files at a revision in the running app, starting it when none runs: in the
 
 ## `detente review [--window ID | --new-window] [PR]`
 
-Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately. Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
+Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately (`--window` and `--new-window` need a `PR`). Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
 
 ## `detente issues [--closed | --all] [QUERY...]`
 
