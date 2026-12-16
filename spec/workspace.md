@@ -454,7 +454,11 @@ A color that is not a color, a token kind that is not one, or a language without
 they change.
 A key binding that cannot be made (an unknown action, keystroke, or context) is logged and
 skipped; the others apply. Key bindings from the file take precedence over the defaults in the
-same context, and when the file changes they replace the ones it made before.
+same context, and when the file changes they replace the ones it made before. `<leader>` in a
+binding's keys stands for the setting `leader` (`\` by default; `settings::with_leader`). What in
+the file could not be put in effect (a file that does not parse, bindings not made, fonts not
+installed; `settings::error`) shows in a bar over the window with a button to open the file,
+until dismissed or the error changes (`crates/detente-gui/tests/settings.rs`).
 
 Vim mode (`detente_core::vim` for where motions go, `crates/detente-gui/src/vim.rs`; tests there
 and in `crates/detente-gui/tests/code.rs`): with `vim = true` a code view is in normal mode,

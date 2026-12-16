@@ -209,6 +209,8 @@ pub struct Workspace {
     pub pending: Option<crate::follow::Pending>,
     /// The command palette, while open.
     pub palette: Option<crate::palette::Palette>,
+    /// The settings error the user dismissed: its bar shows again when the error changes.
+    pub dismissed_settings_error: Option<String>,
 }
 
 /// An agent session's hold on a window.
@@ -288,6 +290,7 @@ impl Workspace {
             held: false,
             pending: None,
             palette: None,
+            dismissed_settings_error: None,
         }
     }
 
@@ -412,6 +415,55 @@ impl Workspace {
                         .tooltip("Dismiss")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.notice = None;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The bar saying what in the settings file could not be put in effect (an unknown action
+    /// in `[keys]`, a font not installed, a file that does not parse), with buttons to open the
+    /// file and dismiss the bar until the error changes.
+    fn settings_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let error = crate::settings::error(cx)?;
+        if self.dismissed_settings_error.as_ref() == Some(&error) {
+            return None;
+        }
+        let theme = cx.theme();
+        let dismissed = error.clone();
+        Some(
+            h_flex()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .bg(theme.danger.opacity(0.12))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(format!("Settings not applied: {error}")),
+                )
+                .child(
+                    Button::new("open-settings")
+                        .ghost()
+                        .xsmall()
+                        .label("Open Settings")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::OpenSettings), cx)
+                        }),
+                )
+                .child(
+                    Button::new("dismiss-settings-error")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Dismiss")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.dismissed_settings_error = Some(dismissed.clone());
                             cx.notify();
                         })),
                 )
@@ -2326,6 +2378,7 @@ impl Render for Workspace {
         let palette = self.render_palette(window, cx);
         let bar = self.disconnected_bar(cx);
         let notice = self.notice_bar(cx);
+        let settings_error = self.settings_bar(cx);
         let missing_server = self.missing_server_bar(cx);
         let pending = self.pending_bar(cx);
         let menus = self.menu_bar.render(&["Conflicts"], cx);
@@ -2340,6 +2393,7 @@ impl Render for Workspace {
             .children(menus)
             .children(bar)
             .children(notice)
+            .children(settings_error)
             .children(missing_server)
             .children(pending)
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touched()))

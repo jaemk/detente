@@ -11,25 +11,48 @@ use gpui::{
     Action, App, Global, KeyBinding, KeyBindingContextPredicate, NoAction, Window, WindowAppearance,
 };
 
-/// The settings in effect, the file they come from, and why it could not be read, if it could
-/// not (the previous settings then stay).
+/// The settings in effect, the file they come from, and what in it could not be put in effect.
 #[derive(Default)]
 pub struct AppSettings {
     pub settings: Settings,
     pub path: Option<PathBuf>,
-    pub error: Option<String>,
+    /// Why the file could not be read, if it could not (the previous settings then stay).
+    file_error: Option<String>,
+    /// The key bindings that could not be made, and why.
+    key_error: Option<String>,
+    /// The fonts that are not installed.
+    font_error: Option<String>,
     modified: Option<SystemTime>,
     /// The colors the themes were last given.
     colors: Option<Colors>,
     /// The theme's monospace family before the settings changed it.
     system_mono: Option<gpui::SharedString>,
-    /// The key bindings before the settings changed any, and the settings' changes in effect.
-    keys: Option<(Vec<KeyBinding>, Keys)>,
+    /// The key bindings before the settings changed any, and the settings' changes in effect
+    /// with the leader they were made with.
+    keys: Option<(Vec<KeyBinding>, (Keys, String))>,
 }
 
 type Keys = BTreeMap<String, BTreeMap<String, String>>;
 
 impl Global for AppSettings {}
+
+impl AppSettings {
+    /// What in the settings could not be put in effect: the file not read, key bindings not
+    /// made, fonts not installed.
+    pub fn error(&self) -> Option<String> {
+        let errors: Vec<&str> = [&self.file_error, &self.key_error, &self.font_error]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        (!errors.is_empty()).then(|| errors.join("; "))
+    }
+}
+
+/// What in the settings could not be put in effect, if anything ([`AppSettings::error`]).
+pub fn error(cx: &App) -> Option<String> {
+    cx.try_global::<AppSettings>().and_then(AppSettings::error)
+}
 
 /// The settings in effect.
 pub fn settings(cx: &App) -> Settings {
@@ -49,14 +72,14 @@ pub fn set(settings: Settings, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Binds keys as the settings say, over the bindings in place before they first changed any.
-/// A binding that cannot be made is skipped, and the reason is logged and kept in
-/// [`AppSettings::error`].
+/// Binds keys as the settings say, over the bindings in place before they first changed any,
+/// with `<leader>` standing for the setting `leader`. A binding that cannot be made is skipped,
+/// and the reason is logged and kept in [`AppSettings::error`].
 fn apply_keys(cx: &mut App) {
-    let keys = settings(cx).keys;
+    let Settings { keys, leader, .. } = settings(cx);
     let state = cx.default_global::<AppSettings>();
     let defaults = match &state.keys {
-        Some((_, applied)) if *applied == keys => return,
+        Some((_, (applied, with))) if *applied == keys && *with == leader => return,
         Some((defaults, _)) => defaults.clone(),
         None if keys.is_empty() => return,
         None => {
@@ -69,7 +92,8 @@ fn apply_keys(cx: &mut App) {
     let mut errors = Vec::new();
     for (context, keys) in &keys {
         for (keystrokes, action) in keys {
-            match binding(context, keystrokes, action, cx) {
+            let typed = detente_core::settings::with_leader(keystrokes, &leader);
+            match binding(context, &typed, action, cx) {
                 Ok(binding) => bindings.push(binding),
                 Err(error) => errors.push(format!("keys.{context}.\"{keystrokes}\": {error}")),
             }
@@ -79,11 +103,10 @@ fn apply_keys(cx: &mut App) {
     cx.bind_keys(defaults.iter().cloned());
     cx.bind_keys(bindings);
     let state = cx.default_global::<AppSettings>();
-    state.keys = Some((defaults, keys));
-    if !errors.is_empty() {
-        let error = errors.join("; ");
+    state.keys = Some((defaults, (keys, leader)));
+    state.key_error = (!errors.is_empty()).then(|| errors.join("; "));
+    if let Some(error) = &state.key_error {
         log::error!("key bindings not made: {error}");
-        state.error = Some(error);
     }
 }
 
@@ -116,12 +139,12 @@ pub fn load(path: PathBuf, cx: &mut App) {
     state.modified = modified;
     match loaded {
         Ok(settings) => {
-            state.error = None;
+            state.file_error = None;
             set(settings, cx);
         }
         Err(error) => {
             log::error!("settings not read: {error}");
-            state.error = Some(error);
+            state.file_error = Some(error);
         }
     }
 }
@@ -208,11 +231,11 @@ fn apply_fonts(cx: &mut App) {
         .filter(|(_, family)| !cx.text_system().all_font_names().contains(family))
         .map(|(name, family)| format!("font.{name}: `{family}` is not installed"))
         .collect();
-    if !missing.is_empty() {
-        let error = missing.join("; ");
+    let error = (!missing.is_empty()).then(|| missing.join("; "));
+    if let Some(error) = &error {
         log::error!("{error}");
-        cx.default_global::<AppSettings>().error = Some(error);
     }
+    cx.default_global::<AppSettings>().font_error = error;
     let code: gpui::SharedString = match font.code_family.as_str() {
         "" => system_mono,
         family => family.to_string().into(),

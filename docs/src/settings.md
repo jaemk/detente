@@ -12,6 +12,7 @@ vim = false          # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""          # the app's socket, e.g. "~/.detente/detente.sock"; "": the default place
+leader = "\\"         # the key <leader> stands for in [keys], e.g. "space"
 
 [font]               # see "Fonts"
 family = ""          # the window's font; "": the code font
@@ -74,9 +75,27 @@ Families are names as the system lists them (`fc-list : family` on Linux). A fam
 
 ## Key bindings
 
-`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimInsert`, `VimSearch`, and `VimDiff`, or `global`.
+`[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimInsert`, `VimSearch`, and `VimDiff`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).
 
-The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is logged and skipped, and the others apply.
+The command palette (`secondary-shift-p`) shows each action's title and current key. An action is a name from `actions!` in `crates/detente-gui/src/lib.rs`, or `namespace::Name` for others (`vim::NextWord`). An empty string removes the bindings of a key. File bindings take precedence over the defaults in the same context. A binding that cannot be made (an unknown action, keystroke, or context) is skipped, the others apply, and a bar over the window says which, with a button to open the file.
+
+A sequence waits a second for its next key; a key that does not continue it ends it, and keys it started that bind nothing are typed. For example:
+
+```toml
+leader = "space"
+
+[keys.VimInsert]
+"j k" = "vim::Normal"           # jk leaves insert mode; j then another key types both
+
+[keys.VimNormal]
+"<leader> f" = "FindEverywhere"
+"<leader> p" = "CommandPalette"
+"<leader> w" = "Save"
+
+[keys.Diff]
+j = "LineDown"                  # without vim mode
+k = "LineUp"
+```
 
 ## Language servers
 
