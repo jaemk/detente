@@ -1406,6 +1406,12 @@ pub struct Edit {
 /// or nothing before a `)` or after blanks; the cursor goes where the last join was made.
 /// `None` on the last line.
 pub fn join(text: &str, at: usize, count: Option<usize>) -> Option<Edit> {
+    join_as(text, at, count, true)
+}
+
+/// `J` when `spaces`, else `gJ`: joins as [`join`] does, or with nothing added or taken
+/// away between the lines.
+pub fn join_as(text: &str, at: usize, count: Option<usize>, spaces: bool) -> Option<Edit> {
     let at = at.min(text.len());
     let joins = count.unwrap_or(2).max(2) - 1;
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
@@ -1421,6 +1427,12 @@ pub fn join(text: &str, at: usize, count: Option<usize>) -> Option<Edit> {
             break;
         }
         let line = &text[i..newline];
+        if !spaces {
+            out.push_str(line);
+            cursor = Some(start + out.len());
+            i = newline + 1;
+            continue;
+        }
         let next = &text[newline + 1..];
         let blanks = next.len() - next.trim_start_matches([' ', '\t']).len();
         let rest = &next[blanks..];
@@ -1442,6 +1454,111 @@ pub fn join(text: &str, at: usize, count: Option<usize>) -> Option<Edit> {
         range: start..i,
         text: out,
         cursor,
+    })
+}
+
+/// The number in `line` that ends after byte `from`: its bytes, value, and whether it is
+/// hexadecimal (`0x1f`). A `-` before a decimal number makes it negative.
+fn number_in(line: &str, from: usize) -> Option<(std::ops::Range<usize>, i128, bool)> {
+    let bytes = line.as_bytes();
+    let mut p = 0;
+    while p < bytes.len() {
+        if !bytes[p].is_ascii_digit() {
+            p += 1;
+            continue;
+        }
+        let hex = bytes[p] == b'0'
+            && matches!(bytes.get(p + 1), Some(b'x' | b'X'))
+            && bytes.get(p + 2).is_some_and(u8::is_ascii_hexdigit);
+        let digits = if hex { p + 2 } else { p };
+        let mut end = digits;
+        while end < bytes.len()
+            && (bytes[end].is_ascii_digit() || hex && bytes[end].is_ascii_hexdigit())
+        {
+            end += 1;
+        }
+        if end <= from {
+            p = end;
+            continue;
+        }
+        if hex {
+            let value = i128::from_str_radix(&line[digits..end], 16).ok()?;
+            return Some((p..end, value, true));
+        }
+        let start = match p > 0 && bytes[p - 1] == b'-' {
+            true => p - 1,
+            false => p,
+        };
+        return Some((start..end, line[start..end].parse().ok()?, false));
+    }
+    None
+}
+
+/// `value` plus `delta`, written as `was` is: hexadecimal keeps its width and case.
+fn add_to(was: &str, value: i128, hex: bool, delta: i64) -> String {
+    let new = value + i128::from(delta);
+    if !hex {
+        return new.to_string();
+    }
+    let digits = &was[2..];
+    let new = new.rem_euclid(1 << 64);
+    let upper = digits.chars().any(|c| c.is_ascii_uppercase());
+    let width = digits.len();
+    match upper {
+        true => format!("{}{new:0width$X}", &was[..2]),
+        false => format!("{}{new:0width$x}", &was[..2]),
+    }
+}
+
+/// `ctrl-a` (a positive `delta`) and `ctrl-x`: adds `delta` to the number in byte `at`'s line
+/// at or after it, with the cursor on the new number's last character. `None` when the line
+/// has no number there.
+pub fn increment(text: &str, at: usize, delta: i64) -> Option<Edit> {
+    let at = at.min(text.len());
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |n| at + n);
+    let line = &text[start..end];
+    let (range, value, hex) = number_in(line, at - start)?;
+    let new = add_to(&line[range.clone()], value, hex, delta);
+    Some(Edit {
+        range: start + range.start..start + range.end,
+        cursor: start + range.start + new.len() - 1,
+        text: new,
+    })
+}
+
+/// `ctrl-a` and `ctrl-x` in a visual mode: adds `delta` to the first number of each line
+/// `range` covers, from where it starts in its first line, with the cursor at its start.
+/// `None` when no line has one.
+pub fn increment_lines(text: &str, range: std::ops::Range<usize>, delta: i64) -> Option<Edit> {
+    let start = text[..range.start.min(text.len())]
+        .rfind('\n')
+        .map_or(0, |i| i + 1);
+    let last = range.end.max(range.start + 1).min(text.len()).max(start);
+    let end = text[last.saturating_sub(1).max(start)..]
+        .find('\n')
+        .map_or(text.len(), |n| last.saturating_sub(1).max(start) + n);
+    let mut out = String::new();
+    let mut changed = false;
+    for (i, line) in text[start..end].split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let from = if i == 0 { range.start - start } else { 0 };
+        match number_in(line, from) {
+            Some((r, value, hex)) => {
+                changed = true;
+                out.push_str(&line[..r.start]);
+                out.push_str(&add_to(&line[r.clone()], value, hex, delta));
+                out.push_str(&line[r.end..]);
+            }
+            None => out.push_str(line),
+        }
+    }
+    changed.then_some(Edit {
+        range: start..end,
+        text: out,
+        cursor: range.start,
     })
 }
 
@@ -1554,6 +1671,45 @@ mod tests {
         );
         // Across, `count` times.
         assert_eq!(apply("ab\n", 0, "X", false, 3).0, "aXXXb\n");
+    }
+
+    #[test]
+    fn numbers_go_up_and_down() {
+        let run = |text: &str, at, delta| {
+            increment(text, at, delta).map(|e| (edited(text, &e), e.cursor))
+        };
+        assert_eq!(run("x = 9;\n", 0, 1), Some(("x = 10;\n".into(), 5)));
+        assert_eq!(
+            run("a 1 b 2\n", 3, 1),
+            Some(("a 1 b 3\n".into(), 6)),
+            "after the cursor"
+        );
+        assert_eq!(
+            run("a 1 b 2\n", 2, 1),
+            Some(("a 2 b 2\n".into(), 2)),
+            "at it"
+        );
+        assert_eq!(run("y = -3\n", 0, 5), Some(("y = 2\n".into(), 4)));
+        assert_eq!(run("y = 3\n", 0, -5), Some(("y = -2\n".into(), 5)));
+        assert_eq!(
+            run("0x0F\n", 0, 1),
+            Some(("0x10\n".into(), 3)),
+            "hex keeps width and case"
+        );
+        assert_eq!(run("0xff\n", 0, 1), Some(("0x100\n".into(), 4)));
+        assert_eq!(run("none\n9\n", 0, 1), None, "in the line only");
+        let lines = "v1\nv2\nnone\nv3 4\n";
+        let edit = increment_lines(lines, 0..14, 1).unwrap();
+        assert_eq!(edited(lines, &edit), "v2\nv3\nnone\nv4 4\n");
+        assert_eq!(increment_lines("a\nb\n", 0..3, 1), None);
+    }
+
+    #[test]
+    fn g_j_joins_with_nothing_between() {
+        let text = "a  \n    b\nc\n";
+        let edit = join_as(text, 0, Some(3), false).unwrap();
+        assert_eq!(edited(text, &edit), "a      bc\n");
+        assert_eq!(edit.cursor, 8);
     }
 
     #[test]

@@ -2314,3 +2314,35 @@ fn vim_blocks_put_down_a_column(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "bc\nbc\nx\n");
     assert_eq!(run("$ p", &view, cx), "bca\nbca\nx\n");
 }
+
+#[gpui::test]
+fn vim_numbers_joins_and_puts_that_move(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("n.txt"), "x = 9;\nv1\nv2\n  end\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("n.txt", 0, 0));
+    vim(cx);
+    let run = |keys: &str, view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        text(view, cx)
+    };
+    assert_eq!(run("ctrl-a", &view, cx), "x = 10;\nv1\nv2\n  end\n");
+    assert_eq!(cursor(&view, cx), (0, 5), "on the number's end");
+    assert_eq!(run("1 2 ctrl-x", &view, cx), "x = -2;\nv1\nv2\n  end\n");
+    assert_eq!(run(".", &view, cx), "x = -14;\nv1\nv2\n  end\n", "repeats");
+    // In visual mode, each line's first number.
+    assert_eq!(
+        run("j shift-v j ctrl-a", &view, cx),
+        "x = -14;\nv2\nv3\n  end\n"
+    );
+    view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    // `gJ` keeps the blanks.
+    assert_eq!(run("j g shift-j", &view, cx), "x = -14;\nv2\nv3  end\n");
+    // `gp` leaves the cursor after the text put.
+    run("g g y y", &view, cx);
+    assert_eq!(run("g p", &view, cx), "x = -14;\nx = -14;\nv2\nv3  end\n");
+    assert_eq!(cursor(&view, cx), (2, 0));
+    run("u g g 0 y l", &view, cx);
+    assert_eq!(run("g shift-p", &view, cx), "xx = -14;\nv2\nv3  end\n");
+    assert_eq!(cursor(&view, cx), (0, 1));
+}

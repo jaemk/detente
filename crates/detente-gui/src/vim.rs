@@ -132,6 +132,15 @@ actions!(
         PutAfter,
         /// Put the register's text at the cursor, or above its line for whole lines (`P`).
         PutBefore,
+        /// Put like `p`, with the cursor just after the text put (`gp`).
+        PutAfterMoving,
+        /// Put like `P`, with the cursor just after the text put (`gP`).
+        PutBeforeMoving,
+        /// Add the count, or 1, to the number at or after the cursor in its line, or to the
+        /// first number of each line selected (`ctrl-a`).
+        Increment,
+        /// Take the count, or 1, from the number, as `ctrl-a` finds it (`ctrl-x`).
+        Decrement,
         /// Use the register of the letter typed next for the next yank, delete, change, or put
         /// (`"`).
         UseRegister,
@@ -235,6 +244,8 @@ actions!(
         InsertAtStart,
         /// Join the cursor's line with the next, or the count's lines (`J`).
         JoinLines,
+        /// Join lines as `J` does, adding and taking away no blanks (`gJ`).
+        JoinLinesAsIs,
         /// The next run of characters that are not blank (`W`).
         NextBigWord,
         /// The start of the previous run of characters that are not blank (`B`).
@@ -506,6 +517,11 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("a >", AroundAngle, objects),
         KeyBinding::new("p", PutAfter, normal),
         KeyBinding::new("shift-p", PutBefore, normal),
+        KeyBinding::new("g p", PutAfterMoving, normal),
+        KeyBinding::new("g shift-p", PutBeforeMoving, normal),
+        // At the editor's depth, over its select all and cut.
+        KeyBinding::new("ctrl-a", Increment, Some(NORMAL_EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-x", Decrement, Some(NORMAL_EDITOR_CONTEXT)),
         KeyBinding::new("\"", UseRegister, normal),
         KeyBinding::new("d", Delete, normal),
         KeyBinding::new("c", Change, normal),
@@ -525,6 +541,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-a", AppendAtEnd, Some(PLAIN_NORMAL)),
         KeyBinding::new("shift-i", InsertAtStart, Some(PLAIN_NORMAL)),
         KeyBinding::new("shift-j", JoinLines, Some(PLAIN_NORMAL)),
+        KeyBinding::new("g shift-j", JoinLinesAsIs, Some(PLAIN_NORMAL)),
         // Where `i` and `a` start text objects, they do not wait to tell which is meant.
         KeyBinding::new("i", Insert, Some(PLAIN_NORMAL)),
         KeyBinding::new("a", Append, Some(PLAIN_NORMAL)),
@@ -1709,6 +1726,17 @@ impl CodeView {
     /// Puts a register's text (`p`, or `P` when `before`): see [`vim::paste`]. In a visual mode
     /// it replaces the selection, which the register then holds.
     pub fn vim_put(&mut self, before: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_put_as(before, false, window, cx);
+    }
+
+    /// `vim_put`, with the cursor just after the text put when `moving` (`gp`, `gP`).
+    pub fn vim_put_as(
+        &mut self,
+        before: bool,
+        moving: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let name = self.vim.register.take();
@@ -1770,7 +1798,11 @@ impl CodeView {
             state.replace(&put.text, window, cx);
         });
         let text = self.editor.read(cx).text().to_string();
-        self.vim_go(&text, put.cursor, window, cx);
+        let cursor = match moving {
+            true => put.at + put.text.len(),
+            false => put.cursor,
+        };
+        self.vim_go(&text, cursor, window, cx);
     }
 
     /// Waits for the letter of the register `"` is for, keeping the count typed before it.
@@ -2537,15 +2569,44 @@ impl CodeView {
     }
 
     /// Joins the cursor's line with the next, or the count's lines (`J`).
-    pub fn vim_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn vim_join(&mut self, spaces: bool, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.vim.count.take();
         if !self.vim_editable(cx) {
             return;
         }
         let (text, at) = self.vim_at(cx);
-        match vim::join(&text, at, count) {
+        match vim::join_as(&text, at, count, spaces) {
             Some(edit) => self.vim_edit(edit, false, window, cx),
             None => cx.notify(),
+        }
+    }
+
+    /// Adds `sign` times the count to the number at or after the cursor (`ctrl-a`, `ctrl-x`),
+    /// or to the first number of each selected line in a visual mode.
+    pub fn vim_increment(&mut self, sign: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim_sync(cx);
+        let count = self.vim.count.take().unwrap_or(1).max(1);
+        if !self.vim_editable(cx) {
+            return;
+        }
+        let delta = sign.saturating_mul(i64::try_from(count).unwrap_or(i64::MAX));
+        let (text, at) = self.vim_at(cx);
+        let edit = match self.vim.visual.take() {
+            Some(visual) => {
+                let range = match visual.line {
+                    true => vim::line_range(&text, visual.anchor, visual.head, Operator::Delete),
+                    false => vim::visual_range(&text, visual.anchor, visual.head, false),
+                };
+                vim::increment_lines(&text, range, delta)
+            }
+            None => vim::increment(&text, at, delta),
+        };
+        match edit {
+            Some(edit) => self.vim_edit(edit, false, window, cx),
+            None => {
+                self.status = "no number".into();
+                cx.notify();
+            }
         }
     }
 
@@ -2733,6 +2794,12 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         .on_action(cx.listener(|this, _: &PutBefore, window, cx| {
             this.vim_put(true, window, cx);
         }))
+        .on_action(cx.listener(|this, _: &PutAfterMoving, window, cx| {
+            this.vim_put_as(false, true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PutBeforeMoving, window, cx| {
+            this.vim_put_as(true, true, window, cx);
+        }))
         .on_action(cx.listener(|this, _: &UseRegister, _, cx| {
             this.vim_pend_register(cx);
         }))
@@ -2897,7 +2964,16 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
             this.vim_insert_at(true, window, cx);
         }))
         .on_action(cx.listener(|this, _: &JoinLines, window, cx| {
-            this.vim_join(window, cx);
+            this.vim_join(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &JoinLinesAsIs, window, cx| {
+            this.vim_join(false, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Increment, window, cx| {
+            this.vim_increment(1, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Decrement, window, cx| {
+            this.vim_increment(-1, window, cx);
         }))
         .on_action(cx.listener(|this, _: &Insert, window, cx| {
             this.vim_insert(false, window, cx);
