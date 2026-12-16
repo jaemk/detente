@@ -688,18 +688,7 @@ impl DiffView {
                 )
                 .children(links)
         });
-        // The commits the diff is limited to.
-        let commits = self.commits();
-        let position =
-            |oid: Option<&str>| commits.iter().position(|(c, _)| Some(c.as_str()) == oid);
-        let shown = match (
-            position(self.range_start.as_deref()),
-            position(self.rev.as_deref()),
-        ) {
-            (Some(first), Some(last)) => first..last + 1,
-            _ => 0..0,
-        };
-        let shown: Vec<&str> = commits[shown].iter().map(|(c, _)| c.as_str()).collect();
+        let shown = self.limited_commits();
         let active = theme.list_active;
         let items = pull.timeline.iter().enumerate().map(|(i, item)| {
             let date: SharedString = item.at.get(..10).unwrap_or(&item.at).to_owned().into();
@@ -712,7 +701,7 @@ impl DiffView {
                 Event::Commit { oid, .. } => Some(oid.clone()),
                 _ => None,
             };
-            let limited = commit.as_deref().is_some_and(|c| shown.contains(&c));
+            let limited = commit.as_ref().is_some_and(|c| shown.contains(c));
             let pushed = match &item.event {
                 Event::ForcePushed {
                     before: Some(before),

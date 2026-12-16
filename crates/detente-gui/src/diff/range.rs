@@ -54,6 +54,22 @@ impl DiffView {
         Ok(())
     }
 
+    /// The commits of the pull request the diff is limited to, oldest first: from the commit
+    /// the base is the parent of through the revision. None when it is not limited.
+    pub fn limited_commits(&self) -> Vec<String> {
+        let commits = self.commits();
+        let position =
+            |oid: Option<&str>| commits.iter().position(|(c, _)| Some(c.as_str()) == oid);
+        let first = position(self.base.strip_suffix('^'));
+        match (first, position(self.rev.as_deref())) {
+            (Some(first), Some(last)) if self.full_range.is_some() => {
+                let shown = first.min(last)..first.max(last) + 1;
+                commits[shown].iter().map(|(c, _)| c.clone()).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Limits the diff to commit `oid`, or with `extend` to the commits from the first one it
     /// is limited to through `oid` (in either order).
     pub fn limit_to_commit(

@@ -202,6 +202,9 @@ pub struct DiffView {
     item_of_row: Vec<usize>,
     /// Rows of the shown diff that are not folded though away from any change.
     unfolded: Vec<Range<usize>>,
+    /// The file `reload` lists again, with the cursor's line in its old and new versions: shown
+    /// again, it keeps its place.
+    reloading: Option<(PathBuf, Option<usize>, Option<usize>)>,
     lines: ListState,
     highlighter: SyntaxHighlighter,
     focus: FocusHandle,
@@ -470,6 +473,7 @@ impl DiffView {
             diff: Diff::default(),
             words: Vec::new(),
             unfolded: Vec::new(),
+            reloading: None,
             error: None,
             cursor: 0,
             items: Vec::new(),
@@ -808,7 +812,18 @@ impl DiffView {
                 noted.entry(row).or_default().push(note.id);
             }
         }
-        let shown = after.keys().chain(noted.keys()).copied().chain(draft_after);
+        // Highlighted rows show too, with or without a note.
+        let path = self.path();
+        let marked = (self.diff.rows.iter().enumerate()).filter_map(|(row, line)| match line {
+            Row::Same { new, .. } | Row::Added { new } => (self.marks.iter())
+                .any(|m| m.path == path && (m.lines.start..=m.lines.end).contains(new))
+                .then_some(row),
+            Row::Removed { .. } => None,
+        });
+        let marked: Vec<usize> = marked.collect();
+        let shown = (after.keys().chain(noted.keys()).copied())
+            .chain(draft_after)
+            .chain(marked);
         let folds = self.folds(shown.collect::<Vec<_>>().into_iter());
         let mut folds = folds.into_iter().peekable();
         let mut row = 0;
@@ -999,6 +1014,13 @@ impl DiffView {
         )?;
         let shown = self.path().to_path_buf();
         let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
+        let (old, new) = match self.diff.rows.get(self.cursor) {
+            Some(Row::Same { old, new }) => (Some(*old), Some(*new)),
+            Some(Row::Added { new }) => (None, Some(*new)),
+            Some(Row::Removed { old }) => (Some(*old), None),
+            None => (None, None),
+        };
+        self.reloading = Some((shown, old, new));
         self.files = files;
         self.select_later(selected, false, window, cx);
         Ok(())
@@ -1104,17 +1126,51 @@ impl DiffView {
             words: Vec::new(),
         });
         let first = prepared.diff.hunks().first().copied().unwrap_or(0);
+        // The file listed again keeps its place: the row of the cursor's line, its unfolded
+        // rows, and the scroll.
+        let again = (self.reloading.take()).filter(|(path, _, _)| {
+            *path == self.files[index].path && !prepared.diff.rows.is_empty()
+        });
+        let place = again.map(|(_, old, new)| {
+            let rows = &prepared.diff.rows;
+            let at = |row: &Row| match row {
+                Row::Same { new: line, .. } | Row::Added { new: line } => Some(*line) == new,
+                Row::Removed { old: line } => Some(*line) == old,
+            };
+            // Else the first row past the line, in its version.
+            let past = |row: &Row| match row {
+                Row::Same { new: line, .. } | Row::Added { new: line } => {
+                    new.is_some_and(|n| *line >= n)
+                }
+                Row::Removed { old: line } => new.is_none() && old.is_some_and(|o| *line >= o),
+            };
+            (rows
+                .iter()
+                .position(at)
+                .or_else(|| rows.iter().position(past)))
+            .unwrap_or(rows.len() - 1)
+        });
         self.highlighter = prepared.highlighter;
         self.words = prepared.words;
         self.diff = prepared.diff;
-        self.unfolded.clear();
+        if place.is_none() {
+            self.unfolded.clear();
+        }
         self.error = error;
         if self.drafting.take().is_some() && !self.draft.read(cx).value().trim().is_empty() {
             self.notice = Some("the new comment is kept: Comment on Lines opens it again".into());
         }
         self.caret = None;
-        self.lay_out_from_top();
-        self.move_to(first, window, cx);
+        match place {
+            Some(row) => {
+                self.lay_out();
+                self.move_to(row, window, cx);
+            }
+            None => {
+                self.lay_out_from_top();
+                self.move_to(first, window, cx);
+            }
+        }
         self.reveal_selected(cx);
         window.set_window_title(&self.title());
         cx.notify();
@@ -2922,6 +2978,58 @@ impl DiffView {
             .child(line.map(|n| n.to_string()).unwrap_or_default())
     }
 
+    /// Row `row`'s styles, of its text as shown (each tab as 4 spaces): its syntax, the words
+    /// that differ filled, and, when `marks`, its highlights' characters filled.
+    pub fn row_styles(
+        &self,
+        row: usize,
+        marks: bool,
+        cx: &gpui::App,
+    ) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
+        let theme = cx.theme();
+        let color = self.row_color(row, cx);
+        let span = self.diff.spans[row].clone();
+        let line = &self.diff.text[span.clone()];
+        // Highlights are of the text as it is: their ranges move past each tab's spaces.
+        let shown = |r: &Range<usize>| shown_offset(line, r.start)..shown_offset(line, r.end);
+        let styles: Vec<_> = if !span.is_empty() {
+            let syntax = self
+                .highlighter
+                .styles(&span, &*theme.highlight_theme)
+                .into_iter()
+                .map(|(r, style)| (shown(&(r.start - span.start..r.end - span.start)), style))
+                .filter(|(r, _)| !r.is_empty());
+            // The words that differ from the line's other version are filled more.
+            let fill = gpui::HighlightStyle {
+                background_color: color.map(|c| c.opacity(0.35)),
+                ..Default::default()
+            };
+            let words = self.words.get(row).into_iter().flatten();
+            gpui::combine_highlights(syntax, words.map(|r| (shown(r), fill))).collect()
+        } else {
+            Vec::new()
+        };
+        // Highlights of characters fill them, on the new version's side.
+        let marks: Vec<_> = match marks {
+            false => Vec::new(),
+            true => self.marked_columns(row),
+        }
+        .into_iter()
+        .map(|(range, style)| {
+            let fill = gpui::HighlightStyle {
+                background_color: Some(crate::code::style_color(style, theme).opacity(0.35)),
+                ..Default::default()
+            };
+            // `marked_columns` gives them as shown already.
+            (range, fill)
+        })
+        .collect();
+        match marks.is_empty() {
+            true => styles,
+            false => gpui::combine_highlights(styles, marks).collect(),
+        }
+    }
+
     /// The text of row `row`, with its syntax and the words that differ filled; a
     /// secondary-click on an identifier asks for its definitions.
     fn row_text(
@@ -2931,7 +3039,6 @@ impl DiffView {
         cx: &Context<Self>,
     ) -> (InteractiveText, TextLayout) {
         let theme = cx.theme();
-        let color = self.row_color(row, cx);
         let span = self.diff.spans[row].clone();
         let line = &self.diff.text[span.clone()];
         let mut text = line.replace('\t', "    ");
@@ -2939,24 +3046,7 @@ impl DiffView {
             // An empty line still takes a line's height.
             text.push(' ');
         }
-        // Highlights are of the text as it is; drop them on lines with tabs.
-        let styles: Vec<_> = if text.len() == span.len() && !span.is_empty() {
-            let syntax = self
-                .highlighter
-                .styles(&span, &*theme.highlight_theme)
-                .into_iter()
-                .map(|(r, style)| (r.start - span.start..r.end - span.start, style))
-                .filter(|(r, _)| !r.is_empty());
-            // The words that differ from the line's other version are filled more.
-            let fill = gpui::HighlightStyle {
-                background_color: color.map(|c| c.opacity(0.35)),
-                ..Default::default()
-            };
-            let words = self.words.get(row).into_iter().flatten();
-            gpui::combine_highlights(syntax, words.map(|r| (r.clone(), fill))).collect()
-        } else {
-            Vec::new()
-        };
+        let styles = self.row_styles(row, id != "left-text", cx);
         // Selected text is filled, as it is shown: an empty line the selection goes past as
         // its one space.
         let chosen = self.selected_columns(row).map(|columns| {
@@ -2974,24 +3064,6 @@ impl DiffView {
                 let shown = shown_offset(line, at);
                 Some(shown..shown + width)
             });
-        // Highlights of characters fill them, on the new version's side.
-        let marks: Vec<_> = match id {
-            "left-text" => Vec::new(),
-            _ => self.marked_columns(row),
-        }
-        .into_iter()
-        .map(|(range, style)| {
-            let fill = gpui::HighlightStyle {
-                background_color: Some(crate::code::style_color(style, theme).opacity(0.35)),
-                ..Default::default()
-            };
-            (range, fill)
-        })
-        .collect();
-        let styles: Vec<_> = match marks.is_empty() {
-            true => styles,
-            false => gpui::combine_highlights(styles, marks).collect(),
-        };
         // The language server's diagnostics are underlined, on the new version's side.
         let problems: Vec<_> = self
             .problems
