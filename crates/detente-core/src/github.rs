@@ -646,15 +646,22 @@ fn send(agent: &ureq::Agent, token: &str, body: &Value) -> Result<Value, Refused
         header("x-ratelimit-remaining"),
         header("x-ratelimit-reset"),
     );
-    let value: Value = response
+    let mut value: Value = response
         .body_mut()
         .read_json()
         .map_err(|e| failed(format!("GitHub answered {status} with no JSON: {e}")))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if status.is_success() {
+        // A spent GraphQL limit is an error in a 200 answer.
+        note_rate_limit(
+            &mut value,
+            rate_limit_wait(429, retry_after, remaining, reset, now),
+        );
+    }
     if !status.is_success() {
         let message = value["message"].as_str().unwrap_or("no message");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
         let mut said = format!("GitHub answered {status}: {message}");
         if let Some(wait) = rate_limit_wait(status.as_u16(), retry_after, remaining, reset, now) {
             said.push_str(&format!("; rate limited, try again in {}", minutes(wait)));
@@ -683,6 +690,19 @@ fn rate_limit_wait(
         (Some(0), Some(reset)) => Some(reset.saturating_sub(now)),
         _ => None,
     })
+}
+
+/// Adds when to try again, `wait` seconds from now, to the message of a GraphQL answer's
+/// `RATE_LIMITED` errors.
+fn note_rate_limit(value: &mut Value, wait: Option<u64>) {
+    let Some(wait) = wait else {
+        return;
+    };
+    let errors = value["errors"].as_array_mut().into_iter().flatten();
+    for error in errors.filter(|e| e["type"] == "RATE_LIMITED") {
+        let message = error["message"].as_str().unwrap_or("rate limited");
+        error["message"] = format!("{message}; try again in {}", minutes(wait)).into();
+    }
 }
 
 /// `n` seconds as whole minutes, rounded up: `1 minute`, `3 minutes`.
@@ -2672,6 +2692,23 @@ mod tests {
         assert_eq!(rate_limit_wait(500, Some(30), None, None, now), None);
         assert_eq!(minutes(0), "1 minute");
         assert_eq!(minutes(61), "2 minutes");
+
+        // A spent GraphQL limit: its error says when, others stay as they are.
+        let mut answer = json!({"data": null, "errors": [
+            {"type": "RATE_LIMITED", "message": "API rate limit exceeded"},
+            {"type": "NOT_FOUND", "message": "gone"}]});
+        note_rate_limit(&mut answer, Some(90));
+        assert_eq!(
+            answer["errors"][0]["message"],
+            "API rate limit exceeded; try again in 2 minutes"
+        );
+        assert_eq!(answer["errors"][1]["message"], "gone");
+        let mut client = Client::new(transport(vec![answer], Arc::default()));
+        let read = client.graphql("query { viewer { login } }", Value::Null);
+        assert!(
+            read.unwrap_err()
+                .starts_with("API rate limit exceeded; try again in 2 minutes")
+        );
     }
 
     #[test]
