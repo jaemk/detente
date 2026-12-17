@@ -438,6 +438,12 @@ impl<'a> Server<'a> {
                 to_value(self.send(target, Command::GetReview { pull })?)
             }),
             "submit_review" => self.submit_review(args),
+            "get_threads" => int(args, "pull").and_then(|pull| {
+                let target = self.own_window()?;
+                to_value(self.send(target, Command::GetThreads { pull })?)
+            }),
+            "reply_to_thread" => self.reply_to_thread(args),
+            "resolve_thread" => self.resolve_thread(args),
             "await_tour" => self.await_tour(args),
             "cancel_tour" => self.cancel_tour(args),
             "add_findings" => self.add_findings(args),
@@ -860,6 +866,35 @@ impl<'a> Server<'a> {
         };
         let target = self.own_window()?;
         to_value(self.send(target, submit)?)
+    }
+
+    fn reply_to_thread(&mut self, args: &Value) -> Result<Value, String> {
+        let thread = string(args, "thread")?.ok_or("reply_to_thread needs a thread")?;
+        let body = string(args, "body")?
+            .filter(|body| !body.trim().is_empty())
+            .ok_or("reply_to_thread needs a body")?;
+        let reply = Command::ReplyToThread {
+            pull: int(args, "pull")?,
+            thread,
+            body,
+        };
+        let target = self.own_window()?;
+        to_value(self.send(target, reply)?)
+    }
+
+    fn resolve_thread(&mut self, args: &Value) -> Result<Value, String> {
+        let thread = string(args, "thread")?.ok_or("resolve_thread needs a thread")?;
+        let resolved = match args.get("resolved") {
+            None | Some(Value::Null) => true,
+            Some(value) => value.as_bool().ok_or("resolved must be true or false")?,
+        };
+        let resolve = Command::ResolveThread {
+            pull: int(args, "pull")?,
+            thread,
+            resolved,
+        };
+        let target = self.own_window()?;
+        to_value(self.send(target, resolve)?)
     }
 
     fn update_finding(&mut self, args: &Value) -> Result<Value, String> {
@@ -1693,6 +1728,45 @@ pub fn tools() -> Value {
             "required": ["event"],
         },
     }));
+    all.push(json!({
+        "name": "get_threads",
+        "title": "Read the review threads",
+        "description": "Read the review threads of a pull request the window shows, as the window has them: each thread's id, path, side (left for old lines, right for new), line and start_line on that side at the head (null when outdated), original_line, resolved, outdated, and comments (author, Markdown body, pending when in the user's pending review). Also whether a change is still being sent and the error when GitHub refused the last one. Use a thread's id with reply_to_thread and resolve_thread.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+            },
+        },
+    }));
+    all.push(json!({
+        "name": "reply_to_thread",
+        "title": "Reply to a review thread",
+        "description": "Add a reply to a review thread of a pull request the window shows, in the pending GitHub review (starting a review when there is none). Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pending review as it is sent; call get_review or get_threads until sending is false to see whether GitHub took it. Fails when the pull request is not shown, it has no such thread, or a comment or review is still being sent.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread": { "type": "string", "description": "The thread's id, from get_threads." },
+                "body": { "type": "string", "description": "The reply, in Markdown." },
+                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+            },
+            "required": ["thread", "body"],
+        },
+    }));
+    all.push(json!({
+        "name": "resolve_thread",
+        "title": "Resolve a review thread",
+        "description": "Resolve a review thread of a pull request the window shows, or unresolve it with resolved false. This changes the thread on GitHub at once, as the user: resolve threads only when the user asks, or when the user agreed that the change fixed them. Returns the threads as they are sent; when GitHub refuses, the thread goes back and get_threads reports the error.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread": { "type": "string", "description": "The thread's id, from get_threads." },
+                "resolved": { "type": "boolean", "description": "false to unresolve; true when omitted." },
+                "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
+            },
+            "required": ["thread"],
+        },
+    }));
     all.extend(views.as_array().cloned().unwrap_or_default());
     Value::Array(all)
 }
@@ -1887,6 +1961,25 @@ mod tests {
                         error: None,
                     })
                 }
+                (Target::Window(window), Command::ReplyToThread { pull, .. }) => {
+                    Ok(Outcome::Review {
+                        window,
+                        pull: pull.unwrap_or(12),
+                        sending: true,
+                        comments: Vec::new(),
+                        error: None,
+                    })
+                }
+                (
+                    Target::Window(window),
+                    Command::GetThreads { pull } | Command::ResolveThread { pull, .. },
+                ) => Ok(Outcome::Threads {
+                    window,
+                    pull: pull.unwrap_or(12),
+                    sending: false,
+                    threads: Vec::new(),
+                    error: None,
+                }),
                 (_, Command::UpdateFinding { finding, .. }) => Err(format!("no finding {finding}")),
                 (_, Command::Highlight { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
                 (_, Command::Annotate { .. }) => Ok(Outcome::Highlighted { highlight: 3 }),
@@ -2010,6 +2103,9 @@ mod tests {
                     | Command::AddReviewComments { .. }
                     | Command::GetReview { .. }
                     | Command::SubmitReview { .. }
+                    | Command::GetThreads { .. }
+                    | Command::ReplyToThread { .. }
+                    | Command::ResolveThread { .. }
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -2099,6 +2195,9 @@ mod tests {
                 "mark_reviewed",
                 "get_review",
                 "submit_review",
+                "get_threads",
+                "reply_to_thread",
+                "resolve_thread",
                 "focus",
                 "scroll",
                 "get_visible",
@@ -2991,6 +3090,101 @@ mod tests {
                     }],
                 }
             )
+        );
+    }
+
+    #[test]
+    fn review_threads_are_read_replied_to_and_resolved_in_the_session_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let early = call(&mut server, 1, "get_threads", json!({}));
+        assert_eq!(
+            early["content"][0]["text"],
+            "nothing is open yet; call open first"
+        );
+        call(&mut server, 2, "open", json!({"path": "a.rs"}));
+        for (tool, args, refusal) in [
+            (
+                "reply_to_thread",
+                json!({"body": "b"}),
+                "reply_to_thread needs a thread",
+            ),
+            (
+                "reply_to_thread",
+                json!({"thread": "T_1", "body": " "}),
+                "reply_to_thread needs a body",
+            ),
+            ("resolve_thread", json!({}), "resolve_thread needs a thread"),
+            (
+                "resolve_thread",
+                json!({"thread": "T_1", "resolved": "no"}),
+                "resolved must be true or false",
+            ),
+        ] {
+            let refused = call(&mut server, 3, tool, args);
+            assert_eq!(refused["content"][0]["text"], refusal, "{tool}");
+        }
+        let threads = call(&mut server, 4, "get_threads", json!({"pull": 7}));
+        assert_eq!(
+            threads["structuredContent"],
+            json!({"outcome": "threads", "window": 5, "pull": 7, "sending": false,
+                "threads": []})
+        );
+        let replied = call(
+            &mut server,
+            5,
+            "reply_to_thread",
+            json!({"thread": "T_1", "body": "done"}),
+        );
+        assert_eq!(replied["structuredContent"]["outcome"], "review");
+        call(&mut server, 6, "resolve_thread", json!({"thread": "T_1"}));
+        call(
+            &mut server,
+            7,
+            "resolve_thread",
+            json!({"thread": "T_1", "resolved": false, "pull": 7}),
+        );
+        assert_eq!(
+            sent.borrow()[1..],
+            [
+                (Target::Window(5), Command::GetThreads { pull: Some(7) }),
+                (
+                    Target::Window(5),
+                    Command::ReplyToThread {
+                        pull: None,
+                        thread: "T_1".into(),
+                        body: "done".into(),
+                    }
+                ),
+                (
+                    Target::Window(5),
+                    Command::ResolveThread {
+                        pull: None,
+                        thread: "T_1".into(),
+                        resolved: true,
+                    }
+                ),
+                (
+                    Target::Window(5),
+                    Command::ResolveThread {
+                        pull: Some(7),
+                        thread: "T_1".into(),
+                        resolved: false,
+                    }
+                ),
+            ]
+        );
+        // The command defaults to resolving.
+        let command: Command =
+            serde_json::from_value(json!({"command": "resolve_thread", "thread": "T_1"})).unwrap();
+        assert_eq!(
+            command,
+            Command::ResolveThread {
+                pull: None,
+                thread: "T_1".into(),
+                resolved: true,
+            }
         );
     }
 

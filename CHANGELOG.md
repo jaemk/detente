@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Agent tools `get_threads`, `reply_to_thread`, and `resolve_thread` (MCP and `detente agent`): read a shown pull request's review threads with their comments, reply to one in the pending review, and resolve or unresolve one.
+
 ### Fixed
 
 - A pull request shows all its checks, and a review thread all its comments; past 100 they were cut off.

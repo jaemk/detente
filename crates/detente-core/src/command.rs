@@ -6,6 +6,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// `true`, the default of a field that is set unless given.
+fn yes() -> bool {
+    true
+}
+
 /// A line range, 1-based and inclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lines {
@@ -603,6 +608,31 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
     },
+    /// Reads the review threads of pull request `pull`, which the window shows (the one in
+    /// front when `None`), with their comments (AGENT-8).
+    GetThreads {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
+    },
+    /// Adds `body` as a reply to review thread `thread` (its node id) of pull request `pull`,
+    /// which the window shows (the one in front when `None`), to the pending review, starting a
+    /// review when there is none (AGENT-8). The outcome is the review's state as it is sent.
+    ReplyToThread {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
+        thread: String,
+        body: String,
+    },
+    /// Resolves review thread `thread` (its node id) of pull request `pull`, which the window
+    /// shows (the one in front when `None`), or unresolves it when `resolved` is false
+    /// (AGENT-8). The outcome is the threads as they are sent.
+    ResolveThread {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<u64>,
+        thread: String,
+        #[serde(default = "yes")]
+        resolved: bool,
+    },
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },
     /// Changes the given fields of finding `finding`.
@@ -768,6 +798,16 @@ pub enum Outcome {
         pull: u64,
         sending: bool,
         comments: Vec<ReviewComment>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// The review threads of pull request `pull`, as the window has them: whether a comment or
+    /// change is being sent, and why the last change sent to GitHub failed.
+    Threads {
+        window: u64,
+        pull: u64,
+        sending: bool,
+        threads: Vec<crate::github::ReviewThread>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
