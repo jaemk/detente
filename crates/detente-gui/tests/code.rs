@@ -1818,6 +1818,16 @@ fn vim_marks_follow_edits(cx: &mut TestAppContext) {
     // A change within a line keeps it.
     cx.simulate_keystrokes("j m d x");
     assert_eq!(line_of(cx, "g g ' d").0, 1);
+    // A mark set after a change stays when it is undone, moved with it, and when redone.
+    cx.simulate_keystrokes("g g shift-o y escape");
+    assert_eq!(text(&view, cx), "y\na\n\n");
+    cx.simulate_keystrokes("j j m e");
+    cx.simulate_keystrokes("u");
+    assert_eq!(text(&view, cx), "a\n\n");
+    assert_eq!(line_of(cx, "g g ' e").0, 1);
+    assert_eq!(line_of(cx, "g g ' d").0, 1);
+    cx.simulate_keystrokes("ctrl-r");
+    assert_eq!(line_of(cx, "g g ' e").0, 2);
 }
 
 #[gpui::test]
