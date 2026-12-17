@@ -556,9 +556,10 @@ impl CodeView {
             state
         });
         cx.observe(&editor, |_, _, cx| cx.notify()).detach();
-        // The server reads the shown file from disk again once the view is gone.
+        // The server reads the shown file from disk again once the view is gone. A scratch
+        // view never gave the server its file.
         cx.on_release(|this: &mut Self, cx| {
-            if this.rev.is_none() {
+            if this.rev.is_none() && !this.scratch {
                 crate::lsp::close(this.repo.root(), &this.shown.borrow(), cx);
             }
         })

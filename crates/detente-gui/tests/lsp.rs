@@ -18,7 +18,7 @@ use detente_gui::diff::RowProblem;
 use detente_gui::instance::Instance;
 use detente_gui::lsp::LanguageServers;
 use gpui::component::input::GoToDefinition;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -327,6 +327,52 @@ fn a_file_the_view_leaves_is_closed_in_its_server(cx: &mut TestAppContext) {
         closed[0]["params"]["textDocument"]["uri"],
         json!(file_uri(&root.join("main.rs")))
     );
+}
+
+#[gpui::test]
+fn a_result_editor_closing_leaves_the_file_open_for_its_view(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join("main.rs")), "diagnostics": []},
+        }),
+        _ => Value::Null,
+    });
+    let (_view, cx) = open(cx, &servers, repo.clone(), None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let client = servers.running(&root, Path::new("main.rs")).unwrap();
+    poll(cx, &client, 1);
+
+    // A conflict's result editor for the same file comes and goes.
+    let scratch = cx.update(|window, cx| {
+        cx.new(|cx| {
+            CodeView::scratch(
+                repo,
+                "main.rs".into(),
+                "fn main() {}\n".into(),
+                0,
+                window,
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    let gone = scratch.downgrade();
+    drop(scratch);
+    // An update releases what was dropped.
+    cx.update(|_, _| {});
+    cx.run_until_parked();
+    assert!(gone.upgrade().is_none(), "the result editor is released");
+
+    // A request after anything sent before: the fake has read those once it answers.
+    client
+        .hover(Path::new("lib.rs"), "", 0, Duration::from_secs(5))
+        .ok();
+    let received = started.lock().unwrap()[0].clone();
+    assert!(received.method("textDocument/didClose").is_empty());
+    assert!(client.is_open(Path::new("main.rs")));
 }
 
 #[gpui::test]
