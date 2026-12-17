@@ -354,6 +354,37 @@ impl Repo {
         out
     }
 
+    /// Whether work tree file `path` goes through a filter driver (`filter` in
+    /// `.gitattributes`), whose clean and smudge commands change its text between the work tree
+    /// and the repository.
+    pub fn filtered(&self, path: &Path) -> Result<bool, Error> {
+        let shown = path.to_string_lossy();
+        let out = self.git(&["check-attr", "-z", "filter", "--", &shown])?;
+        // `PATH NUL filter NUL VALUE NUL`
+        let value = out.split(|b| *b == 0).nth(2).unwrap_or_default();
+        Ok(!matches!(value, b"unspecified" | b"unset" | b""))
+    }
+
+    /// Work tree file `path` as the repository would store it: through its clean filter and
+    /// line end conversion, as `git add` takes it. The cleaned blob is written to the object
+    /// database (unreferenced, for `git gc` to drop) to be read back.
+    pub fn cleaned(&self, path: &Path) -> Result<Vec<u8>, Error> {
+        let shown = path.to_string_lossy();
+        let id = self.git(&["hash-object", "-w", "--", &shown])?;
+        let id = String::from_utf8_lossy(&id).trim().to_owned();
+        self.git(&["cat-file", "blob", &id])
+    }
+
+    /// `text`, as the repository stores file `path`, as a checkout writes it: through its
+    /// smudge filter and line end conversion. The blob is written to the object database
+    /// (unreferenced) to be read back through the filters.
+    pub fn smudged(&self, path: &Path, text: &[u8]) -> Result<Vec<u8>, Error> {
+        let shown = path.to_string_lossy();
+        let id = self.git_with(&["hash-object", "-w", "--no-filters", "--stdin"], &[], text)?;
+        let id = String::from_utf8_lossy(&id).trim().to_owned();
+        self.git(&["cat-file", "--filters", &format!("--path={shown}"), &id])
+    }
+
     /// Runs `git args` with `env` set and `input` on its standard input.
     pub(crate) fn git_with(
         &self,
