@@ -263,13 +263,9 @@ impl Repo {
     pub fn mark_reviewed(&self) -> Result<String, Error> {
         let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_owned();
         // A repository inside the work tree with no commit cannot be added; it is left out.
-        let others = self.git(&[
-            "ls-files",
-            "-z",
-            "--others",
-            "--exclude-standard",
-            "--directory",
-        ])?;
+        // Listed by file, untracked directories are not taken for one: a repository is the
+        // only entry ending in `/`.
+        let others = self.git(&["ls-files", "-z", "--others", "--exclude-standard"])?;
         let nested: Vec<String> = (others.split(|b| *b == 0))
             .filter(|p| {
                 p.ends_with(b"/")
@@ -296,7 +292,15 @@ impl Repo {
                 if let Some(head) = &head {
                     args.extend(["-p", head.as_str()]);
                 }
-                text(self.git(&args)?)
+                // The snapshot is detente's own: it needs no identity of the user's.
+                let me = Path::new("detente");
+                let identity = [
+                    ("GIT_AUTHOR_NAME", me),
+                    ("GIT_AUTHOR_EMAIL", me),
+                    ("GIT_COMMITTER_NAME", me),
+                    ("GIT_COMMITTER_EMAIL", me),
+                ];
+                text(self.git_with(&args, &identity, b"")?)
             }
         };
         self.git(&[
@@ -644,6 +648,48 @@ mod tests {
             .collect();
         assert_eq!(changed, [PathBuf::from("a.rs"), PathBuf::from("new.rs")]);
         repo.mark_reviewed().unwrap();
+
+        // One in an untracked directory, which git lists as a whole.
+        std::fs::create_dir_all(d.join("tools/scratch")).unwrap();
+        git(&["init", "-q"], &d.join("tools/scratch"));
+        std::fs::write(d.join("tools/t.rs"), "t\n").unwrap();
+        let marked = repo.mark_reviewed().unwrap();
+        let tree = repo
+            .git(&["ls-tree", "-r", "--name-only", &marked])
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(tree).unwrap(),
+            "a.rs\nnew.rs\ntools/t.rs\n"
+        );
+    }
+
+    #[test]
+    fn a_review_snapshot_needs_no_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a.rs"), "one\n").unwrap();
+        git(&["add", "a.rs"]);
+        git(&["commit", "-q", "-m", "one"]);
+        // No name git takes, whatever the user's own config has.
+        git(&["config", "user.name", ""]);
+        git(&["config", "user.useConfigOnly", "true"]);
+        std::fs::write(d.join("a.rs"), "two\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        let marked = repo.mark_reviewed().unwrap();
+        assert_eq!(repo.last_reviewed(), Some(marked));
     }
 
     #[test]
