@@ -81,6 +81,9 @@ const CONTEXT: usize = 3;
 /// The fewest rows worth folding.
 const FOLD: usize = 4;
 
+/// The notice when another file shows while a new comment has text.
+const KEPT_DRAFT: &str = "the new comment is kept: Comment on Lines opens it again";
+
 /// An item of the diff's list: a row, or the review threads under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
@@ -1321,7 +1324,7 @@ impl DiffView {
         }
         self.error = error;
         if self.drafting.take().is_some() && !self.draft.read(cx).value().trim().is_empty() {
-            self.notice = Some("the new comment is kept: Comment on Lines opens it again".into());
+            self.notice = Some(KEPT_DRAFT.into());
         }
         self.caret = None;
         match place {
