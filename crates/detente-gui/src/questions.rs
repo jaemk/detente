@@ -394,9 +394,9 @@ impl Workspace {
                         .child("Question")
                         .when(open > 1, |d| d.child(format!("{open} open"))),
                 )
-                .child(TextView::markdown(
-                    ("question-text", id),
-                    asked.question.text.clone(),
+                .child(crate::chrome::web_links(
+                    TextView::markdown(("question-text", id), asked.question.text.clone()),
+                    None,
                 ))
                 .child(v_flex().gap_1().children(options))
                 .children(asked.text.as_ref().map(Textarea::new))

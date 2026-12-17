@@ -367,9 +367,12 @@ impl DiffView {
                             d.child(crate::chrome::chip("pending", warning))
                         }),
                 )
-                .child(div().pl(px(26.)).child(TextView::markdown(
-                    ("panel-comment", i * 1000 + j),
-                    super::review::shown_body(&comment.body),
+                .child(div().pl(px(26.)).child(crate::chrome::web_links(
+                    TextView::markdown(
+                        ("panel-comment", i * 1000 + j),
+                        super::review::shown_body(&comment.body),
+                    ),
+                    self.pull.as_ref().map(|p| p.url.clone()),
                 )))
         });
         let go = Button::new(("go-to-thread", i))
@@ -783,9 +786,10 @@ impl DiffView {
                         ),
                 )
                 .children(item.body().map(|body| {
-                    div()
-                        .pl(px(26.))
-                        .child(TextView::markdown(("timeline", i), body.to_owned()))
+                    div().pl(px(26.)).child(crate::chrome::web_links(
+                        TextView::markdown(("timeline", i), body.to_owned()),
+                        self.pull.as_ref().map(|p| p.url.clone()),
+                    ))
                 }))
                 .children(quote.map(|q| h_flex().pl(px(20.)).child(q)))
         });

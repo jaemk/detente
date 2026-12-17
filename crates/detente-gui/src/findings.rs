@@ -743,9 +743,9 @@ impl Workspace {
             .px_2()
             .pb_2()
             .when(!found.finding.body.is_empty(), |d| {
-                d.child(TextView::markdown(
-                    ("finding-body", id),
-                    found.finding.body.clone(),
+                d.child(crate::chrome::web_links(
+                    TextView::markdown(("finding-body", id), found.finding.body.clone()),
+                    None,
                 ))
             })
             .child(h_flex().gap_2().child(dismiss))

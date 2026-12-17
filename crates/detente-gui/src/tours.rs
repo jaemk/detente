@@ -420,12 +420,14 @@ impl Workspace {
                         .child(format!("step {} of {count}", at + 1)),
                 )
                 .child(div().text_xs().text_color(muted).child(place))
-                .child(TextView::markdown(("note", at), step.note.clone()))
-                .children(
-                    notes.into_iter().enumerate().map(|(i, note)| {
-                        div().text_sm().child(TextView::markdown(("mark", i), note))
-                    }),
-                )
+                .child(crate::chrome::web_links(
+                    TextView::markdown(("note", at), step.note.clone()),
+                    None,
+                ))
+                .children(notes.into_iter().enumerate().map(|(i, note)| {
+                    let note = TextView::markdown(("mark", i), note);
+                    div().text_sm().child(crate::chrome::web_links(note, None))
+                }))
                 .child(h_flex().gap_2().child(agree).child(dismiss))
                 .child(Textarea::new(&tour.comment))
                 .child(

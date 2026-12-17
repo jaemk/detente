@@ -123,3 +123,116 @@ pub fn avatar(name: &str) -> impl IntoElement + use<> {
         .text_color(gpui::white())
         .child(initial)
 }
+
+/// `view` opening its links only on the web or as mail, those relative to `base` (the page
+/// its text is from, e.g. a pull request's URL) resolved against it; others, such as
+/// `file:` links or ones relative to no page, do nothing.
+pub fn web_links(
+    view: gpui::component::text::TextView,
+    base: Option<String>,
+) -> gpui::component::text::TextView {
+    view.on_link_click(move |url, event, _, cx| {
+        let opens = match event {
+            gpui::ClickEvent::Mouse(click) => {
+                matches!(
+                    click.up.button,
+                    gpui::MouseButton::Left | gpui::MouseButton::Middle
+                )
+            }
+            gpui::ClickEvent::Keyboard(_) => true,
+            gpui::ClickEvent::Touch(click) => !click.long_press,
+        };
+        match link_target(url, base.as_deref()) {
+            Some(target) if opens => cx.open_url(&target),
+            Some(_) => {}
+            None => log::info!("not opened: {url}"),
+        }
+    })
+}
+
+/// Where link `url` goes, relative to page `base` when it is relative: only `http`, `https`,
+/// and `mailto` ones.
+pub(crate) fn link_target(url: &str, base: Option<&str>) -> Option<String> {
+    let url = url.trim();
+    let scheme = (url.split_once(':').map(|(s, _)| s)).filter(|s| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    if let Some(scheme) = scheme {
+        let web = ["http", "https", "mailto"]
+            .iter()
+            .any(|w| scheme.eq_ignore_ascii_case(w));
+        return web.then(|| url.to_owned());
+    }
+    let base = base?;
+    let scheme_end = base.find("://")?;
+    if let Some(rest) = url.strip_prefix("//") {
+        return Some(format!("{}//{rest}", &base[..=scheme_end]));
+    }
+    let page = base.split(['#', '?']).next().unwrap_or(base);
+    let host = scheme_end + 3;
+    let origin_end = page[host..].find('/').map_or(page.len(), |i| host + i);
+    let (origin, page_path) = page.split_at(origin_end);
+    if url.starts_with('#') || url.starts_with('?') {
+        return Some(format!("{page}{url}"));
+    }
+    let (dir, rest) = match url.strip_prefix('/') {
+        Some(rest) => ("", rest),
+        None => (page_path.rsplit_once('/').map_or("", |(dir, _)| dir), url),
+    };
+    let (path, tail) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    let slash = if path.ends_with('/') && !parts.is_empty() {
+        "/"
+    } else {
+        ""
+    };
+    Some(format!("{origin}/{}{slash}{tail}", parts.join("/")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_go_to_the_web_relative_to_their_page() {
+        let page = Some("https://github.com/o/r/pull/12");
+        let to = |url: &str| link_target(url, page);
+        assert_eq!(to("https://x.y/z").as_deref(), Some("https://x.y/z"));
+        assert_eq!(to("mailto:a@b.c").as_deref(), Some("mailto:a@b.c"));
+        assert_eq!(to("file:///etc/passwd"), None);
+        assert_eq!(to("smb://host/share"), None);
+        assert_eq!(to("javascript:alert(1)"), None);
+        assert_eq!(
+            to("../blob/main/y.md").as_deref(),
+            Some("https://github.com/o/r/blob/main/y.md")
+        );
+        assert_eq!(
+            to("docs/x.md").as_deref(),
+            Some("https://github.com/o/r/pull/docs/x.md")
+        );
+        assert_eq!(
+            to("/o/r/issues/3").as_deref(),
+            Some("https://github.com/o/r/issues/3")
+        );
+        assert_eq!(
+            to("#issuecomment-1").as_deref(),
+            Some("https://github.com/o/r/pull/12#issuecomment-1")
+        );
+        assert_eq!(
+            to("//example.com/a").as_deref(),
+            Some("https://example.com/a")
+        );
+        assert_eq!(link_target("docs/x.md", None), None, "relative to no page");
+    }
+}
