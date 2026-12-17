@@ -2394,6 +2394,29 @@ impl Workspace {
                 d.child(
                     h_flex()
                         .id(("tabs", id))
+                        .debug_selector(|| format!("tabs-{id}"))
+                        // A left click on the strip, outside the views, gives the pane's shown
+                        // view the keys, as the pane is now the focused one, rather than leaving
+                        // them with the workspace.
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                let Some(pane) = this.panes().into_iter().find(|p| p.id == id)
+                                else {
+                                    return;
+                                };
+                                let index = pane.active;
+                                let has_keys = (pane.tabs.get(index)).is_some_and(|t| {
+                                    t.view.focus_handle(cx).contains_focused(window, cx)
+                                });
+                                if !has_keys {
+                                    this.activate(id, index, window, cx);
+                                }
+                                // Not the workspace's, which takes the focus on a click
+                                // that nothing in it took.
+                                window.prevent_default();
+                            }),
+                        )
                         .overflow_x_scroll()
                         .bg(tab_bar)
                         .border_b_1()
