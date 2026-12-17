@@ -409,6 +409,16 @@ fn the_result_editor_numbers_the_file_s_lines(cx: &mut TestAppContext) {
     });
     // Four digits where the editor's own numbers take three.
     assert!(gutter(&view, cx) > near, "the gutter widens for 1202");
+
+    // A conflict above settled with more lines moves its lines down.
+    view.update(cx, |v, _| {
+        v.session.files[0].set(0, State::Chosen(Choice::Custom("x\ny\n".into())));
+    });
+    gutter(&view, cx);
+    code.read_with(cx, |c, cx| {
+        assert_eq!(c.first_line, 1202);
+        assert_eq!(c.position_text(cx), "Ln 1203, Col 1");
+    });
 }
 
 #[gpui::test]
@@ -448,8 +458,20 @@ fn vim_line_numbers_in_the_result_editor_are_the_file_s(cx: &mut TestAppContext)
     };
     assert_eq!(line(cx), 1);
     ex("22,23s/./z/", cx);
-    let text = code.read_with(cx, |c, cx| c.editor.read(cx).value().to_string());
-    assert_eq!(text, "A\nz\nz");
+    let text = |cx: &mut VisualTestContext| {
+        code.read_with(cx, |c, cx| c.editor.read(cx).value().to_string())
+    };
+    assert_eq!(text(cx), "A\nz\nz");
+    // Lines of the file outside the conflict are not the result's.
+    for (range, outside) in [("3,4", 3), ("21,30", 30)] {
+        ex(&format!("{range}s/./q/"), cx);
+        assert_eq!(text(cx), "A\nz\nz", "{range}");
+        let status = code.read_with(cx, |c, _| c.status.clone());
+        assert_eq!(
+            status,
+            format!("line {outside} is not in the result being edited")
+        );
+    }
 }
 
 #[gpui::test]

@@ -647,14 +647,7 @@ impl ConflictView {
         let shown = original.strip_suffix('\n').unwrap_or(&original).to_owned();
         let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
         let path = file.path.clone();
-        // The result's line the conflict starts on: an open conflict's result is ours, as the
-        // result column shows it.
-        let first_line = (file.regions[..c.region].iter())
-            .map(|r| match r.result() {
-                Some(result) => result.matches('\n').count(),
-                None => r.ours().matches('\n').count(),
-            })
-            .sum();
+        let first_line = self.result_line(c);
         let editor = cx.new(|cx| {
             crate::code::CodeView::scratch(repo, path, shown.clone(), first_line, window, cx)
         });
@@ -669,6 +662,20 @@ impl ConflictView {
             newline,
         });
         self.status = format!("editing the result: {}", self.edit_keys(cx));
+    }
+
+    /// The result's line (from 0) conflict `at` starts on: an open conflict's result is ours,
+    /// as the result column shows it.
+    fn result_line(&self, at: Cursor) -> usize {
+        let Some(file) = self.session.files.get(at.file) else {
+            return 0;
+        };
+        (file.regions[..at.region.min(file.regions.len())].iter())
+            .map(|r| match r.result() {
+                Some(result) => result.matches('\n').count(),
+                None => r.ours().matches('\n').count(),
+            })
+            .sum()
     }
 
     /// Resolves the edited conflict with the editor's text and closes the editor. The text
@@ -1496,6 +1503,16 @@ impl Render for ConflictView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for side in [Side::Ours, Side::Result, Side::Theirs] {
             self.highlight(self.file, side, cx);
+        }
+        // The result editor's lines follow conflicts above it settled while it is open.
+        if let Some(open) = &self.editing {
+            let line = self.result_line(open.at);
+            if open.editor.read(cx).first_line != line {
+                open.editor.update(cx, |editor, cx| {
+                    editor.first_line = line;
+                    cx.notify();
+                });
+            }
         }
         let menus = self.menu_bar.render(&["Review"], cx);
         let theme = cx.theme();
