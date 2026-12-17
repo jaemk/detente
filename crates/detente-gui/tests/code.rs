@@ -1741,7 +1741,7 @@ fn vim_marks(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "pub fn helper() {}\n");
 
     // `'` to a mark in another file stays on the line's first non-blank once it shows.
-    cx.simulate_keystrokes("' h");
+    cx.simulate_keystrokes("' shift-h");
     cx.run_until_parked();
     // The frames after showing the file leave it there.
     view.update(cx, |v, cx| {
