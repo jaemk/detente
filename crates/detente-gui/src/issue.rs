@@ -458,7 +458,10 @@ impl Workspace {
                             )
                             .child(div().flex_none().text_color(muted).child(when)),
                     )
-                    .child(div().pl(px(26.)).child(TextView::markdown(id, text)))
+                    .child(div().pl(px(26.)).child(crate::chrome::web_links(
+                        TextView::markdown(id, text),
+                        Some(issue.url.clone()),
+                    )))
             };
             body = body
                 .child(

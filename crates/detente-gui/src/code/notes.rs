@@ -185,9 +185,9 @@ impl CodeView {
                         .border_l_2()
                         .border_color(note.color)
                         .child(div().flex_none().text_sm().text_color(muted).child(at))
-                        .child(div().flex_1().min_w_0().child(TextView::markdown(
-                            ("note-text", note.id),
-                            note.text.clone(),
+                        .child(div().flex_1().min_w_0().child(crate::chrome::web_links(
+                            TextView::markdown(("note-text", note.id), note.text.clone()),
+                            None,
                         )))
                 }))
                 .into_any_element()

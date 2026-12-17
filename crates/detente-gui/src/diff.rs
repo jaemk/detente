@@ -1407,9 +1407,9 @@ impl DiffView {
                     .border_color(crate::code::style_color(m.style, theme))
                     .bg(theme.muted.opacity(0.5))
                     .child(div().flex_none().text_sm().text_color(muted).child(at))
-                    .child(div().flex_1().min_w_0().child(TextView::markdown(
-                        ("note-text", id),
-                        m.note.clone().unwrap_or_default(),
+                    .child(div().flex_1().min_w_0().child(crate::chrome::web_links(
+                        TextView::markdown(("note-text", id), m.note.clone().unwrap_or_default()),
+                        None,
                     )))
             })
             .collect();
@@ -2734,9 +2734,12 @@ impl DiffView {
                 .bg(tint)
                 .border_t_1()
                 .border_color(line)
-                .child(TextView::markdown(
-                    ("pull-description", pull.number as usize),
-                    pull.body.clone(),
+                .child(crate::chrome::web_links(
+                    TextView::markdown(
+                        ("pull-description", pull.number as usize),
+                        pull.body.clone(),
+                    ),
+                    Some(pull.url.clone()),
                 ))
         });
         v_flex()
@@ -3703,9 +3706,12 @@ impl DiffView {
                             v_flex()
                                 .pl(px(26.))
                                 .gap_1()
-                                .child(TextView::markdown(
-                                    ("thread-comment", i * 1000 + j),
-                                    review::shown_body(&comment.body),
+                                .child(crate::chrome::web_links(
+                                    TextView::markdown(
+                                        ("thread-comment", i * 1000 + j),
+                                        review::shown_body(&comment.body),
+                                    ),
+                                    self.pull.as_ref().map(|p| p.url.clone()),
                                 ))
                                 .children(commit),
                         )
