@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
 ### Added
 
 - `secondary-enter` sends a new comment on lines, a reply, and a comment on the pull request's conversation: into the pending review when there is one, else at once. The boxes show the key.
