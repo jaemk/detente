@@ -54,6 +54,22 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
     result
 }
 
+#[test]
+fn a_work_tree_link_diffs_as_its_target() {
+    let dir = repo();
+    let d = dir.path();
+    std::os::unix::fs::symlink("a.rs", d.join("link")).unwrap();
+    git(d, &["add", "link"]);
+    git(d, &["commit", "-qm", "link"]);
+    std::fs::remove_file(d.join("link")).unwrap();
+    std::os::unix::fs::symlink("gone.rs", d.join("link")).unwrap();
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    let diff = detente_gui::diff::compute(&repo, Path::new("link"), None, "HEAD", None, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(diff.counts(), (1, 1), "one target for another");
+}
+
 #[gpui::test]
 fn a_root_commit_is_compared_with_nothing(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
