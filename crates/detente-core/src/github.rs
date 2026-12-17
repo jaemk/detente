@@ -1727,14 +1727,18 @@ pub fn apply_suggestion(
         return Err(format!("lines {start}-{end} are not in the file"));
     }
     let mut out: String = lines[..start - 1].concat();
-    // The lines keep the file's line ending.
-    let mut replacement = match lines[start - 1].ends_with("\r\n") {
+    // The lines keep their line ending, or the file's when the last line alone has none.
+    let crlf = (lines[start - 1..end].iter().chain(&lines))
+        .find(|line| line.ends_with('\n'))
+        .is_some_and(|line| line.ends_with("\r\n"));
+    let mut replacement = match crlf {
         true => replacement.replace("\r\n", "\n").replace('\n', "\r\n"),
         false => replacement.to_owned(),
     };
-    if end == lines.len() && !lines[end - 1].ends_with('\n') && replacement.ends_with('\n') {
+    if end == lines.len() && !lines[end - 1].ends_with('\n') {
         // Keep a file without a last line break without one.
-        replacement.pop();
+        let kept = replacement.strip_suffix('\n').unwrap_or(&replacement);
+        replacement = kept.strip_suffix('\r').unwrap_or(kept).to_owned();
     }
     out.push_str(&replacement);
     out.push_str(&lines[end..].concat());
@@ -3156,6 +3160,15 @@ mod tests {
         assert_eq!(
             apply_suggestion("one\r\ntwo\r\n", 1, 1, &crlf).unwrap(),
             "x\r\ny\r\ntwo\r\n"
+        );
+        // A CRLF file without a last line break: lines up to it, and it alone.
+        assert_eq!(
+            apply_suggestion("a\r\nb\r\nc", 2, 3, &crlf).unwrap(),
+            "a\r\nx\r\ny"
+        );
+        assert_eq!(
+            apply_suggestion("a\r\nb\r\nc", 3, 3, &crlf).unwrap(),
+            "a\r\nb\r\nx\r\ny"
         );
     }
 
