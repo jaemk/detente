@@ -1,6 +1,7 @@
 //! The state of resolving a set of unmerged files: each conflict's choice, magic wand results
 //! that can be reverted, and stepping through what is left (CONFLI-3, CONFLI-4).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::git::{self, Repo};
@@ -352,6 +353,38 @@ impl FileResolution {
         }
     }
 
+    /// The 1-based line of the result holding a conflict marker that is not a line of either
+    /// version of the file (CONFLI-8): one left in text written into a conflict's result.
+    /// Only a `<<<<<<<`, `|||||||`, or `>>>>>>>` line counts, as a `=======` alone is often
+    /// text. An open conflict is not looked at, and its lines are counted as our side's.
+    pub fn stray_marker(&self) -> Option<usize> {
+        let markers = |text: String| -> HashSet<String> {
+            (text.lines())
+                .filter(|line| crate::conflict::is_marker(line))
+                .map(str::to_owned)
+                .collect()
+        };
+        let ours = markers(self.regions.iter().map(Region::ours).collect());
+        let theirs = markers(self.regions.iter().map(Region::theirs).collect());
+        let mut line = 1;
+        for region in &self.regions {
+            let Some(result) = region.result() else {
+                line += region.ours().lines().count();
+                continue;
+            };
+            for found in result.lines() {
+                let stray = crate::conflict::is_marker(found)
+                    && !ours.contains(found)
+                    && !theirs.contains(found);
+                if stray {
+                    return Some(line);
+                }
+                line += 1;
+            }
+        }
+        None
+    }
+
     /// The result text, with each open conflict as diff3-style markers.
     pub fn result(&self) -> String {
         let chunks = self
@@ -536,6 +569,32 @@ mod tests {
         assert!(f.set(first, State::Open));
         assert_eq!(f.open().count(), 1);
         assert!(!f.set(1, State::Open), "region 1 is unchanged text");
+    }
+
+    #[test]
+    fn markers_left_in_a_result_are_found() {
+        // The file's own marker-like lines, on both sides, are not stray.
+        let mut f = FileResolution::new(
+            "f".into(),
+            ">>>>>>> kept\nx = 1\nkeep\ny = 1\n",
+            ">>>>>>> kept\nx = 2\nkeep\ny = 2\n",
+            ">>>>>>> kept\nx = 3\nkeep\ny = 3\n",
+        );
+        let (first, second) = {
+            let mut conflicts = f.conflicts();
+            (conflicts.next().unwrap(), conflicts.next().unwrap())
+        };
+        let text = |text: &str| State::Chosen(Choice::Custom(text.into()));
+        f.set(first, State::Chosen(Choice::Ours));
+        f.set(second, text("<<<<<<< ours\ny = 2\n=======\n"));
+        assert_eq!(f.stray_marker(), Some(4));
+        // Counted as our side while the first is open.
+        f.set(first, State::Open);
+        assert_eq!(f.stray_marker(), Some(4));
+        f.set(second, text("y = 2\n=======\n"));
+        assert_eq!(f.stray_marker(), None, "a separator alone is text");
+        f.set(second, text("y = 2\n>>>>>>> kept\n"));
+        assert_eq!(f.stray_marker(), None, "a line the versions have");
     }
 
     #[test]

@@ -91,8 +91,10 @@ waits on NAVIGA-9.
 ## CONFLI-5 Marking resolved
 
 A file whose result has no conflicts left is saved and staged (`git add`; MarkResolved, test
-`mark_resolved_writes_and_stages`). Saving a result that still contains conflict markers
-(CONFLI-8) asks first *(planned)*.
+`mark_resolved_writes_and_stages`). Saving a result that still contains a conflict marker
+(CONFLI-8) asks first: the status names its line, and marking resolved again saves it, unless
+a conflict changed in between (`FileResolution::stray_marker`, test
+`a_result_with_markers_left_is_saved_when_marked_again`).
 
 A work tree file edited by hand (as in CLI-3) is overwritten only when marked resolved a second
 time. One that was also added with git is left as it is.
@@ -120,3 +122,7 @@ for delete/modify, the modified content) instead of a three-way view. They are l
 line range, labels, ours, optional base, and theirs. A marker is exactly seven marker
 characters, then end of line or a space and label; a lone `=======` outside a hunk is text.
 Markers out of order or an unclosed hunk are errors with the line number.
+
+A `<<<<<<<`, `|||||||`, or `>>>>>>>` line in a settled result that is not a line of either
+version of the file is a marker left in it (CONFLI-5); a `=======` line alone is not, as it is
+often text.

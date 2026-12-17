@@ -74,6 +74,12 @@ fn marker(line: &str) -> Option<(Marker, &str)> {
     }
 }
 
+/// Whether `line` is a `<<<<<<<`, `|||||||`, or `>>>>>>>` marker. A `=======` line is left
+/// out: alone, it is often text.
+pub fn is_marker(line: &str) -> bool {
+    marker(line).is_some_and(|(kind, _)| kind != Marker::Separator)
+}
+
 enum State {
     Outside,
     Ours(Conflict),
