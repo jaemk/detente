@@ -1907,6 +1907,9 @@ impl DiffView {
         if !client.is_open(&path)
             && let Ok(text) = std::fs::read_to_string(&file)
         {
+            if self.lsp_opened.as_ref() != Some(&path) {
+                crate::lsp::showing(self.repo.root(), &path, cx);
+            }
             self.lsp_opened = Some(path.clone());
             let (client, path) = (client.clone(), path.clone());
             cx.background_spawn(async move {
@@ -1922,6 +1925,12 @@ impl DiffView {
         }
         self.problems_from = from;
         let text = std::fs::read_to_string(&file).unwrap_or_default();
+        // Only diagnostics of the file as on disk, which the rows show: a code view may have
+        // given the server its unsaved text.
+        if !client.holds(&path, &text) {
+            self.problems.clear();
+            return;
+        }
         let lines: Vec<&str> = text.lines().collect();
         let rows: HashMap<usize, usize> = self
             .diff

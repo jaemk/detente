@@ -567,9 +567,7 @@ impl Client {
             return Ok(());
         };
         let uri = file_uri(&self.root.join(path));
-        let mut hasher = DefaultHasher::new();
-        text.hash(&mut hasher);
-        let hash = hasher.finish();
+        let hash = text_hash(text);
         let mut documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());
         match documents.get_mut(path) {
             None => {
@@ -595,6 +593,15 @@ impl Client {
             Some(_) => {}
         }
         Ok(())
+    }
+
+    /// Whether the server has `path` open with `text`, as [`Client::sync`] last gave it: its
+    /// diagnostics are of that text. Another view of the file may have given it other text.
+    pub fn holds(&self, path: &Path, text: &str) -> bool {
+        let documents = self.documents.lock().unwrap_or_else(|e| e.into_inner());
+        documents
+            .get(path)
+            .is_some_and(|(_, hash)| *hash == text_hash(text))
     }
 
     /// Tells the server `path` is no longer open, when [`Client::sync`] opened it: the server
@@ -1021,5 +1028,13 @@ impl Servers {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
+
+/// What [`Client::sync`] knows a text by.
+fn text_hash(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[cfg(test)]
 mod tests;

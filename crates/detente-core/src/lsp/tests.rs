@@ -140,7 +140,10 @@ fn a_file_is_opened_once_and_sent_again_only_when_changed() {
     client.hover(a, A, 0, WAIT).unwrap();
     client.hover(a, A, 0, WAIT).unwrap();
     let edited = format!("{A}// more\n");
+    assert!(client.holds(a, A));
     client.hover(a, &edited, 0, WAIT).unwrap();
+    assert!(!client.holds(a, A), "another text now");
+    assert!(client.holds(a, &edited));
     // A file of no known language is not sent.
     client.sync(Path::new("notes.txt"), "text").unwrap();
 
@@ -163,6 +166,7 @@ fn a_file_is_opened_once_and_sent_again_only_when_changed() {
     client.close(a).unwrap();
     client.close(a).unwrap();
     assert!(!client.is_open(a));
+    assert!(!client.holds(a, &edited), "not open");
     client.sync(a, A).unwrap();
     // A request after the notifications: the fake has read them once it answers.
     client.hover(a, A, 0, WAIT).unwrap();
