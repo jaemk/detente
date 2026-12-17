@@ -337,6 +337,36 @@ fn findings_are_stepped_and_triaged_with_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn triage_in_the_list_during_a_tour_stays(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let findings = vec![
+        finding(d, Severity::High, "b.rs", 1, false),
+        finding(d, Severity::Low, "b.rs", 2, false),
+    ];
+    run(cx, Command::AddFindings { findings }).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    run(vcx, Command::TourFindings).unwrap();
+
+    // Both triaged in the list while the tour shows the first, then the tour moves on and ends.
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.triage(1, Triage::Accepted, cx).unwrap();
+            ws.triage(2, Triage::Dismissed, cx).unwrap();
+        })
+    });
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.step_tour(1, window, cx)));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.finish_tour(1, cx)))
+        .unwrap();
+    let state: Vec<Triage> = listed(vcx).into_iter().map(|s| s.status).collect();
+    assert_eq!(state, [Triage::Accepted, Triage::Dismissed]);
+}
+
+#[gpui::test]
 fn open_findings_are_toured_and_triaged_by_the_tour(cx: &mut TestAppContext) {
     use detente_core::command::{TourStatus, Verdict};
     cx.update(detente_gui::init);

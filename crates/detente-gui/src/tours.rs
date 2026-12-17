@@ -27,6 +27,9 @@ pub struct Touring {
     pub marks: Vec<(u64, u64)>,
     /// The finding each step is of, in a tour of findings (AGENT-6); empty in other tours.
     pub findings: Vec<u64>,
+    /// The reaction each step's finding was last given, or started from: a step not changed
+    /// since leaves its finding as the findings list has it.
+    synced: Vec<Reaction>,
 }
 
 impl Workspace {
@@ -63,6 +66,7 @@ impl Workspace {
             comment,
             marks: Vec::new(),
             findings: Vec::new(),
+            synced: Vec::new(),
         });
         if first {
             self.show_step(id, window, cx);
@@ -110,6 +114,7 @@ impl Workspace {
             for (reaction, finding) in tour.reactions.iter_mut().zip(&open) {
                 reaction.comment = finding.comment.clone();
             }
+            tour.synced = tour.reactions.clone();
             let text = tour.reactions[0].comment.clone().unwrap_or_default();
             let comment = tour.comment.clone();
             comment.update(cx, |state, cx| state.set_value(text, window, cx));
@@ -118,15 +123,24 @@ impl Workspace {
     }
 
     /// Gives the finding of tour `id`'s step `at` the step's verdict and comment, in a tour of
-    /// findings.
+    /// findings, when they changed since it was last given them.
     fn sync_finding(&mut self, id: u64, at: usize, cx: &mut Context<Self>) {
-        let Some(tour) = self.tours.iter().find(|t| t.id == id) else {
+        let Some(tour) = self.tours.iter_mut().find(|t| t.id == id) else {
             return;
         };
-        let (Some(&finding), Some(reaction)) = (tour.findings.get(at), tour.reactions.get(at))
-        else {
+        let (Some(&finding), Some(reaction), Some(synced)) = (
+            tour.findings.get(at),
+            tour.reactions.get(at),
+            tour.synced.get_mut(at),
+        ) else {
             return;
         };
+        // Unchanged in the tour: what the findings list has, maybe triaged there, stays.
+        if reaction == synced {
+            return;
+        }
+        *synced = reaction.clone();
+        let reaction = reaction.clone();
         let status = match reaction.verdict {
             Some(Verdict::Agree) => Triage::Accepted,
             Some(Verdict::Dismiss) => Triage::Dismissed,
