@@ -187,16 +187,24 @@ fn takes_files_as_git_or_detente_wrote_them() {
         "top\nx = 2\nend\n",
         "top\nx = 3\nend\n",
     );
-    for style in ["merge", "diff3", "zdiff3"] {
-        let dir = conflicted(base, ours, theirs);
-        let d = dir.path();
-        git(
-            d,
-            &["checkout", &format!("--conflict={style}"), "--", "file"],
-        );
-        detente(d).arg("resolve").assert().code(1);
-        // What it just wrote.
-        detente(d).arg("resolve").assert().code(1);
+    // Each side also changed lines git merged without a conflict.
+    let clean = (
+        "1\nk1\nx = 1\nk2\n3\n",
+        "ONE\nk1\nx = 2\nk2\n3\n",
+        "1\nk1\nx = 3\nk2\nTHREE\n",
+    );
+    for (base, ours, theirs) in [(base, ours, theirs), clean] {
+        for style in ["merge", "diff3", "zdiff3"] {
+            let dir = conflicted(base, ours, theirs);
+            let d = dir.path();
+            git(
+                d,
+                &["checkout", &format!("--conflict={style}"), "--", "file"],
+            );
+            detente(d).arg("resolve").assert().code(1);
+            // What it just wrote.
+            detente(d).arg("resolve").assert().code(1);
+        }
     }
 
     // CRLF in the work tree only.
