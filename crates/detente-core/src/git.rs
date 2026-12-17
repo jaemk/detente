@@ -140,13 +140,21 @@ impl Repo {
         };
         match rev {
             None => {
-                let mut files = paths(self.git(&[
+                let args = [
                     "ls-files",
                     "-z",
+                    "-t",
                     "--cached",
                     "--others",
                     "--exclude-standard",
-                ])?);
+                ];
+                // Each entry tagged (`H path`); `S` ones are outside a sparse checkout, not in
+                // the work tree.
+                let listed: Vec<u8> = (self.git(&args)?.split(|b| *b == 0))
+                    .filter(|e| !e.starts_with(b"S "))
+                    .flat_map(|e| e.get(2..).unwrap_or_default().iter().copied().chain([0]))
+                    .collect();
+                let mut files = paths(listed);
                 // Tracked files removed from the work tree are not there to open.
                 for gone in paths(self.git(&["ls-files", "-z", "--deleted"])?) {
                     files.remove(&gone);
@@ -715,6 +723,19 @@ mod tests {
             [".gitignore", "gone.rs", "src/lib.rs"]
         );
         assert!(repo.files(Some("--all")).is_err());
+
+        // Outside a sparse checkout's directories: not in the work tree.
+        std::fs::create_dir(d.join("docs")).unwrap();
+        std::fs::write(d.join("docs/x.md"), "x\n").unwrap();
+        git(&["add", "docs"]);
+        git(&["commit", "-q", "-m", "docs"]);
+        git(&["sparse-checkout", "set", "src"]);
+        assert!(!d.join("docs/x.md").exists());
+        assert_eq!(
+            names(repo.files(None).unwrap()),
+            [".gitignore", "new.rs", "src/lib.rs"],
+            "docs/x.md is outside it"
+        );
     }
 
     #[test]
