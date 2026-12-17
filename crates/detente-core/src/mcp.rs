@@ -253,12 +253,34 @@ impl<'a> Server<'a> {
         self
     }
 
-    /// The reply to one JSON-RPC message; `None` for notifications.
+    /// The reply to one JSON-RPC message, or to each of a batch of them; `None` for
+    /// notifications.
     pub fn handle(&mut self, line: &str) -> Option<Value> {
         let message: Value = match serde_json::from_str(line) {
             Ok(message) => message,
             Err(e) => return Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
         };
+        match message {
+            Value::Array(batch) if batch.is_empty() => Some(error(
+                Value::Null,
+                -32600,
+                "invalid request: an empty batch",
+            )),
+            Value::Array(batch) => {
+                let replies: Vec<Value> = (batch.into_iter())
+                    .filter_map(|message| self.handle_message(message))
+                    .collect();
+                (!replies.is_empty()).then_some(Value::Array(replies))
+            }
+            message => self.handle_message(message),
+        }
+    }
+
+    /// The reply to the JSON-RPC message `message`; `None` for a notification.
+    fn handle_message(&mut self, message: Value) -> Option<Value> {
+        if !message.is_object() {
+            return Some(error(Value::Null, -32600, "invalid request: not an object"));
+        }
         let id = message.get("id").cloned()?;
         let method = message.get("method").and_then(Value::as_str).unwrap_or("");
         let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -2589,6 +2611,33 @@ mod tests {
         assert_eq!(out[0]["id"], 1);
         assert_eq!(out[1]["error"]["code"], -32700);
         assert_eq!(out[2]["id"], 2, "the server went on");
+    }
+
+    #[test]
+    fn batches_are_answered_together() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let ping = |id: u64| json!({"jsonrpc": "2.0", "id": id, "method": "ping"});
+        let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let batch = json!([ping(1), note, ping(2)]).to_string();
+        let replies = server.handle(&batch).unwrap();
+        let ids: Vec<&Value> = replies
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["id"])
+            .collect();
+        assert_eq!(ids, [&json!(1), &json!(2)]);
+        assert_eq!(
+            server.handle(&json!([note]).to_string()),
+            None,
+            "notifications only"
+        );
+        let empty = server.handle("[]").unwrap();
+        assert_eq!(empty["error"]["code"], -32600);
+        let odd = server.handle(&json!([5]).to_string()).unwrap();
+        assert_eq!(odd[0]["error"]["code"], -32600);
     }
 
     #[test]
