@@ -205,6 +205,7 @@ impl DiffView {
         }
         let path = self.path().to_string_lossy().into_owned();
         let new = new_thread(&path, &self.diff.rows[rows.clone()], &body)?;
+        let sent_body = body;
         self.sending = true;
         self.sync_error = None;
         self.notice = None;
@@ -239,7 +240,9 @@ impl DiffView {
                             });
                             pull.threads.push(thread);
                         }
-                        if this.drafting == Some(rows) {
+                        // Closed only while it holds what was posted: text typed while it
+                        // was sent stays, in the box still open.
+                        if this.drafting == Some(rows) && this.draft_text(cx).trim() == sent_body {
                             this.drafting = None;
                             this.draft
                                 .update(cx, |state, cx| state.set_value("", window, cx));

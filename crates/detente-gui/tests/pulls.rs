@@ -1585,6 +1585,21 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
             ("deletePullRequestReview", &json!({"review": "PRR_1"})),
         ]
     );
+    drop(sent);
+
+    // Text typed while the comment is sent stays, in the box still open.
+    vcx.simulate_keystrokes("alt-c");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_draft_text("one", window, cx)));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_draft(false, window, cx)))
+        .unwrap();
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_draft_text("one\ntwo", window, cx)));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert_eq!(d.pull.as_ref().unwrap().threads.len(), 4, "posted");
+        assert!(d.drafting.is_some());
+        assert_eq!(d.draft_text(cx), "one\ntwo");
+    });
 }
 
 #[gpui::test]
@@ -1880,11 +1895,19 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     let (summaries, text, error) = state(vcx);
     assert_eq!(summaries[1], "me commented");
     assert_eq!((text.as_str(), error), ("", None));
-    let sent = sent.lock().unwrap();
-    assert_eq!(
-        sent.last().unwrap()["variables"],
-        json!({"pull": "PR_12", "body": "Looks good."})
-    );
+    let last = sent.lock().unwrap().last().unwrap()["variables"].clone();
+    assert_eq!(last, json!({"pull": "PR_12", "body": "Looks good."}));
+
+    // Text typed while a comment is sent stays in the box.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("First.", window, cx)));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)))
+        .unwrap();
+    let typed = "First.\n\nSecond.";
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(typed, window, cx)));
+    vcx.run_until_parked();
+    let (summaries, text, _) = state(vcx);
+    assert_eq!(summaries.len(), 3, "posted");
+    assert_eq!(text, typed);
 }
 
 #[gpui::test]
