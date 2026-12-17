@@ -117,11 +117,18 @@ Secondary-clicking an identifier in a row opens its definition in a code view wi
 `MERGE_HEAD`), and the result the work tree. The conflict view stays as it was. References,
 peek, and find *(planned)*.
 
-## CONFLI-7 Non-text conflicts *(planned)*
+## CONFLI-7 Non-text conflicts
 
-Delete/modify, rename/rename, binary, and submodule conflicts offer a choice of side (and,
-for delete/modify, the modified content) instead of a three-way view. They are listed as
-"not text" in the file list (CONFLI-1): a warning icon, with the reason in its tooltip.
+Delete/modify, rename/rename, binary, symbolic link, and submodule conflicts offer a choice of
+side instead of a three-way view. They are listed after the text files (CONFLI-1) with a warning
+icon, the reason in its tooltip (deleted on our side and changed on theirs, changed on our side
+and deleted on theirs, only on one side, deleted on both, a binary file, a symbolic link, a
+submodule), and Ours and Theirs buttons. A button keeps that side's version as it is (its
+index entry, written to the work tree) or, when that side has none, deletes the file, and stages
+the result at once (`Repo::keep`); a rename/rename conflict is settled one path at a time.
+Continue waits until each has a side kept. An agent keeps a side with `resolve_conflict`
+(AGENT-8), taking `ours` or `theirs` for the file's one conflict, 0
+(`crates/detente-core/src/git.rs`, `crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-8 Conflict markers
 

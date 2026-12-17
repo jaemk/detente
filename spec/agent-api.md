@@ -220,7 +220,10 @@ on, ours, base, theirs, what settled it, and its result), the files that are not
 status line. `resolve_conflict` settles a conflict there as the toolbar or result editor would
 (a side, both in either order, the base, the magic wand, or text), or reopens it, without
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
-one the wand cannot merge, and one whose result the user is editing. Conflict windows have no
+one the wand cannot merge, and one whose result the user is editing. For a file that is not
+text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
+refusing any other take. The window reads the index again before each of these commands
+(CONFLI-1). Conflict windows have no
 activity list, so neither is listed in one (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`

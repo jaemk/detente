@@ -149,7 +149,7 @@ fn reports_delete_modify_conflicts() {
         .arg("resolve")
         .assert()
         .code(2)
-        .stderr(predicate::str::starts_with("error: file: git show :2:file"));
+        .stderr("error: file: deleted on our side and changed on theirs; keep a side with git\n");
 }
 
 const EDITED: &str = "edited by hand, so left as it is; --force overwrites it";

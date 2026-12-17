@@ -344,7 +344,8 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool) -> ExitCode {
         session.other.retain(|(p, _)| wanted.contains(p));
     }
     for (path, error) in &session.other {
-        eprintln!("error: {}: {error}", path.display());
+        let reason = &error.message;
+        eprintln!("error: {}: {reason}; keep a side with git", path.display());
         failed = true;
     }
     let mut out = std::io::stdout().lock();
