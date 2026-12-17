@@ -71,10 +71,17 @@ fn opening_another_repository_lists_its_pull_requests(cx: &mut TestAppContext) {
         dir
     };
     let (a, b) = (repo("a"), repo("b"));
+    let searched = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = searched.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(|| {
-            Ok(Client::new(Box::new(|_: Value| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                if let Some(q) = body["variables"]["q"].as_str() {
+                    record.lock().unwrap().push(q.to_owned());
+                    return Ok(json!({"data": {"search": {"nodes": []}}}));
+                }
                 Ok(json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}))
             })))
         })));
@@ -106,6 +113,17 @@ fn opening_another_repository_lists_its_pull_requests(cx: &mut TestAppContext) {
     assert_eq!(listed(vcx).as_deref(), Some("o/a"));
     show(vcx, b.path());
     assert_eq!(listed(vcx).as_deref(), Some("o/b"), "listed, not closed");
+
+    // A search of one repository's list that another list replaced is not sent.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
+    show(vcx, a.path());
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    vcx.run_until_parked();
+    let searched = searched.lock().unwrap();
+    assert_eq!(searched.len(), 1, "{searched:?}");
+    assert!(searched[0].contains("repo:o/a"), "{searched:?}");
 }
 
 #[gpui::test]
