@@ -2347,6 +2347,38 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
     set(vcx, now).unwrap();
     vcx.run_until_parked();
     assert!(tree_focused(vcx), "the tree keeps the focus");
+
+    // One of new panes, the old ones gone, is focused: views open in it.
+    let Ok(Outcome::Opened { view: b, .. }) =
+        run(vcx, Target::Focused, open(d, "b.rs", None, None))
+    else {
+        panic!("not opened");
+    };
+    vcx.update(|_, cx| workspace.update(cx, |ws, _| ws.touched()));
+    set(
+        vcx,
+        row(vec![pane(None, &[1], None), pane(None, &[b], None)]),
+    )
+    .unwrap();
+    vcx.run_until_parked();
+    assert!(tree_focused(vcx), "the tree keeps the focus");
+    let focused = layout(vcx).1;
+    let panes: Vec<u64> =
+        vcx.update(|_, cx| workspace.read(cx).panes().iter().map(|p| p.id).collect());
+    assert!(panes.contains(&focused), "{focused} in {panes:?}");
+    run(vcx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+
+    // So is another when the agent closes the focused one's last view.
+    vcx.update(|_, cx| workspace.update(cx, |ws, _| ws.touched()));
+    let shown = vcx.update(|_, cx| workspace.read(cx).shown()).unwrap();
+    run(vcx, Target::Focused, Command::Close { view: shown }).unwrap();
+    vcx.run_until_parked();
+    assert!(tree_focused(vcx), "the tree keeps the focus");
+    let focused = layout(vcx).1;
+    let panes: Vec<u64> =
+        vcx.update(|_, cx| workspace.read(cx).panes().iter().map(|p| p.id).collect());
+    assert_eq!(panes, [focused]);
+    assert!(vcx.update(|_, cx| workspace.read(cx).shown()).is_some());
 }
 
 #[gpui::test]
