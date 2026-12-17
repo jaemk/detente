@@ -1,13 +1,16 @@
-//! What an agent reads and settles in a conflict window (AGENT-8): the windows open, found by
-//! their repository, each conflict's sides and state, and settling one.
+//! What an agent reads and does in a conflict window (AGENT-8): the windows open, found by
+//! their repository, each conflict's sides and state, settling one, marking a file resolved,
+//! and the operation's steps.
 
 use std::path::Path;
 
-use detente_core::command::{ConflictFile, ConflictState, NotText, Outcome, Settled, Take};
+use detente_core::command::{
+    ConflictFile, ConflictState, NotText, OperationStep, Outcome, Settled, Take,
+};
 use detente_core::resolution::{Choice, Cursor, Region, State};
 use gpui::{App, Context, Entity, Global, WeakEntity};
 
-use super::ConflictView;
+use super::{ConflictView, Step};
 
 /// The conflict views made, to find a repository's.
 #[derive(Default)]
@@ -91,6 +94,7 @@ impl ConflictView {
             files,
             other,
             status: self.status.clone(),
+            running: self.busy,
         }
     }
 
@@ -107,12 +111,7 @@ impl ConflictView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let shown = path.display();
-        let Some(file) = self.session.files.iter().position(|f| f.path == path) else {
-            if let Some((_, error)) = self.session.other.iter().find(|(p, _)| p == path) {
-                return Err(format!("{shown} is not a text conflict: {error}"));
-            }
-            return Err(format!("{shown} is not an unmerged file here"));
-        };
+        let file = self.file_of(path)?;
         let resolution = &self.session.files[file];
         let mut conflicts = (resolution.regions.iter().enumerate()).filter_map(|(i, r)| match r {
             Region::Conflict { conflict, .. } => Some((i, conflict)),
@@ -155,6 +154,52 @@ impl ConflictView {
         self.go(Some(at));
         self.set(state);
         cx.notify();
+        Ok(())
+    }
+
+    /// The index of unmerged text file `path` (relative to the repository).
+    fn file_of(&self, path: &Path) -> Result<usize, String> {
+        if let Some(file) = self.session.files.iter().position(|f| f.path == path) {
+            return Ok(file);
+        }
+        let shown = path.display();
+        match self.session.other.iter().find(|(p, _)| p == path) {
+            Some((_, error)) => Err(format!("{shown} is not a text conflict: {error}")),
+            None => Err(format!("{shown} is not an unmerged file here")),
+        }
+    }
+
+    /// Shows `path` and marks it resolved as the user would (CONFLI-5): written and staged when
+    /// no conflict of it is open, and a file edited by hand only when marked a second time.
+    /// Refused with the status, which says why.
+    pub fn mark_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
+        let file = self.file_of(path)?;
+        self.select_file(file);
+        let marked = self.mark_file(file);
+        cx.notify();
+        marked
+    }
+
+    /// Continues, skips, or aborts the operation in progress as the user would (GITOPS-6),
+    /// except that skipping and aborting run without asking. Refused with the status, which
+    /// says why; otherwise the step runs off the UI thread, and `running` is set until it ends.
+    pub fn run_step(&mut self, step: OperationStep, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.busy {
+            return Err("a step is still running".into());
+        }
+        let step = match step {
+            OperationStep::Continue => Step::Continue,
+            OperationStep::Skip => Step::Skip,
+            OperationStep::Abort => Step::Abort,
+        };
+        // Asked for, so not asked again.
+        self.confirming = Some(step);
+        self.step(step, cx);
+        cx.notify();
+        if !self.busy {
+            self.confirming = None;
+            return Err(self.status.clone());
+        }
         Ok(())
     }
 }

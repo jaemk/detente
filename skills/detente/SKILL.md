@@ -155,8 +155,10 @@ detente's conflict window rather than editing the markers yourself:
 - `get_conflicts` opens the repository's conflict window and reads each file's conflicts: ours,
   base, theirs, and what settled each.
 - `resolve_conflict`: `{"path": "src/lib.rs", "conflict": 0, "take": "theirs"}` settles one in
-  the window for the user to review; `"text"` gives the result instead. The user marks files
-  resolved and continues the operation there.
+  the window for the user to review; `"text"` gives the result instead.
+- `mark_resolved` writes and stages a file once the user has reviewed it, or asked you to.
+- `step_operation`: `{"step": "continue"}` continues the operation; poll `get_conflicts` until
+  `running` is false. `skip` and `abort` lose the resolutions: only when the user asks.
 
 ## Finish
 

@@ -41,7 +41,10 @@ pub async fn run(
     mut request: Request,
     cx: &mut AsyncApp,
 ) -> Result<Outcome, String> {
-    if let Command::GetConflicts { repo } | Command::ResolveConflict { repo, .. } = &request.command
+    if let Command::GetConflicts { repo }
+    | Command::ResolveConflict { repo, .. }
+    | Command::MarkResolved { repo, .. }
+    | Command::StepOperation { repo, .. } = &request.command
     {
         open_conflicts(repo, cx).await?;
     }
@@ -620,6 +623,21 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             let path = within(&repo, &path)?;
             view.update(cx, |view, cx| {
                 view.take(&path, conflict, take, text, cx)?;
+                Ok(view.conflicts_state())
+            })
+        }
+        Command::MarkResolved { repo, path } => {
+            let (repo, view) = conflict_view(&repo, cx)?;
+            let path = within(&repo, &path)?;
+            view.update(cx, |view, cx| {
+                view.mark_path(&path, cx)?;
+                Ok(view.conflicts_state())
+            })
+        }
+        Command::StepOperation { repo, step } => {
+            let (_, view) = conflict_view(&repo, cx)?;
+            view.update(cx, |view, cx| {
+                view.run_step(step, cx)?;
                 Ok(view.conflicts_state())
             })
         }
