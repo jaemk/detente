@@ -1611,6 +1611,22 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         assert!(d.drafting.is_some());
         assert_eq!(d.draft_text(cx), "one\ntwo");
     });
+
+    // Text posted while another file is shown is not kept to post again.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_draft(false, window, cx)))
+        .unwrap();
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| d.show_file(Path::new("b.rs"), None, window, cx))
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert_eq!(d.pull.as_ref().unwrap().threads.len(), 5, "posted");
+        assert!(d.drafting.is_none());
+        assert_eq!(d.draft_text(cx), "");
+        assert_eq!(d.notice, None);
+    });
 }
 
 #[gpui::test]

@@ -241,11 +241,18 @@ impl DiffView {
                             pull.threads.push(thread);
                         }
                         // Closed only while it holds what was posted: text typed while it
-                        // was sent stays, in the box still open.
-                        if this.drafting == Some(rows) && this.draft_text(cx).trim() == sent_body {
+                        // was sent stays, in the box still open. Kept when another file
+                        // showed meanwhile, it is not kept to be posted again.
+                        let kept = this.drafting.is_none();
+                        if (kept || this.drafting == Some(rows))
+                            && this.draft_text(cx).trim() == sent_body
+                        {
                             this.drafting = None;
                             this.draft
                                 .update(cx, |state, cx| state.set_value("", window, cx));
+                            if kept && this.notice.as_deref() == Some(super::KEPT_DRAFT) {
+                                this.notice = None;
+                            }
                         }
                         this.lay_out();
                         this.refocus(window, cx);
