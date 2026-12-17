@@ -2565,6 +2565,16 @@ impl CodeView {
         let last = text.matches('\n').count();
         let visual = self.vim.last_visual;
         let first_line = self.first_line;
+        // A conflict's result editor has only its own lines of the file.
+        let outside = |address: vim::Address| match address {
+            vim::Address::Line(line) if line < first_line || line > first_line + last => Some(line),
+            _ => None,
+        };
+        let outside = range.and_then(|(a, b)| outside(a).or(outside(b)));
+        if let Some(line) = outside.filter(|_| self.scratch) {
+            self.status = format!("line {} is not in the result being edited", line + 1);
+            return;
+        }
         let resolve = |address: vim::Address| match address {
             vim::Address::Line(line) => Some(line.saturating_sub(first_line).min(last)),
             vim::Address::Current => Some(cursor),
