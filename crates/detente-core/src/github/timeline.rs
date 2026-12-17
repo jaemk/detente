@@ -154,15 +154,21 @@ impl TimelineItem {
     }
 }
 
-/// The overview fields read with the first page (labels, reviewers, checks).
+/// The overview fields read with the first page (labels, reviewers, the first page of checks).
 pub(super) const OVERVIEW_FIELDS: &str = "
       labels(first: 100) { nodes { name color } }
       reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login name } ... on Team { name } } } }
       latestReviews(first: 100) { nodes { author { login ... on User { name } } state } }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
-        __typename
-        ... on CheckRun { name conclusion status detailsUrl }
-        ... on StatusContext { context state targetUrl } } } } } } }";
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
+        pageInfo { hasNextPage endCursor }
+        nodes { __typename
+          ... on CheckRun { name conclusion status detailsUrl }
+          ... on StatusContext { context state targetUrl } } } } } } }";
+
+/// The fields of a check, a node of a commit's `statusCheckRollup.contexts`.
+pub(super) const CHECK_FIELDS: &str = "__typename
+          ... on CheckRun { name conclusion status detailsUrl }
+          ... on StatusContext { context state targetUrl }";
 
 /// A page of timeline items, after cursor `$timelineAfter`.
 pub(super) const TIMELINE_FIELDS: &str = "
@@ -251,10 +257,22 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
     all
 }
 
-/// The head commit's combined check state and its checks.
+/// The head commit's combined check state and its first page of checks.
 pub(super) fn checks(node: &Value) -> (Option<String>, Vec<Check>) {
     let rollup = &node["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
-    let checks = nodes(&rollup["contexts"])
+    (lower(&rollup["state"]), check_page(&rollup["contexts"]))
+}
+
+/// The head commit's oid and the cursor after the first page of its checks, when it has more.
+pub(super) fn more_checks(node: &Value) -> Option<(&Value, &Value)> {
+    let commit = &node["commits"]["nodes"][0]["commit"];
+    let info = &commit["statusCheckRollup"]["contexts"]["pageInfo"];
+    (info["hasNextPage"].as_bool() == Some(true)).then_some((&commit["oid"], &info["endCursor"]))
+}
+
+/// The checks of a page of a commit's `statusCheckRollup.contexts`.
+pub(super) fn check_page(contexts: &Value) -> Vec<Check> {
+    nodes(contexts)
         .filter_map(|c| match c["__typename"].as_str()? {
             "CheckRun" => Some(Check {
                 name: c["name"].as_str()?.to_owned(),
@@ -269,8 +287,7 @@ pub(super) fn checks(node: &Value) -> (Option<String>, Vec<Check>) {
             }),
             _ => None,
         })
-        .collect();
-    (lower(&rollup["state"]), checks)
+        .collect()
 }
 
 /// The timeline items of a page, skipping ones it does not know (and pending reviews).
