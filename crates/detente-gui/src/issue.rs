@@ -1,7 +1,7 @@
 //! An issue read in the list panel (REVIEW-1): its description and comments as Markdown, and a
 //! box to comment, so it needs no browser.
 
-use detente_core::github::{self, Event, Issue};
+use detente_core::github::{self, Event, Issue, TimelineItem};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
@@ -33,6 +33,22 @@ pub struct ShownIssue {
     pub changing: bool,
     /// Counts reads, so a read another one replaced is dropped.
     pub read_id: u64,
+    /// Comments posted while it was read: the read may be from before them.
+    posted: Vec<TimelineItem>,
+}
+
+/// The id of `item` when it is a comment.
+fn comment_id(item: &TimelineItem) -> Option<&str> {
+    match &item.event {
+        Event::Comment { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+/// Whether `comments` has the comment `item`.
+fn has_comment(comments: &[TimelineItem], item: &TimelineItem) -> bool {
+    let id = comment_id(item);
+    id.is_some() && comments.iter().any(|c| comment_id(c) == id)
 }
 
 impl Workspace {
@@ -77,6 +93,7 @@ impl Workspace {
             picking: false,
             changing: false,
             read_id: 0,
+            posted: Vec::new(),
         });
         self.read_issue(cx);
     }
@@ -124,11 +141,19 @@ impl Workspace {
                         if let Some(row) = row {
                             row.state = issue.state.clone();
                             row.labels = issue.labels.clone();
-                            row.comments = issue.comments.len() as u64;
                         }
                         if let Some(shown) = this.shown_issue(number) {
+                            let mut issue = issue;
+                            // Read from before a comment was posted: it still shows.
+                            for item in shown.posted.drain(..) {
+                                if !has_comment(&issue.comments, &item) {
+                                    issue.comments.push(item);
+                                }
+                            }
+                            let comments = issue.comments.len() as u64;
                             shown.issue = Some(issue);
                             shown.repo_labels = labels;
+                            this.set_row_comments(number, comments);
                         }
                     }
                     Err(error) => shown.error = Some(error),
@@ -271,21 +296,24 @@ impl Workspace {
                 shown.posting = false;
                 match posted {
                     Ok(comment) => {
-                        if let Some(issue) = shown.issue.as_mut() {
-                            issue.comments.push(comment);
+                        // A read running now may be from before it.
+                        if shown.loading {
+                            shown.posted.push(comment.clone());
                         }
+                        // A read that ended meanwhile may have it already.
+                        let comments = shown.issue.as_mut().map(|issue| {
+                            if !has_comment(&issue.comments, &comment) {
+                                issue.comments.push(comment);
+                            }
+                            issue.comments.len() as u64
+                        });
                         // Emptied only while it holds what was posted, not what was typed since.
                         let reply = shown.reply.clone();
                         if reply.read(cx).value().trim() == body {
                             reply.update(cx, |state, cx| state.set_value("", window, cx));
                         }
-                        let row = this
-                            .pull_list
-                            .as_mut()
-                            .and_then(|l| l.search.as_mut())
-                            .and_then(|s| s.items.iter_mut().find(|i| i.number == number));
-                        if let Some(row) = row {
-                            row.comments += 1;
+                        if let Some(comments) = comments {
+                            this.set_row_comments(number, comments);
                         }
                     }
                     Err(error) => shown.error = Some(format!("not posted: {error}")),
@@ -294,6 +322,16 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Shows `comments` as the count of comments of issue `number`'s row in the search results.
+    fn set_row_comments(&mut self, number: u64, comments: u64) {
+        let row = (self.pull_list.as_mut())
+            .and_then(|l| l.search.as_mut())
+            .and_then(|s| s.items.iter_mut().find(|i| i.number == number));
+        if let Some(row) = row {
+            row.comments = comments;
+        }
     }
 
     /// Keeps what is written in the shown issue's box, to give it back when the issue is shown

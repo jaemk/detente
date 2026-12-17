@@ -669,6 +669,36 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     });
     assert_eq!(comments, 2, "the row counts the posted comment");
 
+    // A read of the issue racing a post (the read here is from before it) neither loses the
+    // comment nor shows it twice.
+    for read_first in [true, false] {
+        vcx.update(|window, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let reply = list.issue.as_ref().unwrap().reply.clone();
+            reply.update(cx, |state, cx| state.set_value("Again", window, cx));
+            ws.update(cx, |ws, cx| {
+                if read_first {
+                    ws.read_issue(cx);
+                }
+                ws.post_issue_comment(window, cx);
+                if !read_first {
+                    ws.read_issue(cx);
+                }
+            });
+        });
+        vcx.run_until_parked();
+        assert_eq!(
+            issue(vcx).unwrap().1,
+            ["Same here", "Again"],
+            "read first: {read_first}"
+        );
+        let comments = vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            list.search.as_ref().unwrap().items[0].comments
+        });
+        assert_eq!(comments, 2);
+    }
+
     // Closing, reopening, and labeling change it on GitHub and read it again.
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
