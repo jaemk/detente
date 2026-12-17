@@ -2480,7 +2480,7 @@ impl CodeView {
                 let last = last_line(&self.editor.read(cx).text().to_string());
                 let to = Location {
                     path: self.location.path.clone(),
-                    line: line.min(last),
+                    line: self.text_line(line).min(last),
                     column,
                 };
                 self.navigate(to, window, cx);
@@ -2564,8 +2564,9 @@ impl CodeView {
         let cursor = line_of(self.editor.read(cx).cursor());
         let last = text.matches('\n').count();
         let visual = self.vim.last_visual;
+        let first_line = self.first_line;
         let resolve = |address: vim::Address| match address {
-            vim::Address::Line(line) => Some(line.min(last)),
+            vim::Address::Line(line) => Some(line.saturating_sub(first_line).min(last)),
             vim::Address::Current => Some(cursor),
             vim::Address::Last => Some(last),
             vim::Address::VisualStart => visual.map(|v| line_of(v.anchor.min(v.head))),
