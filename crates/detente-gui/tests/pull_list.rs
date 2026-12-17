@@ -699,6 +699,22 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         assert_eq!(comments, 2);
     }
 
+    // A comment posted while the issue was left is not kept to be posted again.
+    vcx.update(|window, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let reply = list.issue.as_ref().unwrap().reply.clone();
+        reply.update(cx, |state, cx| state.set_value("Bye", window, cx));
+        ws.update(cx, |ws, cx| {
+            ws.post_issue_comment(window, cx);
+            ws.close_issue(window, cx);
+        });
+    });
+    assert!(vcx.update(|_, cx| !ws.read(cx).issue_drafts.is_empty()));
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| ws.read(cx).issue_drafts.is_empty()));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+
     // Closing, reopening, and labeling change it on GitHub and read it again.
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
