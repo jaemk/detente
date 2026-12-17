@@ -845,6 +845,36 @@ fn open_in_github_opens_the_selected_lines_at_the_commit(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_click_on_a_tab_strip_gives_its_pane_the_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let secondary = detente_gui::SECONDARY;
+    // b.rs in a pane on the right; the keys back in a.rs, on the left.
+    vcx.simulate_keystrokes(&format!("{secondary}-\\ {secondary}-k {secondary}-left"));
+    vcx.run_until_parked();
+    assert_eq!(layout(vcx).1, 1);
+
+    // A click right of the right pane's tabs.
+    let strip = vcx.debug_bounds("tabs-2").expect("the tab strip");
+    let at = gpui::point(strip.right() - gpui::px(4.), strip.center().y);
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(layout(vcx).1, 2);
+    let b = vcx.update(|_, cx| w.workspace.read(cx).view(2).unwrap().clone());
+    let keys = vcx.update(|window, cx| {
+        let editor = b.read(cx).editor.clone();
+        gpui::Focusable::focus_handle(editor.read(cx), cx).contains_focused(window, cx)
+    });
+    assert!(keys, "b.rs has the keys");
+}
+
+#[gpui::test]
 fn keys_split_and_close_panes(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
