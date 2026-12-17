@@ -111,7 +111,14 @@ impl Repo {
     /// The commit `rev` names: its abbreviated hash and message.
     pub fn commit(&self, rev: &str) -> Option<Commit> {
         let out = self
-            .git(&["show", "-s", "--format=%h%n%B", "--end-of-options", rev])
+            .git(&[
+                "show",
+                "-s",
+                "--no-show-signature",
+                "--format=%h%n%B",
+                "--end-of-options",
+                rev,
+            ])
             .ok()?;
         let out = String::from_utf8_lossy(&out);
         let (hash, message) = out.split_once('\n')?;
@@ -531,6 +538,26 @@ mod tests {
         assert_eq!(commit.message, "fix the parser\n\nIt skipped blank lines.");
         assert_eq!(commit.subject(), "fix the parser");
         assert_eq!(repo.commit("nope"), None);
+
+        // A signed commit, with its signature shown by `git log` and `git show`.
+        let key = d.join(".key");
+        let ok = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "t", "-f"])
+            .arg(&key)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "ssh-keygen");
+        git(&["config", "gpg.format", "ssh"]);
+        git(&["config", "user.signingKey", key.to_str().unwrap()]);
+        git(&["config", "log.showSignature", "true"]);
+        git(&["commit", "-q", "-S", "--allow-empty", "-m", "signed"]);
+        let commit = repo.commit("HEAD").unwrap();
+        assert!(
+            commit.hash.chars().all(|c| c.is_ascii_hexdigit()),
+            "{commit:?}"
+        );
+        assert_eq!(commit.message, "signed");
 
         assert!(is_parent_of("HEAD~1^", "HEAD~1"));
         assert!(is_parent_of("abc~", "abc"));

@@ -86,7 +86,17 @@ impl Repo {
         ];
         self.text(&[&branches[..], &["refs/heads"]].concat())
             .and_then(|names| names.lines().next().map(str::to_owned))
-            .or_else(|| self.text(&["log", "-1", "--format=%h %s", rev, "--"]))
+            .or_else(|| {
+                let log = [
+                    "log",
+                    "-1",
+                    "--no-show-signature",
+                    "--format=%h %s",
+                    rev,
+                    "--",
+                ];
+                self.text(&log)
+            })
     }
 
     /// The trimmed output of `git ARGS`, when it succeeds with any.
