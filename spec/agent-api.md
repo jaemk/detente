@@ -211,8 +211,19 @@ a thread, by its id, in the pending review (starting one when there is none), an
 change goes back. Each adds `reply #N PATH:LINE` or `resolve #N PATH:LINE` to the activity list
 as the agent's once GitHub has it. They are refused when the pull request is not shown or has no
 such thread, and a reply while a comment or review is being sent
-(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). Not yet: conflict
-resolution and operations.
+(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`).
+
+`get_conflicts` (command and MCP tool) reads a repository's conflicts from its conflict window
+(CONFLI-1), opening one when none is open, and is refused when it has no unmerged files: the
+operation in progress, the open count, each file's conflicts (number, the result line it starts
+on, ours, base, theirs, what settled it, and its result), the files that are not text, and the
+status line. `resolve_conflict` settles a conflict there as the toolbar or result editor would
+(a side, both in either order, the base, the magic wand, or text), or reopens it, without
+writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
+one the wand cannot merge, and one whose result the user is editing. Conflict windows have no
+activity list, so neither is listed in one (`crates/detente-gui/tests/conflicts.rs`,
+`crates/detente-core/src/mcp.rs`). Not yet: marking files resolved and operations from the
+agent.
 
 ## AGENT-9 User to agent
 

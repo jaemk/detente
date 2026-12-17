@@ -147,6 +147,17 @@ The pending result repeats this in its `next` field.
   only when the user asks, or agreed the change fixed it.
 - `submit_review` publishes the review. Call it only when the user asks you to.
 
+## Merge conflicts
+
+When a merge, rebase, cherry-pick, or revert stops on conflicts, show them to the user in
+detente's conflict window rather than editing the markers yourself:
+
+- `get_conflicts` opens the repository's conflict window and reads each file's conflicts: ours,
+  base, theirs, and what settled each.
+- `resolve_conflict`: `{"path": "src/lib.rs", "conflict": 0, "take": "theirs"}` settles one in
+  the window for the user to review; `"text"` gives the result instead. The user marks files
+  resolved and continues the operation there.
+
 ## Finish
 
 When the task is done, end the session; the window stays, marked disconnected:
