@@ -94,6 +94,42 @@ fn cells_are_highlighted_by_the_file_s_language(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn settled_regions_are_labelled_with_what_settled_them() {
+    let mut f = FileResolution::new(
+        "f".into(),
+        "a\n-\nb\n-\nc\n-\nd d\n-\ne\n",
+        "A\n-\nb\n-\nC\n-\nD d\n-\ne1\n",
+        "a\n-\nB\n-\nC\n-\nd D\n-\ne2\n",
+    );
+    let labels = |f: &FileResolution| -> Vec<Option<&'static str>> {
+        f.regions.iter().map(conflicts::settled_by).collect()
+    };
+    assert_eq!(
+        labels(&f).into_iter().flatten().collect::<Vec<_>>(),
+        [
+            "only ours changed",
+            "only theirs changed",
+            "same on both sides"
+        ],
+        "open conflicts and unchanged text have none"
+    );
+    f.magic_wand();
+    let last = f.conflicts().last().unwrap();
+    f.set(last, State::Chosen(Choice::TheirsThenOurs));
+    let labels = labels(&f);
+    let conflicts: Vec<_> = f.conflicts().map(|i| labels[i]).collect();
+    assert_eq!(
+        conflicts,
+        [
+            Some("magic wand: merged by words"),
+            Some("took theirs, then ours")
+        ]
+    );
+    f.set(last, State::Chosen(Choice::Custom("e\n".into())));
+    assert_eq!(conflicts::settled_by(&f.regions[last]), Some("edited"));
+}
+
+#[test]
 fn collapsed_text_numbers_the_lines_it_shows() {
     let text: String = (0..10).map(|i| format!("{i}\n")).collect();
     assert_eq!(display_numbers("a\nb\n", false, 4), [Some(5), Some(6)]);

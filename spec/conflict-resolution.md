@@ -41,8 +41,10 @@ e.g. ours changes a parameter's type and theirs changes the return type on the s
 
 In the GUI one action (MagicWand) applies the wand to every unmerged file and reports how many
 conflicts it settled and how many remain. Each settled region stays marked as automatically
-resolved and can be reverted to a conflict (Reopen); showing which rule settled it (`How`)
-*(planned)*.
+resolved and can be reverted to a conflict (Reopen). A settled region's result cell is labelled
+with what settled it (`conflicts::settled_by`): the merge's rule (`How`: only ours changed, only
+theirs changed, same on both sides), the magic wand, or the choice taken or edit made
+(`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-4 Stepping through conflicts
 

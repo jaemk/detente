@@ -33,7 +33,7 @@ Ours, the result, and theirs side by side in one scroll, ours and theirs headed 
 
 ![The conflict view with three regions, each shown as ours, the result, and theirs](images/conflicts.png)
 
-After the magic wand (`secondary-shift-m`), the region whose two sides changed different parts of a line is settled, and the status line reports what is left:
+After the magic wand (`secondary-shift-m`), the region whose two sides changed different parts of a line is settled, and the status line reports what is left. Each settled region's result is labelled with what settled it: only one side changed it, both made the same change, the magic wand, or the side taken or edit made:
 
 ![The conflict view after the magic wand settled one region](images/conflicts-wand.png)
 

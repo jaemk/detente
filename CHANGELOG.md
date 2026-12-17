@@ -12,6 +12,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Agent tools `get_conflicts` and `resolve_conflict`: read a repository's merge conflicts from its conflict window, opening one when none is open, and settle one there with a side, both sides, the base, the magic wand, or text.
 - Agent tools `mark_resolved` and `step_operation`: mark a file resolved in the conflict window, and continue, skip, or abort the operation in progress.
 - Mark Resolved asks before saving a result with a conflict marker left in it, naming its line; marking again saves it.
+- The conflict view labels each settled region's result with what settled it: only one side changed it, both made the same change, the magic wand, or the side taken or edit made.
 
 ### Fixed
 
