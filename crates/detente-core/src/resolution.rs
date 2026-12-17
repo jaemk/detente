@@ -309,11 +309,24 @@ impl FileResolution {
         }
         // Git's own markers group lines into conflicts its own way and may be longer than
         // seven characters: the file is as git wrote it when taking every conflict's one side,
-        // then every one's other, gives the two versions merged.
-        let side = |of: fn(&Region) -> &str| -> String { loaded.regions.iter().map(of).collect() };
+        // then every one's other, gives the merged text with that side in each conflict. A
+        // conflict git grouped wider than ours takes in the side's whole version of what
+        // merged next to it.
         let lf = |text: &str| text.replace("\r\n", "\n");
-        let versions = (lf(&side(Region::ours)), lf(&side(Region::theirs)));
-        Ok(sides_of(&lf(&found)).is_none_or(|sides| sides != versions))
+        let Some(sides) = sides_of(&lf(&found)) else {
+            return Ok(true);
+        };
+        let side = |of: fn(&Region) -> &str, merged: bool| -> String {
+            let text = |region: &Region| match region {
+                Region::Conflict { .. } => of(region).to_owned(),
+                _ if merged => region.result().unwrap_or_default(),
+                _ => of(region).to_owned(),
+            };
+            lf(&loaded.regions.iter().map(text).collect::<String>())
+        };
+        let merged = (side(Region::ours, true), side(Region::theirs, true));
+        let versions = (side(Region::ours, false), side(Region::theirs, false));
+        Ok(sides != merged && sides != versions)
     }
 
     /// `result`, in the line endings the work tree's copy of the file has: git writes CRLF there
