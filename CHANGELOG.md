@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `secondary-enter` sends a new comment on lines, a reply, and a comment on the pull request's conversation: into the pending review when there is one, else at once. The boxes show the key.
 - File > Open Recent lists the last ten repositories shown. The in-window menu bar (Linux, Windows) opens submenus.
 - A file tree row's right-click menu: Open, Open to the Side, Copy Path, Copy Relative Path, and Reveal in File Manager.
 - Vim: `ctrl-a` and `ctrl-x` add to and take from numbers, `gJ` joins lines as they are, and `gp` and `gP` put with the cursor after the text.
@@ -50,6 +51,85 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Two views of one work tree file no longer show each other's diagnostics, at places of the other's text, and one leaving the file no longer closes it in the language server while the other still shows it.
+- Vim marks move with the lines added or deleted above them, and go with their line when it is deleted; a lowercase mark is of its file, as in vim, and an uppercase one of any. `d'a` after an edit no longer deletes one line too many.
+- A cursor move made right after a code view goes to another place (`'A` to a mark in another file, a macro's next key) is no longer undone a frame later.
+- In a file with CRLF line breaks, vim's `x`, `dl`, `dw`, and `D` no longer delete a line's `\r` or leave the cursor on it; `}`, `{`, and `w` stop at empty lines; `o`, `O`, linewise puts, and `:s` keep the line breaks CRLF; `/foo$` finds a line ending in `foo`; and a cursor put past a line's end no longer lands between its `\r` and `\n`.
+- A repository with more than 100 labels lists all of them to add to an issue, and an issue or pull request shows all its labels, assignees, requested reviewers, reviews, and up to 100 checks; past 20 (50 for checks) they were cut off.
+- A suggestion in a thread from a removed line to an added one no longer offers Commit suggestion, which replaced only the last line.
+- A pull request or issue search, or an issue read, for one repository's list no longer lands in another repository's list opened meanwhile.
+- While a diff view reads a file's diff again after its list changed, what is done to the shown file (a comment, a viewed mark) goes to that file, not to the one now at its old place in the list.
+- Review findings no longer adds findings on another pull request's lines, or another revision's, to the shown pull request's review.
+- A definition or reference search from a diff that a later search replaced, or that answers once the user went to another view, no longer opens a code view and takes the focus; the diff's status bar says what it found.
+- An agent's `layout` no longer takes the keyboard focus while the user is busy and the window does not follow the agent; its keys could go into a file.
+- A review submitted by an agent no longer takes the focus into the diff once GitHub has it, when the user is typing elsewhere.
+- A `git am` stopped for conflicts is no longer taken for a rebase: Continue, Skip, and Abort run `git am`.
+- An Abort or Skip git refuses says why; it read as the operation stopping again.
+- Vim `cc`, `S`, and a linewise `c` keep the first line's indentation, as the key reference said, and leave a CRLF line's `\r` in place.
+- Vim `:s` takes `\r` in a replacement as a line break, as vim does; it put a literal `r`.
+- Vim `:N` and Go to Line past the end go to the last line, not the empty one after the file's final line break.
+- A language server's diagnostics are underlined wherever they are; one published after a later line's could go unshown with its hover.
+- A code view's diagnostics stay after an edit the server publishes nothing new for (an edit undone at once, or one that leaves them as they were); the editor dropped them.
+- A pull request read again while a comment, review, viewed mark, or resolve was sent no longer undoes it in the view (a pending review that vanished made every later comment fail until a refresh): a change GitHub reports waits for the write, and a read that ran during one is read again.
+- A pull request that failed to read again after it changed on GitHub is tried again at the next check; it stayed on the old head.
+- Marking a file resolved no longer calls it edited by hand when git wrote its conflicts with longer markers (`conflict-marker-size`) or grouped their lines differently than `git merge-file` does.
+- A language server that stops is started again while its file shows in a code view or a work tree diff.
+- A file a code view leaves, or a diff opened in a language server, is closed there, so the server reads it from disk again instead of keeping a stale copy.
+- The picker's previews show the text going there shows (the editor's, or a file's unsaved edits), not the disk's.
+- `detente mcp`'s watch of a subscribed selection no longer starts the app again after it was quit.
+- A command that starts the app fails with `detente serve`'s errors when it exits while starting, instead of a generic error after 10 seconds; the app writes its errors to `serve.log` beside the socket.
+- A pull request thread from a removed line to an added one starts on its removed line, and its heading names both lines; it took the added version's line of that number.
+- Side by side, up and down move the cursor down and up its column instead of through the rows in unified order.
+- A file opened from the file tree is of the repository and revision the tree lists, not of a view shown since whose list has not arrived.
+- Vim: a count on `.` takes the place of the repeated change's count (`3dw` then `2.` deletes two words, not six).
+- Vim: `.` after an operator to a search (`d/x<enter>`) repeats the search too.
+- Vim: `di{` and `ci{` on a block whose braces are on their own lines take the lines between them, keeping the braces' lines; `ci{` leaves an empty line to type on.
+- Vim: an exclusive motion that ends at a line's start (`d}`, `db`, searches) ends at the line before's end, and takes whole lines when it starts at or before its line's first character that is not blank (`:help exclusive`).
+- Vim: `j` and `k` keep their column past shorter lines, and each line's end after `$`.
+- Vim: `p` over a line selection with a characterwise register puts it as a line; over a characterwise selection with a linewise register, between the line's two parts.
+- Definitions and peeks of names in files whose path has a space, brackets, `#`, `%`, or non-ASCII letters show; their links were dropped.
+- A name the language server finds defined only outside the work tree (a library's) says so instead of going to another definition of that name the search finds in the work tree.
+- A peek or references search that ends after the view moved to another file is dropped instead of showing a peek on a line of the new file.
+- Secondary-clicking a name in a diff on a line with tabs asks for the name there; the column sent was the one with tabs shown as spaces.
+- A pull request changed on GitHub between opening it and the first check is read again; the first check's answer used to become the baseline.
+- Reading a pull request again (Refresh, or a change on GitHub) keeps the diff where it was scrolled to.
+- A file whose only change is its line endings, or the line break at its end, says so in place of an empty diff.
+- A conflicted file with a NUL byte is left to git as a binary file, as git treats it, instead of opening as a text merge.
+- A resolved file whose versions mix CRLF and LF line breaks keeps each line's break; it was written all CRLF when most of its lines were.
+- Vim `u` after showing another file in the same view, or after a reload from disk, no longer puts back the old file's text.
+- `alt-h` and Open in GitHub on an unchanged line of a diff use the new version; they used to refuse, or link the base, as if only removed lines were selected.
+- A diff's `file N of M` counts the files the list shows, as the arrows step through them.
+- Open to the Side opens a new pane when the focused pane has one tab; it did nothing.
+- A right-click or middle click in another pane gives that pane's view the keys too, so the keys and the window's commands act on the same pane.
+- Find Everywhere and Problems are offered only with a code view or a diff shown; in an empty window they did nothing.
+- `detente review --window ID` and `--new-window` without a pull request are refused; they were ignored.
+- `detente wait` exits 2 when no app is running instead of starting one, which could not hold what it waited on.
+- The MCP `highlight`, `annotate`, and `tour` tools take `"style": null` as no style; they rejected it.
+- The most recently opened folder stays first in the recent folders file when two are opened at once.
+- Window ids continue from the app's last run, so an agent session that held window 1 before a restart no longer takes over another window given that id.
+- Commands for the focused window go to the window focused last when none is focused now, as documented, not to the newest one.
+- An agent session without a window of its own no longer reads and clears another session's messages through the focused window.
+- Vim on files with CRLF line breaks: `J` and `gJ` no longer keep a `\r` inside the joined line, and `$`, `A`, `d$`, and a block put past the lines' ends stop before the `\r`.
+- Repositories opened for their conflicts are listed among the recent folders, and the list in the menu keeps the 10 its file does.
+- A middle click closes a tab only when pressed and released on it.
+- A `socket` setting in a private directory whose parent the user cannot write (e.g. `/run/user/UID`), or a sandbox that allows no writes there, no longer fails: the socket directory check wrote a probe file beside it.
+- An MCP session whose window the user closed says so once and starts over: `open` makes a new window, and `get_selection` and `get_messages` read the window focused last.
+- The MCP `initialize` answers with a protocol version it speaks when asked for one it does not.
+- Text typed into an empty conflict (one side deleted the lines) ends its line; it ran into the next line of the result.
+- Marking a file resolved stages that path only: a name like `[id].tsx` no longer stages files it matches as a pattern, and `:x` no longer stages `x`.
+- Skip asks again before it drops the commit and its resolutions, as Abort does.
+- Continue names a conflict git has to resolve (a modify/delete conflict, or a binary file) instead of failing with "the merge stopped again".
+- Vim: an operator whose motion fails (`dfz` with no `z`, `d%` with no bracket, `dj` on the last line) does nothing; it deleted the character or line under the cursor.
+- Vim: `dw` on the text's last word and `d}` in its last paragraph take the last character.
+- Vim: `dd` on a last line with no line break keeps it as a line, so `p` puts it back without a blank line, and a CRLF file keeps no stray `\r`.
+- Vim: a count on `$` (`2$`, `2D`) goes to the end of a later line.
+- With `follow_agent = false`, an agent closing a view, or cancelling a question or a proposal, no longer moves the focus while the user is busy; closing the view the user is in still hands the focus on.
+- Opening a pull request again keeps its reply box on the thread it was on; it could move to another thread when the threads changed order.
+- A tour step or finding in pull request #N goes to #N of its own repository when two shown repositories have one.
+- Opening a repository with the pull request list open lists its pull requests instead of closing the list, and a list read for the repository shown before no longer fills it.
+- A file reloaded from disk in the background no longer takes the keyboard focus from the box or panel the user is in, and clicking through the picker's choices keeps the focus in the picker.
+- Moving the pointer off a ctrl-hover while its definition lookup runs no longer leaves the view "searching", where escape went to cancelling it.
+- Enter in the search everywhere before the search of what was typed ends opens that search's first result, not one of the search before.
 - Vim motions and marks on a line with a character outside the BMP (an emoji) no longer skip a character after it.
 - Vim `ctrl-a` and `ctrl-x` in block visual mode change the numbers in the block's columns, and in visual mode only numbers that start in the selection; a hexadecimal number wider than 16 digits keeps its upper digits.
 - Vim backspace in replace mode takes back a line break typed with enter, and after the cursor moves only moves back.
