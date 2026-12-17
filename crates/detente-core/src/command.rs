@@ -414,6 +414,16 @@ pub enum Take {
     Open,
 }
 
+/// A way to end the step a merge, rebase, cherry-pick, revert, or `git am` stopped on
+/// (GITOPS-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationStep {
+    Continue,
+    Skip,
+    Abort,
+}
+
 /// Where a conflict stands: open, or what settled it (`text` for text written into the result).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -710,6 +720,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Marks unmerged file `path` resolved in the conflict window of the repository at `repo`,
+    /// as the user would (CONFLI-5): writes and stages it when none of its conflicts is open.
+    MarkResolved { repo: PathBuf, path: PathBuf },
+    /// Continues, skips, or aborts the operation in progress in the repository at `repo` from
+    /// its conflict window (GITOPS-6), without asking first. The step runs in the background:
+    /// the outcome's `running` is set until it ends.
+    StepOperation { repo: PathBuf, step: OperationStep },
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },
     /// Changes the given fields of finding `finding`.
@@ -890,7 +907,7 @@ pub enum Outcome {
     },
     /// The unmerged files of repository `repo` in its conflict window: the operation in
     /// progress, how many conflicts are open, each text file's conflicts, the files that are
-    /// not text, and the window's status line.
+    /// not text, the window's status line, and whether a step is running.
     Conflicts {
         repo: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -900,6 +917,9 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         other: Vec<NotText>,
         status: String,
+        /// Whether a step of the operation is running.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        running: bool,
     },
     /// Findings of a window, oldest first: those added, changed, or all of them.
     Findings {

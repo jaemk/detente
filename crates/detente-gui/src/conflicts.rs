@@ -772,17 +772,25 @@ impl ConflictView {
     /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5). A file
     /// edited by hand is overwritten only when marked resolved a second time.
     pub fn mark_resolved(&mut self) {
+        let _ = self.mark_file(self.file);
+    }
+
+    /// Marks file `i` resolved as [`Self::mark_resolved`] does the shown one; the status says
+    /// what happened, and why when it failed.
+    fn mark_file(&mut self, i: usize) -> Result<(), String> {
         self.confirming = None;
-        let Some(f) = self.session.files.get(self.file) else {
-            return;
+        let Some(f) = self.session.files.get(i) else {
+            return Ok(());
         };
         let path = f.path.display().to_string();
-        let overwrite = self.overwrite.take() == Some(self.file);
-        self.status = match self.stage(self.file, overwrite) {
+        let overwrite = self.overwrite.take() == Some(i);
+        let marked = self.stage(i, overwrite);
+        self.status = match &marked {
             Ok(true) => format!("{path} resolved and staged; {}", self.summary()),
             Ok(false) => format!("{path} was added with git; left as it is"),
-            Err(error) => error,
+            Err(error) => error.clone(),
         };
+        marked.map(|_| ())
     }
 
     /// Writes file `i` and stages it, when it has no open conflicts. False when the file was

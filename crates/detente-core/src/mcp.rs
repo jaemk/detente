@@ -446,6 +446,22 @@ impl<'a> Server<'a> {
                 to_value(self.send(Target::Focused, Command::GetConflicts { repo })?)
             }),
             "resolve_conflict" => self.resolve_conflict(args),
+            "mark_resolved" => self.repo_dir(args).and_then(|repo| {
+                let path = string(args, "path")?.ok_or("mark_resolved needs a path")?;
+                let mark = Command::MarkResolved {
+                    path: repo.join(path),
+                    repo,
+                };
+                to_value(self.send(Target::Focused, mark)?)
+            }),
+            "step_operation" => self.repo_dir(args).and_then(|repo| {
+                let step = match args.get("step") {
+                    None | Some(Value::Null) => return Err("step_operation needs a step".into()),
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map_err(|_| "step must be continue, skip, or abort")?,
+                };
+                to_value(self.send(Target::Focused, Command::StepOperation { repo, step })?)
+            }),
             "reply_to_thread" => self.reply_to_thread(args),
             "resolve_thread" => self.resolve_thread(args),
             "await_tour" => self.await_tour(args),
@@ -1817,7 +1833,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict window, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until the user marks it resolved in the window. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict window, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1828,6 +1844,32 @@ pub fn tools() -> Value {
                 "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
             },
             "required": ["path", "conflict"],
+        },
+    }));
+    all.push(json!({
+        "name": "mark_resolved",
+        "title": "Mark a file resolved",
+        "description": "Mark an unmerged file resolved in the repository's conflict window, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window is overwritten only when marked a second time; one already added with git is left as it is. Returns the conflicts as get_conflicts does. Fails, with the reason, when a conflict of the file is open.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "The unmerged file, absolute or relative to `repo` or the server's working directory." },
+                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+            },
+            "required": ["path"],
+        },
+    }));
+    all.push(json!({
+        "name": "step_operation",
+        "title": "Continue, skip, or abort",
+        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict window, as its toolbar does. continue first writes and stages every resolved file, and needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. The git command runs in the background: call get_conflicts until running is false, then read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "step": { "type": "string", "enum": ["continue", "skip", "abort"] },
+                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+            },
+            "required": ["step"],
         },
     }));
     all.extend(views.as_array().cloned().unwrap_or_default());
@@ -2026,7 +2068,9 @@ mod tests {
                 }
                 (
                     Target::Focused,
-                    Command::GetConflicts { repo } | Command::ResolveConflict { repo, .. },
+                    Command::GetConflicts { repo }
+                    | Command::ResolveConflict { repo, .. }
+                    | Command::MarkResolved { repo, .. },
                 ) => Ok(Outcome::Conflicts {
                     repo,
                     operation: Some("merge".into()),
@@ -2034,6 +2078,16 @@ mod tests {
                     files: Vec::new(),
                     other: Vec::new(),
                     status: "1 conflict left".into(),
+                    running: false,
+                }),
+                (Target::Focused, Command::StepOperation { repo, .. }) => Ok(Outcome::Conflicts {
+                    repo,
+                    operation: Some("merge".into()),
+                    open: 0,
+                    files: Vec::new(),
+                    other: Vec::new(),
+                    status: "merge: running...".into(),
+                    running: true,
                 }),
                 (Target::Window(window), Command::ReplyToThread { pull, .. }) => {
                     Ok(Outcome::Review {
@@ -2182,6 +2236,8 @@ mod tests {
                     | Command::ResolveThread { .. }
                     | Command::GetConflicts { .. }
                     | Command::ResolveConflict { .. }
+                    | Command::MarkResolved { .. }
+                    | Command::StepOperation { .. }
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -2276,6 +2332,8 @@ mod tests {
                 "resolve_thread",
                 "get_conflicts",
                 "resolve_conflict",
+                "mark_resolved",
+                "step_operation",
                 "focus",
                 "scroll",
                 "get_visible",
@@ -3343,6 +3401,42 @@ mod tests {
                         conflict: 0,
                         take: None,
                         text: Some("x = 4\n".into()),
+                    }
+                ),
+            ]
+        );
+
+        sent.borrow_mut().clear();
+        for (tool, args, refusal) in [
+            ("mark_resolved", json!({}), "mark_resolved needs a path"),
+            ("step_operation", json!({}), "step_operation needs a step"),
+            (
+                "step_operation",
+                json!({"step": "commit"}),
+                "step must be continue, skip, or abort",
+            ),
+        ] {
+            let refused = call(&mut server, 5, tool, args);
+            assert_eq!(refused["content"][0]["text"], refusal, "{tool}");
+        }
+        call(&mut server, 6, "mark_resolved", json!({"path": "a.rs"}));
+        let stepped = call(&mut server, 7, "step_operation", json!({"step": "abort"}));
+        assert_eq!(stepped["structuredContent"]["running"], true);
+        assert_eq!(
+            sent.borrow()[..],
+            [
+                (
+                    Target::Focused,
+                    Command::MarkResolved {
+                        repo: d.to_path_buf(),
+                        path: d.join("a.rs"),
+                    }
+                ),
+                (
+                    Target::Focused,
+                    Command::StepOperation {
+                        repo: d.to_path_buf(),
+                        step: command::OperationStep::Abort,
                     }
                 ),
             ]

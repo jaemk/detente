@@ -222,8 +222,11 @@ status line. `resolve_conflict` settles a conflict there as the toolbar or resul
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
 one the wand cannot merge, and one whose result the user is editing. Conflict windows have no
 activity list, so neither is listed in one (`crates/detente-gui/tests/conflicts.rs`,
-`crates/detente-core/src/mcp.rs`). Not yet: marking files resolved and operations from the
-agent.
+`crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
+MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
+continues, skips, or aborts the operation as the toolbar does (GITOPS-6), skip and abort without
+asking first; the step runs in the background, and the conflicts outcome's `running` is set
+until it ends (`crates/detente-gui/tests/conflicts.rs`, `crates/detente-core/src/mcp.rs`).
 
 ## AGENT-9 User to agent
 

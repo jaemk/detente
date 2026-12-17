@@ -1219,17 +1219,13 @@ fn run(
     result
 }
 
-#[gpui::test]
-fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
-    use detente_core::command::{
-        Command as Cmd, ConflictFile, ConflictState, Outcome, Settled, Take,
-    };
-
-    cx.update(detente_gui::init);
-    // A merge where `file` has a conflict the wand settles, then one it does not.
+/// A merge where `file` has a conflict the wand settles, then one it does not.
+fn wand_then_conflict() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     git(d, &["init", "-q"]);
+    git(d, &["config", "user.name", "t"]);
+    git(d, &["config", "user.email", "t@example.com"]);
     std::fs::write(d.join("file"), "a b c\nkeep\nx = 1\n").unwrap();
     git(d, &["add", "file"]);
     git(d, &["commit", "-qm", "base"]);
@@ -1240,6 +1236,112 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
     std::fs::write(d.join("file"), "A b c\nkeep\nx = 2\n").unwrap();
     git(d, &["commit", "-qam", "ours"]);
     git(d, &["merge", "-q", "topic"]);
+    dir
+}
+
+#[gpui::test]
+fn agents_mark_files_resolved_and_end_the_operation(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Cmd, OperationStep, Outcome, Take};
+
+    cx.update(detente_gui::init);
+    let dir = wand_then_conflict();
+    let d = dir.path();
+    let resolve = |conflict, take| Cmd::ResolveConflict {
+        repo: d.to_path_buf(),
+        path: "file".into(),
+        conflict,
+        take: Some(take),
+        text: None,
+    };
+    let mark = |path: &str| Cmd::MarkResolved {
+        repo: d.to_path_buf(),
+        path: path.into(),
+    };
+    let step = |step| Cmd::StepOperation {
+        repo: d.to_path_buf(),
+        step,
+    };
+    run(cx, resolve(0, Take::Wand)).unwrap();
+    for (command, refusal) in [
+        (mark("nope"), "nope is not an unmerged file here"),
+        (mark("file"), "file still has open conflicts"),
+        (
+            step(OperationStep::Continue),
+            "1 conflict left; resolve them before continuing",
+        ),
+        (step(OperationStep::Skip), "a merge has no commit to skip"),
+    ] {
+        assert_eq!(run(cx, command), Err(refusal.into()));
+    }
+
+    run(cx, resolve(1, Take::Theirs)).unwrap();
+    let Ok(Outcome::Conflicts { files, status, .. }) = run(cx, mark("file")) else {
+        panic!("no conflicts");
+    };
+    assert!(files[0].staged);
+    assert_eq!(status, "file resolved and staged; no conflicts left");
+    assert_eq!(
+        std::fs::read_to_string(d.join("file")).unwrap(),
+        "A b C\nkeep\nx = 3\n"
+    );
+    assert_eq!(git(d, &["diff", "--name-only", "--diff-filter=U"]), "");
+
+    let started = run(cx, step(OperationStep::Continue));
+    assert!(matches!(
+        started,
+        Ok(Outcome::Conflicts { running: true, .. })
+    ));
+    let done = run(
+        cx,
+        Cmd::GetConflicts {
+            repo: d.to_path_buf(),
+        },
+    );
+    let Ok(Outcome::Conflicts {
+        operation,
+        files,
+        status,
+        running,
+        ..
+    }) = done
+    else {
+        panic!("no conflicts");
+    };
+    assert_eq!((operation, running), (None, false));
+    assert!(files.is_empty());
+    assert_eq!(status, "merge finished");
+    assert_eq!(
+        git(d, &["log", "-1", "--format=%s"]).trim(),
+        "Merge branch 'topic'"
+    );
+
+    // Aborting runs without asking first.
+    let dir = wand_then_conflict();
+    let d = dir.path();
+    let abort = Cmd::StepOperation {
+        repo: d.to_path_buf(),
+        step: OperationStep::Abort,
+    };
+    run(cx, abort).unwrap();
+    let get = Cmd::GetConflicts {
+        repo: d.to_path_buf(),
+    };
+    let Ok(Outcome::Conflicts { status, .. }) = run(cx, get) else {
+        panic!("no conflicts");
+    };
+    assert_eq!(status, "merge aborted");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]).trim(), "ours");
+}
+
+#[gpui::test]
+fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
+    use detente_core::command::{
+        Command as Cmd, ConflictFile, ConflictState, Outcome, Settled, Take,
+    };
+
+    cx.update(detente_gui::init);
+    let dir = wand_then_conflict();
+    let d = dir.path();
     let merged = std::fs::read_to_string(d.join("file")).unwrap();
     let root = Repo::discover(d).unwrap().root().to_path_buf();
 
@@ -1284,6 +1386,7 @@ fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
             }],
             other: Vec::new(),
             status: "2 conflicts left".into(),
+            running: false,
         }),
         "the window opens for it"
     );
