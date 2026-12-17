@@ -1509,6 +1509,7 @@ impl Workspace {
         repo: Repo,
         pull: PullRequest,
         base: String,
+        read_at: Option<u64>,
         pane: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1525,12 +1526,7 @@ impl Workspace {
         let (pane, index, id) = match existing {
             Some((pane, index, id, view)) => {
                 if let Some(view) = view.diff() {
-                    view.update(cx, |view, cx| {
-                        view.base = base;
-                        view.rev = rev;
-                        view.set_pull(pull, window, cx);
-                        view.reload(window, cx)
-                    })?;
+                    view.update(cx, |view, cx| view.reopen(pull, base, read_at, window, cx))?;
                 }
                 (pane, index, id)
             }

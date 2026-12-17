@@ -387,6 +387,8 @@ impl Workspace {
         .detach();
         let connect = cx.default_global::<GitHub>().clone();
         let recent = cx.default_global::<Recent>().0.clone();
+        // A tab already showing it keeps what it shows of a write that ends during the read.
+        let read_at = crate::diff::writes_counted(cx);
         let loaded = cx.background_spawn(async move {
             let started = Instant::now();
             let report = |now| *stage.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
@@ -404,7 +406,15 @@ impl Workspace {
             let loaded = loaded.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let opened = loaded.and_then(|loaded| {
-                    this.open_pull(loaded.repo, loaded.pull, loaded.base, None, window, cx)
+                    this.open_pull(
+                        loaded.repo,
+                        loaded.pull,
+                        loaded.base,
+                        Some(read_at),
+                        None,
+                        window,
+                        cx,
+                    )
                 });
                 if let Some(list) = this.pull_list.as_mut() {
                     list.opening = None;

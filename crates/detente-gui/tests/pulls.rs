@@ -805,6 +805,52 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         error.unwrap().starts_with("could not refresh"),
         "read again"
     );
+
+    // A pull request read before a write ended, opened again, is not shown over the tab's,
+    // which may show the write: the tab reads it again.
+    vcx.run_until_parked();
+    let mut stale = vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.sync_error = None;
+            d.notice = None;
+        });
+        diff.read(cx).pull.clone().unwrap()
+    });
+    stale.title = "Stale".into();
+    let base = vcx.update(|_, cx| diff.read(cx).base.clone());
+    let read_at = vcx.update(|_, cx| detente_gui::diff::writes_counted(cx));
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            let pull = d.pull.as_ref().unwrap();
+            let file = pull.files.iter().find(|f| f.path == "a.rs").unwrap();
+            let viewed = file.viewed == detente_core::github::Viewed::Viewed;
+            d.set_viewed(Path::new("a.rs"), !viewed, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let reopen = |vcx: &mut VisualTestContext, read_at: u64| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.sync_error = None;
+                d.reopen(stale.clone(), base.clone(), Some(read_at), window, cx)
+            })
+        })
+        .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.pull.as_ref().unwrap().title.clone(), d.sync_error.clone())
+        })
+    };
+    let (title, error) = reopen(vcx, read_at);
+    assert_eq!(title, "Fix");
+    assert!(
+        error.unwrap_or_default().starts_with("could not refresh"),
+        "read again"
+    );
+    // Read after the write: shown.
+    let read_at = vcx.update(|_, cx| detente_gui::diff::writes_counted(cx));
+    assert_eq!(reopen(vcx, read_at), ("Stale".into(), None));
 }
 
 #[gpui::test]
