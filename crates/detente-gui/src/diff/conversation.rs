@@ -160,7 +160,8 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.writes, cx);
-        let sent = cx.background_spawn(async move { connect.0()?.add_comment(&pull, &body) });
+        let posted = body.clone();
+        let sent = cx.background_spawn(async move { connect.0()?.add_comment(&pull, &posted) });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -178,8 +179,11 @@ impl DiffView {
                             };
                             cx.emit(crate::activity::UserDid { path: None, did });
                         }
-                        this.comment
-                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        // Emptied only while it holds what was posted, not what was typed since.
+                        if this.comment_text(cx).trim() == body {
+                            this.comment
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                        }
                         this.timeline_scroll.scroll_to_bottom();
                     }
                     Err(error) => this.sync_error = Some(format!("could not comment: {error}")),
