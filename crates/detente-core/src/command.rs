@@ -400,6 +400,67 @@ pub struct ReviewComment {
     pub body: String,
 }
 
+/// How an agent settles a conflict (AGENT-8): with one side, both in either order, the merge
+/// base, or the magic wand's word-level merge (CONFLI-3); `open` reopens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Take {
+    Ours,
+    Theirs,
+    OursThenTheirs,
+    TheirsThenOurs,
+    Base,
+    Wand,
+    Open,
+}
+
+/// Where a conflict stands: open, or what settled it (`text` for text written into the result).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Settled {
+    Open,
+    Ours,
+    Theirs,
+    OursThenTheirs,
+    TheirsThenOurs,
+    Base,
+    Wand,
+    Text,
+}
+
+/// A conflict of a file in a conflict window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictState {
+    /// Its number among the file's conflicts, from 0.
+    pub conflict: usize,
+    /// The 1-based line of the file's result it starts on, an open conflict taking our side.
+    pub line: usize,
+    pub state: Settled,
+    pub ours: String,
+    pub base: String,
+    pub theirs: String,
+    /// Its text in the result, unless it is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+}
+
+/// An unmerged file in a conflict window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictFile {
+    /// Relative to the repository.
+    pub path: PathBuf,
+    /// Whether the window wrote and staged it, with nothing settled since.
+    pub staged: bool,
+    pub conflicts: Vec<ConflictState>,
+}
+
+/// An unmerged file that is not a three-way text merge (CONFLI-7), and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotText {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
 /// The user's triage of a finding.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -633,6 +694,22 @@ pub enum Command {
         #[serde(default = "yes")]
         resolved: bool,
     },
+    /// Reads the conflicts of the repository at `repo` from its conflict window, opening one
+    /// when none is open (AGENT-8).
+    GetConflicts { repo: PathBuf },
+    /// Settles conflict `conflict` (its number among the file's conflicts, from 0) of `path` in
+    /// the conflict window of the repository at `repo`, opening one when none is open, with
+    /// `take`, else with `text` as its result (AGENT-8). Nothing is written until the file is
+    /// marked resolved.
+    ResolveConflict {
+        repo: PathBuf,
+        path: PathBuf,
+        conflict: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        take: Option<Take>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// Adds `findings` to the window's findings.
     AddFindings { findings: Vec<Finding> },
     /// Changes the given fields of finding `finding`.
@@ -810,6 +887,19 @@ pub enum Outcome {
         threads: Vec<crate::github::ReviewThread>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// The unmerged files of repository `repo` in its conflict window: the operation in
+    /// progress, how many conflicts are open, each text file's conflicts, the files that are
+    /// not text, and the window's status line.
+    Conflicts {
+        repo: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<String>,
+        open: usize,
+        files: Vec<ConflictFile>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        other: Vec<NotText>,
+        status: String,
     },
     /// Findings of a window, oldest first: those added, changed, or all of them.
     Findings {

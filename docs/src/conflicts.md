@@ -53,4 +53,6 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 
 While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them, and one git refuses says why. A conflict that is not a text merge (a file changed on one side and deleted on the other, or a binary file) is resolved with git first: Continue names it. Skip and Abort ask again first, since the resolutions are lost.
 
+An agent reads the conflicts with `get_conflicts`, which opens the conflict window when none is open, and settles them there with `resolve_conflict`, for you to review and mark resolved. See [Working with an agent](agents.md).
+
 Not built yet: non-text conflicts (delete/modify, rename/rename, binary).

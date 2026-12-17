@@ -41,6 +41,10 @@ pub async fn run(
     mut request: Request,
     cx: &mut AsyncApp,
 ) -> Result<Outcome, String> {
+    if let Command::GetConflicts { repo } | Command::ResolveConflict { repo, .. } = &request.command
+    {
+        open_conflicts(repo, cx).await?;
+    }
     let mut opened = None;
     if cx.update(|cx| opens_window(&request, cx)) {
         let window = new_window(cx).await?;
@@ -66,6 +70,37 @@ pub async fn run(
         });
     }
     result
+}
+
+/// Opens a conflict window for the repository containing `dir` unless one is open (AGENT-8).
+async fn open_conflicts(dir: &Path, cx: &mut AsyncApp) -> Result<(), String> {
+    let root = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let root = root.root();
+    if cx.update(|cx| crate::conflicts::view_of(root, cx).is_some()) {
+        return Ok(());
+    }
+    let (session, repo) = crate::load(root)?;
+    let opening = cx.update(|cx| {
+        crate::start::record_recent(repo.root(), cx);
+        crate::conflicts::open(session, Some(repo), cx)
+    });
+    opening
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("could not open a window: {e:#}"))
+}
+
+/// The open conflict window's view of the repository containing `dir`.
+fn conflict_view(
+    dir: &Path,
+    cx: &App,
+) -> Result<(Repo, Entity<crate::conflicts::ConflictView>), String> {
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let view = crate::conflicts::view_of(repo.root(), cx).ok_or(format!(
+        "no conflict window is open for {}",
+        repo.root().display()
+    ))?;
+    Ok((repo, view))
 }
 
 /// Whether `request` makes views in a window that is not open yet: one sent to a new window,
@@ -181,6 +216,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Cleared { .. }
         | Outcome::Tour { .. }
         | Outcome::Proposal { .. }
+        | Outcome::Conflicts { .. }
         | Outcome::Answer { .. } => None,
     }
 }
@@ -568,6 +604,24 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         Command::GetReview { pull } => {
             let target = window(request.target, false, cx)?;
             target.workspace.read(cx).review_state(pull, cx)
+        }
+        Command::GetConflicts { repo } => {
+            let (_, view) = conflict_view(&repo, cx)?;
+            Ok(view.read(cx).conflicts_state())
+        }
+        Command::ResolveConflict {
+            repo,
+            path,
+            conflict,
+            take,
+            text,
+        } => {
+            let (repo, view) = conflict_view(&repo, cx)?;
+            let path = within(&repo, &path)?;
+            view.update(cx, |view, cx| {
+                view.take(&path, conflict, take, text, cx)?;
+                Ok(view.conflicts_state())
+            })
         }
         Command::GetThreads { pull } => {
             let target = window(request.target, false, cx)?;

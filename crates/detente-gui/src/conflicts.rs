@@ -24,6 +24,9 @@ use gpui::{
 
 use crate::code::CodeView;
 
+mod agent;
+pub use agent::view_of;
+
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
@@ -334,6 +337,7 @@ impl ConflictView {
         window.focus(&focus, cx);
         window.set_window_title("detente: conflicts");
         let this = cx.entity().downgrade();
+        agent::register(this.clone(), cx);
         crate::guard::watch(window, cx, move |cx| {
             this.read_with(cx, |view, _| view.has_unwritten())
                 .unwrap_or(false)

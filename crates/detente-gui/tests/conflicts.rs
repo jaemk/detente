@@ -1200,3 +1200,167 @@ fn opening_a_path_from_a_conflict_window_opens_a_workspace(cx: &mut TestAppConte
     });
     assert_eq!(tabs, 1, "showing the file");
 }
+
+fn run(
+    cx: &mut TestAppContext,
+    command: detente_core::command::Command,
+) -> Result<detente_core::command::Outcome, String> {
+    let request = detente_core::command::Request {
+        id: 1,
+        target: detente_core::command::Target::Focused,
+        session: None,
+        named: false,
+        command,
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
+    cx.run_until_parked();
+    result
+}
+
+#[gpui::test]
+fn agents_read_and_settle_conflicts(cx: &mut TestAppContext) {
+    use detente_core::command::{
+        Command as Cmd, ConflictFile, ConflictState, Outcome, Settled, Take,
+    };
+
+    cx.update(detente_gui::init);
+    // A merge where `file` has a conflict the wand settles, then one it does not.
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("file"), "a b c\nkeep\nx = 1\n").unwrap();
+    git(d, &["add", "file"]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("file"), "a b C\nkeep\nx = 3\n").unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("file"), "A b c\nkeep\nx = 2\n").unwrap();
+    git(d, &["commit", "-qam", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+    let merged = std::fs::read_to_string(d.join("file")).unwrap();
+    let root = Repo::discover(d).unwrap().root().to_path_buf();
+
+    let clean = tempfile::tempdir().unwrap();
+    git(clean.path(), &["init", "-q"]);
+    let refused = run(
+        cx,
+        Cmd::GetConflicts {
+            repo: clean.path().to_path_buf(),
+        },
+    );
+    assert!(refused.unwrap_err().starts_with("no unmerged files in "));
+    assert!(cx.windows().is_empty(), "no window opened for it");
+
+    let conflict = |conflict, line, state, sides: [&str; 3], result: Option<&str>| ConflictState {
+        conflict,
+        line,
+        state,
+        ours: sides[0].into(),
+        base: sides[1].into(),
+        theirs: sides[2].into(),
+        result: result.map(Into::into),
+    };
+    let first = ["A b c\n", "a b c\n", "a b C\n"];
+    let second = ["x = 2\n", "x = 1\n", "x = 3\n"];
+    let get = || Cmd::GetConflicts {
+        repo: d.to_path_buf(),
+    };
+    assert_eq!(
+        run(cx, get()),
+        Ok(Outcome::Conflicts {
+            repo: root.clone(),
+            operation: Some("merge".into()),
+            open: 2,
+            files: vec![ConflictFile {
+                path: "file".into(),
+                staged: false,
+                conflicts: vec![
+                    conflict(0, 1, Settled::Open, first, None),
+                    conflict(1, 3, Settled::Open, second, None),
+                ],
+            }],
+            other: Vec::new(),
+            status: "2 conflicts left".into(),
+        }),
+        "the window opens for it"
+    );
+    run(cx, get()).unwrap();
+    assert_eq!(cx.windows().len(), 1, "and is used again");
+
+    let resolve = |path: &str, conflict, take, text: Option<&str>| Cmd::ResolveConflict {
+        repo: d.to_path_buf(),
+        path: path.into(),
+        conflict,
+        take,
+        text: text.map(Into::into),
+    };
+    for (command, refusal) in [
+        (
+            resolve("nope", 0, Some(Take::Ours), None),
+            "nope is not an unmerged file here",
+        ),
+        (
+            resolve("file", 2, Some(Take::Ours), None),
+            "file has 2 conflicts; there is no conflict 2",
+        ),
+        (resolve("file", 0, None, None), "give one of take and text"),
+        (
+            resolve("file", 1, Some(Take::Wand), None),
+            "the magic wand cannot merge conflict 1 of file word by word",
+        ),
+    ] {
+        assert_eq!(run(cx, command), Err(refusal.into()));
+    }
+
+    run(cx, resolve("file", 0, Some(Take::Wand), None)).unwrap();
+    let Ok(Outcome::Conflicts {
+        open,
+        files,
+        status,
+        ..
+    }) = run(
+        cx,
+        resolve(&d.join("file").to_string_lossy(), 1, None, Some("x = 4")),
+    )
+    else {
+        panic!("no conflicts");
+    };
+    assert_eq!(
+        files[0].conflicts,
+        [
+            conflict(0, 1, Settled::Wand, first, Some("A b C\n")),
+            conflict(1, 3, Settled::Text, second, Some("x = 4\n")),
+        ],
+        "text ends its line as the sides do"
+    );
+    assert_eq!((open, status.as_str()), (0, "no conflicts left"));
+    assert_eq!(
+        std::fs::read_to_string(d.join("file")).unwrap(),
+        merged,
+        "nothing is written"
+    );
+
+    // Reopened, it is where the window is.
+    let Ok(Outcome::Conflicts { open, .. }) = run(cx, resolve("file", 1, Some(Take::Open), None))
+    else {
+        panic!("no conflicts");
+    };
+    assert_eq!(open, 1);
+    let view = cx.update(|cx| conflicts::view_of(&root, cx)).unwrap();
+    let cursor = cx.read(|cx| view.read(cx).cursor);
+    assert_eq!(cursor, at(0, 2));
+
+    // Not while the user edits its result.
+    let handle = cx.windows()[0];
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.dispatch_action(EditResult);
+    vcx.run_until_parked();
+    assert_eq!(
+        run(vcx, resolve("file", 1, Some(Take::Theirs), None)),
+        Err("the user is editing the result of conflict 1 of file".into())
+    );
+    run(vcx, resolve("file", 0, Some(Take::Theirs), None)).unwrap();
+}

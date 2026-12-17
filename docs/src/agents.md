@@ -85,6 +85,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `propose_patch`, `await_patch`, `cancel_patch` | Show a unified diff without applying it. |
 | `add_review_comments`, `get_review`, `submit_review` | Comments on a pull request's pending review. |
 | `get_threads`, `reply_to_thread`, `resolve_thread` | Read a pull request's review threads, reply in the pending review, and resolve them. |
+| `get_conflicts`, `resolve_conflict` | Read a repository's merge conflicts in its conflict window, and settle them there for the user to review. |
 | `mark_reviewed` | Record a review snapshot of the work tree. |
 | `get_messages` | Read what you sent from the window. |
 

@@ -442,6 +442,10 @@ impl<'a> Server<'a> {
                 let target = self.own_window()?;
                 to_value(self.send(target, Command::GetThreads { pull })?)
             }),
+            "get_conflicts" => self.repo_dir(args).and_then(|repo| {
+                to_value(self.send(Target::Focused, Command::GetConflicts { repo })?)
+            }),
+            "resolve_conflict" => self.resolve_conflict(args),
             "reply_to_thread" => self.reply_to_thread(args),
             "resolve_thread" => self.resolve_thread(args),
             "await_tour" => self.await_tour(args),
@@ -866,6 +870,38 @@ impl<'a> Server<'a> {
         };
         let target = self.own_window()?;
         to_value(self.send(target, submit)?)
+    }
+
+    /// The directory `repo` names, relative to the server's working directory, else that.
+    fn repo_dir(&self, args: &Value) -> Result<PathBuf, String> {
+        Ok(match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        })
+    }
+
+    fn resolve_conflict(&mut self, args: &Value) -> Result<Value, String> {
+        let repo = self.repo_dir(args)?;
+        let path = string(args, "path")?.ok_or("resolve_conflict needs a path")?;
+        let conflict = int(args, "conflict")?.ok_or("resolve_conflict needs a conflict")?;
+        let take = match args.get("take") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(serde_json::from_value(value.clone()).map_err(|_| {
+                "take must be ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, or open"
+            })?),
+        };
+        let text = string(args, "text")?;
+        if take.is_some() == text.is_some() {
+            return Err("resolve_conflict needs one of take and text".into());
+        }
+        let resolve = Command::ResolveConflict {
+            path: repo.join(path),
+            repo,
+            conflict: conflict as usize,
+            take,
+            text,
+        };
+        to_value(self.send(Target::Focused, resolve)?)
     }
 
     fn reply_to_thread(&mut self, args: &Value) -> Result<Value, String> {
@@ -1767,6 +1803,33 @@ pub fn tools() -> Value {
             "required": ["thread"],
         },
     }));
+    all.push(json!({
+        "name": "get_conflicts",
+        "title": "Read the conflicts",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict window, opening one beside the terminal when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. Files that are not a text merge are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+            },
+        },
+    }));
+    all.push(json!({
+        "name": "resolve_conflict",
+        "title": "Settle a conflict",
+        "description": "Settle a conflict in the repository's conflict window, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until the user marks it resolved in the window. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "The unmerged file, absolute or relative to `repo` or the server's working directory." },
+                "conflict": { "type": "integer", "description": "The conflict's number in the file, from get_conflicts." },
+                "take": { "type": "string", "enum": ["ours", "theirs", "ours_then_theirs", "theirs_then_ours", "base", "wand", "open"] },
+                "text": { "type": "string", "description": "The conflict's result instead of take: whole lines, without markers." },
+                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+            },
+            "required": ["path", "conflict"],
+        },
+    }));
     all.extend(views.as_array().cloned().unwrap_or_default());
     Value::Array(all)
 }
@@ -1961,6 +2024,17 @@ mod tests {
                         error: None,
                     })
                 }
+                (
+                    Target::Focused,
+                    Command::GetConflicts { repo } | Command::ResolveConflict { repo, .. },
+                ) => Ok(Outcome::Conflicts {
+                    repo,
+                    operation: Some("merge".into()),
+                    open: 1,
+                    files: Vec::new(),
+                    other: Vec::new(),
+                    status: "1 conflict left".into(),
+                }),
                 (Target::Window(window), Command::ReplyToThread { pull, .. }) => {
                     Ok(Outcome::Review {
                         window,
@@ -2106,6 +2180,8 @@ mod tests {
                     | Command::GetThreads { .. }
                     | Command::ReplyToThread { .. }
                     | Command::ResolveThread { .. }
+                    | Command::GetConflicts { .. }
+                    | Command::ResolveConflict { .. }
                     | Command::SetLayout { .. }
                     | Command::Raise
                     | Command::Focus { .. }
@@ -2198,6 +2274,8 @@ mod tests {
                 "get_threads",
                 "reply_to_thread",
                 "resolve_thread",
+                "get_conflicts",
+                "resolve_conflict",
                 "focus",
                 "scroll",
                 "get_visible",
@@ -3185,6 +3263,89 @@ mod tests {
                 thread: "T_1".into(),
                 resolved: true,
             }
+        );
+    }
+
+    #[test]
+    fn conflicts_are_read_and_settled_in_the_repository_s_conflict_window() {
+        let dir = repo();
+        let d = dir.path();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(d.to_path_buf(), app(&sent));
+        // No session window is needed: the conflict window is the repository's.
+        let read = call(&mut server, 1, "get_conflicts", json!({}));
+        assert_eq!(
+            read["structuredContent"],
+            json!({"outcome": "conflicts", "repo": d, "operation": "merge", "open": 1,
+                "files": [], "status": "1 conflict left"})
+        );
+        for (args, refusal) in [
+            (
+                json!({"conflict": 0, "take": "ours"}),
+                "resolve_conflict needs a path",
+            ),
+            (
+                json!({"path": "a.rs", "take": "ours"}),
+                "resolve_conflict needs a conflict",
+            ),
+            (
+                json!({"path": "a.rs", "conflict": 0}),
+                "resolve_conflict needs one of take and text",
+            ),
+            (
+                json!({"path": "a.rs", "conflict": 0, "take": "ours", "text": "x\n"}),
+                "resolve_conflict needs one of take and text",
+            ),
+            (
+                json!({"path": "a.rs", "conflict": 0, "take": "mine"}),
+                "take must be ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, or open",
+            ),
+        ] {
+            let refused = call(&mut server, 2, "resolve_conflict", args);
+            assert_eq!(refused["content"][0]["text"], refusal);
+        }
+        call(
+            &mut server,
+            3,
+            "resolve_conflict",
+            json!({"path": "a.rs", "conflict": 1, "take": "ours_then_theirs"}),
+        );
+        call(
+            &mut server,
+            4,
+            "resolve_conflict",
+            json!({"path": "a.rs", "conflict": 0, "text": "x = 4\n", "repo": "."}),
+        );
+        assert_eq!(
+            sent.borrow()[..],
+            [
+                (
+                    Target::Focused,
+                    Command::GetConflicts {
+                        repo: d.to_path_buf()
+                    }
+                ),
+                (
+                    Target::Focused,
+                    Command::ResolveConflict {
+                        repo: d.to_path_buf(),
+                        path: d.join("a.rs"),
+                        conflict: 1,
+                        take: Some(command::Take::OursThenTheirs),
+                        text: None,
+                    }
+                ),
+                (
+                    Target::Focused,
+                    Command::ResolveConflict {
+                        repo: d.join("."),
+                        path: d.join(".").join("a.rs"),
+                        conflict: 0,
+                        take: None,
+                        text: Some("x = 4\n".into()),
+                    }
+                ),
+            ]
         );
     }
 

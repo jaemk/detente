@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Agent tools `get_threads`, `reply_to_thread`, and `resolve_thread` (MCP and `detente agent`): read a shown pull request's review threads with their comments, reply to one in the pending review, and resolve or unresolve one.
+- Agent tools `get_conflicts` and `resolve_conflict`: read a repository's merge conflicts from its conflict window, opening one when none is open, and settle one there with a side, both sides, the base, the magic wand, or text.
 
 ### Fixed
 
