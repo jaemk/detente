@@ -22,8 +22,9 @@ fn state_color(state: &str, cx: &App) -> Hsla {
     let theme = cx.theme();
     match state {
         "success" | "approved" => theme.success,
-        "failure" | "error" | "changes_requested" | "cancelled" | "timed_out" => theme.red,
-        "pending" | "expected" => theme.warning,
+        "failure" | "error" | "changes_requested" | "cancelled" | "timed_out"
+        | "startup_failure" => theme.red,
+        "pending" | "expected" | "action_required" => theme.warning,
         _ => theme.muted_foreground,
     }
 }
@@ -32,8 +33,10 @@ fn state_color(state: &str, cx: &App) -> Hsla {
 fn check_icon(state: &str) -> IconName {
     match state {
         "success" => IconName::CircleCheck,
-        "failure" | "error" | "cancelled" | "timed_out" => IconName::CircleX,
+        "failure" | "error" | "cancelled" | "timed_out" | "startup_failure" => IconName::CircleX,
         "pending" | "expected" | "queued" | "in_progress" => IconName::Clock,
+        // Waits for someone to act, e.g. to approve a run.
+        "action_required" => IconName::TriangleAlert,
         _ => IconName::CircleDashed,
     }
 }
@@ -842,5 +845,32 @@ impl DiffView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_states_have_their_icons() {
+        let icons = [
+            "success",
+            "startup_failure",
+            "action_required",
+            "stale",
+            "skipped",
+        ]
+        .map(|state| format!("{:?}", check_icon(state)));
+        assert_eq!(
+            icons,
+            [
+                "CircleCheck",
+                "CircleX",
+                "TriangleAlert",
+                "CircleDashed",
+                "CircleDashed"
+            ]
+        );
     }
 }
