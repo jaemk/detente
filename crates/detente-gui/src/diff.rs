@@ -416,10 +416,19 @@ pub fn compute(
     rev: Option<&str>,
     limit: bool,
 ) -> Result<Option<Diff>, String> {
-    match (
-        repo.read(Some(base), from.unwrap_or(path)),
-        repo.read(rev, path),
-    ) {
+    // Against the work tree, both sides as it has them: the base through git's filters (Git
+    // LFS content, not pointers) and a symbolic link as its target.
+    let (old, new) = match rev {
+        None => (
+            repo.read_checked_out(base, from.unwrap_or(path)),
+            repo.read_work_tree(path),
+        ),
+        Some(_) => (
+            repo.read(Some(base), from.unwrap_or(path)),
+            repo.read(rev, path),
+        ),
+    };
+    match (old, new) {
         // Not an empty side: text git does not find binary can still not be UTF-8.
         (Err(error), _) | (_, Err(error)) if error.message == NOT_TEXT => Err(format!(
             "{}: not UTF-8 text, diff not shown",

@@ -436,6 +436,34 @@ impl Repo {
             message: NOT_TEXT.into(),
         })
     }
+
+    /// The text of `path` at `rev` as a checkout would write it: through the repository's
+    /// filters and line end conversion, e.g. a Git LFS file's content rather than its pointer.
+    pub fn read_checked_out(&self, rev: &str, path: &std::path::Path) -> Result<String, Error> {
+        let shown = path.to_string_lossy();
+        let rev = self.revision("cat-file", rev)?;
+        let bytes = self.git(&["cat-file", "--filters", &format!("{rev}:{shown}")])?;
+        String::from_utf8(bytes).map_err(|_| Error {
+            command: format!("read {shown}"),
+            message: NOT_TEXT.into(),
+        })
+    }
+
+    /// The text of work tree file `path` as git sees it: a symbolic link's target, rather than
+    /// what it points to.
+    pub fn read_work_tree(&self, path: &std::path::Path) -> Result<String, Error> {
+        let full = self.root().join(path);
+        let link = std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink());
+        match link {
+            true => std::fs::read_link(&full)
+                .map(|target| target.to_string_lossy().into_owned())
+                .map_err(|e| Error {
+                    command: format!("read {}", path.display()),
+                    message: e.to_string(),
+                }),
+            false => self.read(None, path),
+        }
+    }
 }
 
 /// How a path matches every one of `words` (already case-folded as `full` and `name`), best
@@ -494,6 +522,51 @@ mod tests {
 
     fn git(dir: &Path, args: &[&str]) {
         assert!(try_git(dir, args), "git {args:?}");
+    }
+
+    #[test]
+    fn work_tree_files_read_as_git_compares_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        // A filter keeping text upper case in the repository, lower case in the work tree.
+        git(d, &["config", "filter.up.clean", "tr a-z A-Z"]);
+        git(d, &["config", "filter.up.smudge", "tr A-Z a-z"]);
+        std::fs::write(d.join(".gitattributes"), "*.up filter=up\n").unwrap();
+        std::fs::write(d.join("a.up"), "hello\n").unwrap();
+        std::fs::write(d.join("one.rs"), "one\n").unwrap();
+        std::fs::write(d.join("two.rs"), "two\n").unwrap();
+        std::os::unix::fs::symlink("one.rs", d.join("link")).unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let repo = Repo::discover(d).unwrap();
+
+        assert_eq!(
+            repo.read(Some("HEAD"), Path::new("a.up")).unwrap(),
+            "HELLO\n"
+        );
+        assert_eq!(
+            repo.read_checked_out("HEAD", Path::new("a.up")).unwrap(),
+            "hello\n",
+            "as a checkout writes it"
+        );
+        assert_eq!(repo.read_work_tree(Path::new("a.up")).unwrap(), "hello\n");
+
+        // A link is its target, as committed.
+        assert_eq!(
+            repo.read(Some("HEAD"), Path::new("link")).unwrap(),
+            "one.rs"
+        );
+        std::fs::remove_file(d.join("link")).unwrap();
+        std::os::unix::fs::symlink("two.rs", d.join("link")).unwrap();
+        assert_eq!(repo.read_work_tree(Path::new("link")).unwrap(), "two.rs");
+        std::fs::remove_file(d.join("link")).unwrap();
+        std::os::unix::fs::symlink("gone.rs", d.join("link")).unwrap();
+        assert_eq!(
+            repo.read_work_tree(Path::new("link")).unwrap(),
+            "gone.rs",
+            "dangling"
+        );
     }
 
     fn try_git(dir: &Path, args: &[&str]) -> bool {
