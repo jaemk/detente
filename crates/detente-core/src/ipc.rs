@@ -206,18 +206,24 @@ fn connection(
     handler: &dyn Fn(Request) -> Result<Outcome, String>,
 ) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
-    for line in BufReader::new(stream).lines() {
+    // Lines of bytes: one that is not UTF-8 is answered, not taken for a broken connection.
+    for line in BufReader::new(stream).split(b'\n') {
         let line = line?;
-        if line.trim().is_empty() {
+        if line.trim_ascii().is_empty() {
             continue;
         }
-        let response = match serde_json::from_str::<Request>(&line) {
+        let response = match serde_json::from_slice::<Request>(&line) {
             Ok(request) => Response {
                 id: request.id,
                 result: handler(request),
             },
+            // Answered as the request it names, when it names one: e.g. a command this
+            // version does not know.
             Err(err) => Response {
-                id: 0,
+                id: serde_json::from_slice::<serde_json::Value>(&line)
+                    .ok()
+                    .and_then(|v| v.get("id")?.as_u64())
+                    .unwrap_or(0),
                 result: Err(format!("not a request: {err}")),
             },
         };
@@ -327,7 +333,8 @@ impl Client {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         let response: Response = serde_json::from_str(&line).map_err(io::Error::other)?;
-        if response.id != id {
+        // Id 0 answers a request the app could not read an id from: this one.
+        if response.id != id && !(response.id == 0 && response.result.is_err()) {
             return Err(io::Error::other(format!(
                 "expected the response to {id}, got {}",
                 response.id
@@ -591,12 +598,24 @@ mod tests {
         serve(&path);
 
         let mut stream = UnixStream::connect(&path).unwrap();
-        stream.write_all(b"{\"id\":3}\n").unwrap();
-        let mut line = String::new();
-        BufReader::new(stream).read_line(&mut line).unwrap();
-        let response: Response = serde_json::from_str(&line).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut answer = |stream: &mut UnixStream, line: &[u8]| -> Response {
+            stream.write_all(line).unwrap();
+            let mut answer = String::new();
+            reader.read_line(&mut answer).unwrap();
+            serde_json::from_str(&answer).unwrap()
+        };
+        // Answered as the request it names.
+        let response = answer(&mut stream, b"{\"id\":3}\n");
+        assert_eq!(response.id, 3);
+        assert!(response.result.unwrap_err().starts_with("not a request"));
+        // A line that is not UTF-8 is answered too, and the connection stays.
+        let response = answer(&mut stream, b"{\"id\":4,\"x\":\"\xff\"}\n");
         assert_eq!(response.id, 0);
         assert!(response.result.unwrap_err().starts_with("not a request"));
+        let response = answer(&mut stream, b"[]\n");
+        assert_eq!(response.id, 0);
+        assert!(response.result.is_err());
     }
 
     #[test]
