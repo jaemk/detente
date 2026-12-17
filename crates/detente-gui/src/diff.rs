@@ -103,18 +103,35 @@ pub enum Item {
 /// The GitHub client for a write, and what the write holds until it is done: a view's
 /// [`DiffView::writes`].
 pub(crate) fn writer(writes: &Rc<std::cell::Cell<u64>>, cx: &mut App) -> (GitHub, Writing) {
-    writes.set(writes.get() + 1);
+    let all = cx.default_global::<Writes>().0.clone();
+    for count in [writes, &all] {
+        count.set(count.get() + 1);
+    }
     let connect = cx.default_global::<GitHub>().clone();
-    (connect, Writing(writes.clone()))
+    (connect, Writing(writes.clone(), all))
 }
 
 /// Held by a write to GitHub while it runs; counts its end.
-pub(crate) struct Writing(Rc<std::cell::Cell<u64>>);
+pub(crate) struct Writing(Rc<std::cell::Cell<u64>>, Rc<std::cell::Cell<u64>>);
 
 impl Drop for Writing {
     fn drop(&mut self) {
-        self.0.set(self.0.get() + 1);
+        for count in [&self.0, &self.1] {
+            count.set(count.get() + 1);
+        }
     }
+}
+
+/// Counts the start and end of every write to GitHub, from any view.
+#[derive(Default)]
+struct Writes(Rc<std::cell::Cell<u64>>);
+
+impl Global for Writes {}
+
+/// The count of writes to GitHub started and ended, from any view: a pull request read when
+/// it was another number may be missing one (see [`DiffView::reopen`]).
+pub fn writes_counted(cx: &mut App) -> u64 {
+    cx.default_global::<Writes>().0.get()
 }
 
 /// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
@@ -809,6 +826,35 @@ impl DiffView {
         })
         .detach();
         Ok(())
+    }
+
+    /// Shows `pull`, opened again in this view, diffed from `base` to its head. When it was
+    /// read while [`writes_counted`] was another number than `read_at`, or a write of this view
+    /// still runs, it may be missing a write: the pull request is read again instead, or once
+    /// nothing holds that (see [`DiffView::polled`]).
+    pub fn reopen(
+        &mut self,
+        pull: PullRequest,
+        base: String,
+        read_at: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let missing = read_at.is_some_and(|at| at != writes_counted(cx));
+        if missing || Rc::strong_count(&self.writes) > 1 {
+            if self.holds_refresh() {
+                self.held = true;
+                self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
+                cx.notify();
+            } else if !self.refreshing {
+                self.refresh_pull(window, cx)?;
+            }
+            return Ok(());
+        }
+        self.base = base;
+        self.rev = Some(pull.head_oid.clone());
+        self.set_pull(pull, window, cx);
+        self.reload(window, cx)
     }
 
     /// Shows `pull`, diffed from `base` to its head, in place of the pull request shown,

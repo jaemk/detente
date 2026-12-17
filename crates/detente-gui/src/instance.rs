@@ -315,7 +315,7 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                                 number: pull.number,
                                 title: pull.title.clone(),
                             };
-                            let view = ws.open_pull(repo, *pull, base, pane, window, cx)?;
+                            let view = ws.open_pull(repo, *pull, base, None, pane, window, cx)?;
                             ws.record(view, None, did, cx);
                             Ok::<_, String>(view)
                         })
