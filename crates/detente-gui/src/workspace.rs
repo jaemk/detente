@@ -1684,6 +1684,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.holding {
+            // The focused pane is gone (closed, or replaced by a layout): `pane` is focused at
+            // once, as nothing may name a pane that is not there, but the keys stay where the
+            // user has them.
+            if !self.panes().iter().any(|p| p.id == self.focused) {
+                if let Some(p) = self.pane_mut(pane)
+                    && index < p.tabs.len()
+                {
+                    p.active = index;
+                    self.focused = pane;
+                    self.refresh_title(window, cx);
+                    cx.notify();
+                }
+                return;
+            }
             let tab = self
                 .panes()
                 .into_iter()
