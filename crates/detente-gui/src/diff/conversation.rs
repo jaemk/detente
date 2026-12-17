@@ -361,7 +361,7 @@ impl DiffView {
                         .child(
                             div()
                                 .text_color(muted)
-                                .child(comment.created_at.get(..10).unwrap_or("").to_owned()),
+                                .child(crate::issue::date(&comment.created_at)),
                         )
                         .when(comment.pending, |d| {
                             d.child(crate::chrome::chip("pending", warning))
@@ -700,7 +700,7 @@ impl DiffView {
         let shown = self.limited_commits();
         let active = theme.list_active;
         let items = pull.timeline.iter().enumerate().map(|(i, item)| {
-            let date: SharedString = item.at.get(..10).unwrap_or(&item.at).to_owned().into();
+            let date: SharedString = crate::issue::date(&item.at).into();
             let color = match &item.event {
                 Event::Review { state, .. } => state_color(state, cx),
                 _ => theme.foreground,

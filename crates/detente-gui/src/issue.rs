@@ -494,7 +494,7 @@ impl Workspace {
                     Some(card(
                         ("issue-comment", i),
                         who,
-                        date(&item.at).into(),
+                        date(&item.at),
                         body.clone(),
                     ))
                 }))
@@ -638,7 +638,30 @@ impl Workspace {
     }
 }
 
-/// The day of an RFC 3339 time: `2026-12-12`.
-fn date(at: &str) -> &str {
-    at.get(..10).unwrap_or(at)
+/// The local day of an RFC 3339 time: `2026-12-12`.
+pub(crate) fn date(at: &str) -> String {
+    date_in(at, &jiff::tz::TimeZone::system())
+}
+
+/// The day of an RFC 3339 time in `tz`; its first ten characters when it is not one.
+fn date_in(at: &str, tz: &jiff::tz::TimeZone) -> String {
+    match at.parse::<jiff::Timestamp>() {
+        Ok(time) => time.to_zoned_datetime(tz.clone()).date().to_string(),
+        Err(_) => at.get(..10).unwrap_or(at).to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::tz::{Offset, TimeZone};
+
+    #[test]
+    fn dates_are_local() {
+        let at = "2026-12-17T03:00:00Z";
+        assert_eq!(date_in(at, &TimeZone::UTC), "2026-12-17");
+        let west = TimeZone::fixed(Offset::constant(-8));
+        assert_eq!(date_in(at, &west), "2026-12-16", "the evening before");
+        assert_eq!(date_in("2026-12-17", &west), "2026-12-17");
+    }
 }

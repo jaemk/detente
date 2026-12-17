@@ -1750,6 +1750,7 @@ dependencies = [
  "detente-core",
  "gpui-component",
  "gpui-kit",
+ "jiff 1.1.1",
  "log",
  "lsp-types",
  "ropey",
