@@ -141,6 +141,10 @@ The pending result repeats this in its `next` field.
 - With a pull request open (`open_pr`), `review_findings` adds the accepted findings to its
   pending GitHub review, and `add_review_comments` adds comments of your own. `get_review` reads
   the pending review back.
+- `get_threads` reads the pull request's review threads with their comments.
+- `reply_to_thread`: `{"thread": "PRRT_...", "body": "..."}` adds a reply to the pending review.
+- `resolve_thread` resolves a thread on GitHub at once (`"resolved": false` unresolves it). Do it
+  only when the user asks, or agreed the change fixed it.
 - `submit_review` publishes the review. Call it only when the user asks you to.
 
 ## Finish

@@ -652,6 +652,152 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn agents_read_reply_to_and_resolve_threads(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses changes to thread T_bad, starts review PRR_1, and answers replies with
+    // the comment sent, pending.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
+                Ok(if vars["thread"] == "T_bad" {
+                    json!({"errors": [{"message": "no"}]})
+                } else if query.contains("Reply") {
+                    json!({"data": {"addPullRequestReviewThreadReply": {"comment": {
+                        "id": "C_r", "author": {"login": "me"}, "body": vars["body"],
+                        "createdAt": "2026-12-06T00:00:00Z", "url": "u", "state": "PENDING"}}}})
+                } else if query.contains("addPullRequestReview") {
+                    json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("a.rs", Side::Left, Some(1), "bad"),
+    ];
+    let threads = pull.threads.clone();
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let get = |pull| Command::GetThreads { pull };
+    let reply = |thread: &str, body: &str| Command::ReplyToThread {
+        pull: None,
+        thread: thread.into(),
+        body: body.into(),
+    };
+    let resolve = |thread: &str| Command::ResolveThread {
+        pull: Some(12),
+        thread: thread.into(),
+        resolved: true,
+    };
+    assert_eq!(
+        run(vcx, get(Some(13))),
+        Err("pull request #13 is not shown in the window; open it with open_pr".into())
+    );
+    assert_eq!(
+        run(vcx, get(None)),
+        Ok(Outcome::Threads {
+            window: 1,
+            pull: 12,
+            sending: false,
+            threads,
+            error: None,
+        })
+    );
+    for (command, refusal) in [
+        (
+            reply("T_x", "b"),
+            "pull request #12 has no review thread T_x",
+        ),
+        (reply("T_new", " "), "the reply is empty"),
+        (resolve("T_x"), "pull request #12 has no review thread T_x"),
+    ] {
+        assert_eq!(run(vcx, command), Err(refusal.into()));
+    }
+    assert!(sent.lock().unwrap().is_empty(), "nothing was sent");
+
+    // A reply goes into the pending review, which it starts.
+    assert!(matches!(
+        run(vcx, reply("T_new", "done")),
+        Ok(Outcome::Review { sending: true, .. })
+    ));
+    vcx.run_until_parked();
+    let Ok(Outcome::Threads {
+        sending, threads, ..
+    }) = run(vcx, get(None))
+    else {
+        panic!("no threads");
+    };
+    assert!(!sending);
+    let last = threads[0].comments.last().unwrap();
+    assert_eq!((last.body.as_str(), last.pending), ("done", true));
+
+    // Resolved here at once, and back when GitHub refuses.
+    let Ok(Outcome::Threads { threads, .. }) = run(vcx, resolve("T_new")) else {
+        panic!("no threads");
+    };
+    assert!(threads[0].resolved, "resolved as it is sent");
+    vcx.run_until_parked();
+    run(vcx, resolve("T_bad")).unwrap();
+    vcx.run_until_parked();
+    let Ok(Outcome::Threads { threads, error, .. }) = run(vcx, get(None)) else {
+        panic!("no threads");
+    };
+    let resolved: Vec<bool> = threads.iter().map(|t| t.resolved).collect();
+    assert_eq!(resolved, [true, false]);
+    assert_eq!(error, Some("could not resolve the thread: no".into()));
+
+    let vars: Vec<Value> = (sent.lock().unwrap().iter())
+        .map(|b| b["variables"].clone())
+        .collect();
+    assert_eq!(
+        vars,
+        [
+            json!({"pull": "PR_12"}),
+            json!({"thread": "T_new", "body": "done", "review": "PRR_1"}),
+            json!({"thread": "T_new"}),
+            json!({"thread": "T_bad"}),
+        ]
+    );
+    // What GitHub took is listed as the agent's.
+    let agent: Vec<String> = vcx.update(|_, cx| {
+        (w.workspace.read(cx).activity.iter())
+            .filter(|a| a.owner == detente_core::command::Owner::Agent)
+            .map(|a| a.summary())
+            .collect()
+    });
+    assert_eq!(
+        agent,
+        [
+            "pull request #12 Fix",
+            "reply #12 a.rs:1",
+            "resolve #12 a.rs:1"
+        ]
+    );
+}
+
+#[gpui::test]
 fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub cannot be reached: a read again shows as a failed refresh.

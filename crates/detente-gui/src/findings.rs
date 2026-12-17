@@ -10,7 +10,7 @@ use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::component::{Disableable, Sizable};
-use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, Entity, Task, Window, div, prelude::*};
 
 use crate::diff::DiffView;
 use crate::workspace::{View, Workspace};
@@ -302,6 +302,88 @@ impl Workspace {
         diff.update(cx, |diff, cx| diff.add_to_review(new, window, cx))?
             .detach();
         Ok((number, sending, pending))
+    }
+
+    /// The review threads of pull request `pull`, which the window shows (the one
+    /// [`Self::pull_view`] picks when `None`), as an [`Outcome::Threads`]: with whether
+    /// something is being sent and why the last change sent failed.
+    ///
+    /// [`Outcome::Threads`]: detente_core::command::Outcome::Threads
+    pub fn threads_state(
+        &self,
+        pull: Option<u64>,
+        cx: &App,
+    ) -> Result<detente_core::command::Outcome, String> {
+        let diff = self.review_view(pull, cx)?;
+        let view = diff.read(cx);
+        let shown = view.pull.as_ref().ok_or("no pull request is shown")?;
+        Ok(detente_core::command::Outcome::Threads {
+            window: self.id,
+            pull: shown.number,
+            sending: view.sending || view.writing(),
+            threads: shown.threads.clone(),
+            error: view.sync_error.clone(),
+        })
+    }
+
+    /// Adds `body` as a reply to review thread `thread` (its node id) of pull request `pull`,
+    /// which the window shows (the one [`Self::pull_view`] picks when `None`), to the pending
+    /// review, starting one when there is none (AGENT-8). It is in the activity list once
+    /// GitHub has it; the view reports what GitHub refuses.
+    pub fn reply_to_thread(
+        &mut self,
+        pull: Option<u64>,
+        thread: &str,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let diff = self.review_view(pull, cx)?;
+        let done = diff.update(cx, |diff, cx| {
+            let index = diff.thread_index(thread)?;
+            diff.reply(index, body, true, cx)
+        })?;
+        self.record_once_done(&diff, done, cx);
+        Ok(())
+    }
+
+    /// Resolves review thread `thread` (its node id) of pull request `pull`, which the window
+    /// shows (the one [`Self::pull_view`] picks when `None`), or unresolves it (AGENT-8). It is
+    /// in the activity list once GitHub has it; when GitHub refuses, the thread goes back and
+    /// the view reports why.
+    pub fn resolve_thread(
+        &mut self,
+        pull: Option<u64>,
+        thread: &str,
+        resolved: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let diff = self.review_view(pull, cx)?;
+        let done = diff.update(cx, |diff, cx| {
+            let index = diff.thread_index(thread)?;
+            diff.resolve(index, resolved, cx)
+        })?;
+        self.record_once_done(&diff, done, cx);
+        Ok(())
+    }
+
+    /// Adds what `done` did in `diff`'s view to the activity list as the agent's, once it ends
+    /// with something.
+    fn record_once_done(
+        &self,
+        diff: &Entity<DiffView>,
+        done: Task<Option<crate::activity::UserDid>>,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self
+            .tabs()
+            .find(|tab| tab.view.diff() == Some(diff))
+            .map(|tab| tab.id);
+        cx.spawn(async move |this, cx| {
+            if let (Some(done), Some(view)) = (done.await, view) {
+                let _ = this.update(cx, |this, cx| this.record(view, done.path, done.did, cx));
+            }
+        })
+        .detach();
     }
 
     /// Adds `findings` to the window. Their paths are relative to their repository, and diff

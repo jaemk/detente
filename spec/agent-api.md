@@ -203,6 +203,14 @@ changed since (WORKSP-9). `submit_review` (command and MCP tool) submits the pen
 a comment, approval, or request for changes, starting one when there is none, with `body`
 replacing the window's summary text; it adds `submit review #N: EVENT` to the activity list, and
 `get_review` reads whether GitHub took it. It is refused while the review is still being sent
+(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). `get_threads` (command
+and MCP tool) reads a shown pull request's review threads with their comments, whether a change
+is being sent, and the error when GitHub refused the last one. `reply_to_thread` adds a reply to
+a thread, by its id, in the pending review (starting one when there is none), and
+`resolve_thread` resolves or unresolves a thread on GitHub at once; a thread GitHub refuses to
+change goes back. Each adds `reply #N PATH:LINE` or `resolve #N PATH:LINE` to the activity list
+as the agent's once GitHub has it. They are refused when the pull request is not shown or has no
+such thread, and a reply while a comment or review is being sent
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). Not yet: conflict
 resolution and operations.
 

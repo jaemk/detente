@@ -35,4 +35,4 @@ Click a commit in the timeline to limit the diff to it, and shift-click another 
 
 ## Agents and pull requests
 
-An agent can open a pull request (`open_pr`), add comments to the pending review (`add_review_comments`), read it back (`get_review`), and submit it (`submit_review`). Accepted [findings](agents.md#findings) become comments in the pending review. See [Working with an agent](agents.md).
+An agent can open a pull request (`open_pr`), add comments to the pending review (`add_review_comments`), read it back (`get_review`), and submit it (`submit_review`). It can read the review threads (`get_threads`), reply to one in the pending review (`reply_to_thread`), and resolve one (`resolve_thread`). Accepted [findings](agents.md#findings) become comments in the pending review. See [Working with an agent](agents.md).

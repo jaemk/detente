@@ -168,6 +168,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Highlights { window, .. }
         | Outcome::Reviewing { window, .. }
         | Outcome::Review { window, .. }
+        | Outcome::Threads { window, .. }
         | Outcome::Visible { window, .. }
         | Outcome::Messages { window, .. }
         | Outcome::Proposed { window, .. }
@@ -567,6 +568,28 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         Command::GetReview { pull } => {
             let target = window(request.target, false, cx)?;
             target.workspace.read(cx).review_state(pull, cx)
+        }
+        Command::GetThreads { pull } => {
+            let target = window(request.target, false, cx)?;
+            target.workspace.read(cx).threads_state(pull, cx)
+        }
+        Command::ReplyToThread { pull, thread, body } => {
+            let target = window(request.target, false, cx)?;
+            target
+                .workspace
+                .update(cx, |ws, cx| ws.reply_to_thread(pull, &thread, &body, cx))?;
+            target.workspace.read(cx).review_state(pull, cx)
+        }
+        Command::ResolveThread {
+            pull,
+            thread,
+            resolved,
+        } => {
+            let target = window(request.target, false, cx)?;
+            target
+                .workspace
+                .update(cx, |ws, cx| ws.resolve_thread(pull, &thread, resolved, cx))?;
+            target.workspace.read(cx).threads_state(pull, cx)
         }
         Command::GetTour { tour } => {
             let target = window(request.target, false, cx)?;

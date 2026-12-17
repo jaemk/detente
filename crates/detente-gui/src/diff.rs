@@ -24,7 +24,7 @@ use gpui::component::{
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveText, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollHandle, SharedString, StyledText, TextLayout,
+    MouseMoveEvent, Pixels, Point, ScrollHandle, SharedString, StyledText, Task, TextLayout,
     UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
@@ -2300,20 +2300,57 @@ impl DiffView {
         Ok(())
     }
 
-    /// Resolves thread `index` of the pull request, or unresolves it, here and then on GitHub.
-    /// When GitHub refuses, the thread goes back to how it was and the error is shown.
+    /// Whether a write to GitHub from this view is still running.
+    pub fn writing(&self) -> bool {
+        Rc::strong_count(&self.writes) > 1
+    }
+
+    /// The index of the pull request's thread with node id `id`.
+    pub fn thread_index(&self, id: &str) -> Result<usize, String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        pull.threads
+            .iter()
+            .position(|thread| thread.id == id)
+            .ok_or(format!(
+                "pull request #{} has no review thread {id}",
+                pull.number
+            ))
+    }
+
+    /// Resolves thread `index` of the pull request, or unresolves it, here and then on GitHub,
+    /// as the user. When GitHub refuses, the thread goes back to how it was and the error is
+    /// shown.
     pub fn set_resolved(
         &mut self,
         index: usize,
         resolved: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let done = self.resolve(index, resolved, cx)?;
+        cx.spawn(async move |this, cx| {
+            if let Some(done) = done.await {
+                let _ = this.update(cx, |_, cx| cx.emit(done));
+            }
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Resolves thread `index` of the pull request, or unresolves it, as
+    /// [`Self::set_resolved`] does. The task ends with what was done once GitHub has it, and
+    /// with `None` when the thread already was so or GitHub refused.
+    pub fn resolve(
+        &mut self,
+        index: usize,
+        resolved: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Task<Option<UserDid>>, String> {
         let id = self.thread_id(index)?;
         let pull = self.pull.as_mut().ok_or("not a pull request")?;
         let number = pull.number;
         let thread = &mut pull.threads[index];
         if thread.resolved == resolved {
-            return Ok(());
+            return Ok(Task::ready(None));
         }
         thread.resolved = resolved;
         let done = UserDid {
@@ -2332,17 +2369,14 @@ impl DiffView {
         let (connect, writing) = writer(&self.writes, cx);
         let thread = id.clone();
         let sent = cx.background_spawn(async move { connect.0()?.set_resolved(&thread, resolved) });
-        cx.spawn(async move |this, cx| {
+        Ok(cx.spawn(async move |this, cx| {
             let sent = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
             let Err(error) = sent else {
-                let _ = this.update(cx, |_, cx| {
-                    cx.emit(done);
-                    // A refresh held for the write runs now.
-                    cx.notify();
-                });
-                return;
+                // A refresh held for the write runs now.
+                let _ = this.update(cx, |_, cx| cx.notify());
+                return Some(done);
             };
             let _ = this.update(cx, |this, cx| {
                 let thread = this
@@ -2357,9 +2391,8 @@ impl DiffView {
                 this.sync_error = Some(format!("could not {verb} the thread: {error}"));
                 cx.notify();
             });
-        })
-        .detach();
-        Ok(())
+            None
+        }))
     }
 
     /// The suggested change in comment `comment` of thread `index`, when it can be committed:
@@ -2554,8 +2587,44 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let index = self.replying.ok_or("no reply is open")?;
+        let sent_body = self.reply_text(cx).trim().to_owned();
+        let done = self.reply(index, &sent_body, in_review, cx)?;
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(done) = done.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                cx.emit(done);
+                // Closed only while it holds what was posted: text typed while it was sent
+                // stays, in the box still open.
+                if this.replying == Some(index) && this.reply_text(cx).trim() == sent_body {
+                    this.replying = None;
+                    this.reply_in_panel = false;
+                    this.reply
+                        .update(cx, |state, cx| state.set_value("", window, cx));
+                    this.refocus(window, cx);
+                    this.lay_out();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Sends `body` as a reply to thread `index`: at once, or in the pending review when
+    /// `in_review` (starting one when there is none). Once GitHub has it, the comment shows in
+    /// the thread and the task ends with what was done; when GitHub refuses, the error is
+    /// shown and the task ends with `None`.
+    pub fn reply(
+        &mut self,
+        index: usize,
+        body: &str,
+        in_review: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Task<Option<UserDid>>, String> {
         let id = self.thread_id(index)?;
-        let body = self.reply_text(cx).trim().to_owned();
+        let body = body.trim().to_owned();
         if body.is_empty() {
             return Err("the reply is empty".into());
         }
@@ -2566,7 +2635,6 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.writes, cx);
         let thread = id.clone();
-        let sent_body = body.clone();
         let sent = cx.background_spawn(async move {
             if in_review {
                 review::send_in_review(connect, &pull, review, |client, review| {
@@ -2579,48 +2647,44 @@ impl DiffView {
                 )
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        Ok(cx.spawn(async move |this, cx| {
             let (review, result) = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
-            let _ = this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
-                match result {
+                let done = match result {
                     Ok(comment) => {
                         let number = this.pull.as_ref().map_or(0, |p| p.number);
                         let thread = this
                             .pull
                             .as_mut()
                             .and_then(|p| p.threads.iter_mut().find(|t| t.id == id));
-                        if let Some(thread) = thread {
-                            thread.comments.push(comment);
-                            cx.emit(UserDid {
-                                path: Some(PathBuf::from(&thread.path)),
-                                did: Did::Replied {
-                                    number,
-                                    lines: thread_lines(thread),
-                                },
-                            });
-                        }
-                        // Closed only while it holds what was posted: text typed while it
-                        // was sent stays, in the box still open.
-                        if this.replying == Some(index) && this.reply_text(cx).trim() == sent_body {
-                            this.replying = None;
-                            this.reply_in_panel = false;
-                            this.reply
-                                .update(cx, |state, cx| state.set_value("", window, cx));
-                            this.refocus(window, cx);
-                        }
+                        let (path, lines) = match thread {
+                            Some(thread) => {
+                                thread.comments.push(comment);
+                                (Some(PathBuf::from(&thread.path)), thread_lines(thread))
+                            }
+                            None => (None, None),
+                        };
                         this.lay_out();
+                        Some(UserDid {
+                            path,
+                            did: Did::Replied { number, lines },
+                        })
                     }
-                    Err(error) => this.sync_error = Some(format!("could not reply: {error}")),
-                }
+                    Err(error) => {
+                        this.sync_error = Some(format!("could not reply: {error}"));
+                        None
+                    }
+                };
                 cx.notify();
-            });
-        })
-        .detach();
-        Ok(())
+                done
+            })
+            .ok()
+            .flatten()
+        }))
     }
 
     /// The pull request's title, state, branches, and description.
