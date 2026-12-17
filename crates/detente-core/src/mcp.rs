@@ -1822,7 +1822,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_conflicts",
         "title": "Read the conflicts",
-        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict window, opening one beside the terminal when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. Files that are not a text merge are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict window, opening one beside the terminal when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1833,7 +1833,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict window, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict window, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
         "inputSchema": {
             "type": "object",
             "properties": {

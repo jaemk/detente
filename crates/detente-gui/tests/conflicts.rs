@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use detente_core::git::Repo;
+use detente_core::git::{Keep, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use detente_gui::conflicts::{self, ConflictView, Side, display, display_numbers, display_styles};
@@ -1048,10 +1048,7 @@ fn files_with_nul_bytes_are_left_to_git() {
     let reasons: Vec<String> = (session.other.iter())
         .map(|(path, error)| format!("{}: {}", path.display(), error.message))
         .collect();
-    assert_eq!(
-        reasons,
-        ["b: a binary file, which has to be resolved with git"]
-    );
+    assert_eq!(reasons, ["b: a binary file"]);
 }
 
 #[gpui::test]
@@ -1072,11 +1069,85 @@ fn continue_waits_for_conflicts_git_resolves(cx: &mut TestAppContext) {
     });
     cx.dispatch_action(ContinueOperation);
     cx.run_until_parked();
-    assert_eq!(
-        status(&view, cx),
-        "g has a conflict to resolve with git before continuing"
-    );
+    assert_eq!(status(&view, cx), "keep a side of g before continuing");
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+}
+
+#[gpui::test]
+fn non_text_conflicts_keep_a_side(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    // g deleted on one branch of main, f on another.
+    git(d, &["checkout", "-qb", "gone", "main~1"]);
+    git(d, &["rm", "-q", "f", "g"]);
+    git(d, &["commit", "-qm", "gone"]);
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["merge", "-q", "gone"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let reasons = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            (v.session.other.iter())
+                .map(|(path, error)| format!("{}: {}", path.display(), error.message))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        reasons(&view, cx),
+        [
+            "f: changed on our side and deleted on theirs",
+            "g: changed on our side and deleted on theirs"
+        ]
+    );
+
+    view.update(cx, |v, _| v.keep_side(0, Keep::Ours)).unwrap();
+    assert_eq!(status(&view, cx), "kept our version of f");
+    assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "topic\n");
+    view.update(cx, |v, _| v.keep_side(0, Keep::Theirs))
+        .unwrap();
+    assert_eq!(status(&view, cx), "deleted g, as their side did");
+    assert!(!d.join("g").exists());
+    assert_eq!(reasons(&view, cx), Vec::<String>::new());
+
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.operation, None));
+    let tree = git(d, &["ls-tree", "--name-only", "HEAD"]);
+    assert_eq!(tree, "f\n");
+}
+
+#[gpui::test]
+fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
+    use detente_core::command::{Command as Do, Take};
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["checkout", "-qb", "gone", "main~1"]);
+    git(d, &["rm", "-q", "g"]);
+    git(d, &["commit", "-qm", "gone"]);
+    git(d, &["checkout", "-q", "topic"]);
+    git(d, &["merge", "-q", "gone"]);
+    cx.update(detente_gui::init);
+    let resolve = |conflict, take| Do::ResolveConflict {
+        repo: d.to_path_buf(),
+        path: "g".into(),
+        conflict,
+        take,
+        text: None,
+    };
+    let refused = run(cx, resolve(0, Some(Take::Wand))).unwrap_err();
+    assert_eq!(
+        refused,
+        "g is not a text conflict (changed on our side and deleted on theirs); take ours or theirs"
+    );
+    let refused = run(cx, resolve(1, Some(Take::Ours))).unwrap_err();
+    assert_eq!(refused, "g has 1 conflict; there is no conflict 1");
+    let outcome = run(cx, resolve(0, Some(Take::Theirs))).unwrap();
+    let detente_core::command::Outcome::Conflicts { other, status, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(other.is_empty(), "{other:?}");
+    assert_eq!(status, "deleted g, as their side did");
+    assert!(!d.join("g").exists());
 }
 
 fn paths(view: &Entity<ConflictView>, cx: &mut VisualTestContext) -> Vec<String> {

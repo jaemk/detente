@@ -459,13 +459,16 @@ scenario_docs() {
   }
   cgit init -q -b main
   printf 'fn greet(name: &str) -> String {\n    format!("hello {name}")\n}\n\nfn scale(x: u32) -> u32 {\n    x * 2\n}\n\nfn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n' >"$cr/lib.rs"
+  printf 'notes\n' >"$cr/notes.md"
   cgit add .
   cgit commit -qm start
   cgit checkout -q -b theirs
   sed -i 's/hello {name}/hello, {name}!/; s/fn scale(x: u32) -> u32/fn scale(x: u32) -> u64/; s/    a + b/    a.saturating_add(b)/' "$cr/lib.rs"
+  cgit rm -q notes.md
   cgit commit -qam theirs
   cgit checkout -q main
   sed -i 's/hello {name}/hi {name}/; s/fn scale(x: u32) -> u32/fn scale(x: u64) -> u32/; s/    a + b/    a.wrapping_add(b)/' "$cr/lib.rs"
+  printf 'more notes\n' >>"$cr/notes.md"
   cgit commit -qam ours
   cgit merge theirs >/dev/null 2>&1 || true
   (
@@ -479,7 +482,7 @@ scenario_docs() {
   )
   app=$(<"$out/conflicts.pid")
   sleep 4
-  shot conflicts "the conflict view: lib.rs with three regions of ours, result, and theirs; two are conflicts (greet, add) and scale (type on one side, return type on the other) is also a conflict until the wand runs"
+  shot conflicts "the conflict view: lib.rs with three regions of ours, result, and theirs; two are conflicts (greet, add) and scale (type on one side, return type on the other) is also a conflict until the wand runs; the file list ends with notes.md, a warning icon, and Ours and Theirs buttons (changed on our side, deleted on theirs)"
   focus
   key ctrl+shift+m
   sleep 1

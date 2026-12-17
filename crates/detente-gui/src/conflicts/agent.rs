@@ -7,6 +7,7 @@ use std::path::Path;
 use detente_core::command::{
     ConflictFile, ConflictState, NotText, OperationStep, Outcome, Settled, Take,
 };
+use detente_core::git::Keep;
 use detente_core::resolution::{Choice, Cursor, Region, State};
 use gpui::{App, Context, Entity, Global, WeakEntity};
 
@@ -82,7 +83,7 @@ impl ConflictView {
         let other = (self.session.other.iter())
             .map(|(path, error)| NotText {
                 path: path.clone(),
-                reason: error.to_string(),
+                reason: error.message.clone(),
             })
             .collect();
         Outcome::Conflicts {
@@ -101,7 +102,8 @@ impl ConflictView {
     /// Settles conflict `number` (among `path`'s conflicts, from 0) with `take`, else with
     /// `text` as its result, ending in a line break when its sides do, as the user would with
     /// the toolbar or the result editor; `Take::Open` reopens it. It is refused while the user
-    /// edits its result.
+    /// edits its result. A file that is not a text conflict has one conflict, settled by taking
+    /// ours or theirs: that side's version, or its deletion, is kept and staged.
     pub fn take(
         &mut self,
         path: &Path,
@@ -111,6 +113,28 @@ impl ConflictView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let shown = path.display();
+        if let Some(i) = self.session.other.iter().position(|(p, _)| p == path) {
+            // One conflict, settled by keeping a side (CONFLI-7).
+            if number != 0 {
+                return Err(format!(
+                    "{shown} has 1 conflict; there is no conflict {number}"
+                ));
+            }
+            let side = match (take, text) {
+                (Some(Take::Ours), None) => Keep::Ours,
+                (Some(Take::Theirs), None) => Keep::Theirs,
+                _ => {
+                    let (_, error) = &self.session.other[i];
+                    return Err(format!(
+                        "{shown} is not a text conflict ({}); take ours or theirs",
+                        error.message
+                    ));
+                }
+            };
+            let kept = self.keep_side(i, side);
+            cx.notify();
+            return kept;
+        }
         let file = self.file_of(path)?;
         let resolution = &self.session.files[file];
         let mut conflicts = (resolution.regions.iter().enumerate()).filter_map(|(i, r)| match r {

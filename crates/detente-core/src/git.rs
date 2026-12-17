@@ -42,6 +42,13 @@ pub struct Stages {
     pub theirs: String,
 }
 
+/// The side of a conflict [`Repo::keep`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    Ours,
+    Theirs,
+}
+
 /// A commit, as [`Repo::commit`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
@@ -220,24 +227,46 @@ impl Repo {
             .collect())
     }
 
+    /// The index entries of `path`: mode, object, and stage of each.
+    fn entries(&self, path: &str) -> Result<Vec<(String, String, u8)>, Error> {
+        let args = ["--literal-pathspecs", "ls-files", "-s", "-z", "--", path];
+        let out = self.git(&args)?;
+        Ok(String::from_utf8_lossy(&out)
+            .split_terminator('\0')
+            .filter_map(|entry| {
+                let (meta, _) = entry.split_once('\t')?;
+                let mut fields = meta.split(' ');
+                let (mode, object) = (fields.next()?, fields.next()?);
+                let stage = fields.next()?.parse().ok()?;
+                Some((mode.to_owned(), object.to_owned(), stage))
+            })
+            .collect())
+    }
+
     /// The base, ours, and theirs versions of an unmerged file. Fails for a file one side
     /// deleted, that is not UTF-8 text, or that is a symbolic link or submodule in any version.
     pub fn stages(&self, path: &Path) -> Result<Stages, Error> {
         let path = path.to_string_lossy();
+        let entries = self.entries(&path)?;
+        let has = |stage: u8| entries.iter().any(|(_, _, s)| *s == stage);
         // Writing a resolution to a link would go through it to the file it points to.
-        let args = ["--literal-pathspecs", "ls-files", "-s", "-z", "--", &path];
-        let entries = self.git(&args)?;
-        let special = String::from_utf8_lossy(&entries)
-            .split_terminator('\0')
-            .find_map(|entry| match entry.split(' ').next() {
-                Some("120000") => Some("a symbolic link"),
-                Some("160000") => Some("a submodule"),
-                _ => None,
-            });
-        if let Some(special) = special {
+        let special = entries.iter().find_map(|(mode, _, _)| match mode.as_str() {
+            "120000" => Some("a symbolic link"),
+            "160000" => Some("a submodule"),
+            _ => None,
+        });
+        let missing = match (has(1), has(2), has(3)) {
+            (_, true, true) => None,
+            (true, false, true) => Some("deleted on our side and changed on theirs"),
+            (true, true, false) => Some("changed on our side and deleted on theirs"),
+            (_, false, true) => Some("only on their side"),
+            (_, true, false) => Some("only on our side"),
+            (_, false, false) => Some("deleted on both sides"),
+        };
+        if let Some(reason) = special.or(missing) {
             return Err(Error {
                 command: format!("ls-files {path}"),
-                message: format!("{special}, which has to be resolved with git"),
+                message: reason.into(),
             });
         }
         let stage = |n: u8, required: bool| -> Result<String, Error> {
@@ -246,7 +275,7 @@ impl Repo {
                 // A NUL in the first 8000 bytes is binary to git too, even when it is UTF-8.
                 Ok(bytes) if bytes.iter().take(8000).any(|b| *b == 0) => Err(Error {
                     command: format!("show {spec}"),
-                    message: "a binary file, which has to be resolved with git".into(),
+                    message: "a binary file".into(),
                 }),
                 Ok(bytes) => String::from_utf8(bytes).map_err(|_| Error {
                     command: format!("show {spec}"),
@@ -261,6 +290,36 @@ impl Repo {
             ours: stage(2, true)?,
             theirs: stage(3, true)?,
         })
+    }
+
+    /// Resolves unmerged `path` with one side's version as it is (CONFLI-7): its file, link,
+    /// or submodule commit, written to the work tree and staged; or, when that side has none,
+    /// no file. Returns whether the side had one.
+    pub fn keep(&self, path: &Path, side: Keep) -> Result<bool, Error> {
+        let path = path.to_string_lossy();
+        let entries = self.entries(&path)?;
+        if !entries.iter().any(|(_, _, stage)| *stage > 0) {
+            return Err(Error {
+                command: format!("ls-files {path}"),
+                message: "not an unmerged file".into(),
+            });
+        }
+        let stage = match side {
+            Keep::Ours => 2,
+            Keep::Theirs => 3,
+        };
+        match entries.iter().find(|(_, _, s)| *s == stage) {
+            Some((mode, object, _)) => {
+                // Taking the place of every stage of the path.
+                self.git(&["update-index", "--cacheinfo", mode, object, &path])?;
+                self.git(&["--literal-pathspecs", "checkout", "--", &path])?;
+                Ok(true)
+            }
+            None => {
+                self.git(&["--literal-pathspecs", "rm", "-q", "-f", "--", &path])?;
+                Ok(false)
+            }
+        }
     }
 
     /// Records a review snapshot (WORKSP-9): a commit of the work tree, untracked files that
@@ -515,6 +574,63 @@ mod tests {
         repo.add(Path::new(":x")).unwrap();
         let staged = repo.git(&["diff", "--cached", "--name-only"]).unwrap();
         assert_eq!(String::from_utf8_lossy(&staged), ":x\n[id].tsx\n");
+    }
+
+    #[test]
+    fn non_text_conflicts_are_resolved_by_keeping_a_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("gone"), "base\n").unwrap();
+        std::fs::write(d.join("kept"), "base\n").unwrap();
+        std::fs::write(d.join("bin"), "x\0base\n").unwrap();
+        std::fs::write(d.join("text"), "base\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        git(&["checkout", "-qb", "topic"]);
+        std::fs::write(d.join("gone"), "topic\n").unwrap();
+        std::fs::remove_file(d.join("kept")).unwrap();
+        std::fs::write(d.join("bin"), "x\0topic\n").unwrap();
+        std::fs::write(d.join("text"), "topic\n").unwrap();
+        git(&["commit", "-qam", "topic"]);
+        git(&["checkout", "-q", "main"]);
+        std::fs::remove_file(d.join("gone")).unwrap();
+        std::fs::write(d.join("kept"), "main\n").unwrap();
+        std::fs::write(d.join("bin"), "x\0main\n").unwrap();
+        std::fs::write(d.join("text"), "main\n").unwrap();
+        git(&["commit", "-qam", "main"]);
+        git(&["merge", "-q", "topic"]);
+        let repo = Repo::at(d);
+        let reason = |path: &str| repo.stages(Path::new(path)).unwrap_err().message;
+        assert_eq!(reason("gone"), "deleted on our side and changed on theirs");
+        assert_eq!(reason("kept"), "changed on our side and deleted on theirs");
+        assert_eq!(reason("bin"), "a binary file");
+
+        // Their file, and our deletion.
+        assert_eq!(repo.keep(Path::new("gone"), Keep::Theirs), Ok(true));
+        assert_eq!(std::fs::read_to_string(d.join("gone")).unwrap(), "topic\n");
+        assert_eq!(repo.keep(Path::new("kept"), Keep::Theirs), Ok(false));
+        assert!(!d.join("kept").exists());
+        assert_eq!(repo.keep(Path::new("bin"), Keep::Ours), Ok(true));
+        assert_eq!(std::fs::read(d.join("bin")).unwrap(), b"x\0main\n");
+        assert_eq!(repo.unmerged().unwrap(), [PathBuf::from("text")]);
+        let staged = git(&["diff", "--cached", "--name-status"]).stdout;
+        assert_eq!(
+            String::from_utf8_lossy(&staged),
+            "A\tgone\nD\tkept\nU\ttext\n"
+        );
+        let refused = repo.keep(Path::new("gone"), Keep::Ours).unwrap_err();
+        assert_eq!(refused.message, "not an unmerged file");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use detente_core::git::{self, Repo};
+use detente_core::git::{self, Keep, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::assets::IconName;
@@ -835,6 +835,38 @@ impl ConflictView {
         marked.map(|_| ())
     }
 
+    /// Resolves non-text conflict `i` (of the session's `other`) with one side's version as it
+    /// is, or that side's deletion, and stages it (CONFLI-7); the status says which, or why it
+    /// failed.
+    pub fn keep_side(&mut self, i: usize, side: Keep) -> Result<(), String> {
+        self.confirming = None;
+        if self.busy {
+            return Err("a step is still running".into());
+        }
+        let (Some(repo), Some((path, _))) = (&self.repo, self.session.other.get(i)) else {
+            return Ok(());
+        };
+        let shown = path.display().to_string();
+        let (whose, as_it) = match side {
+            Keep::Ours => ("our", "our side"),
+            Keep::Theirs => ("their", "their side"),
+        };
+        match repo.keep(path, side) {
+            Ok(kept) => {
+                self.session.other.remove(i);
+                self.status = match kept {
+                    true => format!("kept {whose} version of {shown}"),
+                    false => format!("deleted {shown}, as {as_it} did"),
+                };
+                Ok(())
+            }
+            Err(error) => {
+                self.status = error.to_string();
+                Err(self.status.clone())
+            }
+        }
+    }
+
     /// Writes file `i` and stages it, when it has no open conflicts. False when the file was
     /// edited and added outside the view, which is left as it is. A file edited and still
     /// unmerged is written only with `overwrite`, and a result with a conflict marker left in
@@ -911,10 +943,8 @@ impl ConflictView {
                         1 => String::new(),
                         n => format!(" and {} more", n - 1),
                     };
-                    self.status = format!(
-                        "{}{more} has a conflict to resolve with git before continuing",
-                        path.display()
-                    );
+                    self.status =
+                        format!("keep a side of {}{more} before continuing", path.display());
                     return;
                 }
                 for i in 0..self.session.files.len() {
@@ -1258,15 +1288,36 @@ impl ConflictView {
             .iter()
             .enumerate()
             .map(|(i, (path, error))| {
+                let keep = |side: Keep| {
+                    let (id, label, tip) = match side {
+                        Keep::Ours => ("keep-ours", "Ours", "Keep our version, or its deletion"),
+                        Keep::Theirs => (
+                            "keep-theirs",
+                            "Theirs",
+                            "Keep their version, or its deletion",
+                        ),
+                    };
+                    Button::new((id, i))
+                        .ghost()
+                        .xsmall()
+                        .label(label)
+                        .tooltip(tip)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let _ = this.keep_side(i, side);
+                            cx.notify();
+                        }))
+                };
                 row(("other", i).into(), path, IconName::TriangleAlert)
                     .text_color(muted)
+                    .child(keep(Keep::Ours))
+                    .child(keep(Keep::Theirs))
                     .child(
                         Icon::new(IconName::TriangleAlert)
                             .xsmall()
                             .text_color(warning),
                     )
                     .tooltip({
-                        let error = format!("Not a text merge: {error}");
+                        let error = format!("Not a text merge: {}", error.message);
                         move |window, cx| {
                             gpui::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
                         }

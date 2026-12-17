@@ -51,12 +51,12 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 
 `secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) in the conflicts window goes to that code view again.
 
-While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them, and one git refuses says why. A conflict that is not a text merge (a file changed on one side and deleted on the other, or a binary file) is resolved with git first: Continue names it. Skip and Abort ask again first, since the resolutions are lost.
+While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them, and one git refuses says why. Skip and Abort ask again first, since the resolutions are lost.
 
 Mark resolved writes the file and stages it. A file edited outside the view since git wrote it is overwritten only when marked resolved again, and so is a result with a conflict marker (`<<<<<<<`, `|||||||`, or `>>>>>>>`) left in it: the status line names the marker's line.
 
 The list follows the index: a file you `git add` outside the view leaves it, a file whose versions changed is read again, and a merge or rebase continued or aborted in a terminal shows its new state. Files you settled keep their choices.
 
-An agent reads the conflicts with `get_conflicts`, which opens the conflict window when none is open, and settles them there with `resolve_conflict`, for you to review. It can also mark files resolved (`mark_resolved`) and continue, skip, or abort the operation (`step_operation`). See [Working with an agent](agents.md).
+A conflict that is not a text merge (a file changed on one side and deleted on the other, a binary file, a symbolic link, or a submodule) is listed after the text files with a warning icon; its tooltip says why. Ours or Theirs on its row keeps that side's version, or deletes the file when that side deleted it, and stages it. Continue names any left.
 
-Not built yet: non-text conflicts (delete/modify, rename/rename, binary).
+An agent reads the conflicts with `get_conflicts`, which opens the conflict window when none is open, and settles them there with `resolve_conflict`, for you to review. It can also mark files resolved (`mark_resolved`) and continue, skip, or abort the operation (`step_operation`). See [Working with an agent](agents.md).
