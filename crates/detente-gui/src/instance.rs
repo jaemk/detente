@@ -958,15 +958,34 @@ pub(crate) fn within(repo: &Repo, path: &Path) -> Result<PathBuf, String> {
         }
         return Ok(inside);
     }
-    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    // Canonical up to the deepest directory that exists: a file only at a revision may be in
+    // directories the work tree does not have.
+    let canonical = |p: &Path| {
+        let mut rest = Vec::new();
+        let mut at = p;
+        loop {
+            if let Ok(found) = std::fs::canonicalize(at) {
+                return rest.iter().rev().fold(found, |path, name| path.join(name));
+            }
+            match (at.parent(), at.components().next_back()) {
+                (Some(parent), Some(last)) => {
+                    rest.push(last.as_os_str().to_owned());
+                    at = parent;
+                }
+                _ => return p.to_path_buf(),
+            }
+        }
+    };
     let root = canonical(repo.root());
     let full = match (path.parent(), path.file_name()) {
         (Some(dir), Some(name)) => canonical(dir).join(name),
         _ => path.to_path_buf(),
     };
-    full.strip_prefix(&root)
-        .map(Path::to_path_buf)
-        .map_err(|_| format!("{} is not in {}", path.display(), root.display()))
+    let inside = full
+        .strip_prefix(&root)
+        .map_err(|_| format!("{} is not in {}", path.display(), root.display()))?;
+    // `..` after a directory that does not exist is resolved as a relative path's is.
+    within(repo, inside)
 }
 
 /// The window `target` names. A command that makes views (`create`) has its window opened
@@ -1115,4 +1134,37 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
             log::error!("stopped serving {}: {error}", server.path().display());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_through_a_link_to_the_repository_are_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let ok = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&real)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        std::fs::write(real.join("a.rs"), "a\n").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let repo = Repo::discover(&link).unwrap();
+
+        assert_eq!(within(&repo, &link.join("a.rs")), Ok("a.rs".into()));
+        // In directories only a revision has.
+        assert_eq!(
+            within(&repo, &link.join("gone/deeper/b.rs")),
+            Ok("gone/deeper/b.rs".into())
+        );
+        assert_eq!(within(&repo, &link.join("gone/../a.rs")), Ok("a.rs".into()));
+        assert!(within(&repo, &link.join("gone/../../x.rs")).is_err());
+        assert!(within(&repo, &dir.path().join("x.rs")).is_err());
+    }
 }
