@@ -357,6 +357,101 @@ fn text_put_in_an_empty_conflict_ends_its_line(cx: &mut TestAppContext) {
     });
 }
 
+/// A conflict on the first line and one after 1200 unchanged lines.
+fn far_conflict() -> Session {
+    let keep = "keep\n".repeat(1200);
+    let file = FileResolution::new(
+        "one".into(),
+        &format!("a\n{keep}x\n"),
+        &format!("A\n{keep}X\n"),
+        &format!("b\n{keep}y\n"),
+    );
+    Session {
+        files: vec![file],
+        other: Vec::new(),
+    }
+}
+
+#[gpui::test]
+fn the_result_editor_numbers_the_file_s_lines(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, far_conflict(), None);
+    let editor = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.editing.as_ref().expect("editing").editor.clone()
+        })
+    };
+    let gutter = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        let code = editor(view, cx);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            code.read(cx).editor.read(cx).line_number_width()
+        })
+    };
+    cx.dispatch_action(EditResult);
+    assert_eq!(editor(&view, cx).read_with(cx, |c, _| c.first_line), 0);
+    let near = gutter(&view, cx);
+    cx.update(|window, cx| view.update(cx, |v, cx| v.cancel_edit(true, window, cx)));
+
+    view.update(cx, |v, _| v.select_region(2));
+    cx.dispatch_action(EditResult);
+    let code = editor(&view, cx);
+    code.read_with(cx, |c, cx| {
+        assert_eq!(c.first_line, 1201);
+        assert_eq!(c.position_text(cx), "Ln 1202, Col 1");
+        // Go to Line and `:N` take the file's numbers.
+        assert_eq!(c.text_line(1201), 0);
+        assert_eq!(
+            c.text_line(3),
+            0,
+            "a line before the text goes to its first"
+        );
+    });
+    // Four digits where the editor's own numbers take three.
+    assert!(gutter(&view, cx) > near, "the gutter widens for 1202");
+}
+
+#[gpui::test]
+fn vim_line_numbers_in_the_result_editor_are_the_file_s(cx: &mut TestAppContext) {
+    let keep = "keep\n".repeat(20);
+    let file = FileResolution::new(
+        "one".into(),
+        &format!("{keep}a\nb\nc\n"),
+        &format!("{keep}A\nB\nC\n"),
+        &format!("{keep}1\n2\n3\n"),
+    );
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.dispatch_action(EditResult);
+    cx.run_until_parked();
+    let ex = |command: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(":");
+        cx.simulate_input(command);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    };
+    let code = view.read_with(cx, |v, _| {
+        v.editing.as_ref().expect("editing").editor.clone()
+    });
+    // The conflict's lines are 21 to 23 of the file.
+    ex("22", cx);
+    let line = |cx: &mut VisualTestContext| {
+        code.read_with(cx, |c, cx| c.editor.read(cx).cursor_position().line)
+    };
+    assert_eq!(line(cx), 1);
+    ex("22,23s/./z/", cx);
+    let text = code.read_with(cx, |c, cx| c.editor.read(cx).value().to_string());
+    assert_eq!(text, "A\nz\nz");
+}
+
 #[gpui::test]
 fn edit_needs_a_conflict(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);

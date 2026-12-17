@@ -486,7 +486,7 @@ scenario_docs() {
   shot wand "after the magic wand: the scale region is settled (u64 in the parameter and u64 in the return type), the other two are still open"
   key Return
   sleep 1
-  shot result-editor "the result editor below the regions, on the greet conflict's ours (hi {name}), with line numbers, a status line with the cursor position, and no file header"
+  shot result-editor "the result editor below the regions, on the greet conflict's ours (hi {name}), numbered 2 as the file's line is, a status line with the cursor position, and no file header"
   kill "$app" 2>/dev/null || true
 }
 

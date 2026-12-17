@@ -647,8 +647,17 @@ impl ConflictView {
         let shown = original.strip_suffix('\n').unwrap_or(&original).to_owned();
         let repo = self.repo.clone().unwrap_or_else(|| Repo::at("."));
         let path = file.path.clone();
-        let editor =
-            cx.new(|cx| crate::code::CodeView::scratch(repo, path, shown.clone(), window, cx));
+        // The result's line the conflict starts on: an open conflict's result is ours, as the
+        // result column shows it.
+        let first_line = (file.regions[..c.region].iter())
+            .map(|r| match r.result() {
+                Some(result) => result.matches('\n').count(),
+                None => r.ours().matches('\n').count(),
+            })
+            .sum();
+        let editor = cx.new(|cx| {
+            crate::code::CodeView::scratch(repo, path, shown.clone(), first_line, window, cx)
+        });
         let focus = editor.read(cx).editor.focus_handle(cx);
         window.focus(&focus, cx);
         self.confirm_cancel = false;

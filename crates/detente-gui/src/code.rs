@@ -475,6 +475,9 @@ pub struct CodeView {
     /// Text that is no file: the conflict view's result editor. It has no header, language
     /// server, saving, or going to other files; `ApplyEdit`, `CancelEdit`, and `DiscardEdit` end it.
     pub scratch: bool,
+    /// The line of the file the text's first line is, from 0: the line numbers shown and
+    /// typed (Go to Line, `:N`, `:N,Ms`) are the file's. 0 but in the result editor.
+    pub first_line: usize,
 }
 
 impl CodeView {
@@ -489,11 +492,13 @@ impl CodeView {
         Self::build(repo, rev, location, None, window, cx)
     }
 
-    /// A view editing `text`, highlighted as the file at `path` is: see [`CodeView::scratch`].
+    /// A view editing `text`, highlighted as the file at `path` is, its first line numbered as
+    /// line `first_line` (from 0) of the file: see [`CodeView::scratch`].
     pub fn scratch(
         repo: Repo,
         path: PathBuf,
         text: String,
+        first_line: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -502,7 +507,14 @@ impl CodeView {
             line: 0,
             column: 0,
         };
-        Self::build(repo, None, location, Some(text), window, cx)
+        let mut code = Self::build(repo, None, location, Some(text), window, cx);
+        code.first_line = first_line;
+        code
+    }
+
+    /// The line of the text that line `line` of the file (from 0) is, as shown in the gutter.
+    pub fn text_line(&self, line: usize) -> usize {
+        line.saturating_sub(self.first_line)
     }
 
     fn build(
@@ -526,7 +538,8 @@ impl CodeView {
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx);
             if scratch.is_some() {
-                return state;
+                // No fold icons: the file's line numbers are painted from the gap outward.
+                return state.folding(false);
             }
             state.lsp_mut().definition_provider = Some(provider);
             if rev.is_none() {
@@ -657,6 +670,7 @@ impl CodeView {
             // The editor's default.
             wrapped: true,
             scratch: scratch.is_some(),
+            first_line: 0,
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path).unwrap_or("text");
@@ -1892,10 +1906,39 @@ impl CodeView {
         .size_full()
     }
 
-    /// The line numbers counted from the cursor's line ([`relative_number`]), painted where
-    /// the editor paints its own, which are made clear.
-    fn paint_relative_numbers(&self, cx: &App) -> impl IntoElement {
+    /// How much wider than the editor's own the painted line numbers are: the file's numbers
+    /// past `first_line` can take more digits than the editor makes room for, at least 3.
+    fn extra_digits_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
+        if self.first_line == 0 {
+            return px(0.);
+        }
+        let digits = |n: usize| n.max(1).ilog10() as usize + 1;
+        let lines = (self.editor.read(cx).text()).len_lines(ropey::LineType::LF);
+        let extra = digits(self.first_line + lines).saturating_sub(digits(lines).max(3));
+        if extra == 0 {
+            return px(0.);
+        }
+        let font = gpui::font(cx.theme().mono_font_family.clone());
+        let font_id = window.text_system().resolve_font(&font);
+        let size = cx.theme().mono_font_size;
+        let widest = "0123456789"
+            .chars()
+            .map(|digit| window.text_system().layout_width(font_id, size, digit))
+            .fold(px(0.), gpui::Pixels::max);
+        widest * extra as f32
+    }
+
+    /// The line numbers, painted where the editor paints its own, which are made clear: the
+    /// file's when the text starts at `first_line`, and counted from the cursor's line when
+    /// `relative` ([`relative_number`]).
+    fn paint_numbers(&self, relative: bool, cx: &App) -> impl IntoElement {
         let editor = self.editor.clone();
+        let first_line = self.first_line;
+        // The result editor has no fold icons; its numbers may run into the widened gap.
+        let fold = match self.scratch {
+            true => px(0.),
+            false => px(FOLD_WIDTH),
+        };
         let (font, size, active, other) = (
             cx.theme().mono_font_family.clone(),
             cx.theme().mono_font_size,
@@ -1912,16 +1955,18 @@ impl CodeView {
                 };
                 let cursor = state.cursor_position().line as usize;
                 // From the text outward: the gap, the fold icons, then the numbers.
-                let right = state.input_bounds().left() + state.line_number_width()
-                    - px(NUMBER_GAP)
-                    - px(FOLD_WIDTH);
+                let right =
+                    state.input_bounds().left() + state.line_number_width() - px(NUMBER_GAP) - fold;
                 let rows: Vec<_> = rows
                     .filter_map(|row| Some((row, state.row_bounds(row)?)))
                     .collect();
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                     for (row, at) in rows {
-                        let label: gpui::SharedString =
-                            relative_number(row + 1, cursor + 1).to_string().into();
+                        let number = match relative && row != cursor {
+                            true => row.abs_diff(cursor),
+                            false => first_line + row + 1,
+                        };
+                        let label: gpui::SharedString = number.to_string().into();
                         let run = gpui::TextRun {
                             len: label.len(),
                             font: gpui::font(font.clone()),
@@ -2221,7 +2266,7 @@ impl CodeView {
         let last = crate::vim::last_line(&self.editor.read(cx).text().to_string());
         let to = Location {
             path: self.location.path.clone(),
-            line: line.min(last),
+            line: self.text_line(line).min(last),
             column,
         };
         self.navigate(to, window, cx);
@@ -2466,7 +2511,7 @@ impl CodeView {
                 (at.line as usize, at.character as usize)
             }
         };
-        let mut text = format!("Ln {}, Col {}", line + 1, column + 1);
+        let mut text = format!("Ln {}, Col {}", self.first_line + line + 1, column + 1);
         let range = editor.selected_range();
         if !range.is_empty() {
             let selected = editor.text().to_string();
@@ -2726,7 +2771,7 @@ pub fn relative_number(number: usize, cursor: usize) -> usize {
 }
 
 impl Render for CodeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.vim_paint_block(cx);
         let theme = cx.theme();
         let (bg, fg, border, muted, info) = (
@@ -2741,6 +2786,9 @@ impl Render for CodeView {
         let normal = self.vim_normal(cx);
         let block = self.vim_block(cx);
         let relative = crate::settings::settings(cx).relative_line_numbers;
+        // The numbers are painted over the editor's own when they are not its own.
+        let painted = relative || self.first_line > 0;
+        let number_gap = px(NUMBER_GAP) + self.extra_digits_width(window, cx);
         let mode = self.vim_mode(cx);
         let problem = self.problem(cx);
         let (errors, warnings) = self.problem_counts(cx);
@@ -2780,12 +2828,12 @@ impl Render for CodeView {
                     .min_h_0()
                     .child(
                         Editor::new(&self.editor)
-                            // Relative numbers are painted over the editor's own, made clear.
-                            .when(relative, |editor| {
+                            // Painted numbers go over the editor's own, made clear.
+                            .when(painted, |editor| {
                                 let clear = gpui::transparent_black();
                                 editor.gutter_style(
                                     GutterStyle::default()
-                                        .with_gap(px(NUMBER_GAP))
+                                        .with_gap(number_gap)
                                         .with_line_number_color(clear)
                                         .with_active_line_number_color(clear),
                                 )
@@ -2810,7 +2858,7 @@ impl Render for CodeView {
                     )
                     .child(self.paint_badges(cx))
                     .child(self.paint_notes(cx))
-                    .when(relative, |d| d.child(self.paint_relative_numbers(cx)))
+                    .when(painted, |d| d.child(self.paint_numbers(relative, cx)))
                     .child(self.paint_block_cursor(block, cx))
                     .children(self.peek_panel(cx)),
             )

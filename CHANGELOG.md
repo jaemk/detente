@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The conflict view's result editor numbers its lines, and takes Go to Line, `:N`, and `:N,Ms` line numbers, as the file's lines; it numbered them from 1.
+
 ## [0.9.0] - 2026-12-16
 
 ### Added
