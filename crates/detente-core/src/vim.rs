@@ -146,9 +146,19 @@ impl<'a> Cursor<'a> {
         self.text[..i].chars().next_back().map(|c| i - c.len_utf8())
     }
 
-    /// Whether `i` is an empty line's line break, which word motions stop at.
+    /// Whether `i` is an empty line's line break (its `\r` before a `\n`), which word motions
+    /// stop at.
     fn empty_line(&self, i: usize) -> bool {
-        self.char(i) == Some('\n') && (i == 0 || self.text[..i].ends_with('\n'))
+        self.on_break(i) && self.line_start(i) == i
+    }
+
+    /// Whether `i` is a line break: a `\n`, or a `\r` before one.
+    fn on_break(&self, i: usize) -> bool {
+        match self.char(i) {
+            Some('\n') => true,
+            Some('\r') => self.text[i + 1..].starts_with('\n'),
+            _ => false,
+        }
     }
 
     /// The first character of the line `i` is in.
@@ -181,9 +191,14 @@ impl<'a> Cursor<'a> {
             true => self.prev(self.len()).unwrap_or(0),
             false => i,
         };
-        match self.char(i) == Some('\n') && !self.empty_line(i) {
-            true => self.prev(i).unwrap_or(i),
-            false => i,
+        if !self.on_break(i) || self.empty_line(i) {
+            return i;
+        }
+        // Before the line break, `\r\n` as one.
+        let at = before_cr(self.text, i);
+        match self.empty_line(at) {
+            true => at,
+            false => self.prev(at).unwrap_or(at),
         }
     }
 
@@ -211,7 +226,7 @@ impl<'a> Cursor<'a> {
 
     /// Whether the line `i` is in has no characters.
     fn in_empty_line(&self, i: usize) -> bool {
-        self.line_start(i) == self.line_break(i)
+        self.line_start(i) == before_cr(self.text, self.line_break(i))
     }
 
     /// The bracket matching the first one at or after `at` in its line.
@@ -605,6 +620,24 @@ pub fn line_column(text: &str, at: usize) -> (usize, usize) {
 }
 
 /// `end`, a line break's byte in `text`, or the `\r` before it when the line ends with `\r\n`.
+/// The line break new lines by the line `at` is in take: `\r\n` when that line ends in one,
+/// or, ending the text without one, when the line before does.
+fn newline_at(text: &str, at: usize) -> &'static str {
+    let at = at.min(text.len());
+    let end = text[at..].find('\n').map(|n| at + n);
+    let crlf = match end {
+        Some(end) => text[..end].ends_with('\r'),
+        None => {
+            let start = text[..at].rfind('\n');
+            start.is_some_and(|i| text[..i].ends_with('\r'))
+        }
+    };
+    match crlf {
+        true => "\r\n",
+        false => "\n",
+    }
+}
+
 fn before_cr(text: &str, end: usize) -> usize {
     match end > 0 && text[..end].ends_with('\r') && text[end..].starts_with('\n') {
         true => end - 1,
@@ -1132,7 +1165,8 @@ pub fn motion_range(
         return (at..at, false);
     }
     let next_char = |i: usize| text[i..].chars().next();
-    let line_end = |i: usize| text[i..].find('\n').map_or(text.len(), |n| i + n);
+    // A line's end: its line break, `\r\n` as one.
+    let line_end = |i: usize| before_cr(text, text[i..].find('\n').map_or(text.len(), |n| i + n));
     match motion {
         Motion::Up | Motion::Down | Motion::FileStart | Motion::FileEnd => {
             let to = apply(text, at, motion, count);
@@ -1205,7 +1239,9 @@ pub fn motion_range(
             _ => false,
         };
     let mut end = match next_char(last) {
-        Some(c) if (inclusive || ran_out) && c != '\n' => last + c.len_utf8(),
+        Some(c) if (inclusive || ran_out) && c != '\n' && line_end(last) != last => {
+            last + c.len_utf8()
+        }
         _ => last,
     };
     if matches!(motion, Motion::NextWord | Motion::NextBigWord) {
@@ -1217,10 +1253,14 @@ pub fn motion_range(
         };
         end = end.min(line_end(before_last));
         // `dw` on an empty line deletes it.
-        let empty =
-            text[first..].starts_with('\n') && (first == 0 || text[..first].ends_with('\n'));
+        let break_len = match &text[first..] {
+            rest if rest.starts_with('\n') => 1,
+            rest if rest.starts_with("\r\n") => 2,
+            _ => 0,
+        };
+        let empty = break_len > 0 && (first == 0 || text[..first].ends_with('\n'));
         if empty && before_last == first && operator == Operator::Delete {
-            end = first + 1;
+            end = first + break_len;
         }
         return (first..end, false);
     }
@@ -1343,7 +1383,8 @@ pub fn after_delete(text: &str, at: usize, line: bool) -> usize {
         }
         return apply(text, at, Motion::FirstNonBlank, None);
     }
-    let on_break = text[at..].chars().next().is_none_or(|c| c == '\n');
+    let rest = &text[at..];
+    let on_break = rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n");
     match text[..at].chars().next_back() {
         Some(c) if on_break && c != '\n' => at - c.len_utf8(),
         _ => at,
@@ -1468,9 +1509,18 @@ pub fn paste(
         } else if line_end < text.len() {
             (line_end + 1, lines.clone(), line_end + 1)
         } else {
-            // Below the last line, which has no line break to go after.
-            let body = lines.trim_end_matches('\n');
-            (line_end, format!("\n{body}"), line_end + 1)
+            // Below the last line, which has no line break to go after: one of the lines'
+            // kind goes before them.
+            let newline = match lines.ends_with("\r\n") {
+                true => "\r\n",
+                false => "\n",
+            };
+            let body = &lines[..lines.len() - newline.len()];
+            (
+                line_end,
+                format!("{newline}{body}"),
+                line_end + newline.len(),
+            )
         };
         let first = lines.len() - lines.trim_start_matches([' ', '\t']).len();
         let blank = lines.starts_with('\n');
@@ -1481,8 +1531,9 @@ pub fn paste(
         };
     }
     let inserted = register.repeat(count);
+    let on_break = text[at..].starts_with('\n') || text[at..].starts_with("\r\n");
     let pos = match (before, text[at..].chars().next()) {
-        (false, Some(c)) if c != '\n' => at + c.len_utf8(),
+        (false, Some(c)) if !on_break => at + c.len_utf8(),
         _ => at,
     };
     let cursor = if inserted.contains('\n') {
@@ -1510,8 +1561,10 @@ pub fn search_pattern(pattern: &str, word: bool) -> Result<Option<regex::Regex>,
         true => format!(r"\b{}\b", regex::escape(pattern)),
         false => pattern.to_owned(),
     };
+    // `$` matches before a `\r\n` too, and `.` does not match its `\r`.
     regex::RegexBuilder::new(&pattern)
         .multi_line(true)
+        .crlf(true)
         .build()
         .map(Some)
         .map_err(|e| match e {
@@ -1792,19 +1845,20 @@ pub fn increment_ranges(text: &str, ranges: &[std::ops::Range<usize>], delta: i6
 pub fn open_line(text: &str, at: usize, above: bool) -> Edit {
     let at = at.min(text.len());
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[at..].find('\n').map_or(text.len(), |n| at + n);
+    let end = before_cr(text, text[at..].find('\n').map_or(text.len(), |n| at + n));
     let line = &text[start..end];
     let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    let newline = newline_at(text, at);
     match above {
         true => Edit {
             range: start..start,
-            text: format!("{indent}\n"),
+            text: format!("{indent}{newline}"),
             cursor: start + indent.len(),
         },
         false => Edit {
             range: end..end,
-            text: format!("\n{indent}"),
-            cursor: end + 1 + indent.len(),
+            text: format!("{newline}{indent}"),
+            cursor: end + newline.len() + indent.len(),
         },
     }
 }
@@ -1977,6 +2031,59 @@ mod tests {
             put.insert_str(*pos, new);
         }
         assert_eq!(put, "abx\r\ncdy\r\n\r\n");
+
+        // `x`, `dl`, `dw`, and `D` stop before the `\r`; the cursor never rests on it.
+        let cut = |text: &str, at, motion, count| {
+            let (range, _) = motion_range(text, at, motion, count, Operator::Delete);
+            let mut out = text.to_owned();
+            out.replace_range(range.clone(), "");
+            (out.clone(), after_delete(&out, range.start, false))
+        };
+        assert_eq!(cut("ab\r\n", 1, Motion::Right, None), ("a\r\n".into(), 0));
+        assert_eq!(cut("ab\r\n", 0, Motion::Right, Some(5)), ("\r\n".into(), 0));
+        assert_eq!(
+            cut("foo bar\r\nbaz", 4, Motion::NextWord, None),
+            ("foo \r\nbaz".into(), 3)
+        );
+        assert_eq!(cut("ab\r\n", 0, Motion::LineEnd, None).0, "\r\n");
+        assert_eq!(
+            cut("\r\nx", 0, Motion::Right, None).0,
+            "\r\nx",
+            "nothing to delete"
+        );
+        assert_eq!(
+            cut("a\r\n\r\nb", 3, Motion::NextWord, None).0,
+            "a\r\nb",
+            "an empty line"
+        );
+
+        // `}`, `{`, and `w` stop at an empty line.
+        let text = "a\r\n\r\nb\r\n\r\nc";
+        assert_eq!(apply(text, 0, Motion::ParagraphForward, None), 3);
+        assert_eq!(apply(text, 9, Motion::ParagraphBack, None), 3);
+        assert_eq!(apply(text, 0, Motion::NextWord, None), 3);
+
+        // `o` and `O` open lines with the file's line break, `$` finds a line's end, and `:s`
+        // keeps the `\r` and breaks lines alike.
+        let opened = open_line("  ab\r\ncd", 0, false);
+        assert_eq!(edited("  ab\r\ncd", &opened), "  ab\r\n  \r\ncd");
+        assert_eq!(opened.cursor, 8);
+        let opened = open_line("ab\r\ncd", 5, true);
+        assert_eq!(edited("ab\r\ncd", &opened), "ab\r\n\r\ncd");
+        let opened = open_line("ab\r\ncd", 5, false);
+        assert_eq!(edited("ab\r\ncd", &opened), "ab\r\ncd\r\n", "the last line");
+        let found = search_pattern("b$", false).unwrap().unwrap();
+        assert_eq!(found.find("ab\r\ncd").map(|m| m.start()), Some(1));
+        let (out, _) = substitute("a \r\nb\r\n", 0, 1, r"\s+$", "", false, false).unwrap();
+        assert_eq!(out, "a\r\nb\r\n");
+        let (out, _) = substitute("a,b\r\n", 0, 0, ",", "\\n", false, false).unwrap();
+        assert_eq!(out, "a\r\nb\r\n");
+
+        // Lines put below a last line without a line break keep theirs.
+        let put = paste("ab", 0, "cd\r\n", true, false, 1);
+        assert_eq!((put.at, put.text.as_str(), put.cursor), (2, "\r\ncd", 4));
+        // Text put on an empty line goes before its `\r`.
+        assert_eq!(paste("\r\n", 0, "x", false, false, 1).at, 0);
     }
 
     #[test]
@@ -3077,9 +3184,10 @@ pub fn substitute(
             out.push_str(line);
             continue;
         }
-        let (body, end) = match line.strip_suffix('\n') {
-            Some(body) => (body, "\n"),
-            None => (line, ""),
+        let (body, end) = match (line.strip_suffix("\r\n"), line.strip_suffix('\n')) {
+            (Some(body), _) => (body, "\r\n"),
+            (None, Some(body)) => (body, "\n"),
+            (None, None) => (line, ""),
         };
         let replaced = match global {
             true => regex.replace_all(body, with.as_str()),
@@ -3088,7 +3196,11 @@ pub fn substitute(
         if let std::borrow::Cow::Owned(_) = replaced {
             changed += 1;
         }
-        out.push_str(&replaced);
+        // Line breaks put in are the line's own kind.
+        match end {
+            "\r\n" => out.push_str(&replaced.replace('\n', "\r\n")),
+            _ => out.push_str(&replaced),
+        }
         out.push_str(end);
     }
     Ok((out, changed))

@@ -2528,6 +2528,8 @@ pub fn offset_at(text: &str, line: usize, column: usize) -> usize {
     };
     let rest = &text[start..];
     let end = rest.find('\n').unwrap_or(rest.len());
+    // Past the line's end is before its line break, `\r\n` as one.
+    let end = end - usize::from(rest[..end].ends_with('\r'));
     start
         + rest[..end]
             .char_indices()
