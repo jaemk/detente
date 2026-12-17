@@ -55,6 +55,8 @@ While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the tool
 
 Mark resolved writes the file and stages it. A file edited outside the view since git wrote it is overwritten only when marked resolved again, and so is a result with a conflict marker (`<<<<<<<`, `|||||||`, or `>>>>>>>`) left in it: the status line names the marker's line.
 
+The list follows the index: a file you `git add` outside the view leaves it, a file whose versions changed is read again, and a merge or rebase continued or aborted in a terminal shows its new state. Files you settled keep their choices.
+
 An agent reads the conflicts with `get_conflicts`, which opens the conflict window when none is open, and settles them there with `resolve_conflict`, for you to review. It can also mark files resolved (`mark_resolved`) and continue, skip, or abort the operation (`step_operation`). See [Working with an agent](agents.md).
 
 Not built yet: non-text conflicts (delete/modify, rename/rename, binary).

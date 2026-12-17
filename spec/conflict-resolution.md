@@ -8,8 +8,13 @@ Resolving the unmerged files of a merge, rebase, cherry-pick, or revert. Tests:
 
 The window lists the unmerged files with each one's state (conflicts left, resolved, or a
 non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
-actions (GITOPS-6). The list updates when the index changes on disk *(planned)*; it is read
-again after Continue, Skip, and Abort (`crates/detente-gui/tests/conflicts.rs`).
+actions (GITOPS-6). The list is read again after Continue, Skip, and Abort, and when the index
+changes on disk (checked each second, and before an agent command for the window): a file no
+longer unmerged that the view did not stage was added with git and leaves the list; a file whose
+versions changed is read again and loses its choices; other files keep theirs; new ones are added
+at the end. When the operation, or the commit it stopped on, changed, the files are replaced and
+the status says the operation ended or moved on outside the view. A file whose result is being
+edited is left until the edit ends (`crates/detente-gui/tests/conflicts.rs`).
 
 ## CONFLI-2 Three-way view
 
