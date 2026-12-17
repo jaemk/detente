@@ -1189,6 +1189,17 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
             (committed, d.notice.clone(), d.sync_error.clone())
         })
     };
+    // Not once the pull request is merged or closed: its branch's commits would not reach
+    // its base.
+    for (state, error) in [
+        (PullState::Merged, "the pull request is merged"),
+        (PullState::Closed, "the pull request is closed"),
+    ] {
+        vcx.update(|_, cx| diff.update(cx, |d, _| d.pull.as_mut().unwrap().state = state));
+        assert_eq!(vcx.update(|_, cx| diff.read(cx).suggestion(0, 0)), None);
+        assert_eq!(commit(vcx, 0), Err(error.into()));
+    }
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pull.as_mut().unwrap().state = PullState::Open));
     let none = Err("the comment has no suggestion that can be committed".to_owned());
     assert_eq!(commit(vcx, 1), none);
     assert_eq!(commit(vcx, 2), none);
