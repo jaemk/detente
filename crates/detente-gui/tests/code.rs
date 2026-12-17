@@ -1731,6 +1731,16 @@ fn vim_marks(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-o");
     view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
     assert_eq!(text(&view, cx), "pub fn helper() {}\n");
+
+    // `'` to a mark in another file stays on the line's first non-blank once it shows.
+    cx.simulate_keystrokes("' h");
+    cx.run_until_parked();
+    // The frames after showing the file leave it there.
+    view.update(cx, |v, cx| {
+        v.settle_cursor(cx);
+        v.settle_cursor(cx);
+    });
+    assert_eq!(cursor(&view, cx), (1, 4));
 }
 
 #[gpui::test]

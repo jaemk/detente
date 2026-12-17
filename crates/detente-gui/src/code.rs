@@ -465,6 +465,10 @@ pub struct CodeView {
     /// Whether the text changed since the diagnostics were shown: the editor drops them on
     /// each edit, so they are shown again, whether or not the server publishes anew.
     diagnostics_stale: bool,
+    /// After [`CodeView::show`] goes to a line: where it left the cursor, and where the cursor
+    /// goes on the next frames. The editor scrolls only as far as the cursor, so passing
+    /// through a line below the target keeps the lines after it in view.
+    settling: Option<(Position, Vec<Position>)>,
     /// Whether the shown file's lines are soft wrapped: by its size ([`wraps`]), or as
     /// `ToggleWrap` last set it.
     pub wrapped: bool,
@@ -649,6 +653,7 @@ impl CodeView {
             lsp_synced: false,
             diagnostics_shown: None,
             diagnostics_stale: false,
+            settling: None,
             // The editor's default.
             wrapped: true,
             scratch: scratch.is_some(),
@@ -2415,16 +2420,13 @@ impl CodeView {
             .count()
             .saturating_sub(1);
         let below = Position::new((to.line + CONTEXT_BELOW).min(last) as u32, 0);
-        let editor = self.editor.downgrade();
-        // Without the focus: the picker, going on to its choices, keeps it.
+        let placed = self.editor.read(cx).cursor_position();
+        self.settling = Some((placed, vec![below, at]));
+        let view = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
-            if let Some(editor) = editor.upgrade() {
-                place_cursor(&editor, below, cx);
-            }
+            let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
             window.on_next_frame(move |_, cx| {
-                if let Some(editor) = editor.upgrade() {
-                    place_cursor(&editor, at, cx);
-                }
+                let _ = view.update(cx, |view, cx| view.settle_cursor(cx));
             });
         });
         self.location = to;
@@ -2540,6 +2542,24 @@ pub fn offset_at(text: &str, line: usize, column: usize) -> usize {
 /// Puts `editor`'s cursor at `at` without moving the focus, which
 /// `InputState::set_cursor_position` takes: a box the user is typing in, or the picker, keeps
 /// it.
+impl CodeView {
+    /// Takes the next step of [`CodeView::settling`], one a frame, while the cursor is where
+    /// the last one left it: a move made meanwhile (`'A` then its first non-blank, a macro's
+    /// next key) stays. Without the focus: the picker, going on to its choices, keeps it.
+    pub fn settle_cursor(&mut self, cx: &mut Context<Self>) {
+        let Some((left, mut steps)) = self.settling.take() else {
+            return;
+        };
+        if steps.is_empty() || self.editor.read(cx).cursor_position() != left {
+            return;
+        }
+        place_cursor(&self.editor, steps.remove(0), cx);
+        if !steps.is_empty() {
+            self.settling = Some((self.editor.read(cx).cursor_position(), steps));
+        }
+    }
+}
+
 fn place_cursor(editor: &Entity<EditorState>, at: Position, cx: &mut App) {
     editor.update(cx, |state, cx| {
         let text = state.value();
