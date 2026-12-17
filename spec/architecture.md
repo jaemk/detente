@@ -100,5 +100,11 @@ them against workspace windows (WORKSP-1) one at a time. A socket file nobody an
 replaced. The setting `socket` (WORKSP-12) fixes the path, as an absolute path or one under `~/` whose directory is made private to the user, so a sandbox can allow it; `DETENTE_SOCKET` overrides both (`detente_core::settings::configured_socket`, `ipc::socket_path`; tests in `crates/detente/tests/socket.rs`). A client the socket refuses (`EPERM` or `EACCES`, as a sandbox gives) does not start an app; its error names Claude Code's `sandbox.network.allowUnixSockets` and `allowAllUnixSockets`. `detente` with no command serves the socket
 unless another app already does, but still opens its own window. A request carries its agent
 session's label, and the window it runs in belongs to that session's connection (AGENT-1). The
-commands are the variants of `detente_core::command::Command` (AGENT-2 to AGENT-9). Events
-*(planned)*: clients wait by asking again.
+commands are the variants of `detente_core::command::Command` (AGENT-2 to AGENT-9). A client
+waits for the user with one `await` request: the app runs its check (`get_answer`, `get_tour`,
+`get_proposal`, or `get_conflicts`) every 50ms and answers once the outcome is no longer
+pending (a question unanswered, a tour or proposed patch open, a conflict window's step
+running) or the request's `timeout_ms` passes. It is held beside the requests after it, which
+run meanwhile. `detente wait` holds one for up to 30s at a time, and the MCP server for up to
+1s, looking for the call's cancellation between (`crates/detente-gui/tests/questions.rs`,
+`crates/detente/tests/wait.rs`, `crates/detente-core/src/mcp.rs`).

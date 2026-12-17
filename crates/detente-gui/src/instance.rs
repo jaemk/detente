@@ -2,6 +2,7 @@
 //! on the user's socket.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use detente_core::command::{Command, Outcome, Place, ProposalStatus, Request, Style, Target};
 use detente_core::git::Repo;
@@ -41,6 +42,13 @@ pub async fn run(
     mut request: Request,
     cx: &mut AsyncApp,
 ) -> Result<Outcome, String> {
+    if let Command::Await { check, timeout_ms } = request.command {
+        let check = Request {
+            command: *check,
+            ..request
+        };
+        return settle(connection, check, timeout_ms, cx).await;
+    }
     if let Command::GetConflicts { repo }
     | Command::ResolveConflict { repo, .. }
     | Command::MarkResolved { repo, .. }
@@ -73,6 +81,32 @@ pub async fn run(
         });
     }
     result
+}
+
+/// How often an awaited check runs again while its outcome is pending.
+const AWAIT_EVERY: Duration = Duration::from_millis(50);
+
+/// Runs `check` every [`AWAIT_EVERY`] until its outcome is no longer pending or `timeout_ms`
+/// passes ([`Command::Await`]), answering with the outcome as it then stands.
+async fn settle(
+    connection: Option<u64>,
+    check: Request,
+    timeout_ms: u64,
+    cx: &mut AsyncApp,
+) -> Result<Outcome, String> {
+    if !check.command.awaitable() {
+        return Err("await takes get_answer, get_tour, get_proposal, or get_conflicts".into());
+    }
+    let clock = cx.background_executor().clone();
+    let deadline = clock.now() + Duration::from_millis(timeout_ms);
+    loop {
+        let outcome = Box::pin(run(connection, check.clone(), cx)).await?;
+        let left = deadline.saturating_duration_since(clock.now());
+        if !outcome.pending() || left.is_zero() {
+            return Ok(outcome);
+        }
+        clock.timer(AWAIT_EVERY.min(left)).await;
+    }
 }
 
 /// Opens a conflict window for the repository containing `dir` unless one is open (AGENT-8).
@@ -245,6 +279,8 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
         Command::Ping => Ok(Outcome::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
         }),
+        // Waits, so only [`run`] takes it.
+        Command::Await { .. } => Err("await runs only through the app's socket".into()),
         Command::Start { path } => {
             let opening = crate::Start::for_path(&path).open(cx);
             cx.spawn(async move |cx| match opening.await {
@@ -1192,7 +1228,7 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
 }
 
 /// Serves `server` until the app exits: requests from connection threads run on the app's
-/// thread, one at a time.
+/// thread, one at a time, except that an [`Command::Await`] waits beside them.
 #[cfg(unix)]
 pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
     use std::sync::mpsc;
@@ -1206,6 +1242,15 @@ pub fn serve(server: detente_core::ipc::Server, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(message) = receive.recv().await {
             match message {
+                // Held until what it checks settles: the requests after it run meanwhile.
+                Message::Request(connection, request, reply)
+                    if matches!(request.command, Command::Await { .. }) =>
+                {
+                    cx.spawn(async move |cx| {
+                        let _ = reply.send(run(Some(connection), request, cx).await);
+                    })
+                    .detach();
+                }
                 Message::Request(connection, request, reply) => {
                     let result = run(Some(connection), request, cx).await;
                     let _ = reply.send(result);

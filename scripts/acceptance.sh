@@ -288,8 +288,17 @@ scenario_question() {
   r=$(gui send "{\"command\":\"get_answer\",\"question\":$q}")
   check "the question is pending" "$r" '.status == "pending"'
   shot asked "side panel: 'Which function should change?' (function bold), options f3 and f20, a text box, Answer and Dismiss"
+  # An await is held until the question settles; other requests are answered meanwhile.
+  gui send "{\"command\":\"await\",\"check\":{\"command\":\"get_answer\",\"question\":$q},\"timeout_ms\":20000}" \
+    >"$out/await.json" &
+  local waiting=$!
+  sleep 0.5
+  r=$(gui send '{"command":"ping"}')
+  check "a request is answered while an await is held" "$r" '.outcome == "pong"'
   r=$(gui send "{\"command\":\"cancel_question\",\"question\":$q}")
   check "cancelling it answers cancelled" "$r" '.status == "cancelled"'
+  wait "$waiting"
+  check "the await answers once the question is cancelled" "$(<"$out/await.json")" '.status == "cancelled"'
   shot cancelled "the question panel is gone"
 }
 

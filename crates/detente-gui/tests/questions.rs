@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::process::Command as Std;
+use std::time::Duration;
 
 use detente_core::command::{
     Anchor, Answer, Choice, Command, Lines, Outcome, PatchAnchor, Request, Target, ViewInfo,
@@ -175,6 +176,81 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
             answer: answered
         }),
         "an answered question stays answered"
+    );
+}
+
+#[gpui::test]
+fn an_awaited_question_is_answered_once_settled(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let _dir = repo();
+    run(
+        cx,
+        ask(vec![choice("a", None), choice("b", None)], false, false),
+    )
+    .unwrap();
+    let wait = |timeout_ms| {
+        let request = Request {
+            id: 1,
+            target: Target::Focused,
+            session: None,
+            named: false,
+            command: Command::Await {
+                check: Box::new(Command::GetAnswer { question: 1 }),
+                timeout_ms,
+            },
+        };
+        cx.update(|cx| {
+            cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await)
+        })
+    };
+    let pending = Ok(Outcome::Answer {
+        question: 1,
+        answer: Answer::Pending,
+    });
+
+    // Still pending when the wait runs out.
+    let waiting = wait(200);
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.run_until_parked();
+    assert!(!waiting.is_ready(), "held while pending");
+    cx.executor().advance_clock(Duration::from_millis(100));
+    assert_eq!(cx.foreground_executor().block_test(waiting), pending);
+
+    // Answered while it waits.
+    let waiting = wait(60_000);
+    cx.run_until_parked();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.choose(1, 1, window, cx)).unwrap();
+        ws.update(cx, |ws, cx| ws.submit(1, cx)).unwrap();
+    });
+    vcx.executor().advance_clock(Duration::from_millis(50));
+    let answered = Answer::Answered {
+        chosen: vec![1],
+        labels: vec!["b".into()],
+        text: None,
+    };
+    assert_eq!(
+        vcx.foreground_executor().block_test(waiting),
+        Ok(Outcome::Answer {
+            question: 1,
+            answer: answered
+        })
+    );
+
+    let refused = run(
+        vcx,
+        Command::Await {
+            check: Box::new(Command::Ping),
+            timeout_ms: 0,
+        },
+    );
+    assert_eq!(
+        refused,
+        Err("await takes get_answer, get_tour, get_proposal, or get_conflicts".into())
     );
 }
 
