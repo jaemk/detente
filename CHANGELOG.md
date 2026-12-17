@@ -15,6 +15,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The conflict view labels each settled region's result with what settled it: only one side changed it, both made the same change, the magic wand, or the side taken or edit made.
 - The conflict view reads the unmerged files again when the index changes on disk: a file added with git leaves the list, one whose versions changed is read again, and an operation continued or aborted outside the view is shown as such.
 - Conflicts that are not a text merge (deleted on one side, binary, a symbolic link, a submodule) have Ours and Theirs buttons in the conflict view's file list, which keep that side's version or deletion and stage it; agents do the same with `resolve_conflict`. The tooltip says which side deleted the file.
+- A pull request closed and opened again from the list shows at once as it was left, then updates when it has been read again.
 
 ### Fixed
 

@@ -1637,7 +1637,7 @@ impl Workspace {
 
     /// The first tab (in pane `pane`, else in any) whose view `matches`: its pane, index, id,
     /// and view.
-    fn find_tab(
+    pub(crate) fn find_tab(
         &self,
         pane: Option<u64>,
         cx: &gpui::App,

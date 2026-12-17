@@ -12,7 +12,9 @@ use std::sync::Arc;
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::{NOT_TEXT, Repo};
-use detente_core::github::{self, Client, PullRequest, PullState, ReviewThread, Side, Viewed};
+use detente_core::github::{
+    self, Client, PullRequest, PullState, Repository, ReviewThread, Side, Viewed,
+};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -135,6 +137,44 @@ impl Global for Writes {}
 /// it was another number may be missing one (see [`DiffView::reopen`]).
 pub fn writes_counted(cx: &mut App) -> u64 {
     cx.default_global::<Writes>().0.get()
+}
+
+/// The pull requests shown last, as their views had them, with the work tree each was shown
+/// from and the base its diff started from: shown again at once while they are read (ARCH-5).
+#[derive(Default)]
+struct Shown(Vec<(PathBuf, PullRequest, String)>);
+
+impl Global for Shown {}
+
+/// How many pull requests [`Shown`] keeps.
+const SHOWN: usize = 16;
+
+/// Keeps `pull`, shown from the work tree at `root` diffed from `base`, as the latest shown.
+fn remember(root: &Path, pull: &PullRequest, base: &str, cx: &mut App) {
+    let shown = &mut cx.default_global::<Shown>().0;
+    shown.retain(|(at, p, _)| {
+        !(at == root && p.repository == pull.repository && p.number == pull.number)
+    });
+    shown.push((root.to_path_buf(), pull.clone(), base.to_owned()));
+    if shown.len() > SHOWN {
+        shown.remove(0);
+    }
+}
+
+/// Pull request `number` of `repository` as last shown from the work tree at `root`, with
+/// the base its diff started from.
+pub fn last_shown(
+    root: &Path,
+    repository: &Repository,
+    number: u64,
+    cx: &App,
+) -> Option<(PullRequest, String)> {
+    let shown = &cx.try_global::<Shown>()?.0;
+    shown
+        .iter()
+        .rev()
+        .find(|(at, p, _)| at == root && &p.repository == repository && p.number == number)
+        .map(|(_, pull, base)| (pull.clone(), base.clone()))
 }
 
 /// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
@@ -613,6 +653,14 @@ impl DiffView {
         cx.on_release(|this: &mut Self, cx| {
             if let Some(path) = &this.lsp_opened {
                 crate::lsp::close(this.repo.root(), path, cx);
+            }
+            if let Some(pull) = &this.pull {
+                // The whole pull request's base, not that of the commits it was limited to.
+                let base = this
+                    .full_range
+                    .as_ref()
+                    .map_or(&this.base, |(base, _)| base);
+                remember(this.repo.root(), pull, base, cx);
             }
         })
         .detach();

@@ -373,6 +373,22 @@ impl Workspace {
         let stage = Arc::new(Mutex::new(None));
         list.opening_stage = stage.clone();
         let root = list.repo.root().to_path_buf();
+        let last = (list.repository.as_ref())
+            .and_then(|repository| crate::diff::last_shown(&root, repository, number, cx))
+            .map(|(pull, base)| (list.repo.clone(), pull, base));
+        // Shown at once as it was last shown, when no tab shows it now; the read below brings
+        // it up to date (ARCH-5). One that no longer opens is left to the read.
+        if let Some((repo, pull, base)) = last {
+            let shown = self.find_tab(None, cx, |view, cx| {
+                view.diff().is_some_and(|v| {
+                    let p = v.read(cx).pull.as_ref();
+                    p.is_some_and(|p| p.repository == pull.repository && p.number == number)
+                })
+            });
+            if shown.is_none() {
+                let _ = self.open_pull(repo, pull, base, None, None, window, cx);
+            }
+        }
         cx.notify();
         // The elapsed time moves while it opens.
         cx.spawn(async move |this, cx| {
