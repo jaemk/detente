@@ -54,6 +54,16 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
     result
 }
 
+#[gpui::test]
+fn a_root_commit_is_compared_with_nothing(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    assert_eq!(run(cx, diff(d, "a.rs", None, Some("HEAD~1"))), opened(1));
+    let (text, _, _) = shown(cx, 1);
+    assert_eq!(text, "one\ntwo\nthree");
+}
+
 fn diff(repo: &Path, path: &str, base: Option<&str>, rev: Option<&str>) -> Command {
     Command::OpenDiff {
         repo: repo.to_path_buf(),

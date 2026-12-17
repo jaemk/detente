@@ -830,6 +830,9 @@ fn bring_forward(window: &mut Window, cx: &App) -> bool {
 
 /// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`.
 /// Both must name commits.
+/// The tree with no files, which git knows in every repository.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 fn diff_base(repo: &Repo, base: Option<String>, rev: Option<&str>) -> Result<String, String> {
     let base = match base {
         // The last review snapshot (WORKSP-9), unless a revision has the name.
@@ -838,11 +841,16 @@ fn diff_base(repo: &Repo, base: Option<String>, rev: Option<&str>) -> Result<Str
             .ok_or("the work tree was not marked reviewed")?,
         Some(base) => base,
         None => match rev {
+            // A root commit is compared with nothing: the empty tree.
+            Some(rev) if repo.has_commit(rev) && !repo.has_commit(&format!("{rev}^")) => {
+                EMPTY_TREE.into()
+            }
             Some(rev) => format!("{rev}^"),
             None => "HEAD".into(),
         },
     };
-    for rev in std::iter::once(base.as_str()).chain(rev) {
+    let base_checked = (base != EMPTY_TREE).then_some(base.as_str());
+    for rev in base_checked.into_iter().chain(rev) {
         if !repo.has_commit(rev) {
             return Err(format!("no revision {rev}"));
         }
