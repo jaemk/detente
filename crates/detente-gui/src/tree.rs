@@ -365,19 +365,20 @@ impl Workspace {
             return;
         }
         self.tree.reading_marks = true;
-        let read = cx.background_spawn(async move { Repo::discover(&root)?.status() });
+        let read_root = root.clone();
+        let read = cx.background_spawn(async move { Repo::discover(&read_root)?.status() });
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.tree.reading_marks = false;
+                // Kept when the read failed, or the tree moved to another repository or a
+                // revision, whose marks were read when it moved.
+                let same = this.tree.shown.as_ref() == Some(&(root, None));
+                if !same {
+                    return;
+                }
                 this.tree.marks_read = Some(cx.background_executor().now());
-                // Kept when the read failed, or the tree moved to another repository.
                 if let Ok(marks) = read
-                    && this
-                        .tree
-                        .shown
-                        .as_ref()
-                        .is_some_and(|(_, rev)| rev.is_none())
                     && marks != this.tree.marks
                 {
                     this.tree.set_marks(marks);
