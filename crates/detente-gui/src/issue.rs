@@ -9,6 +9,8 @@ use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Hsla, SharedString, Window, div, prelude::*, px};
 
+use std::path::{Path, PathBuf};
+
 use crate::diff::GitHub;
 use crate::workspace::Workspace;
 
@@ -112,8 +114,9 @@ impl Workspace {
         shown.read_id = crate::pulls::next_read();
         let (number, read_id) = (shown.number, shown.read_id);
         let connect = cx.default_global::<GitHub>().clone();
+        let at = root.clone();
         let read = cx.background_spawn(async move {
-            let repo = detente_core::git::Repo::discover(&root).map_err(|e| e.to_string())?;
+            let repo = detente_core::git::Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
             let mut client = connect.0()?;
             let issue = client.issue(&repository, number)?;
@@ -126,23 +129,20 @@ impl Workspace {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
                 // A read another one replaced is dropped.
-                let Some(shown) = this.shown_issue(number).filter(|s| s.read_id == read_id) else {
+                let Some(shown) =
+                    (this.shown_issue(&root, number)).filter(|s| s.read_id == read_id)
+                else {
                     return;
                 };
                 shown.loading = false;
                 match read {
                     Ok((issue, labels)) => {
                         // The issue's row in the search results shows it as now read.
-                        let row = this
-                            .pull_list
-                            .as_mut()
-                            .and_then(|l| l.search.as_mut())
-                            .and_then(|s| s.items.iter_mut().find(|i| i.number == number));
-                        if let Some(row) = row {
+                        if let Some(row) = this.issue_row(&root, number) {
                             row.state = issue.state.clone();
                             row.labels = issue.labels.clone();
                         }
-                        if let Some(shown) = this.shown_issue(number) {
+                        if let Some(shown) = this.shown_issue(&root, number) {
                             let mut issue = issue;
                             // Read from before a comment was posted: it still shows.
                             for item in shown.posted.drain(..) {
@@ -153,7 +153,7 @@ impl Workspace {
                             let comments = issue.comments.len() as u64;
                             shown.issue = Some(issue);
                             shown.repo_labels = labels;
-                            this.set_row_comments(number, comments);
+                            this.set_row_comments(&root, number, comments);
                         }
                     }
                     Err(error) => shown.error = Some(error),
@@ -215,7 +215,10 @@ impl Workspace {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
     ) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some((root, number)) = self.shown_key() else {
+            return;
+        };
+        let Some(shown) = self.shown_issue(&root, number) else {
             return;
         };
         let Some(issue) = shown.issue.as_ref() else {
@@ -226,14 +229,14 @@ impl Workspace {
         }
         shown.changing = true;
         shown.error = None;
-        let (id, number) = (issue.id.clone(), shown.number);
+        let id = issue.id.clone();
         let connect = cx.default_global::<GitHub>().clone();
         let changed = cx.background_spawn(async move { change(&mut connect.0()?, &id) });
         cx.notify();
         cx.spawn(async move |this, cx| {
             let changed = changed.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(shown) = this.shown_issue(number) else {
+                let Some(shown) = this.shown_issue(&root, number) else {
                     return;
                 };
                 shown.changing = false;
@@ -270,7 +273,10 @@ impl Workspace {
     /// Posts what is written in the shown issue's box as a comment, adding it below the others
     /// and emptying the box once GitHub has it.
     pub fn post_issue_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some((root, number)) = self.shown_key() else {
+            return;
+        };
+        let Some(shown) = self.shown_issue(&root, number) else {
             return;
         };
         let body = shown.reply.read(cx).value().trim().to_owned();
@@ -282,7 +288,7 @@ impl Workspace {
         }
         shown.posting = true;
         shown.error = None;
-        let (id, number) = (issue.id.clone(), shown.number);
+        let id = issue.id.clone();
         let connect = cx.default_global::<GitHub>().clone();
         let sent = body.clone();
         let posted = cx.background_spawn(async move { connect.0()?.add_comment(&id, &sent) });
@@ -290,7 +296,14 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let posted = posted.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(shown) = this.shown_issue(number) else {
+                let Some(shown) = this.shown_issue(&root, number) else {
+                    // Kept as a draft when the issue was left: posted, it is not kept to be
+                    // posted again.
+                    let key = (root, number);
+                    let draft = this.issue_drafts.get(&key);
+                    if posted.is_ok() && draft.is_some_and(|d| d.trim() == body) {
+                        this.issue_drafts.remove(&key);
+                    }
                     return;
                 };
                 shown.posting = false;
@@ -313,7 +326,7 @@ impl Workspace {
                             reply.update(cx, |state, cx| state.set_value("", window, cx));
                         }
                         if let Some(comments) = comments {
-                            this.set_row_comments(number, comments);
+                            this.set_row_comments(&root, number, comments);
                         }
                     }
                     Err(error) => shown.error = Some(format!("not posted: {error}")),
@@ -324,14 +337,27 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows `comments` as the count of comments of issue `number`'s row in the search results.
-    fn set_row_comments(&mut self, number: u64, comments: u64) {
-        let row = (self.pull_list.as_mut())
-            .and_then(|l| l.search.as_mut())
-            .and_then(|s| s.items.iter_mut().find(|i| i.number == number));
-        if let Some(row) = row {
+    /// Shows `comments` as the count of comments of issue `number`'s row in the search results,
+    /// while they are of the work tree at `root`.
+    fn set_row_comments(&mut self, root: &Path, number: u64, comments: u64) {
+        if let Some(row) = self.issue_row(root, number) {
             row.comments = comments;
         }
+    }
+
+    /// Issue `number`'s row in the search results, while they are of the work tree at `root`.
+    fn issue_row(&mut self, root: &Path, number: u64) -> Option<&mut github::Item> {
+        (self.pull_list.as_mut())
+            .filter(|l| l.repo.root() == root)
+            .and_then(|l| l.search.as_mut())
+            .and_then(|s| s.items.iter_mut().find(|i| i.number == number))
+    }
+
+    /// The listed work tree's root and the shown issue's number, naming the issue.
+    fn shown_key(&self) -> Option<(PathBuf, u64)> {
+        let list = self.pull_list.as_ref()?;
+        let shown = list.issue.as_ref()?;
+        Some((list.repo.root().to_path_buf(), shown.number))
     }
 
     /// Keeps what is written in the shown issue's box, to give it back when the issue is shown
@@ -360,10 +386,11 @@ impl Workspace {
             || shown.is_some_and(|s| !s.reply.read(cx).value().trim().is_empty())
     }
 
-    /// The shown issue, while it is issue `number`.
-    fn shown_issue(&mut self, number: u64) -> Option<&mut ShownIssue> {
+    /// The shown issue, while it is issue `number` of the work tree at `root`'s repository.
+    fn shown_issue(&mut self, root: &Path, number: u64) -> Option<&mut ShownIssue> {
         self.pull_list
             .as_mut()
+            .filter(|l| l.repo.root() == root)
             .and_then(|l| l.issue.as_mut())
             .filter(|shown| shown.number == number)
     }
