@@ -644,11 +644,11 @@ pub struct Vim {
     pub undo: Vec<vim::Change>,
     /// The changes undone, which `ctrl-r` redoes, the last one undone last.
     pub redo: Vec<vim::Change>,
-    /// The marks from before each change of [`Vim::undo`], which undoing it puts back, as vim
-    /// does.
-    pub undo_marks: Vec<Marks>,
-    /// The marks from after each change of [`Vim::redo`], which redoing it puts back.
-    pub redo_marks: Vec<Marks>,
+    /// The marks from before and after each change of [`Vim::undo`]: undoing it puts back the
+    /// ones from before, as vim does, of those not set or moved since.
+    pub undo_marks: Vec<(Marks, Marks)>,
+    /// The same of each change of [`Vim::redo`], for redoing it.
+    pub redo_marks: Vec<(Marks, Marks)>,
     /// Whether the text changed since [`Vim::shadow`] was taken.
     pub changed: bool,
     /// The last `f F t T`: its character, and whether it went forward and stopped before it.
@@ -2717,6 +2717,24 @@ impl CodeView {
         });
     }
 
+    /// Puts the marks as they were on one side of a change undone or redone by `edit` of
+    /// `before`: the marks as they are `from` on the other side go back to their places `to`,
+    /// those gone with the change come back, and those set or moved since move with `edit`.
+    fn vim_restore_marks(&mut self, from: &Marks, to: &Marks, before: &str, edit: &vim::Change) {
+        let current = std::mem::take(&mut self.vim.marks);
+        let (kept, since): (Marks, Marks) = (current.iter())
+            .map(|(key, mark)| (key.clone(), mark.clone()))
+            .partition(|(key, mark)| from.get(key) == Some(mark));
+        self.vim.marks = since;
+        self.vim_shift_marks(before, edit);
+        for (key, mark) in to {
+            let gone = !from.contains_key(key) && !current.contains_key(key);
+            if gone || kept.contains_key(key) {
+                self.vim.marks.insert(key.clone(), mark.clone());
+            }
+        }
+    }
+
     /// Adds what changed in the text since the last change `u` knows of to its history. The
     /// editor's own history is not used: it replays only while the editor is editable, which
     /// it is not in normal mode, and vim undoes a whole change, not each edit in it.
@@ -2730,8 +2748,9 @@ impl CodeView {
         };
         let text = self.vim.shadow.as_deref().unwrap_or_default();
         if let Some(change) = vim::change(&shadow, text) {
-            self.vim.undo_marks.push(self.vim.marks.clone());
+            let before = self.vim.marks.clone();
             self.vim_shift_marks(&shadow, &change);
+            self.vim.undo_marks.push((before, self.vim.marks.clone()));
             self.vim.undo.push(change);
             self.vim.redo.clear();
             self.vim.redo_marks.clear();
@@ -2840,6 +2859,7 @@ impl CodeView {
                 false => (&change.new, &change.old),
             };
             let range = change.at..change.at + now.len();
+            let text = self.editor.read(cx).text().to_string();
             self.editor.update(cx, |state, cx| {
                 state.set_selected_range_with_direction(range, false, cx);
                 state.replace(was.as_str(), window, cx);
@@ -2850,18 +2870,26 @@ impl CodeView {
                 true => self.vim.redo_marks.pop(),
                 false => self.vim.undo_marks.pop(),
             };
-            let now = match marks {
-                Some(marks) => std::mem::replace(&mut self.vim.marks, marks),
-                None => self.vim.marks.clone(),
-            };
+            if let Some((before, after)) = &marks {
+                let edit = vim::Change {
+                    at: change.at,
+                    old: now.clone(),
+                    new: was.clone(),
+                };
+                match redo {
+                    true => self.vim_restore_marks(before, after, &text, &edit),
+                    false => self.vim_restore_marks(after, before, &text, &edit),
+                }
+            }
+            let marks = marks.unwrap_or_default();
             match redo {
                 true => {
                     self.vim.undo.push(change);
-                    self.vim.undo_marks.push(now);
+                    self.vim.undo_marks.push(marks);
                 }
                 false => {
                     self.vim.redo.push(change);
-                    self.vim.redo_marks.push(now);
+                    self.vim.redo_marks.push(marks);
                 }
             }
         }
