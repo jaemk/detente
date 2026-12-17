@@ -9,6 +9,7 @@ use gpui::component::input::{
     InputEvent, InputState, Position, ShowHover,
 };
 use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
+use std::path::PathBuf;
 
 use crate::code::CodeView;
 
@@ -601,6 +602,9 @@ pub struct Replaced {
     pub line_break: bool,
 }
 
+/// Marks by [`CodeView::mark_key`].
+pub type Marks = std::collections::HashMap<(PathBuf, char), Location>;
+
 /// A code view's vim state.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Vim {
@@ -614,8 +618,9 @@ pub struct Vim {
     pub search: Option<Search>,
     /// The selection of a visual mode, while in one.
     pub visual: Option<Selecting>,
-    /// The marks set in the view, by letter.
-    pub marks: std::collections::HashMap<char, Location>,
+    /// The marks set in the view, by [`CodeView::mark_key`]: a lowercase letter's in its file,
+    /// another's in any.
+    pub marks: Marks,
     /// The command waiting for a mark's letter.
     pub pending: Option<Pending>,
     /// The operator waiting for a motion, with the count typed before it.
@@ -639,6 +644,11 @@ pub struct Vim {
     pub undo: Vec<vim::Change>,
     /// The changes undone, which `ctrl-r` redoes, the last one undone last.
     pub redo: Vec<vim::Change>,
+    /// The marks from before each change of [`Vim::undo`], which undoing it puts back, as vim
+    /// does.
+    pub undo_marks: Vec<Marks>,
+    /// The marks from after each change of [`Vim::redo`], which redoing it puts back.
+    pub redo_marks: Vec<Marks>,
     /// Whether the text changed since [`Vim::shadow`] was taken.
     pub changed: bool,
     /// The last `f F t T`: its character, and whether it went forward and stopped before it.
@@ -2187,10 +2197,10 @@ impl CodeView {
                 column: before[start..].chars().count(),
             };
             self.status = format!("mark {mark}: {}:{}", here.path.display(), here.line + 1);
-            self.vim.marks.insert(mark, here);
+            self.vim.marks.insert(self.mark_key(mark), here);
             return true;
         }
-        let Some(to) = self.vim.marks.get(&mark).cloned() else {
+        let Some(to) = self.vim.marks.get(&self.mark_key(mark)).cloned() else {
             self.status = format!("mark {mark} is not set");
             return true;
         };
@@ -2656,6 +2666,8 @@ impl CodeView {
         vim.changed = false;
         vim.undo.clear();
         vim.redo.clear();
+        vim.undo_marks.clear();
+        vim.redo_marks.clear();
         vim.change_index = None;
         vim.last_insert = None;
         vim.block_insert = None;
@@ -2663,6 +2675,45 @@ impl CodeView {
         vim.last_visual = None;
         vim.operator = None;
         vim.replacing = None;
+    }
+
+    /// Where mark `mark` is kept: a lowercase letter's in the shown file, as in vim, another's
+    /// in every file.
+    pub fn mark_key(&self, mark: char) -> (PathBuf, char) {
+        match mark.is_ascii_lowercase() {
+            true => (self.location.path.clone(), mark),
+            false => (PathBuf::new(), mark),
+        }
+    }
+
+    /// Moves the shown file's marks with `change` to `before`, as vim does: those after it by
+    /// the lines it added or removed, those on whole lines it removed gone.
+    fn vim_shift_marks(&mut self, before: &str, change: &vim::Change) {
+        let first = before[..change.at].matches('\n').count();
+        let removed = change.old.matches('\n').count();
+        let added = change.new.matches('\n').count();
+        // Whole lines in, whole lines out: from a line's start, each ending in a line break.
+        let starts_line = change.at == 0 || before[..change.at].ends_with('\n');
+        let lines = |text: &str| text.is_empty() || text.ends_with('\n');
+        let aligned = starts_line && lines(&change.old) && lines(&change.new);
+        // The first line after the change.
+        let after = first + removed + usize::from(!aligned);
+        let path = self.location.path.clone();
+        self.vim.marks.retain(|_, mark| {
+            if mark.path != path || mark.line < first {
+                return true;
+            }
+            if mark.line >= after {
+                mark.line = mark.line + added - removed;
+                return true;
+            }
+            // On lines the change rewrote: gone with them, or kept within what replaced them.
+            if aligned && change.new.is_empty() {
+                return false;
+            }
+            mark.line = mark.line.min(first + added);
+            true
+        });
     }
 
     /// Adds what changed in the text since the last change `u` knows of to its history. The
@@ -2678,8 +2729,11 @@ impl CodeView {
         };
         let text = self.vim.shadow.as_deref().unwrap_or_default();
         if let Some(change) = vim::change(&shadow, text) {
+            self.vim.undo_marks.push(self.vim.marks.clone());
+            self.vim_shift_marks(&shadow, &change);
             self.vim.undo.push(change);
             self.vim.redo.clear();
+            self.vim.redo_marks.clear();
             self.vim.change_index = None;
         }
     }
@@ -2790,9 +2844,24 @@ impl CodeView {
                 state.replace(was.as_str(), window, cx);
             });
             at = Some(change.at);
+            // The marks as they were on that side of the change.
+            let marks = match redo {
+                true => self.vim.redo_marks.pop(),
+                false => self.vim.undo_marks.pop(),
+            };
+            let now = match marks {
+                Some(marks) => std::mem::replace(&mut self.vim.marks, marks),
+                None => self.vim.marks.clone(),
+            };
             match redo {
-                true => self.vim.undo.push(change),
-                false => self.vim.redo.push(change),
+                true => {
+                    self.vim.undo.push(change);
+                    self.vim.undo_marks.push(now);
+                }
+                false => {
+                    self.vim.redo.push(change);
+                    self.vim.redo_marks.push(now);
+                }
             }
         }
         let text = self.editor.read(cx).text().to_string();

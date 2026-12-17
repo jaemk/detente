@@ -1697,7 +1697,7 @@ fn vim_marks(cx: &mut TestAppContext) {
     assert_eq!(cursor(&view, cx), (1, 6));
     view.read_with(cx, |v, _| {
         assert_eq!(v.status, "mark h: main.rs:2");
-        assert_eq!(v.vim.marks[&'h'], at("main.rs", 1, 6));
+        assert_eq!(v.vim.marks[&("main.rs".into(), 'h')], at("main.rs", 1, 6));
         assert_eq!(v.vim.pending, None);
     });
 
@@ -1720,13 +1720,21 @@ fn vim_marks(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("m escape h");
     assert_eq!(cursor(&view, cx), (2, 0));
     view.read_with(cx, |v, _| assert_eq!(v.vim.marks.len(), 1));
+    cx.simulate_keystrokes("` h m shift-h");
+    view.read_with(cx, |v, _| assert_eq!(v.vim.marks.len(), 2));
 
-    // A mark in another file shows that file, and ctrl-o comes back.
+    // An uppercase mark in another file shows that file, and ctrl-o comes back; a lowercase
+    // one is of its own file.
     view.update_in(cx, |v, window, cx| {
         v.navigate(at("lib.rs", 0, 7), window, cx)
     });
     cx.run_until_parked();
     cx.simulate_keystrokes("` h");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "mark h is not set");
+        assert_eq!(v.location.path, Path::new("lib.rs"));
+    });
+    cx.simulate_keystrokes("` shift-h");
     view.read_with(cx, |v, _| assert_eq!(v.location, at("main.rs", 1, 6)));
     cx.simulate_keystrokes("ctrl-o");
     view.read_with(cx, |v, _| assert_eq!(v.location, at("lib.rs", 0, 7)));
@@ -1741,6 +1749,40 @@ fn vim_marks(cx: &mut TestAppContext) {
         v.settle_cursor(cx);
     });
     assert_eq!(cursor(&view, cx), (1, 4));
+}
+
+#[gpui::test]
+fn vim_marks_follow_edits(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("m.txt"), "a\nb\nc\nd\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("m.txt", 2, 0));
+    vim(cx);
+    let line_of = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let status = view.read_with(cx, |v, _| v.status.clone());
+        (cursor(&view, cx).0, status)
+    };
+    cx.simulate_keystrokes("m c");
+
+    // A line put above moves it down; one deleted above moves it up.
+    cx.simulate_keystrokes("g g shift-o x escape");
+    assert_eq!(line_of(cx, "g g ' c").0, 3);
+    cx.simulate_keystrokes("g g d d");
+    assert_eq!(line_of(cx, "g g ' c").0, 2);
+    // `d'c` takes the lines up to it, as they are now.
+    cx.simulate_keystrokes("g g j d ' c");
+    assert_eq!(text(&view, cx), "a\nd\n");
+    // Its line went, so it did too; undoing brings both back, and redoing takes them again.
+    let (_, status) = line_of(cx, "' c");
+    assert_eq!(status, "mark c is not set");
+    cx.simulate_keystrokes("u");
+    assert_eq!(line_of(cx, "g g ' c").0, 2);
+    cx.simulate_keystrokes("ctrl-r");
+    assert_eq!(line_of(cx, "' c").1, "mark c is not set");
+    // A change within a line keeps it.
+    cx.simulate_keystrokes("j m d x");
+    assert_eq!(line_of(cx, "g g ' d").0, 1);
 }
 
 #[gpui::test]
