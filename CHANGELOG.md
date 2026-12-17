@@ -51,6 +51,29 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Work tree diffs compare files as git does: a symbolic link by its target, not the file it points to (a dangling one no longer shows as removed), and a file under a clean filter such as Git LFS by its content on both sides, not a pointer against the content.
+- Links in pull request and issue text, comments, and agent notes open only on the web or as mail: `file:` and other links do nothing, and relative links go to the page their text is from instead of being opened as given.
+- Two commands that start the app at the same time no longer fail with "`detente serve` exit status: 0" when the other's app took the socket first.
+- A file given by an absolute path through a symlink to its repository (e.g. `/tmp` on macOS) opens at a revision when its directories are not in the work tree, instead of being refused as not in the repository.
+- In a sparse checkout, the file tree and the file search list only the files in the work tree, not those outside its directories.
+- `detente mcp` answers a JSON-RPC batch with the replies to its requests, and an empty batch or a message that is not an object with an invalid request error, instead of not answering.
+- A spent GraphQL rate limit, which GitHub reports in a successful answer, says when to try again, as a spent REST limit does.
+- Dates of comments, reviews, timeline events, and issues are the local day, not the UTC one.
+- Checks that failed to start show as failed, and ones waiting for someone to act (e.g. to approve a run) show as needing attention, instead of both looking neutral.
+- A pull request with a team review request opens with a token that may not read teams (no `read:org`): the team is left out of its reviewers instead of the pull request failing to open.
+- A comment posted on an issue while the issue is read again no longer vanishes until the next read or shows twice, and its row in the search results counts the comments shown.
+- With the agent's moves held, an agent layout of new panes or a close of the focused pane's last view no longer leaves the window focused on a pane that is gone, where opening a view, the tree, and pane keys failed or did nothing.
+- A click on a pane's tab strip beside its tabs gives that pane's shown view the keys, instead of leaving them with the window while keys like close tab act on the clicked pane.
+- Commit suggestion is no longer offered on merged or closed pull requests, whose branch's commits would not reach the base.
+- A request the running app cannot read, e.g. a command an older app does not know, now fails with the app's `not a request: ...` error instead of "could not reach the detente app", and a request line that is not UTF-8 is answered instead of closing the connection.
+- A diff of a repository's first commit, with no `base`, compares it with nothing instead of failing with `no revision <rev>^`.
+- The file tree no longer shows one repository's change marks in another's tree when it moves to the other while the first one's marks are read.
+- A diff's `path` scope is a path, not a git pathspec: a directory named like `:gen` or with glob characters such as `app/[id]` scopes the diff to itself.
+- Each linked work tree of a repository has its own review snapshot (`refs/worktree/detente/reviewed`): `mark_reviewed` in one no longer replaces another's, and base `reviewed` no longer diffs against another work tree's files. A snapshot recorded before this is not used.
+- Text typed in the conversation's comment box or a new comment box while a comment is sent is no longer lost when GitHub answers: the box is emptied (or closed) only while it holds what was posted.
+- A tour of findings no longer reopens findings triaged in the findings list while it runs: a step gives its finding a verdict and comment only when they were changed in the tour.
+- Opening an already open pull request again from the list, or by an agent while a write runs, no longer shows a read from before a comment, review, or viewed mark sent meanwhile: the tab reads the pull request again instead.
+- Notes and comments with a space before a non-ASCII character (an arrow, an emoji, accented or CJK text) no longer crash the app when shown in the activity list or a conversation excerpt.
 - Two views of one work tree file no longer show each other's diagnostics, at places of the other's text, and one leaving the file no longer closes it in the language server while the other still shows it.
 - Vim marks move with the lines added or deleted above them, and go with their line when it is deleted; a lowercase mark is of its file, as in vim, and an uppercase one of any. `d'a` after an edit no longer deletes one line too many.
 - A cursor move made right after a code view goes to another place (`'A` to a mark in another file, a macro's next key) is no longer undone a frame later.
