@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use detente_core::git::Repo;
 use detente_core::operation::Operation;
@@ -1076,6 +1077,154 @@ fn continue_waits_for_conflicts_git_resolves(cx: &mut TestAppContext) {
         "g has a conflict to resolve with git before continuing"
     );
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+}
+
+fn paths(view: &Entity<ConflictView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |v, _| {
+        (v.session.files.iter())
+            .map(|f| f.path.display().to_string())
+            .collect()
+    })
+}
+
+/// Lets the view check the index.
+fn tick(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn files_added_with_git_leave_the_list(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    assert_eq!(paths(&view, cx), ["f", "g"]);
+    cx.dispatch_action(AcceptOurs);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f", "g"], "nothing changed on disk");
+
+    std::fs::write(d.join("g"), "both\n").unwrap();
+    git(d, &["add", "g"]);
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f"]);
+    assert_eq!(status(&view, cx), "g was added with git; no conflicts left");
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            state(v, 0, 0),
+            State::Chosen(Choice::Ours),
+            "f keeps its choice"
+        );
+    });
+
+    // A file the view staged stays in the list.
+    cx.dispatch_action(MarkResolved);
+    cx.run_until_parked();
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f"]);
+    view.read_with(cx, |v, _| assert!(v.staged.contains(&0)));
+}
+
+#[gpui::test]
+fn files_whose_versions_change_are_read_again(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.dispatch_action(AcceptOurs);
+    cx.dispatch_action(AcceptOurs);
+    view.read_with(cx, |v, _| assert_eq!(v.session.open_count(), 0));
+
+    // Their version of g changes in the index: g is read again and loses its choice; f keeps
+    // its.
+    std::fs::write(d.join("g.new"), "newer\n").unwrap();
+    let blob = git(d, &["hash-object", "-w", "g.new"]);
+    let entry = format!("100644 {} 3\tg\n", blob.trim());
+    let mut update = Command::new("git")
+        .args(["update-index", "--index-info"])
+        .current_dir(d)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    (update.stdin.take().unwrap())
+        .write_all(entry.as_bytes())
+        .unwrap();
+    assert!(update.wait().unwrap().success());
+    std::fs::remove_file(d.join("g.new")).unwrap();
+    tick(cx);
+    assert_eq!(paths(&view, cx), ["f", "g"]);
+    assert_eq!(status(&view, cx), "the index changed; 1 conflict left");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+        assert_eq!(state(v, 1, 0), State::Open);
+        assert_eq!(v.session.files[1].regions[0].theirs(), "newer\n");
+    });
+
+    // Another merge of the same path is read again in full.
+    git(d, &["merge", "--abort"]);
+    git(d, &["checkout", "-qb", "other", "topic~1"]);
+    std::fs::write(d.join("f"), "other\n").unwrap();
+    git(d, &["commit", "-qam", "other f"]);
+    git(d, &["checkout", "-q", "main"]);
+    git(d, &["merge", "-q", "other"]);
+    tick(cx);
+    assert_eq!(
+        status(&view, cx),
+        "the merge moved on outside the view; 1 conflict left"
+    );
+    assert_eq!(paths(&view, cx), ["f"]);
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Open);
+        assert_eq!(v.session.files[0].regions[0].theirs(), "other\n");
+    });
+}
+
+#[gpui::test]
+fn an_operation_ended_outside_the_view_is_noticed(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    git(d, &["merge", "--abort"]);
+    tick(cx);
+    assert_eq!(status(&view, cx), "the merge ended outside the view");
+    view.read_with(cx, |v, _| assert_eq!(v.operation, None));
+    assert_eq!(paths(&view, cx), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn agents_see_the_index_as_it_is(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+
+    let repo = d.to_path_buf();
+    let get = |cx: &mut TestAppContext| {
+        let outcome = run(
+            cx,
+            detente_core::command::Command::GetConflicts { repo: repo.clone() },
+        )
+        .unwrap();
+        let detente_core::command::Outcome::Conflicts { files, .. } = outcome else {
+            panic!("{outcome:?}");
+        };
+        (files.into_iter())
+            .map(|f| f.path.display().to_string())
+            .collect::<Vec<_>>()
+    };
+    cx.update(detente_gui::init);
+    assert_eq!(get(cx), ["f", "g"]);
+    std::fs::write(d.join("g"), "both\n").unwrap();
+    git(d, &["add", "g"]);
+    // Without waiting for the next check.
+    assert_eq!(get(cx), ["f"]);
 }
 
 #[gpui::test]

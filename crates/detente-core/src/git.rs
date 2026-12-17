@@ -328,6 +328,13 @@ impl Repo {
         Some(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
+    /// The absolute path of the repository's index file (of this work tree's, in a linked
+    /// work tree).
+    pub fn index_path(&self) -> Result<PathBuf, Error> {
+        let out = self.git(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+        Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
+    }
+
     /// Marks `path` resolved by staging its work tree contents.
     pub fn add(&self, path: &Path) -> Result<(), Error> {
         // The path as it is, not a pattern: `[id].tsx` is not `i.tsx` or `d.tsx`.
@@ -346,7 +353,7 @@ impl Repo {
     ) -> Result<T, Error> {
         let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_owned();
         let path = |args: &[&str]| Ok::<_, Error>(PathBuf::from(text(self.git(args)?)));
-        let index = path(&["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+        let index = self.index_path()?;
         static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = format!("detente-{}-{copy}.index", std::process::id());

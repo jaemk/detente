@@ -76,10 +76,15 @@ pub async fn run(
 }
 
 /// Opens a conflict window for the repository containing `dir` unless one is open (AGENT-8).
+/// An open one first takes in a change to the index made since it last checked (CONFLI-1), as
+/// the agent's own git commands make.
 async fn open_conflicts(dir: &Path, cx: &mut AsyncApp) -> Result<(), String> {
     let root = Repo::discover(dir).map_err(|e| e.to_string())?;
     let root = root.root();
-    if cx.update(|cx| crate::conflicts::view_of(root, cx).is_some()) {
+    if let Some(view) = cx.update(|cx| crate::conflicts::view_of(root, cx)) {
+        if let Some(reading) = cx.update(|cx| view.update(cx, |view, cx| view.check_index(cx))) {
+            reading.await;
+        }
         return Ok(());
     }
     let (session, repo) = crate::load(root)?;

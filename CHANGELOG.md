@@ -13,6 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Agent tools `mark_resolved` and `step_operation`: mark a file resolved in the conflict window, and continue, skip, or abort the operation in progress.
 - Mark Resolved asks before saving a result with a conflict marker left in it, naming its line; marking again saves it.
 - The conflict view labels each settled region's result with what settled it: only one side changed it, both made the same change, the magic wand, or the side taken or edit made.
+- The conflict view reads the unmerged files again when the index changes on disk: a file added with git leaves the list, one whose versions changed is read again, and an operation continued or aborted outside the view is shown as such.
 
 ### Fixed
 

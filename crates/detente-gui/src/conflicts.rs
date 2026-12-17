@@ -25,6 +25,7 @@ use gpui::{
 use crate::code::CodeView;
 
 mod agent;
+mod watch;
 pub use agent::view_of;
 
 use crate::{
@@ -339,6 +340,10 @@ pub struct ConflictView {
     columns: HashMap<(usize, Side), Column>,
     /// Whether a step is running.
     pub busy: bool,
+    /// The repository's index file, checked for changes made outside the view (CONFLI-1).
+    index: Option<std::path::PathBuf>,
+    /// The index file's size and time when last checked.
+    index_stamp: watch::Stamp,
 }
 
 /// The result editor open on a conflict.
@@ -400,9 +405,12 @@ impl ConflictView {
             rows_built: 0,
             editing: None,
             code: None,
+            index: None,
+            index_stamp: None,
         };
         view.go(cursor);
         view.status = view.summary();
+        view.watch_index(cx);
         view
     }
 

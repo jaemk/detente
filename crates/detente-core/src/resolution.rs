@@ -275,6 +275,19 @@ impl FileResolution {
             .map(|(i, _)| i)
     }
 
+    /// Whether `other` merges the same three versions of the file, however its conflicts were
+    /// settled.
+    pub fn same_versions(&self, other: &FileResolution) -> bool {
+        let text = |f: &FileResolution, side: fn(&Region) -> &str| -> String {
+            f.regions.iter().map(side).collect()
+        };
+        let sides: [fn(&Region) -> &str; 3] = [Region::ours, Region::base, Region::theirs];
+        self.path == other.path
+            && sides
+                .iter()
+                .all(|&side| text(self, side) == text(other, side))
+    }
+
     pub fn is_resolved(&self) -> bool {
         self.open().next().is_none()
     }

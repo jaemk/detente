@@ -1,0 +1,201 @@
+//! Reading the unmerged files again when the index changes on disk (CONFLI-1): a file added
+//! with git, a step taken or an operation ended outside the view.
+
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use detente_core::operation::Operation;
+use detente_core::resolution::{Cursor, Session};
+use gpui::{AppContext, Context, Task};
+
+use super::ConflictView;
+
+/// How often the index is checked for a change.
+const INDEX_POLL: Duration = Duration::from_secs(1);
+
+/// The index file's size and modification time, when it can be read.
+pub(super) type Stamp = Option<(u64, SystemTime)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+impl ConflictView {
+    /// Checks the index every [`INDEX_POLL`] while the view lives.
+    pub(super) fn watch_index(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.repo.as_ref().and_then(|r| r.index_path().ok()) else {
+            return;
+        };
+        self.index_stamp = stamp(&index);
+        self.index = Some(index);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(INDEX_POLL).await;
+                let checked = this.update(cx, |this, cx| this.check_index(cx));
+                match checked {
+                    Ok(Some(reading)) => reading.await,
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Reads the unmerged files again off the UI thread when the index changed since it was
+    /// last checked, unless a step is running, which reads them itself. The task ends once
+    /// they are taken in.
+    pub fn check_index(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        if self.busy {
+            return None;
+        }
+        let now = stamp(self.index.as_deref()?);
+        if now == self.index_stamp {
+            return None;
+        }
+        self.index_stamp = now;
+        let repo = self.repo.clone()?;
+        let reading = cx.background_spawn(async move {
+            let session = Session::load(&repo);
+            (session, repo.operation(), repo.side_names())
+        });
+        Some(cx.spawn(async move |this, cx| {
+            let (session, operation, sides) = reading.await;
+            let _ = this.update(cx, |this, cx| {
+                match session {
+                    Ok(session) => this.reread(session, operation, sides),
+                    Err(error) => this.status = error.to_string(),
+                }
+                cx.notify();
+            });
+        }))
+    }
+
+    /// Takes in the unmerged files read again. When the operation or the commit it stopped on
+    /// changed, they replace those shown. Otherwise each file keeps how its conflicts were
+    /// settled unless its versions changed; one no longer unmerged, and not staged by the view,
+    /// was added with git and leaves the list; new ones are added at the end. A file whose
+    /// result is being edited is left for a later check.
+    fn reread(
+        &mut self,
+        session: Session,
+        operation: Option<Operation>,
+        sides: (Option<String>, Option<String>),
+    ) {
+        // A step started meanwhile reads them itself.
+        if self.busy {
+            return;
+        }
+        if operation != self.operation || sides != self.sides {
+            let was = self.operation;
+            self.operation = operation;
+            self.sides = sides;
+            self.replace(session);
+            self.status = match (was, operation) {
+                (Some(op), None) => format!("the {op} ended outside the view"),
+                (_, Some(op)) => format!("the {op} moved on outside the view; {}", self.summary()),
+                (None, None) => self.summary(),
+            };
+            return;
+        }
+        let editing = self.editing.as_ref().map(|edit| edit.at.file);
+        let (mut changed, mut gone) = (Vec::new(), Vec::new());
+        for (i, file) in self.session.files.iter_mut().enumerate() {
+            let fresh = session.files.iter().find(|f| f.path == file.path);
+            let differs = fresh.is_none_or(|fresh| !fresh.same_versions(file));
+            if differs && editing == Some(i) {
+                // Checked again once the edit is done.
+                self.index_stamp = None;
+                continue;
+            }
+            match fresh {
+                None if !self.staged.contains(&i) => gone.push(i),
+                Some(fresh) if differs => {
+                    *file = fresh.clone();
+                    changed.push(i);
+                }
+                _ => {}
+            }
+        }
+        for i in &changed {
+            self.staged.remove(i);
+            self.written.remove(i);
+            self.columns.retain(|(file, _), _| file != i);
+            if self.cursor.is_some_and(|c| c.file == *i) {
+                self.cursor = None;
+            }
+        }
+        if changed.contains(&self.file) {
+            let file = self.file;
+            self.file = usize::MAX;
+            self.show(file);
+        }
+        let added: Vec<String> = (gone.iter())
+            .map(|&i| self.session.files[i].path.display().to_string())
+            .collect();
+        for &i in gone.iter().rev() {
+            self.remove_file(i);
+        }
+        let new: Vec<_> = (session.files.into_iter())
+            .filter(|f| !self.session.files.iter().any(|old| old.path == f.path))
+            .collect();
+        let grew = !new.is_empty();
+        self.session.files.extend(new);
+        self.session.other = session.other;
+        if self.file >= self.session.files.len() {
+            self.show(0);
+        }
+        if self.cursor.is_none() {
+            let to = self.session.next_open(None);
+            self.go(to);
+        }
+        if !added.is_empty() || !changed.is_empty() || grew {
+            self.confirming = None;
+            self.status = match added.as_slice() {
+                [] => format!("the index changed; {}", self.summary()),
+                [one] => format!("{one} was added with git; {}", self.summary()),
+                many => format!(
+                    "{} files were added with git; {}",
+                    many.len(),
+                    self.summary()
+                ),
+            };
+        }
+    }
+
+    /// Drops file `i` from the list, and moves what is kept for the files after it down one.
+    fn remove_file(&mut self, i: usize) {
+        let shift = |j: usize| if j > i { j - 1 } else { j };
+        self.session.files.remove(i);
+        self.staged = (self.staged.iter())
+            .filter(|&&j| j != i)
+            .map(|&j| shift(j))
+            .collect();
+        self.written = (std::mem::take(&mut self.written).into_iter())
+            .filter(|(j, _)| *j != i)
+            .map(|(j, text)| (shift(j), text))
+            .collect();
+        self.columns = (std::mem::take(&mut self.columns).into_iter())
+            .filter(|((j, _), _)| *j != i)
+            .map(|((j, side), column)| ((shift(j), side), column))
+            .collect();
+        for slot in [&mut self.overwrite, &mut self.markers] {
+            *slot = slot.filter(|&j| j != i).map(shift);
+        }
+        self.cursor = (self.cursor).filter(|c| c.file != i).map(|c| Cursor {
+            file: shift(c.file),
+            ..c
+        });
+        if let Some(edit) = &mut self.editing {
+            edit.at.file = shift(edit.at.file);
+        }
+        if self.file == i {
+            // Another file's rows.
+            self.file = usize::MAX;
+            self.show(i.min(self.session.files.len().saturating_sub(1)));
+        } else if self.file > i {
+            self.file -= 1;
+        }
+    }
+}
