@@ -50,7 +50,8 @@ impl Repo {
     ) -> Result<Vec<Changed>, Error> {
         let base = self.revision("diff", base)?;
         let rev = rev.map(|rev| self.revision("diff", rev)).transpose()?;
-        let scope = scope.map(|s| s.to_string_lossy().into_owned());
+        // A path, not a pattern: `:gen` or `app/[id]` are names.
+        let scope = scope.map(|s| format!(":(literal){}", s.to_string_lossy()));
         let mut args = vec!["diff", "--name-status", "-z", "-M", base];
         args.extend(rev);
         args.push("--");
@@ -609,6 +610,15 @@ mod tests {
             ]
         );
         assert!(list("HEAD", Some("HEAD"), None).is_empty());
+        // A scope is a path, not a pattern.
+        std::fs::create_dir(d.join("[s]")).unwrap();
+        std::fs::write(d.join("[s]/c.rs"), "c\n").unwrap();
+        assert_eq!(
+            list("HEAD", None, Some("[s]")),
+            [m("[s]/c.rs", Status::Added)]
+        );
+        assert!(list("HEAD", None, Some(":/")).is_empty(), "no magic");
+        std::fs::remove_dir_all(d.join("[s]")).unwrap();
         assert!(repo.changed("nope", None, None).is_err());
 
         // Line counts, untracked files and binary ones included.
