@@ -353,7 +353,7 @@ impl DiffView {
 
     /// Takes the focus back from a box of the view once what was typed in it is sent: not from
     /// a box elsewhere, as when an agent sent it (AGENT-8) while the user typed there.
-    fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if window.focused(cx).is_none() || self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
