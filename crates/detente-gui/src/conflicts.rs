@@ -304,6 +304,9 @@ pub struct ConflictView {
     confirm_cancel: bool,
     /// The file edited by hand that marking resolved again overwrites.
     overwrite: Option<usize>,
+    /// The file with a conflict marker left in its result that marking resolved again saves
+    /// as it is (CONFLI-8).
+    markers: Option<usize>,
     /// What the view last wrote to each file.
     written: BTreeMap<usize, String>,
     /// Each file's columns highlighted as a whole, by file and side.
@@ -356,6 +359,7 @@ impl ConflictView {
             confirming: None,
             confirm_cancel: false,
             overwrite: None,
+            markers: None,
             written: BTreeMap::new(),
             columns: HashMap::new(),
             busy: false,
@@ -503,6 +507,7 @@ impl ConflictView {
         }
         self.confirming = None;
         self.overwrite = None;
+        self.markers = None;
         self.staged.remove(&c.file);
         if c.file == self.file {
             self.rows.remeasure_items(c.region..c.region + 1);
@@ -783,8 +788,11 @@ impl ConflictView {
             return Ok(());
         };
         let path = f.path.display().to_string();
-        let overwrite = self.overwrite.take() == Some(i);
-        let marked = self.stage(i, overwrite);
+        let marked = self.stage(i, self.overwrite == Some(i), self.markers == Some(i));
+        if marked.is_ok() {
+            self.overwrite = None;
+            self.markers = None;
+        }
         self.status = match &marked {
             Ok(true) => format!("{path} resolved and staged; {}", self.summary()),
             Ok(false) => format!("{path} was added with git; left as it is"),
@@ -795,14 +803,22 @@ impl ConflictView {
 
     /// Writes file `i` and stages it, when it has no open conflicts. False when the file was
     /// edited and added outside the view, which is left as it is. A file edited and still
-    /// unmerged is written only with `overwrite`.
-    fn stage(&mut self, i: usize, overwrite: bool) -> Result<bool, String> {
+    /// unmerged is written only with `overwrite`, and a result with a conflict marker left in
+    /// it only with `markers` (CONFLI-8); each refusal records the file for the next mark.
+    fn stage(&mut self, i: usize, overwrite: bool, markers: bool) -> Result<bool, String> {
         let Some(f) = self.session.files.get(i) else {
             return Ok(true);
         };
         let path = f.path.display().to_string();
         if !f.is_resolved() {
             return Err(format!("{path} still has open conflicts"));
+        }
+        if !markers && let Some(line) = f.stray_marker() {
+            self.markers = Some(i);
+            return Err(format!(
+                "{path} has a conflict marker on line {line}; mark resolved again to save it as \
+                 it is"
+            ));
         }
         let Some(repo) = &self.repo else {
             return Err(format!("{path}: no repository to write to"));
@@ -869,7 +885,7 @@ impl ConflictView {
                 }
                 for i in 0..self.session.files.len() {
                     if !self.staged.contains(&i)
-                        && let Err(error) = self.stage(i, false)
+                        && let Err(error) = self.stage(i, false, false)
                     {
                         // Shown, for marking it resolved again.
                         self.show(i);
@@ -960,6 +976,7 @@ impl ConflictView {
         self.columns.clear();
         self.staged.clear();
         self.overwrite = None;
+        self.markers = None;
         self.written.clear();
         self.editing = None;
         let cursor = self.session.next_open(None);

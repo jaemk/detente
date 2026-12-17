@@ -752,6 +752,37 @@ fn a_file_edited_by_hand_is_overwritten_when_marked_twice(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_result_with_markers_left_is_saved_when_marked_again(cx: &mut TestAppContext) {
+    // Also edited by hand: each question is asked once.
+    let dir = edited_conflict();
+    let d = dir.path();
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let read = || std::fs::read_to_string(d.join("file")).unwrap();
+    let take = |cx: &mut VisualTestContext, text: &str| {
+        view.update(cx, |v, _| {
+            v.select_region(0);
+            v.set(State::Chosen(Choice::Custom(text.into())));
+        })
+    };
+    let mark = |cx: &mut VisualTestContext| {
+        cx.dispatch_action(MarkResolved);
+        view.read_with(cx, |v, _| v.status.clone())
+    };
+    let asked = "file has a conflict marker on line 2; mark resolved again to save it as it is";
+    take(cx, "x = 2\n<<<<<<< HEAD\n");
+    assert_eq!(mark(cx), asked);
+    assert_eq!(read(), "x = 23\n");
+    // A change in between asks again.
+    take(cx, "x = 4\n<<<<<<< HEAD\n");
+    assert_eq!(mark(cx), asked);
+    assert!(mark(cx).starts_with("file was edited by hand"));
+    assert_eq!(read(), "x = 23\n");
+    assert_eq!(mark(cx), "file resolved and staged; no conflicts left");
+    assert_eq!(read(), "x = 4\n<<<<<<< HEAD\n");
+}
+
+#[gpui::test]
 fn longer_markers_git_wrote_are_not_edits(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();

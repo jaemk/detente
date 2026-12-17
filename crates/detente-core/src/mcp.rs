@@ -1849,7 +1849,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "mark_resolved",
         "title": "Mark a file resolved",
-        "description": "Mark an unmerged file resolved in the repository's conflict window, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window is overwritten only when marked a second time; one already added with git is left as it is. Returns the conflicts as get_conflicts does. Fails, with the reason, when a conflict of the file is open.",
+        "description": "Mark an unmerged file resolved in the repository's conflict window, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window, and a result with a conflict marker left in it, is written only when marked a second time (ask the user first); one already added with git is left as it is. Returns the conflicts as get_conflicts does. Fails, with the reason, when a conflict of the file is open or it needs marking again.",
         "inputSchema": {
             "type": "object",
             "properties": {
