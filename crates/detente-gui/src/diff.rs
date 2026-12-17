@@ -2308,7 +2308,8 @@ impl DiffView {
     /// the thread is on the new lines only (not starting on removed ones), current, and not
     /// resolved.
     pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
-        let thread = self.pull.as_ref()?.threads.get(index)?;
+        let pull = self.pull.as_ref().filter(|p| p.state == PullState::Open)?;
+        let thread = pull.threads.get(index)?;
         let new_only = thread.side == Side::Right && thread.start_side.is_none();
         if !new_only || thread.outdated || thread.resolved {
             return None;
@@ -2328,6 +2329,12 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        // A commit to a merged or closed one's branch would not reach its base.
+        match pull.state {
+            PullState::Open => {}
+            PullState::Merged => return Err("the pull request is merged".into()),
+            PullState::Closed => return Err("the pull request is closed".into()),
+        }
         let thread = pull
             .threads
             .get(index)
