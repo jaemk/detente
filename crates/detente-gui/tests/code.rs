@@ -1105,13 +1105,13 @@ fn go_to_line_asks_for_a_line_and_jumps_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-g");
     cx.simulate_input("99");
     cx.simulate_keystrokes("enter");
-    view.read_with(cx, |v, _| assert_eq!(v.location.line, 3));
+    view.read_with(cx, |v, _| assert_eq!(v.location.line, 2));
     cx.simulate_keystrokes("ctrl-g");
     cx.simulate_input("1");
     cx.simulate_keystrokes("escape");
     view.read_with(cx, |v, _| {
         assert!(!v.going_to_line);
-        assert_eq!(v.location.line, 3);
+        assert_eq!(v.location.line, 2);
     });
 
     cx.simulate_keystrokes("ctrl-g");
@@ -1547,18 +1547,18 @@ fn vim_blocks_and_exclusive_motions_over_lines(cx: &mut TestAppContext) {
     assert_eq!(text(&view, cx), "fn f() {\n}\nx = 1\ny\n\nz\n");
     assert_eq!(register(cx), Some("    a;\n    b;\n".into()));
     cx.simulate_keystrokes("u");
-    // A change leaves an empty line to type on.
+    // A change leaves a line to type on, indented as the first one was.
     cx.simulate_keystrokes("c i {");
     cx.simulate_input("c;");
     cx.simulate_keystrokes("escape");
-    assert_eq!(text(&view, cx), "fn f() {\nc;\n}\nx = 1\ny\n\nz\n");
+    assert_eq!(text(&view, cx), "fn f() {\n    c;\n}\nx = 1\ny\n\nz\n");
 
     // `d}` from within a line stops at the end of the paragraph's last line.
     cx.simulate_keystrokes("2 j 0 l d }");
-    assert_eq!(text(&view, cx), "fn f() {\nc;\n}\nx\n\nz\n");
+    assert_eq!(text(&view, cx), "fn f() {\n    c;\n}\nx\n\nz\n");
     // From the line's start, it takes whole lines.
     cx.simulate_keystrokes("0 d }");
-    assert_eq!(text(&view, cx), "fn f() {\nc;\n}\n\nz\n");
+    assert_eq!(text(&view, cx), "fn f() {\n    c;\n}\n\nz\n");
     assert_eq!(register(cx), Some("x\n".into()));
 }
 
@@ -1868,10 +1868,12 @@ fn vim_deletes_and_changes(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("start() {\n"));
     assert_eq!(cursor(&view, cx), (0, 4));
 
-    // cc keeps the line's break and types in its place.
+    // cc keeps the line's break and indentation and types in its place.
     cx.simulate_keystrokes("c c");
     cx.simulate_input("x");
     cx.simulate_keystrokes("escape");
+    assert_eq!(text(&view, cx), "    x\n}\n");
+    cx.simulate_keystrokes("0 d w");
     assert_eq!(text(&view, cx), "x\n}\n");
 
     // D and C go to the line's end; another operator cancels the waiting one.
@@ -1902,7 +1904,11 @@ fn vim_deletes_and_changes_selections(cx: &mut TestAppContext) {
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("INSERT")));
     cx.simulate_input("}");
     cx.simulate_keystrokes("escape");
-    assert_eq!(text(&view, cx), "fn () {\n}\n");
+    assert_eq!(
+        text(&view, cx),
+        "fn () {\n    }\n",
+        "the first line's indentation stays"
+    );
 
     cx.simulate_keystrokes("g g shift-v j d");
     assert_eq!(text(&view, cx), "");
@@ -2066,6 +2072,13 @@ fn vim_edit_keys_undo_and_repeat(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("shift-s a l l escape");
     assert_eq!(lines(&view, cx)[2], "all");
     view.read_with(cx, |v, cx| assert_eq!(v.vim_mode(cx), Some("NORMAL")));
+    // An indented line keeps its indentation; the register has all of it.
+    cx.simulate_keystrokes("shift-i space space escape shift-s b escape");
+    assert_eq!(lines(&view, cx)[2], "  b");
+    cx.simulate_keystrokes("p");
+    assert_eq!(lines(&view, cx)[2..4], ["  b", "  all"]);
+    cx.simulate_keystrokes("k k c c t w o escape");
+    assert_eq!(lines(&view, cx)[1..3], ["two", "  b"], "none to keep");
 }
 
 #[gpui::test]
@@ -2244,6 +2257,20 @@ fn vim_ex_commands_write_and_substitute(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
     };
+    // A line past the end goes to the last one, not the empty one after its line break.
+    ex("99", cx);
+    assert_eq!(cursor(&view, cx), (2, 0));
+    ex("s/a/x/", cx);
+    assert_eq!(text(&view, cx), "a a\nb a\nc x\n");
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    ex("1", cx);
+    // `\r` breaks the line, as in vim.
+    ex("s/ /\\r/", cx);
+    assert_eq!(text(&view, cx), "a\na\nb a\nc a\n");
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    ex("1", cx);
     ex("s/a/x/", cx);
     assert_eq!(text(&view, cx), "x a\nb a\nc a\n");
     view.read_with(cx, |v, cx| {

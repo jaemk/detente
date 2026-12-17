@@ -19,8 +19,7 @@ use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
     GutterStyle, Input, InputEvent, InputState, LineDecoration, LineDecorationProvider,
     OverviewRulerDecoration, OverviewRulerDecorationCollection, OverviewRulerLane, Position,
-    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt,
-    SpacerProvider,
+    RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, SpacerProvider,
 };
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
@@ -2209,7 +2208,7 @@ impl CodeView {
             }
             return;
         };
-        let last = self.editor.read(cx).text().lines_len().saturating_sub(1);
+        let last = crate::vim::last_line(&self.editor.read(cx).text().to_string());
         let to = Location {
             path: self.location.path.clone(),
             line: line.min(last),

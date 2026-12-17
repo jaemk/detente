@@ -1313,7 +1313,12 @@ pub fn line_range(
     let mut range = visual_range(text, first, last, true);
     let broken = text[range.clone()].ends_with('\n');
     match operator {
-        Operator::Change if broken => range.end -= 1,
+        Operator::Change if broken => {
+            range.end -= 1;
+            if text[..range.end].ends_with('\r') {
+                range.end -= 1;
+            }
+        }
         Operator::Delete if !broken && range.start > 0 => {
             range.start -= 1;
             if text[..range.start].ends_with('\r') {
@@ -2074,6 +2079,8 @@ mod tests {
         assert_eq!(d("ab\ncd\ne", 1, Motion::LineEnd, Some(2)).0, "b\ncd");
         // The last line without a line break, kept as a whole line.
         assert_eq!(line_range("a\r\nb", 3, 3, Operator::Delete), 1..4);
+        // Changing a line keeps its whole line break.
+        assert_eq!(line_range("a\r\nb", 0, 0, Operator::Change), 0..1);
         assert_eq!(whole_lines("\nb"), "b\n");
         assert_eq!(whole_lines("\r\nb"), "b\r\n");
         assert_eq!(whole_lines("b"), "b\n");
@@ -3025,7 +3032,8 @@ fn replacement(vim: &str) -> String {
             '$' => out.push_str("$$"),
             '\\' => match chars.next() {
                 Some(d) if d.is_ascii_digit() => out.push_str(&format!("${{{d}}}")),
-                Some('n') => out.push('\n'),
+                // A line break, as `\r` is in vim (whose `\n` is a null byte).
+                Some('n' | 'r') => out.push('\n'),
                 Some('t') => out.push('\t'),
                 Some('$') => out.push_str("$$"),
                 Some(other) => out.push(other),
