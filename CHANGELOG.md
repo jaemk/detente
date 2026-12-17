@@ -11,6 +11,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request shows all its checks, and a review thread all its comments; past 100 they were cut off.
 - The conflict view's result editor numbers its lines, and takes Go to Line, `:N`, and `:N,Ms` line numbers, as the file's lines; it numbered them from 1.
 - A conflicted file with a filter driver (`filter` in `.gitattributes`, e.g. keyword expansion) is no longer taken for edited by hand when marked resolved, and is written through its smudge filter as git writes it, not as the repository stores it.
+- A conflicted file as git wrote it, where a side also changed lines that merged cleanly, is no longer taken for edited by hand by `detente resolve` and Mark Resolved.
+- The conflict view's result editor refuses a `:s` range naming lines of the file outside its conflict, and its line numbers follow conflicts above it settled while it is open.
+- Closing the conflict view's result editor no longer closes its file in the language server while a code view still shows it.
+- Mark Reviewed works without a git identity configured, and with an empty repository inside an untracked directory; both failed.
+- With `log.showSignature` set, signed commits are named by their hash and subject; the signature check's line took their place.
+- Applying a suggestion to the last lines of a CRLF file without a last line break keeps its CRLF line endings, with no stray CR at the end.
+- Text typed in a thread's reply box while the reply is sent stays in the box, still open; the box closed over it. The focus goes back to the diff only from inside the view.
+- A new comment posted while another file is shown is no longer kept for Comment on Lines to open and post again.
+- A comment posted on an issue, or a change to it, no longer lands on the issue of the same number of another repository listed since; and posted while the issue was left, it is not kept to be posted again.
+- Refreshing the pull request list while one opens no longer lets another open at once, and an open that ends no longer clears another repository's list.
+- Find References and Peek Definition answers no longer take the focus when it moved elsewhere while they ran: references are listed without it, and the peek is not shown.
+- Vim's `u` and `ctrl-r` keep marks set or moved since the change, moving them with it; they put back the marks from before the change.
 
 ## [0.9.0] - 2026-12-16
 
