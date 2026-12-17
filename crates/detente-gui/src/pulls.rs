@@ -124,8 +124,8 @@ impl Workspace {
             .pull_list
             .take()
             .filter(|list| list.repo.root() == repo.root());
-        let (tab, search, issue, repository, lists) = kept.map_or(
-            (ListTab::Yours, None, None, None, PullLists::default()),
+        let (tab, search, issue, repository, lists, opening) = kept.map_or(
+            (ListTab::Yours, None, None, None, PullLists::default(), None),
             |list| {
                 (
                     list.tab,
@@ -133,6 +133,9 @@ impl Workspace {
                     list.issue,
                     list.repository,
                     list.lists,
+                    // A pull request being opened still is.
+                    list.opening
+                        .map(|number| (number, list.opening_stage, list.opening_since)),
                 )
             },
         );
@@ -144,9 +147,9 @@ impl Workspace {
             repository,
             lists,
             loading: true,
-            opening: None,
-            opening_stage: Default::default(),
-            opening_since: None,
+            opening: opening.as_ref().map(|(number, _, _)| *number),
+            opening_stage: (opening.as_ref()).map_or_else(Default::default, |(_, s, _)| s.clone()),
+            opening_since: opening.and_then(|(_, _, since)| since),
             error: None,
         });
         cx.notify();
@@ -389,11 +392,12 @@ impl Workspace {
         let recent = cx.default_global::<Recent>().0.clone();
         // A tab already showing it keeps what it shows of a write that ends during the read.
         let read_at = crate::diff::writes_counted(cx);
+        let at = root.clone();
         let loaded = cx.background_spawn(async move {
             let started = Instant::now();
             let report = |now| *stage.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
             let loaded =
-                github::load_reporting(&root, &number.to_string(), &mut connect.0()?, &report);
+                github::load_reporting(&at, &number.to_string(), &mut connect.0()?, &report);
             log::info!("#{number}: read and fetched in {:?}", started.elapsed());
             let loaded = loaded?;
             if let Some(recent) = recent {
@@ -416,7 +420,10 @@ impl Workspace {
                         cx,
                     )
                 });
-                if let Some(list) = this.pull_list.as_mut() {
+                // The list it was opened from, not one of another repository listed since.
+                let list = (this.pull_list.as_mut())
+                    .filter(|l| l.repo.root() == root && l.opening == Some(number));
+                if let Some(list) = list {
                     list.opening = None;
                     list.opening_since = None;
                     list.error = opened.err().map(|error| format!("#{number}: {error}"));

@@ -274,6 +274,14 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
             .opening_since
             .is_some()
     }));
+    // Refreshing the list keeps it being opened.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    assert_eq!(listed(vcx).3, Some(12));
+    assert_eq!(
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx))),
+        Err("#12 is being opened".into())
+    );
     vcx.run_until_parked();
     assert_eq!((listed(vcx).3, listed(vcx).4), (None, None));
     let stage = vcx.update(|_, cx| {
