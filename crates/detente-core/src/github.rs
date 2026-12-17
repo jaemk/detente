@@ -950,6 +950,9 @@ fn side(side: Side) -> &'static str {
     }
 }
 
+/// Fields a pull request is read without when the token may not read them.
+const UNREADABLE: &[&str] = &["requestedReviewer"];
+
 const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state";
 
 /// The fields of a review thread read into a [`ReviewThread`].
@@ -1028,8 +1031,27 @@ impl Client {
 
     /// Runs `query` with `variables`, returning its `data`, or its errors joined.
     pub fn graphql(&mut self, query: &str, variables: Value) -> Result<Value, String> {
+        self.graphql_skipping(query, variables, &[])
+    }
+
+    /// [`Client::graphql`], taking what was read when each error is on a field named in
+    /// `skipped` (left null in it): e.g. a team reviewer's name, which the token may not be
+    /// allowed to read.
+    fn graphql_skipping(
+        &mut self,
+        query: &str,
+        variables: Value,
+        skipped: &[&str],
+    ) -> Result<Value, String> {
         let response = (self.transport)(json!({ "query": query, "variables": variables }))?;
-        if let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty()) {
+        let skippable = |e: &Value| {
+            e["path"]
+                .as_array()
+                .is_some_and(|path| path.iter().any(|p| skipped.iter().any(|s| p == s)))
+        };
+        if let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty())
+            && !(response["data"].is_object() && errors.iter().all(skippable))
+        {
             let messages: Vec<&str> = errors
                 .iter()
                 .map(|e| e["message"].as_str().unwrap_or("unknown error"))
@@ -1040,6 +1062,7 @@ impl Client {
     }
 
     /// Pull request `number` of `repository`, with every changed file and review thread.
+    /// Requested reviewers the token cannot read (a team, without `read:org`) are left out.
     pub fn pull_request(
         &mut self,
         repository: &Repository,
@@ -1050,7 +1073,7 @@ impl Client {
         let mut threads = Value::Null;
         let mut events = Value::Null;
         loop {
-            let data = self.graphql(
+            let data = self.graphql_skipping(
                 &pull_query(),
                 json!({
                     "owner": repository.owner,
@@ -1060,6 +1083,7 @@ impl Client {
                     "threads": pull.is_none(),
                     "timelineAfter": null,
                 }),
+                UNREADABLE,
             )?;
             let node = &data["repository"]["pullRequest"];
             if node.is_null() {
@@ -1105,7 +1129,7 @@ impl Client {
             if info["hasNextPage"].as_bool() != Some(true) {
                 break;
             }
-            let data = self.graphql(
+            let data = self.graphql_skipping(
                 &threads_query(),
                 json!({
                     "owner": repository.owner,
@@ -1113,6 +1137,7 @@ impl Client {
                     "number": number,
                     "after": info["endCursor"],
                 }),
+                UNREADABLE,
             )?;
             threads = data["repository"]["pullRequest"]["reviewThreads"].clone();
         }
@@ -1122,7 +1147,7 @@ impl Client {
             if info["hasNextPage"].as_bool() != Some(true) {
                 break;
             }
-            let data = self.graphql(
+            let data = self.graphql_skipping(
                 &timeline_query(),
                 json!({
                     "owner": repository.owner,
@@ -1130,6 +1155,7 @@ impl Client {
                     "number": number,
                     "timelineAfter": info["endCursor"],
                 }),
+                UNREADABLE,
             )?;
             events = data["repository"]["pullRequest"]["timelineItems"].clone();
         }
@@ -2315,6 +2341,46 @@ mod tests {
         );
         assert!(query(4).contains("deletePullRequestReview(input"));
         assert_eq!(sent[4]["variables"], json!({"review": "R_1"}));
+    }
+
+    #[test]
+    fn team_reviewers_the_token_cannot_read_are_left_out() {
+        let page = |errors: Value| {
+            json!({"data": {"repository": {"pullRequest": {
+                "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
+                "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
+                "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0",
+                "headRefOid": "h0", "headRepository": {"nameWithOwner": "ann/n"},
+                "additions": 1, "deletions": 1,
+                "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                "reviewRequests": {"nodes": [
+                    {"requestedReviewer": {"login": "bob"}},
+                    {"requestedReviewer": null}]},
+                "timelineItems": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+            }}}, "errors": errors})
+        };
+        let on = |path: Value| json!([{"type": "INSUFFICIENT_SCOPES", "message": "read:org", "path": path}]);
+        let team = on(json!([
+            "repository",
+            "pullRequest",
+            "reviewRequests",
+            "nodes",
+            1,
+            "requestedReviewer"
+        ]));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::new(transport(vec![page(team)], sent.clone()));
+        let pull = client.pull_request(&repository(), 12).unwrap();
+        let names: Vec<&str> = pull.reviewers.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["bob"]);
+
+        // Any other error is the read's.
+        let files = on(json!(["repository", "pullRequest", "files"]));
+        let mut client = Client::new(transport(vec![page(files)], sent));
+        assert_eq!(
+            client.pull_request(&repository(), 12).err().as_deref(),
+            Some("read:org")
+        );
     }
 
     #[test]
