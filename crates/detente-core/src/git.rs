@@ -21,7 +21,8 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The ref holding the last review snapshot (WORKSP-9).
-pub const REVIEWED_REF: &str = "refs/detente/reviewed/last";
+/// Under `refs/worktree/`, each linked work tree of a repository has its own.
+pub const REVIEWED_REF: &str = "refs/worktree/detente/reviewed";
 
 /// The message of the error for a file read as text that is not UTF-8.
 pub const NOT_TEXT: &str = "not UTF-8 text";
@@ -791,5 +792,53 @@ mod tests {
             .filter(|name| name.starts_with("detente-"))
             .collect();
         assert_eq!(scratch, Vec::<String>::new(), "the index copy is removed");
+    }
+
+    #[test]
+    fn each_work_tree_has_its_own_review_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("main");
+        std::fs::create_dir(&d).unwrap();
+        let git = |at: &Path, args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(at)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&d, &["init", "-q", "-b", "main"]);
+        git(&d, &["config", "user.name", "t"]);
+        git(&d, &["config", "user.email", "t@example.com"]);
+        std::fs::write(d.join("a.rs"), "one\n").unwrap();
+        git(&d, &["add", "a.rs"]);
+        git(&d, &["commit", "-q", "-m", "one"]);
+        let linked = dir.path().join("linked");
+        git(
+            &d,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "other",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let (main, other) = (
+            Repo::discover(&d).unwrap(),
+            Repo::discover(&linked).unwrap(),
+        );
+
+        std::fs::write(d.join("a.rs"), "main\n").unwrap();
+        let marked = main.mark_reviewed().unwrap();
+        assert_eq!(other.last_reviewed(), None, "not the other work tree's");
+        std::fs::write(linked.join("a.rs"), "linked\n").unwrap();
+        let theirs = other.mark_reviewed().unwrap();
+        assert_eq!(main.last_reviewed(), Some(marked));
+        assert_eq!(other.last_reviewed(), Some(theirs));
     }
 }
