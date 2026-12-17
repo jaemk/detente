@@ -636,6 +636,19 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
             .collect()
     });
     assert_eq!(mine, ["resolve #12 a.rs:1", "reply #12 a.rs:1"]);
+    drop(sent);
+
+    // Text typed while the reply is sent stays, in the box still open.
+    open(vcx, Some(0)).unwrap();
+    write(vcx, "one");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.send_reply(false, window, cx)))
+        .unwrap();
+    write(vcx, "one\ntwo");
+    vcx.run_until_parked();
+    let (_, comments, replying, _) = state(vcx);
+    assert_eq!(comments[0], ["new", "thanks", "one"], "posted");
+    assert_eq!(replying, Some(0));
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).reply_text(cx)), "one\ntwo");
 }
 
 #[gpui::test]

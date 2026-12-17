@@ -2542,8 +2542,8 @@ impl DiffView {
 
     /// Sends the reply box's text as a reply to its thread: at once, or in the pending review
     /// when `in_review` (starting one when there is none). Once GitHub has it, the comment
-    /// shows in the thread, the box closes, and the diff has the focus again; when GitHub refuses, the box keeps the text and
-    /// the error is shown.
+    /// shows in the thread and, unless more was typed meanwhile, the box closes and the diff
+    /// has the focus again; when GitHub refuses, the box keeps the text and the error is shown.
     pub fn send_reply(
         &mut self,
         in_review: bool,
@@ -2563,6 +2563,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.writes, cx);
         let thread = id.clone();
+        let sent_body = body.clone();
         let sent = cx.background_spawn(async move {
             if in_review {
                 review::send_in_review(connect, &pull, review, |client, review| {
@@ -2584,7 +2585,6 @@ impl DiffView {
                 this.set_pending_review(review);
                 match result {
                     Ok(comment) => {
-                        window.focus(&this.focus, cx);
                         let number = this.pull.as_ref().map_or(0, |p| p.number);
                         let thread = this
                             .pull
@@ -2600,9 +2600,14 @@ impl DiffView {
                                 },
                             });
                         }
-                        if this.replying == Some(index) {
+                        // Closed only while it holds what was posted: text typed while it
+                        // was sent stays, in the box still open.
+                        if this.replying == Some(index) && this.reply_text(cx).trim() == sent_body {
                             this.replying = None;
                             this.reply_in_panel = false;
+                            this.reply
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                            this.refocus(window, cx);
                         }
                         this.lay_out();
                     }
