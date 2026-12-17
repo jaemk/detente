@@ -975,11 +975,46 @@ const UNREADABLE: &[&str] = &["requestedReviewer"];
 
 const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state";
 
-/// The fields of a review thread read into a [`ReviewThread`].
+/// The fields of a review thread read into a [`ReviewThread`], with its first page of comments
+/// (the rest: [`thread_comments_query`]).
 fn thread_fields() -> String {
     format!(
         "id path diffSide line startLine startDiffSide originalLine isResolved isOutdated \
-         comments(first: 100) {{ nodes {{ {COMMENT_FIELDS} }} }}"
+         comments(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {COMMENT_FIELDS} }} }}"
+    )
+}
+
+/// A later page of the comments of the review thread with node id `$id`.
+fn thread_comments_query() -> String {
+    format!(
+        "query($id: ID!, $after: String) {{
+  node(id: $id) {{
+    ... on PullRequestReviewThread {{
+      comments(first: 100, after: $after) {{
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ {COMMENT_FIELDS} }}
+      }}
+    }}
+  }}
+}}"
+    )
+}
+
+/// A later page of the checks of the commit `$oid`, by oid so a push meanwhile does not mix
+/// another commit's checks in.
+fn checks_query() -> String {
+    format!(
+        "query($owner: String!, $name: String!, $oid: GitObjectID!, $after: String) {{
+  repository(owner: $owner, name: $name) {{
+    object(oid: $oid) {{
+      ... on Commit {{ statusCheckRollup {{ contexts(first: 100, after: $after) {{
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ {} }}
+      }} }} }}
+    }}
+  }}
+}}",
+        timeline::CHECK_FIELDS
     )
 }
 
@@ -1092,6 +1127,7 @@ impl Client {
         let mut pull: Option<PullRequest> = None;
         let mut threads = Value::Null;
         let mut events = Value::Null;
+        let mut more_checks = None;
         loop {
             let data = self.graphql_skipping(
                 &pull_query(),
@@ -1121,6 +1157,8 @@ impl Client {
                 None => {
                     let mut first = overview(repository, node)?;
                     first.files = page;
+                    more_checks = timeline::more_checks(node)
+                        .map(|(oid, after)| (oid.clone(), after.clone()));
                     threads = node["reviewThreads"].clone();
                     events = node["timelineItems"].clone();
                     first.pending_review = node["reviews"]["nodes"][0]["id"]
@@ -1141,9 +1179,39 @@ impl Client {
             after = info["endCursor"].clone();
         }
         let mut pull = pull.ok_or_else(|| format!("no pull request {repository}#{number}"))?;
+        while let Some((oid, after)) = more_checks.take() {
+            let data = self.graphql(
+                &checks_query(),
+                json!({
+                    "owner": repository.owner,
+                    "name": repository.name,
+                    "oid": oid,
+                    "after": after,
+                }),
+            )?;
+            let contexts = &data["repository"]["object"]["statusCheckRollup"]["contexts"];
+            pull.checks.extend(timeline::check_page(contexts));
+            let info = &contexts["pageInfo"];
+            if info["hasNextPage"].as_bool() == Some(true) {
+                more_checks = Some((oid, info["endCursor"].clone()));
+            }
+        }
         loop {
             for node in threads["nodes"].as_array().into_iter().flatten() {
-                pull.threads.push(review_thread(node)?);
+                let mut thread = review_thread(node)?;
+                let mut info = node["comments"]["pageInfo"].clone();
+                while info["hasNextPage"].as_bool() == Some(true) {
+                    let data = self.graphql(
+                        &thread_comments_query(),
+                        json!({ "id": thread.id, "after": info["endCursor"] }),
+                    )?;
+                    let comments = &data["node"]["comments"];
+                    for comment in comments["nodes"].as_array().into_iter().flatten() {
+                        thread.comments.push(review_comment(comment)?);
+                    }
+                    info = comments["pageInfo"].clone();
+                }
+                pull.threads.push(thread);
             }
             let info = &threads["pageInfo"];
             if info["hasNextPage"].as_bool() != Some(true) {
@@ -2401,6 +2469,65 @@ mod tests {
             client.pull_request(&repository(), 12).err().as_deref(),
             Some("read:org")
         );
+    }
+
+    #[test]
+    fn checks_and_thread_comments_past_a_page_are_read() {
+        let check = |name: &str| {
+            json!({"__typename": "CheckRun", "name": name, "conclusion": "SUCCESS",
+                "status": "COMPLETED", "detailsUrl": null})
+        };
+        let comment = |id: &str| json!({"id": id, "author": null, "body": id, "createdAt": "2026-12-01T00:00:00Z", "url": "u"});
+        let first = json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
+            "state": "OPEN", "isDraft": false, "author": null,
+            "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0", "headRefOid": "h0",
+            "additions": 1, "deletions": 1,
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+            "commits": {"nodes": [{"commit": {"oid": "h0", "statusCheckRollup": {"state": "SUCCESS",
+                "contexts": {"pageInfo": {"hasNextPage": true, "endCursor": "k1"},
+                    "nodes": [check("a")]}}}}]},
+            "reviewThreads": {"pageInfo": {"hasNextPage": false}, "nodes": [{
+                "id": "T1", "path": "a.rs", "diffSide": "RIGHT", "line": 1, "startLine": null,
+                "originalLine": 1, "isResolved": false, "isOutdated": false,
+                "comments": {"pageInfo": {"hasNextPage": true, "endCursor": "m1"},
+                    "nodes": [comment("C1")]},
+            }]},
+            "timelineItems": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+        }}}});
+        let object = |nodes: Vec<Value>, next: Option<&str>| {
+            json!({"data": {"repository": {"object": {"statusCheckRollup": {"contexts": {
+                "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next}, "nodes": nodes}}}}}})
+        };
+        let comments = |nodes: Vec<Value>, next: Option<&str>| {
+            json!({"data": {"node": {"comments": {
+                "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next}, "nodes": nodes}}}})
+        };
+        let pages = vec![
+            first,
+            object(vec![check("b")], Some("k2")),
+            object(vec![check("c")], None),
+            comments(vec![comment("C2")], Some("m2")),
+            comments(vec![comment("C3")], None),
+        ];
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let pull = client.pull_request(&repository(), 12).unwrap();
+        let names: Vec<&str> = pull.checks.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+        let ids: Vec<&str> = (pull.threads[0].comments.iter())
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(ids, ["C1", "C2", "C3"]);
+        let sent = sent.lock().unwrap();
+        // The checks of the commit read first, by oid.
+        assert_eq!(sent[1]["variables"]["oid"], "h0");
+        assert_eq!(sent[1]["variables"]["after"], "k1");
+        assert_eq!(sent[2]["variables"]["after"], "k2");
+        assert_eq!(sent[3]["variables"]["id"], "T1");
+        assert_eq!(sent[3]["variables"]["after"], "m1");
+        assert_eq!(sent[4]["variables"]["after"], "m2");
+        assert_eq!(sent.len(), 5);
     }
 
     #[test]
