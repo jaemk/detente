@@ -167,6 +167,32 @@ pub enum Side {
     Theirs,
 }
 
+/// What settled `region`, as its result cell labels it (CONFLI-3): the merge's rule for text
+/// only one side changed or both changed alike, the magic wand, or the choice made. `None` for
+/// unchanged text and an open conflict.
+pub fn settled_by(region: &Region) -> Option<&'static str> {
+    use detente_core::merge::How;
+    Some(match region {
+        Region::Unchanged(_) => return None,
+        Region::Merged { how, .. } => match how {
+            How::Ours => "only ours changed",
+            How::Theirs => "only theirs changed",
+            How::Both => "same on both sides",
+            How::Combined => "merged by words",
+        },
+        Region::Conflict { state, .. } => match state {
+            State::Open => return None,
+            State::Auto(_) => "magic wand: merged by words",
+            State::Chosen(Choice::Ours) => "took ours",
+            State::Chosen(Choice::Theirs) => "took theirs",
+            State::Chosen(Choice::OursThenTheirs) => "took ours, then theirs",
+            State::Chosen(Choice::TheirsThenOurs) => "took theirs, then ours",
+            State::Chosen(Choice::Base) => "took the base",
+            State::Chosen(Choice::Custom(_)) => "edited",
+        },
+    })
+}
+
 /// The byte ranges of the identifiers in `text`.
 pub fn identifiers(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
@@ -1395,6 +1421,17 @@ impl ConflictView {
         let collapse = matches!(region, Region::Unchanged(_));
         let unresolved = region.result().is_none();
         let conflict = matches!(region, Region::Conflict { .. });
+        // What settled it, over the result's top right corner, on the view's background so
+        // code under it does not show through.
+        let label = settled_by(region).map(|label| {
+            div()
+                .absolute()
+                .top_0()
+                .right_1()
+                .rounded_sm()
+                .bg(theme.background)
+                .child(crate::chrome::chip(label, theme.muted_foreground))
+        });
         let file = self.file;
         let ours_styles = self.cell_styles(file, i, Side::Ours, region.ours(), collapse);
         let theirs_styles = self.cell_styles(file, i, Side::Theirs, region.theirs(), collapse);
@@ -1452,6 +1489,8 @@ impl ConflictView {
                     view.clone(),
                     result_gutter,
                 )
+                .relative()
+                .children(label)
                 // The placeholder is not code.
                 .when(unresolved, |d| d.text_color(muted).italic()),
             )
