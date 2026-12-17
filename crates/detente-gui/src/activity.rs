@@ -118,7 +118,7 @@ pub(crate) fn plain_markdown(line: &str) -> String {
                     .starts_with(char::is_alphanumeric)
         };
         // A `*` with spaces around it is not emphasis: `2 * 3`.
-        let spaced = out.ends_with(' ') && rest[1..].starts_with(' ');
+        let spaced = out.ends_with(' ') && rest[c.len_utf8()..].starts_with(' ');
         if (c == '*' && !spaced) || c == '`' || (c == '_' && !inside_word(rest)) {
             rest = &rest[1..];
             continue;
@@ -718,6 +718,10 @@ mod tests {
             ),
             ("> a __big__ change", "a big change"),
             ("2 * 3 is_not_emphasis", "2 * 3 is_not_emphasis"),
+            (
+                "calls foo \u{2192} bar, LGTM \u{1F44D}",
+                "calls foo \u{2192} bar, LGTM \u{1F44D}",
+            ),
         ];
         for (note, summary) in cases {
             let entry = Activity {
