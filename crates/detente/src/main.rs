@@ -1245,6 +1245,13 @@ fn await_app(
             Err(error) => error,
         };
         if let Ok(Some(status)) = app.try_wait() {
+            // Done at once without an error: another app took the socket meanwhile, e.g. one
+            // a command started at the same time.
+            if status.success()
+                && let Ok(client) = detente_core::ipc::Client::connect(path)
+            {
+                return Ok(client);
+            }
             let wrote = std::fs::read_to_string(log).unwrap_or_default();
             let wrote = wrote.trim();
             return Err(std::io::Error::other(match wrote.is_empty() {
