@@ -20,6 +20,9 @@ const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// The resource of the user's selection (AGENT-9).
 const SELECTION: &str = "detente://selection";
 
+/// How long `step_operation` waits for its step to end before answering with it running.
+const STEP_WAIT: Duration = Duration::from_secs(60);
+
 /// Sends a command to the app: the outer error is the app being unreachable, the inner one the
 /// app refusing the command.
 pub type Call<'a> = dyn FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + 'a;
@@ -34,7 +37,8 @@ pub struct Server<'a> {
     dir: PathBuf,
     /// The session's window, once its first `open` or `ask` made one.
     window: Option<u64>,
-    /// How often a waiting `ask` or `await_answer` checks for the answer.
+    /// How long one wait of a waiting call (`ask`, `await_answer`, ...) holds in the app
+    /// ([`Command::Await`]) before the server looks for its cancellation.
     poll: Duration,
     /// Makes the GitHub client `open_pr` reads pull requests with.
     github: Box<dyn FnMut() -> Result<github::Client, String> + 'a>,
@@ -66,7 +70,7 @@ impl<'a> Server<'a> {
             watch: None,
             dir,
             window: None,
-            poll: Duration::from_millis(200),
+            poll: Duration::from_secs(1),
             github: {
                 // One connection for the session: its token is read once.
                 let connection = github::Connection::new();
@@ -460,7 +464,17 @@ impl<'a> Server<'a> {
                     Some(value) => serde_json::from_value(value.clone())
                         .map_err(|_| "step must be continue, skip, or abort")?,
                 };
-                to_value(self.send(Target::Focused, Command::StepOperation { repo, step })?)
+                let step = Command::StepOperation {
+                    repo: repo.clone(),
+                    step,
+                };
+                let started = self.send(Target::Focused, step)?;
+                if !started.pending() {
+                    return to_value(started);
+                }
+                // The step runs in the background: answered once it ends.
+                let check = Command::GetConflicts { repo };
+                to_value(self.settle(Target::Focused, check, STEP_WAIT)?)
             }),
             "reply_to_thread" => self.reply_to_thread(args),
             "resolve_thread" => self.resolve_thread(args),
@@ -1030,20 +1044,36 @@ impl<'a> Server<'a> {
         self.poll_until_settled(Command::GetAnswer { question }, timeout)
     }
 
-    /// Sends `check` (a `get_answer` or `get_tour`) until its outcome is no longer pending or
-    /// `timeout` passes.
+    /// Has the app answer `check` (a `get_answer`, `get_tour`, or `get_proposal`) once its
+    /// outcome is no longer pending or `timeout` passes, in waits of up to `poll` between which
+    /// a cancellation of the request is looked for.
     fn poll_until_settled(&mut self, check: Command, timeout: Duration) -> Result<Outcome, String> {
         let target = self.own_window()?;
+        self.settle(target, check, timeout)
+    }
+
+    /// [`Self::poll_until_settled`] in window `target`.
+    fn settle(
+        &mut self,
+        target: Target,
+        check: Command,
+        timeout: Duration,
+    ) -> Result<Outcome, String> {
         let start = Instant::now();
         loop {
-            let outcome = self.send(target, check.clone())?;
-            let pending = outcome.pending();
-            let left = timeout.saturating_sub(start.elapsed());
-            if !pending || left.is_zero() {
+            let held = Instant::now();
+            let hold = self.poll.min(timeout.saturating_sub(start.elapsed()));
+            let wait = Command::Await {
+                check: Box::new(check.clone()),
+                timeout_ms: hold.as_millis() as u64,
+            };
+            let outcome = self.send(target, wait)?;
+            if !outcome.pending() || start.elapsed() >= timeout {
                 return Ok(outcome);
             }
-            // A cancelled request returns as it stands.
-            if self.pause(self.poll.min(left)) {
+            // The rest of a wait the app cut short, looking for a cancellation, after which
+            // the request returns as it stands.
+            if self.pause(hold.saturating_sub(held.elapsed())) {
                 return Ok(outcome);
             }
         }
@@ -1862,7 +1892,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "step_operation",
         "title": "Continue, skip, or abort",
-        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict window, as its toolbar does. continue first writes and stages every resolved file, and needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. The git command runs in the background: call get_conflicts until running is false, then read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
+        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict window, as its toolbar does. continue first writes and stages every resolved file, and needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1903,6 +1933,11 @@ mod tests {
         // Questions are answered on the third check.
         let mut checks = 0;
         move |target, command| {
+            // Answered at once, as a check of it.
+            let command = match command {
+                Command::Await { check, .. } => *check,
+                command => command,
+            };
             sent.borrow_mut().push((target, command.clone()));
             Ok(match (target, command) {
                 (Target::Window(9), _) => Err("no window 9".into()),
@@ -2245,7 +2280,8 @@ mod tests {
                     | Command::GetVisible
                     | Command::Close { .. }
                     | Command::SessionWindow { .. }
-                    | Command::EndSession { .. },
+                    | Command::EndSession { .. }
+                    | Command::Await { .. },
                 ) => Err("unexpected".into()),
             })
         }
@@ -2878,8 +2914,13 @@ mod tests {
     #[test]
     fn a_cancelled_wait_ends_and_other_requests_are_answered_after() {
         let dir = repo();
+        // Each wait is one request the app holds for up to `poll`, here cut short.
         let mut server = Server::new(dir.path().to_path_buf(), |_, command| {
-            Ok(match command {
+            let Command::Await { check, timeout_ms } = command else {
+                return Ok(Err("unexpected".into()));
+            };
+            assert!(timeout_ms <= 5, "{timeout_ms}");
+            Ok(match *check {
                 Command::GetAnswer { question } => Ok(Outcome::Answer {
                     question,
                     answer: command::Answer::Pending,
@@ -3420,8 +3461,9 @@ mod tests {
             assert_eq!(refused["content"][0]["text"], refusal, "{tool}");
         }
         call(&mut server, 6, "mark_resolved", json!({"path": "a.rs"}));
+        // Answered once the step that started running ends.
         let stepped = call(&mut server, 7, "step_operation", json!({"step": "abort"}));
-        assert_eq!(stepped["structuredContent"]["running"], true);
+        assert_eq!(stepped["structuredContent"]["running"], Value::Null);
         assert_eq!(
             sent.borrow()[..],
             [
@@ -3437,6 +3479,12 @@ mod tests {
                     Command::StepOperation {
                         repo: d.to_path_buf(),
                         step: command::OperationStep::Abort,
+                    }
+                ),
+                (
+                    Target::Focused,
+                    Command::GetConflicts {
+                        repo: d.to_path_buf()
                     }
                 ),
             ]

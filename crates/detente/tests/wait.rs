@@ -12,8 +12,9 @@ use detente_core::command::{
 };
 use detente_core::ipc::{self, Bound};
 
-/// A stand-in app that records requests. Question 7 is answered and tour 3 done from the third
-/// time they are asked about; proposal 4 stays pending; there is nothing else.
+/// A stand-in app that records requests, each an `await` it answers at once. Question 7 is
+/// answered and tour 3 done from the third time they are asked about; proposal 4 stays
+/// pending; there is nothing else.
 fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
@@ -25,7 +26,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
             let mut seen = record.lock().unwrap();
             seen.push(request.clone());
             let settled = seen.len() >= 3;
-            match request.command {
+            let Cmd::Await { check, .. } = request.command else {
+                return Err("not an await".into());
+            };
+            match *check {
                 Cmd::GetAnswer { question: 7 } => Ok(Outcome::Answer {
                     question: 7,
                     answer: match settled {
@@ -83,7 +87,13 @@ fn waits_until_the_user_answers_and_prints_the_result() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 3, "asked until it was answered");
     assert!(seen.iter().all(|r| r.target == Target::Window(5)));
-    assert_eq!(seen[0].command, Cmd::GetAnswer { question: 7 });
+    assert_eq!(
+        seen[0].command,
+        Cmd::Await {
+            check: Box::new(Cmd::GetAnswer { question: 7 }),
+            timeout_ms: 1,
+        }
+    );
 }
 
 #[test]

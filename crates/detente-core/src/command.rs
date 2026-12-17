@@ -639,6 +639,14 @@ pub enum Command {
     Ask { question: Question },
     /// Reads where question `question` stands.
     GetAnswer { question: u64 },
+    /// Runs `check` (`get_answer`, `get_tour`, `get_proposal`, or `get_conflicts`) in the app
+    /// whenever what it reads may have changed, and answers once its outcome is no longer
+    /// [pending](Outcome::pending) or `timeout_ms` passes, with the outcome as it then stands:
+    /// one request in place of asking again (ARCH-6). Other requests run meanwhile.
+    Await {
+        check: Box<Command>,
+        timeout_ms: u64,
+    },
     /// Cancels question `question` unless it was already answered or dismissed.
     CancelQuestion { question: u64 },
     /// Walks the user through `steps` until they finish or the tour is cancelled.
@@ -1045,7 +1053,8 @@ pub fn parse_location(arg: &str) -> (PathBuf, Option<Lines>) {
 }
 
 impl Outcome {
-    /// Whether this is a question, tour, or proposed patch the user has not settled yet.
+    /// Whether this is a question, tour, or proposed patch the user has not settled yet, or
+    /// conflicts whose operation's step is still running.
     pub fn pending(&self) -> bool {
         matches!(
             self,
@@ -1058,7 +1067,20 @@ impl Outcome {
             } | Outcome::Proposal {
                 status: ProposalStatus::Pending,
                 ..
-            }
+            } | Outcome::Conflicts { running: true, .. }
+        )
+    }
+}
+
+impl Command {
+    /// Whether [`Command::Await`] takes this as its check.
+    pub fn awaitable(&self) -> bool {
+        matches!(
+            self,
+            Command::GetAnswer { .. }
+                | Command::GetTour { .. }
+                | Command::GetProposal { .. }
+                | Command::GetConflicts { .. }
         )
     }
 }
@@ -1190,6 +1212,17 @@ mod tests {
             r#"{"window":7}"#
         );
         assert_eq!(serde_json::to_string(&Target::New).unwrap(), r#""new""#);
+
+        let wait = Command::Await {
+            check: Box::new(Command::GetAnswer { question: 7 }),
+            timeout_ms: 1000,
+        };
+        let json = serde_json::to_string(&wait).unwrap();
+        assert_eq!(
+            json,
+            r#"{"command":"await","check":{"command":"get_answer","question":7},"timeout_ms":1000}"#
+        );
+        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), wait);
     }
 
     #[test]

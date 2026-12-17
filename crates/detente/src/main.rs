@@ -241,8 +241,9 @@ enum Waited {
     Patch,
 }
 
-/// How often `detente wait` asks the app, in milliseconds; `DETENTE_WAIT_POLL_MS` changes it.
-const WAIT_POLL_MS: u64 = 200;
+/// How long one request of `detente wait` holds in the app ([`Cmd::Await`]), in milliseconds;
+/// `DETENTE_WAIT_POLL_MS` changes it.
+const WAIT_POLL_MS: u64 = 30_000;
 
 #[cfg(unix)]
 fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
@@ -268,7 +269,16 @@ fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
     };
     let start = Instant::now();
     loop {
-        let outcome = match client.call(Target::Window(window), check.clone()) {
+        let held = Instant::now();
+        let left = timeout.map_or(Duration::MAX, |secs| {
+            Duration::from_secs(secs).saturating_sub(start.elapsed())
+        });
+        let hold = Duration::from_millis(poll).min(left);
+        let wait = Cmd::Await {
+            check: Box::new(check.clone()),
+            timeout_ms: hold.as_millis() as u64,
+        };
+        let outcome = match client.call(Target::Window(window), wait) {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => {
                 eprintln!("error: {error}");
@@ -291,7 +301,8 @@ fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
             }
             return ExitCode::from(u8::from(pending));
         }
-        std::thread::sleep(Duration::from_millis(poll));
+        // The rest of a wait the app cut short.
+        std::thread::sleep(hold.saturating_sub(held.elapsed()));
     }
 }
 

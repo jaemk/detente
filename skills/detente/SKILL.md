@@ -159,8 +159,9 @@ detente's conflict window rather than editing the markers yourself:
   (not a text merge: deleted on one side, binary, a link) has one conflict, 0: `ours` or
   `theirs` keeps that side's version, or its deletion, and stages it at once.
 - `mark_resolved` writes and stages a file once the user has reviewed it, or asked you to.
-- `step_operation`: `{"step": "continue"}` continues the operation; poll `get_conflicts` until
-  `running` is false. `skip` and `abort` lose the resolutions: only when the user asks.
+- `step_operation`: `{"step": "continue"}` continues the operation and answers once the step
+  ends (after a minute it answers with `running` true: call `get_conflicts` until it is false).
+  `skip` and `abort` lose the resolutions: only when the user asks.
 
 ## Finish
 

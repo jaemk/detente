@@ -229,7 +229,9 @@ activity list, so neither is listed in one (`crates/detente-gui/tests/conflicts.
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
 continues, skips, or aborts the operation as the toolbar does (GITOPS-6), skip and abort without
 asking first; the step runs in the background, and the conflicts outcome's `running` is set
-until it ends (`crates/detente-gui/tests/conflicts.rs`, `crates/detente-core/src/mcp.rs`).
+until it ends. The MCP tool answers once it ends (an `await` of `get_conflicts`, ARCH-6), or
+after a minute with `running` set (`crates/detente-gui/tests/conflicts.rs`,
+`crates/detente-core/src/mcp.rs`).
 
 ## AGENT-9 User to agent
 
