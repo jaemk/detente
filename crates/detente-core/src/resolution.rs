@@ -281,9 +281,14 @@ impl FileResolution {
     /// Whether the work tree's copy of the file holds something that neither git's merge nor
     /// the magic wand wrote, so that writing a result would lose it. Choices made since the
     /// file was loaded do not count. Line endings, the labels and lengths of markers, and how
-    /// git grouped lines into conflicts are not compared.
+    /// git grouped lines into conflicts are not compared, and a file with a filter driver is
+    /// compared as its clean filter gives it, the form the versions merged are in.
     pub fn edited_by_hand(&self, repo: &Repo) -> Result<bool, git::Error> {
-        let Ok(found) = std::fs::read_to_string(repo.root().join(&self.path)) else {
+        let found = match repo.filtered(&self.path)? {
+            true => (repo.cleaned(&self.path).ok()).and_then(|b| String::from_utf8(b).ok()),
+            false => std::fs::read_to_string(repo.root().join(&self.path)).ok(),
+        };
+        let Some(found) = found else {
             // Removed, or no longer text.
             return Ok(true);
         };
@@ -313,9 +318,16 @@ impl FileResolution {
 
     /// `result`, in the line endings the work tree's copy of the file has: git writes CRLF there
     /// when `core.autocrlf` or `core.eol` ask for it, while the versions merged are read from the
-    /// index with LF.
+    /// index with LF. A file with a filter driver goes through its smudge filter, as git wrote
+    /// the merge's result.
     pub fn result_for_work_tree(&self, repo: &Repo) -> String {
         let result = self.result();
+        if repo.filtered(&self.path).unwrap_or(false)
+            && let Ok(smudged) = repo.smudged(&self.path, result.as_bytes())
+            && let Ok(smudged) = String::from_utf8(smudged)
+        {
+            return smudged;
+        }
         // Line breaks git converts on checkout: the versions have none of the work tree's CRs.
         // Versions that carry their own CRs keep them as they are, mixed or not.
         if result.contains('\r') {

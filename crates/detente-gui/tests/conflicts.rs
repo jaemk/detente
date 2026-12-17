@@ -770,6 +770,41 @@ fn longer_markers_git_wrote_are_not_edits(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn files_through_a_filter_are_compared_and_written_as_git_does(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    git(d, &["config", "user.name", "t"]);
+    git(d, &["config", "user.email", "t@example.com"]);
+    // Upper case in the repository, lower case in the work tree.
+    git(d, &["config", "filter.up.clean", "tr a-z A-Z"]);
+    git(d, &["config", "filter.up.smudge", "tr A-Z a-z"]);
+    std::fs::write(d.join(".gitattributes"), "file filter=up\n").unwrap();
+    std::fs::write(d.join("file"), "x = 1\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("file"), "x = 3\n").unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("file"), "x = 2\n").unwrap();
+    git(d, &["commit", "-qam", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+    let read = || std::fs::read_to_string(d.join("file")).unwrap();
+    assert!(read().contains("<<<<<<< head\nx = 2\n"), "{}", read());
+
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-left");
+    cx.dispatch_action(MarkResolved);
+    view.read_with(cx, |v, _| {
+        assert!(v.staged.contains(&0), "not an edit: {}", v.status);
+    });
+    assert_eq!(read(), "x = 2\n", "written through the smudge filter");
+    assert_eq!(git(d, &["show", ":file"]), "X = 2\n");
+}
+
+#[gpui::test]
 fn continuing_keeps_a_file_edited_and_added_with_git(cx: &mut TestAppContext) {
     let dir = edited_conflict();
     let d = dir.path();

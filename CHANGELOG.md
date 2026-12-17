@@ -10,6 +10,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A pull request shows all its checks, and a review thread all its comments; past 100 they were cut off.
 - The conflict view's result editor numbers its lines, and takes Go to Line, `:N`, and `:N,Ms` line numbers, as the file's lines; it numbered them from 1.
+- A conflicted file with a filter driver (`filter` in `.gitattributes`, e.g. keyword expansion) is no longer taken for edited by hand when marked resolved, and is written through its smudge filter as git writes it, not as the repository stores it.
 
 ## [0.9.0] - 2026-12-16
 
