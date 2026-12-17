@@ -74,8 +74,10 @@ The conflict view's rows are a gpui `list`: only rows within the viewport plus 4
 are built and measured, and moving to an off-screen conflict scrolls by row (test:
 `large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). File lists
 (`uniform_list`) and diff rows (`list`) are virtualized too, and a file chosen in a diff view's
-window is diffed off the UI thread (WORKSP-8). GitHub data is read in pages; caching it per
-pull request *(planned)*.
+window is diffed off the UI thread (WORKSP-8). GitHub data is read in pages. The app keeps the
+last 16 pull requests closed, as their views had them, by work tree; one opened again from the
+list (REVIEW-1) shows at once from that copy, when no tab shows it, while it is read again,
+then takes the fresh read (`crates/detente-gui/tests/pull_list.rs`).
 
 ## ARCH-6 Commands and the app instance
 

@@ -145,13 +145,17 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     // GitHub lists #12 as asking for review, has no #13, and reads any other as #12's commits.
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let (record, base_oid, head_oid) = (sent.clone(), base.clone(), head.clone());
+    let title = Arc::new(Mutex::new("Fix"));
+    let titled = title.clone();
     let state = tempfile::tempdir().unwrap();
     let recent = state.path().join("recent.json");
     cx.update(|cx| {
         cx.set_global(Recent(Some(recent.clone())));
         cx.set_global(GitHub(Arc::new(move || {
             let (record, base, head) = (record.clone(), base_oid.clone(), head_oid.clone());
+            let title = titled.clone();
             Ok(Client::new(Box::new(move |body: Value| {
+                let title = *title.lock().unwrap();
                 record.lock().unwrap().push(body.clone());
                 let listing = body["query"]
                     .as_str()
@@ -169,7 +173,7 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
                     json!({"data": {"repository": {"pullRequest": null}}})
                 } else {
                     json!({"data": {"repository": {"pullRequest": {
-                        "id": "PR", "number": number, "title": "Fix", "body": "", "url": "u",
+                        "id": "PR", "number": number, "title": title, "body": "", "url": "u",
                         "state": "OPEN", "isDraft": false, "author": {"login": "them"},
                         "baseRefName": "main", "headRefName": "fix",
                         "baseRefOid": base, "headRefOid": head,
@@ -333,6 +337,32 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
         .filter(|n| !n.is_null())
         .collect();
     assert_eq!(numbers, [json!(12), json!(13)]);
+
+    // Closed and opened again, it shows at once as it was shown, then as read again.
+    let shown_title = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = ws.read(cx).active_view()?.diff()?.read(cx);
+            view.pull.as_ref().map(|p| p.title.clone())
+        })
+    };
+    assert_eq!(shown_title(vcx).as_deref(), Some("Fix"));
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    assert_eq!(shown_title(vcx), None);
+    *title.lock().unwrap() = "Fix it";
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
+        .unwrap();
+    assert_eq!(shown_title(vcx).as_deref(), Some("Fix"));
+    assert_eq!(listed(vcx).3, Some(12), "and is being read");
+    vcx.run_until_parked();
+    assert_eq!(shown_title(vcx).as_deref(), Some("Fix it"));
+    assert_eq!((listed(vcx).3, listed(vcx).4), (None, None));
+    let tabs = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let diffs = ws.panes().into_iter().flat_map(|p| &p.tabs);
+        diffs.filter(|tab| tab.view.diff().is_some()).count()
+    });
+    assert_eq!(tabs, 1, "in the one tab");
 }
 
 #[test]
