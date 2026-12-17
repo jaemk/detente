@@ -838,13 +838,18 @@ impl CodeView {
 
     /// Shows `choices` to pick a definition from.
     pub fn choose(&mut self, choices: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) {
+        self.list_choices(choices, cx);
+        window.focus(&self.picker, cx);
+    }
+
+    /// Lists `choices` to pick a definition from, leaving the focus where it is.
+    fn list_choices(&mut self, choices: Vec<Location>, cx: &mut Context<Self>) {
         self.finding = false;
         self.name_matches = 0;
         self.status = format!("{} definitions", choices.len());
         self.choices_title = self.status.clone();
         self.found_query.clear();
         self.load_choices(choices, cx);
-        window.focus(&self.picker, cx);
     }
 
     /// Lists the diagnostics the work tree's language servers published in the picker, each
@@ -950,6 +955,7 @@ impl CodeView {
         let id = self.search_id;
         self.searching = Some(name.clone());
         let from = self.location.path.clone();
+        let focused = window.focused(cx);
         // An earlier message is about something else.
         self.status.clear();
         cx.notify();
@@ -960,6 +966,8 @@ impl CodeView {
                     // Cancelled, or another search started: its result is not shown.
                     return;
                 }
+                // The answer takes the focus only from where it was asked.
+                let moved = window.focused(cx) != focused;
                 this.searching = None;
                 if this.location.path != from {
                     // The view went to another file meanwhile: the result is of the one before.
@@ -972,7 +980,10 @@ impl CodeView {
                     }
                     Ok(found) => {
                         let n = found.len();
-                        this.choose(found, window, cx);
+                        match moved {
+                            true => this.list_choices(found, cx),
+                            false => this.choose(found, window, cx),
+                        }
                         this.found_query = name.clone();
                         this.found_word = true;
                         this.status = format!("{n} references to {name}");
@@ -1012,6 +1023,7 @@ impl CodeView {
             let line = editor.cursor_position().line as usize;
             editor.text().line_to_byte_idx(line, ropey::LineType::LF)
         };
+        let focused = window.focused(cx);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
@@ -1019,6 +1031,8 @@ impl CodeView {
                 if this.search_id != id {
                     return;
                 }
+                // The peek opens, taking the focus, only from where it was asked.
+                let moved = window.focused(cx) != focused;
                 this.searching = None;
                 if this.location.path != from {
                     // The view went to another file meanwhile: the peek was of a line there.
@@ -1038,6 +1052,11 @@ impl CodeView {
                             1 => format!("definition of {name}"),
                             n => format!("{n} definitions of {name}"),
                         };
+                        if moved {
+                            this.status.push_str(" (not shown: the focus moved)");
+                            cx.notify();
+                            return;
+                        }
                         this.peek = Some(Peek {
                             name,
                             choices: found,

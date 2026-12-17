@@ -189,6 +189,41 @@ fn a_peek_found_after_leaving_the_file_is_dropped(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn answers_leave_a_focus_moved_meanwhile_where_it_is(cx: &mut TestAppContext) {
+    let (_dir, repo) = two_definitions();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
+    // Something else in the window takes the focus while the search runs.
+    let elsewhere = cx.update(|_, cx| cx.focus_handle());
+    let away = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focus(&elsewhere, cx));
+    let still_away = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.focused(cx).as_ref() == Some(&elsewhere))
+    };
+
+    view.update_in(cx, |v, window, cx| v.peek_definition(window, cx));
+    away(cx);
+    cx.run_until_parked();
+    assert!(still_away(cx));
+    view.read_with(cx, |v, _| {
+        assert!(v.peek.is_none());
+        assert_eq!(
+            v.status,
+            "2 definitions of helper (not shown: the focus moved)"
+        );
+    });
+
+    view.update_in(cx, |v, window, cx| {
+        window.focus(&gpui::Focusable::focus_handle(&v.editor, cx), cx);
+        v.find_references(window, cx);
+    });
+    away(cx);
+    cx.run_until_parked();
+    assert!(still_away(cx));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices.len(), 3, "listed");
+    });
+}
+
+#[gpui::test]
 fn peek_shows_definitions_without_leaving(cx: &mut TestAppContext) {
     let (_dir, repo) = two_definitions();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 6));
