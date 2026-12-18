@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
 ### Added
 
 - New windows open with the size and place of the window last moved or resized (each further one down and right of it), and with the side panel and file tree widths last dragged to, kept in `layout.json` beside `recent.json`.
@@ -29,8 +31,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Setting `[diff] side_by_side`: diff views open side by side. Switching a view to or from side by side also sets how the diff views opened after it start.
 - Review threads under a diff's lines show each comment's date, as the conversation does.
 - Agent tools `get_threads`, `reply_to_thread`, and `resolve_thread` (MCP and `detente agent`): read a shown pull request's review threads with their comments, reply to one in the pending review, and resolve or unresolve one.
-- Agent tools `get_conflicts` and `resolve_conflict`: read a repository's merge conflicts from its conflict window, opening one when none is open, and settle one there with a side, both sides, the base, the magic wand, or text.
-- Agent tools `mark_resolved` and `step_operation`: mark a file resolved in the conflict window, and continue, skip, or abort the operation in progress.
+- Agent tools `get_conflicts` and `resolve_conflict`: read a repository's merge conflicts from its conflict tab, opening one when none is open, and settle one there with a side, both sides, the base, the magic wand, or text.
+- Agent tools `mark_resolved` and `step_operation`: mark a file resolved in the conflict tab, and continue, skip, or abort the operation in progress.
 - Mark Resolved asks before saving a result with a conflict marker left in it, naming its line; marking again saves it.
 - The conflict view labels each settled region's result with what settled it: only one side changed it, both made the same change, the magic wand, or the side taken or edit made.
 - The conflict view reads the unmerged files again when the index changes on disk: a file added with git leaves the list, one whose versions changed is read again, and an operation continued or aborted outside the view is shown as such.
