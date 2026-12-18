@@ -51,7 +51,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 
 - Removed lines are red and added lines green, with word-level changes filled more.
 - `alt-s` (or the side-by-side button over the diff) puts the old version beside the new. Diffs opened after open the same way; `[diff] side_by_side = true` in the settings opens them side by side from the start.
-- Unchanged rows more than 3 rows from a change are folded; click a fold to open it.
+- Unchanged rows more than 3 rows from a change are folded. A fold names the declaration its rows end in; click it to open it, or use its arrows to show 20 rows at a time next to a change.
 - Select rows with `shift-down` and `shift-up` or `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line.
 - `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files.
 - `secondary-f` finds text in the shown file, filling each match. `enter` or `f3` goes to the next, `shift-enter` or `shift-f3` to the previous; in vim mode, `/`, `n`, and `N`. The search ignores case unless it has an uppercase letter.

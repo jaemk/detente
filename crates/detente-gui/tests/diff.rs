@@ -256,6 +256,111 @@ fn unchanged_rows_away_from_changes_are_folded(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn folds_open_in_steps_and_name_their_declaration(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // Two functions of 30 lines; line 45, in the second, changes.
+    let text = |changed: bool| -> String {
+        let mut lines = vec!["fn first() {".to_string()];
+        lines.extend((2..30).map(|n| format!("    a{n}();")));
+        lines.push("}".into());
+        lines.push("fn second() {".into());
+        lines.extend((32..60).map(|n| match (n, changed) {
+            (45, true) => "    changed();".to_string(),
+            _ => format!("    b{n}();"),
+        }));
+        lines.push("}".into());
+        lines.join("\n") + "\n"
+    };
+    std::fs::write(d.join("a.rs"), text(false)).unwrap();
+    std::fs::write(d.join("b.rs"), text(false)).unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "functions"]);
+    std::fs::write(d.join("a.rs"), text(true)).unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let folds = |vcx: &mut VisualTestContext| -> Vec<(std::ops::Range<usize>, Option<String>)> {
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            (view.items.iter())
+                .filter_map(|item| match item {
+                    Item::Fold(rows) => Some((rows.clone(), view.fold_declaration(rows))),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    let named = |name: &str| Some(name.to_string());
+    let shown = |vcx: &mut VisualTestContext, name: String| {
+        vcx.run_until_parked();
+        vcx.debug_bounds(name.leak()).is_some()
+    };
+    // Rows 44 and 45 are line 45 removed and added; 61 rows in all.
+    let rows = vcx.update(|_, cx| view.read(cx).diff.rows.clone());
+    assert_eq!(rows.len(), 61, "{rows:?}");
+    let changed: Vec<usize> = (0..rows.len())
+        .filter(|&r| !matches!(rows[r], Row::Same { .. }))
+        .collect();
+    assert_eq!(changed, [44, 45]);
+    assert_eq!(
+        folds(vcx),
+        [
+            (0..41, named("fn second() {")),
+            (49..61, named("fn second() {"))
+        ]
+    );
+    // The first fold has only an up arrow, showing the 20 rows above the change; the last
+    // is too short for arrows.
+    assert!(shown(vcx, "fold-up-0".into()));
+    assert!(!shown(vcx, "fold-down-0".into()));
+    assert!(!shown(vcx, "fold-up-49".into()) && !shown(vcx, "fold-down-49".into()));
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let bounds = vcx.debug_bounds(name).unwrap();
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    click(vcx, "fold-49");
+    assert_eq!(
+        folds(vcx),
+        [(0..41, named("fn second() {"))],
+        "a click on the label shows them all"
+    );
+    click(vcx, "fold-up-0");
+    assert_eq!(
+        folds(vcx),
+        [(0..21, named("fn first() {"))],
+        "the fold above the shown rows ends in the first function"
+    );
+    click(vcx, "fold-up-0");
+    assert!(folds(vcx).is_empty(), "one row left is too few to fold");
+
+    // Between two changes, both arrows; down shows the rows below the change above.
+    let changed = text(true).replacen("    a2();", "    one();", 1);
+    std::fs::write(d.join("b.rs"), changed).unwrap();
+    assert_eq!(run(vcx, diff(d, "b.rs", None, None)), opened(2));
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(2).unwrap().clone());
+    let folds = |vcx: &mut VisualTestContext| -> Vec<std::ops::Range<usize>> {
+        vcx.update(|_, cx| {
+            (view.read(cx).items.iter())
+                .filter_map(|item| match item {
+                    Item::Fold(rows) => Some(rows.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    // Line 2 is rows 1 and 2, line 45 rows 45 and 46.
+    assert_eq!(folds(vcx)[0], 6..42);
+    assert!(shown(vcx, "fold-up-6".into()) && shown(vcx, "fold-down-6".into()));
+    click(vcx, "fold-down-6");
+    assert_eq!(folds(vcx)[0], 26..42);
+}
+
+#[gpui::test]
 fn a_reload_keeps_the_shown_file_in_its_new_place(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
