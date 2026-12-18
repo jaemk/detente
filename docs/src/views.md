@@ -45,7 +45,7 @@ The server runs until the app quits and sees unsaved edits. While it starts or i
 
 ## Diff view
 
-The files changed between two revisions, or a revision and the work tree, in a list beside the selected file's diff. A diff of the work tree follows it: when a file changes, the list and the shown diff are read again, keeping your place.
+The files changed between two revisions, or a revision and the work tree, listed in the window's left column beside the selected file's diff. Changes and Files over the column switch between the changed files and the repository's file tree. A diff of the work tree follows it: when a file changes, the list and the shown diff are read again, keeping your place.
 
 ![A diff with removed lines in red, added lines in green, and the changed words filled more](images/diff.png)
 

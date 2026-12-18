@@ -159,7 +159,7 @@ scenario_diff() {
   r=$(gui send '{"command":"get_layout"}')
   check "the diff shows the first changed file" "$r" \
     '.views[0].path == "src/lib.rs" and .views[0].base != null'
-  shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; file list src/lib.rs, src/new.rs; the files sidebar lists src/ (lib.rs, new.rs) and README.md"
+  shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; the left column, with Changes selected over it (Files beside), lists lib.rs and new.rs (src) with their counts; no second file list beside the rows"
   focus
   key F7
   sleep 0.5

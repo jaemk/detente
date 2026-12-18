@@ -11,13 +11,13 @@ use detente_core::operation::Operation;
 use gpui::assets::IconName;
 use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Selectable, Sizable, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, FocusHandle, ScrollStrategy, SharedString, UniformListScrollHandle,
     Window, div, prelude::*, px, uniform_list,
 };
 
-use crate::workspace::Workspace;
+use crate::workspace::{View, Workspace};
 
 /// The tree's width until dragged.
 pub const TREE_WIDTH: f32 = 240.;
@@ -104,6 +104,9 @@ pub struct FileTree {
     focus: Option<FocusHandle>,
     /// The row the keys move, by path.
     pub cursor: Option<PathBuf>,
+    /// Whether the column lists the repository's files while a diff with a file list shows,
+    /// in place of the diff's changed files.
+    pub all_files: bool,
 }
 
 /// How long the marks are kept before the work tree's status is read again, as the window is
@@ -211,6 +214,7 @@ impl Default for FileTree {
             stale: false,
             focus: None,
             cursor: None,
+            all_files: false,
         }
     }
 }
@@ -256,6 +260,13 @@ impl Workspace {
                 window.focus(&focus, cx);
             }
         }
+        cx.notify();
+    }
+
+    /// Lists the repository's files (`all`) or the shown diff's changed files in the left
+    /// column, while a diff with a file list shows.
+    pub fn list_all_files(&mut self, all: bool, cx: &mut Context<Self>) {
+        self.tree.all_files = all;
         cx.notify();
     }
 
@@ -670,6 +681,67 @@ impl Workspace {
                 )
                 .into_any_element();
         }
+        let resize = div()
+            .id("tree-resize")
+            .absolute()
+            .top_0()
+            .right(px(-3.))
+            .h_full()
+            .w(px(6.))
+            .cursor_col_resize()
+            .hover(|d| d.bg(muted.opacity(0.3)))
+            .on_drag(DraggedTree, |tree, _, _, cx| cx.new(|_| tree.clone()));
+        // A diff with a file list lists its changed files here, or the repository's on request.
+        let diff = match self.active_view() {
+            Some(View::Diff(diff)) if diff.read(cx).has_file_list() => Some(diff.clone()),
+            _ => None,
+        };
+        let switch = diff.as_ref().map(|_| {
+            let all = self.tree.all_files;
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .px_1()
+                .pt_1()
+                .child(
+                    Button::new("list-changes")
+                        .ghost()
+                        .xsmall()
+                        .label("Changes")
+                        .selected(!all)
+                        .tooltip("List the diff's changed files")
+                        .on_click(cx.listener(|this, _, _, cx| this.list_all_files(false, cx))),
+                )
+                .child(
+                    Button::new("list-files")
+                        .ghost()
+                        .xsmall()
+                        .label("Files")
+                        .selected(all)
+                        .tooltip("List the repository's files")
+                        .on_click(cx.listener(|this, _, _, cx| this.list_all_files(true, cx))),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("hide-changes")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::PanelLeftClose)
+                        .tooltip("Hide the file list")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_file_tree(window, cx)),
+                        ),
+                )
+        });
+        if let Some(diff) = diff.filter(|_| !self.tree.all_files) {
+            let files = diff.update(cx, |diff, cx| diff.file_list(cx));
+            return column
+                .w(px(self.tree.width))
+                .child(resize)
+                .children(switch)
+                .children(files)
+                .into_any_element();
+        }
         let shown = self.tree_subject(cx).map(|(_, _, path)| path);
         let root = subject.as_ref().map(|(root, _, _)| root.clone());
         let rows = self.tree.rows.clone();
@@ -729,18 +801,8 @@ impl Workspace {
                 cx.listener(|this, _: &crate::Cancel, window, cx| this.focus_pane(0, window, cx)),
             )
             .w(px(self.tree.width))
-            .child(
-                div()
-                    .id("tree-resize")
-                    .absolute()
-                    .top_0()
-                    .right(px(-3.))
-                    .h_full()
-                    .w(px(6.))
-                    .cursor_col_resize()
-                    .hover(|d| d.bg(muted.opacity(0.3)))
-                    .on_drag(DraggedTree, |tree, _, _, cx| cx.new(|_| tree.clone())),
-            )
+            .child(resize)
+            .children(switch)
             .child(
                 h_flex()
                     .justify_between()
