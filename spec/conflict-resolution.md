@@ -33,8 +33,11 @@ changes; `conflicts::display_styles` keeps the styles of the lines collapsed unc
 shows). In each region that is not unchanged text, what ours and theirs changed from the base
 is filled, ours in green and theirs in blue, over the syntax colors: the words that differ in
 each line that replaced a line of the base, and lines added whole (`Diff::changed_from`, read
-once per region, `ConflictView::side_changes`). The base pane and editing the whole result
-*(planned)*.
+once per region, `ConflictView::side_changes`). ToggleBase (alt-shift-b, the toolbar's Base,
+or Conflicts > Show Base) shows the merge base as a column left of ours, highlighted and
+numbered as the others, its conflict rows a lighter fill; a definition opened from it is
+looked up in the base's revision (a merge's merge base, the commit a revert undoes, else the
+parent of the commit replayed). Editing the whole result *(planned)*.
 
 ## CONFLI-3 Magic wand
 
@@ -83,6 +86,7 @@ that conflict current and take the side, as the toolbar does.
 | AcceptOurs / AcceptTheirs | alt-left / alt-right |
 | AcceptOursThenTheirs / AcceptTheirsThenOurs | alt-shift-left / alt-shift-right |
 | AcceptBase | alt-b |
+| ToggleBase | alt-shift-b |
 | Reopen | alt-backspace |
 | MarkResolved | secondary-s |
 | EditResult | enter |

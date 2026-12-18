@@ -519,6 +519,10 @@ scenario_docs() {
   key ctrl+shift+m
   sleep 1
   shot wand "after the magic wand: the scale region is settled (u64 in the parameter and u64 in the return type), the other two are still open"
+  key alt+shift+b
+  sleep 0.5
+  shot base "the toolbar's Base is selected and a Base column is left of Ours: the base's lines (hello {name}, u32 -> u32, a + b) numbered 1 to 11, its conflict rows a lighter red than the sides'"
+  key alt+shift+b
   key Return
   sleep 1
   shot result-editor "the result editor below the regions, on the greet conflict's ours (hi {name}), numbered 2 as the file's line is, a status line with the cursor position, and no file header"

@@ -33,7 +33,7 @@ use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
     GoBack, GoForward, MagicWand, MarkResolved, NextConflict, PreviousConflict, Reopen,
-    SkipOperation,
+    SkipOperation, ToggleBase,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -171,6 +171,18 @@ pub enum Side {
     Result,
     /// The ref of the operation in progress (`Repo::their_head`).
     Theirs,
+    /// The merge base, shown on request ([`base_rev`]).
+    Base,
+}
+
+/// The revision the merge base of the operation in progress is: the merge base of a merge, the
+/// commit a revert undoes, else the parent of the commit replayed.
+fn base_rev(repo: &Repo) -> Option<String> {
+    match repo.their_head()? {
+        "MERGE_HEAD" => repo.merge_base("HEAD", "MERGE_HEAD").ok(),
+        "REVERT_HEAD" => Some("REVERT_HEAD".into()),
+        head => Some(format!("{head}^")),
+    }
 }
 
 /// What settled `region`, as its result cell labels it (CONFLI-3): the merge's rule for text
@@ -313,6 +325,8 @@ pub struct ConflictView {
     /// Files written and staged by `MarkResolved`.
     pub staged: BTreeSet<usize>,
     pub status: String,
+    /// Whether the merge base shows as a column, left of ours.
+    pub show_base: bool,
     focus: FocusHandle,
     /// The shown file's rows: one per region.
     rows: ListState,
@@ -408,6 +422,7 @@ impl ConflictView {
             cursor: None,
             staged: BTreeSet::new(),
             status: String::new(),
+            show_base: false,
             focus,
             rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
             rows_built: 0,
@@ -507,6 +522,12 @@ impl ConflictView {
         });
     }
 
+    /// Shows or hides the merge base's column; the rows' heights change with it.
+    pub fn toggle_base(&mut self) {
+        self.show_base = !self.show_base;
+        self.rows.remeasure();
+    }
+
     pub fn next(&mut self) {
         let to = self.session.next_open(self.cursor);
         self.go(to);
@@ -569,12 +590,12 @@ impl ConflictView {
             return;
         };
         let rev = match side {
-            Side::Ours => Some("HEAD"),
+            Side::Ours => Some("HEAD".to_owned()),
             Side::Result => None,
-            Side::Theirs => repo.their_head(),
-        }
-        .map(str::to_owned);
-        if side == Side::Theirs && rev.is_none() {
+            Side::Theirs => repo.their_head().map(str::to_owned),
+            Side::Base => base_rev(&repo),
+        };
+        if matches!(side, Side::Theirs | Side::Base) && rev.is_none() {
             self.status = "no merge, rebase, cherry-pick, revert, or am in progress".into();
             cx.notify();
             return;
@@ -1166,6 +1187,12 @@ impl ConflictView {
             .child(
                 button("next", "Next conflict", Box::new(NextConflict)).icon(IconName::ChevronDown),
             )
+            .child(
+                button("show-base", "Show the merge base", Box::new(ToggleBase))
+                    .icon(IconName::GitCommitHorizontal)
+                    .label("Base")
+                    .selected(self.show_base),
+            )
             .child(separator())
             .child(div().text_xs().text_color(muted).child("Take"))
             .child(take)
@@ -1377,6 +1404,7 @@ impl ConflictView {
             match side {
                 Side::Ours => text.push_str(region.ours()),
                 Side::Theirs => text.push_str(region.theirs()),
+                Side::Base => text.push_str(region.base()),
                 Side::Result => match region.result() {
                     Some(result) => text.push_str(&result),
                     None => text.push_str(region.ours()),
@@ -1619,11 +1647,31 @@ impl ConflictView {
             true => None,
             false => gutter(Side::Result, &result),
         };
+        // The base, when shown, has a lighter fill than the sides.
+        let base = self.show_base.then(|| {
+            let text = region.base();
+            (
+                display(text, collapse),
+                self.cell_styles(file, i, Side::Base, text, collapse),
+                gutter(Side::Base, text),
+            )
+        });
         let ours = display(region.ours(), collapse);
         let theirs = display(region.theirs(), collapse);
         let result = display(&result, collapse);
         let view = cx.entity().downgrade();
-        // Full width, so the three columns line up with the header's.
+        let base = base.map(|(text, styles, gutter)| {
+            code_cell(
+                ("base", i),
+                text,
+                styles,
+                side_bg.map(|bg| bg.opacity(0.5)),
+                Side::Base,
+                view.clone(),
+                gutter,
+            )
+        });
+        // Full width, so the columns line up with the header's.
         let row = h_flex()
             .id(("region", i))
             .w_full()
@@ -1635,6 +1683,7 @@ impl ConflictView {
             } else {
                 gpui::transparent_black()
             })
+            .children(base)
             .child(code_cell(
                 ("ours", i),
                 ours,
@@ -1711,6 +1760,9 @@ impl ConflictView {
             .border_b_1()
             .border_color(border)
             .text_color(muted)
+            .when(self.show_base, |d| {
+                d.child(heading("Base", None).debug_selector(|| "base-heading".into()))
+            })
             .child(heading("Ours", self.sides.0.as_ref()))
             .child(heading("Result", None))
             .child(heading("Theirs", self.sides.1.as_ref()));
@@ -1737,6 +1789,9 @@ impl Render for ConflictView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for side in [Side::Ours, Side::Result, Side::Theirs] {
             self.highlight(self.file, side, cx);
+        }
+        if self.show_base {
+            self.highlight(self.file, Side::Base, cx);
         }
         // The result editor's lines follow conflicts above it settled while it is open.
         if let Some(open) = &self.editing {
@@ -1795,6 +1850,10 @@ impl Render for ConflictView {
             }))
             .on_action(cx.listener(move |this, _: &AcceptBase, _, cx| {
                 this.set(State::Chosen(Choice::Base));
+                updated(cx);
+            }))
+            .on_action(cx.listener(move |this, _: &ToggleBase, _, cx| {
+                this.toggle_base();
                 updated(cx);
             }))
             .on_action(cx.listener(move |this, _: &Reopen, _, cx| {

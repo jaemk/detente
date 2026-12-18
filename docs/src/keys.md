@@ -26,6 +26,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-shift-left` | `AcceptOursThenTheirs` | Resolve the current conflict with our side, then theirs. |
 | `alt-shift-right` | `AcceptTheirsThenOurs` | Resolve the current conflict with their side, then ours. |
 | `alt-b` | `AcceptBase` | Resolve the current conflict with the merge base. |
+| `alt-shift-b` | `ToggleBase` | Show or hide the merge base as a column of the conflict view. |
 | `alt-backspace` | `Reopen` | Reopen the current conflict. |
 | `secondary-s` | `MarkResolved` | Write and stage the shown file when it has no open conflicts. |
 | `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
