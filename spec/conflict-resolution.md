@@ -30,8 +30,11 @@ id and subject; named again after each step. Each column is highlighted by the f
 one text, an open conflict's result taking our side, so each cell is parsed in the context of
 the whole file (`ConflictView::highlight`, again only when the column's text or the theme
 changes; `conflicts::display_styles` keeps the styles of the lines collapsed unchanged text
-shows). Highlighting changes against the base, the base
-pane, and editing the whole result *(planned)*.
+shows). In each region that is not unchanged text, what ours and theirs changed from the base
+is filled, ours in green and theirs in blue, over the syntax colors: the words that differ in
+each line that replaced a line of the base, and lines added whole (`Diff::changed_from`, read
+once per region, `ConflictView::side_changes`). The base pane and editing the whole result
+*(planned)*.
 
 ## CONFLI-3 Magic wand
 

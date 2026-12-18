@@ -94,6 +94,24 @@ fn cells_are_highlighted_by_the_file_s_language(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn each_side_s_changes_from_the_base_are_found(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    view.update(cx, |v, _| {
+        let changed = |v: &mut ConflictView, region: usize| {
+            let (ours, theirs) = v.side_changes(0, region);
+            let r = &v.session.files[0].regions[region];
+            let words = |text: &str, ranges: Vec<std::ops::Range<usize>>| -> Vec<String> {
+                ranges.into_iter().map(|r| text[r].to_owned()).collect()
+            };
+            (words(r.ours(), ours), words(r.theirs(), theirs))
+        };
+        assert_eq!(changed(v, 0), (vec!["A".into()], vec!["C".into()]));
+        assert_eq!(changed(v, 1), (vec![], vec![]), "unchanged");
+        assert_eq!(changed(v, 2), (vec!["2".into()], vec!["3".into()]));
+    });
+}
+
 #[test]
 fn settled_regions_are_labelled_with_what_settled_them() {
     let mut f = FileResolution::new(

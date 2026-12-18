@@ -469,6 +469,32 @@ impl Diff {
         out
     }
 
+    /// What `text` changed from `base`, as byte ranges in `text`: the words that differ in each
+    /// line that replaced one of `base` ([`Diff::words`]), and each other line added whole.
+    pub fn changed_from(base: &str, text: &str) -> Vec<Range<usize>> {
+        let diff = Diff::lines(base, text);
+        let words = diff.words();
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
+        let mut out = Vec::new();
+        for (i, row) in diff.rows.iter().enumerate() {
+            let Row::Added { new } = *row else {
+                continue;
+            };
+            let Some(&start) = starts.get(new - 1) else {
+                continue;
+            };
+            match words[i].is_empty() {
+                true if !diff.spans[i].is_empty() => {
+                    out.push(start..start + diff.spans[i].len());
+                }
+                true => {}
+                false => out.extend(words[i].iter().map(|r| start + r.start..start + r.end)),
+            }
+        }
+        out
+    }
+
     /// The first row of each hunk: a run of removed and added rows between unchanged ones.
     pub fn hunks(&self) -> Vec<usize> {
         let changed = |row: &Row| !matches!(row, Row::Same { .. });
@@ -587,6 +613,19 @@ mod tests {
         // Runs of different lengths are not paired.
         let diff = Diff::lines("a b\n", "a c\na d\n");
         assert!(diff.words().iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn what_a_side_changed_from_the_base_is_found_in_its_text() {
+        let text = "let a = two(x, y);\r\nkeep\n+++\n\nmore";
+        let base = "let a = one(x);\nkeep\nfoo\n";
+        let changed: Vec<&str> = (Diff::changed_from(base, text).into_iter())
+            .map(|r| &text[r])
+            .collect();
+        // A replaced line's words, lines with nothing in common and added lines whole; the
+        // empty line has nothing to fill.
+        assert_eq!(changed, ["two", ", y", "+++", "more"]);
+        assert!(Diff::changed_from(text, text).is_empty());
     }
 
     #[test]
