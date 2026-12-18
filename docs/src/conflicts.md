@@ -29,7 +29,7 @@ The wand then re-merges each conflict by words (runs of word characters, runs of
 
 Run `detente` with no command in a repository with unmerged files to open it.
 
-Ours, the result, and theirs side by side in one scroll, ours and theirs headed by their branch (or the commit, e.g. the one a rebase is replaying), with the file list showing each file's count of open conflicts in red, a check when none are open, or a double check once it is staged. Each side's lines are numbered as in its own file (an unresolved conflict counts as ours in the result). Unchanged text longer than 8 lines shows its first and last 3.
+Ours, the result, and theirs side by side in one scroll, ours and theirs headed by their branch (or the commit, e.g. the one a rebase is replaying), with the file list showing each file's count of open conflicts in red, a check when none are open, or a double check once it is staged. Each side's lines are numbered as in its own file (an unresolved conflict counts as ours in the result). What each side changed from the base is filled, ours in green and theirs in blue. Unchanged text longer than 8 lines shows its first and last 3.
 
 ![The conflict view with three regions, each shown as ours, the result, and theirs](images/conflicts.png)
 

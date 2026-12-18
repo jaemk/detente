@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use detente_core::diff::Diff;
 use detente_core::git::{self, Keep, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, Region, Session, State};
@@ -75,6 +76,10 @@ pub fn display_numbers(text: &str, collapse: bool, first: usize) -> Vec<Option<u
     let tail = (first + lines - CONTEXT_LINES + 1..=first + lines).map(Some);
     head.chain([None]).chain(tail).collect()
 }
+
+/// What ours and theirs changed from the base in a region, as byte ranges in each side's text
+/// (`Diff::changed_from`).
+pub type SideChanges = (Vec<Range<usize>>, Vec<Range<usize>>);
 
 /// One side of a file's regions as one text, highlighted as a whole.
 struct Column {
@@ -338,6 +343,8 @@ pub struct ConflictView {
     written: BTreeMap<usize, String>,
     /// Each file's columns highlighted as a whole, by file and side.
     columns: HashMap<(usize, Side), Column>,
+    /// What ours and theirs changed from the base in each region, by file and region.
+    changes: HashMap<(usize, usize), SideChanges>,
     /// Whether a step is running.
     pub busy: bool,
     /// The repository's index file, checked for changes made outside the view (CONFLI-1).
@@ -393,6 +400,7 @@ impl ConflictView {
             markers: None,
             written: BTreeMap::new(),
             columns: HashMap::new(),
+            changes: HashMap::new(),
             busy: false,
             file,
             session,
@@ -1038,6 +1046,7 @@ impl ConflictView {
     fn replace(&mut self, session: Session) {
         self.session = session;
         self.columns.clear();
+        self.changes.clear();
         self.staged.clear();
         self.overwrite = None;
         self.markers = None;
@@ -1433,9 +1442,30 @@ impl ConflictView {
         Some((display_numbers(text, collapse, first), digits))
     }
 
+    /// What ours and theirs changed from the base in region `region` of file `file`, read once;
+    /// none in unchanged text.
+    pub fn side_changes(&mut self, file: usize, region: usize) -> SideChanges {
+        let Some(r) = (self.session.files.get(file)).and_then(|f| f.regions.get(region)) else {
+            return SideChanges::default();
+        };
+        if matches!(r, Region::Unchanged(_)) {
+            return SideChanges::default();
+        }
+        (self.changes.entry((file, region)))
+            .or_insert_with(|| {
+                let base = r.base();
+                (
+                    Diff::changed_from(base, r.ours()),
+                    Diff::changed_from(base, r.theirs()),
+                )
+            })
+            .clone()
+    }
+
     /// Row `i` of the shown file: region `i`'s ours, result, and theirs cells.
     fn row(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         self.rows_built += 1;
+        let (ours_changed, theirs_changed) = self.side_changes(self.file, i);
         let Some(region) = self
             .session
             .files
@@ -1492,8 +1522,37 @@ impl ConflictView {
                 .child(crate::chrome::chip(label, theme.muted_foreground))
         });
         let file = self.file;
-        let ours_styles = self.cell_styles(file, i, Side::Ours, region.ours(), collapse);
-        let theirs_styles = self.cell_styles(file, i, Side::Theirs, region.theirs(), collapse);
+        // What each side changed from the base is filled, ours and theirs in their own color,
+        // over the syntax styles. Changed regions are never collapsed, so their ranges are the
+        // shown text's, less the final line break.
+        let fill = |styles: Vec<(Range<usize>, gpui::HighlightStyle)>,
+                    changed: Vec<Range<usize>>,
+                    text: &str,
+                    color: Hsla| {
+            let shown = text.strip_suffix('\n').unwrap_or(text).len();
+            let style = gpui::HighlightStyle {
+                background_color: Some(color),
+                ..Default::default()
+            };
+            let changed = (changed.into_iter())
+                .map(|r| r.start.min(shown)..r.end.min(shown))
+                .filter(|r| !r.is_empty())
+                .map(|r| (r, style));
+            gpui::combine_highlights(styles, changed).collect::<Vec<_>>()
+        };
+        let (ours_fill, theirs_fill) = (theme.success.opacity(0.3), theme.info.opacity(0.3));
+        let ours_styles = fill(
+            self.cell_styles(file, i, Side::Ours, region.ours(), collapse),
+            ours_changed,
+            region.ours(),
+            ours_fill,
+        );
+        let theirs_styles = fill(
+            self.cell_styles(file, i, Side::Theirs, region.theirs(), collapse),
+            theirs_changed,
+            region.theirs(),
+            theirs_fill,
+        );
         // The placeholder is not code.
         let result_styles = match unresolved {
             true => Vec::new(),

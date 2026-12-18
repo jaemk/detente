@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The conflict view fills what each side changed from the base, ours in green and theirs in blue: the words that differ in a replaced line, and added lines whole. `Diff::changed_from` finds them.
 - Load more under pull request and issue search results reads the next 50, as does `down` from the last row.
 - Keys in the pull request and issue list: `secondary-alt-p` and `secondary-alt-o` focus it, `up` and `down` (`j` and `k` in vim mode) move through the rows, `enter` opens one, and `escape` goes back to the view.
 - Ignore whitespace in a diff: `alt-w`, the whitespace button over the diff, or View > Ignore Whitespace leaves out lines that differ only in whitespace.
