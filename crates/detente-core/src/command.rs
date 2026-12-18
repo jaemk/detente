@@ -539,6 +539,37 @@ pub enum TourStatus {
     Cancelled,
 }
 
+/// What [`Command::Symbol`] asks a language server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolAsk {
+    Definition,
+    References,
+    Hover,
+}
+
+/// A place in a work tree file: its path from the repository root, and its line and column
+/// (in characters) from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePlace {
+    pub path: PathBuf,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// A diagnostic a language server published, where it starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    #[serde(flatten)]
+    pub place: SourcePlace,
+    /// `error`, `warning`, `info`, or `hint`.
+    pub severity: String,
+    pub message: String,
+    /// What reported it (`rustc`, `clippy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
@@ -548,6 +579,24 @@ pub enum Command {
     /// (WORKSP-9), which changes neither the work tree nor the index. A diff with base
     /// `reviewed` then shows what changed since.
     MarkReviewed { repo: PathBuf },
+    /// Asks the language server of work tree file `path` of the repository at `repo` (ARCH-4)
+    /// about the symbol at `line` and `column` (from 1, the column in characters), in the text
+    /// a code view shows of the file, else the file's. Starts the server when it is not
+    /// running.
+    Symbol {
+        repo: PathBuf,
+        path: PathBuf,
+        line: usize,
+        column: usize,
+        ask: SymbolAsk,
+    },
+    /// The diagnostics the language servers of the repository at `repo` published (NAVIGA-10),
+    /// of `path` only when given, which is given to its server first.
+    Diagnostics {
+        repo: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
+    },
     /// Opens `path` of the repository at `repo` in revision `rev` (the work tree when `None`),
     /// scrolled to `lines`, in pane `pane` (the focused one when `None`).
     Open {
@@ -826,6 +875,19 @@ pub enum Outcome {
     },
     /// A window is opening for `start`.
     Starting,
+    /// Where a symbol is defined or referenced, as a language server answered.
+    Places {
+        places: Vec<SourcePlace>,
+    },
+    /// What a language server says about a symbol, as Markdown, when it says anything.
+    Hover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hover: Option<String>,
+    },
+    /// Diagnostics the language servers published.
+    Diagnostics {
+        diagnostics: Vec<Diagnostic>,
+    },
     /// The review snapshot recorded, and the one before it.
     Snapshot {
         commit: String,

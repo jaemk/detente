@@ -22,7 +22,11 @@ reconnecting when the connection drops (a request the dropped connection could n
 sent again on the new one; one it sent is an error, since the app may have run it); the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
 the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1),
-`list_issues`, `get_issue`, and `get_checks` (GitHub reads that open nothing), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
+`list_issues`, `get_issue`, and `get_checks` (GitHub reads that open nothing), `definition`,
+`references`, `hover`, and `diagnostics` (commands `symbol` and `diagnostics`, answered off the
+UI thread by `detente_gui::lsp::answer` from the language server the app runs for the file,
+started when it is not running, with a code view's text when one shows the file; a file no view
+shows is closed in its server after; `crates/detente-gui/tests/lsp.rs`), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
 `get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and

@@ -76,6 +76,7 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 |------|------|
 | `open`, `open_diff`, `open_pr`, `list_pull_requests` | Show a file at a revision, a diff, or a pull request. |
 | `list_issues`, `get_issue`, `get_checks` | Read the repository's issues and a pull request's checks from GitHub. |
+| `definition`, `references`, `hover`, `diagnostics` | Ask the language server the app runs for a file, with the text the user sees, unsaved edits included. |
 | `highlight`, `annotate`, `clear`, `list_highlights` | Mark lines or characters, with an optional Markdown note. |
 | `layout`, `focus`, `scroll`, `close`, `raise` | Arrange the window and bring it forward. |
 | `set_label` | Name the session; the label starts the window's title. |

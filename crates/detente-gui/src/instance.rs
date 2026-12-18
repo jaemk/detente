@@ -58,6 +58,9 @@ pub async fn run(
             .spawn(async move { mark_reviewed(&repo) });
         return marking.await;
     }
+    if let Command::Symbol { .. } | Command::Diagnostics { .. } = &request.command {
+        return crate::lsp::answer(request.command, cx).await;
+    }
     let read = match &request.command {
         Command::Open { .. } | Command::OpenDiff { .. } => {
             let command = request.command.clone();
@@ -289,6 +292,9 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Tour { .. }
         | Outcome::Proposal { .. }
         | Outcome::Conflicts { .. }
+        | Outcome::Places { .. }
+        | Outcome::Hover { .. }
+        | Outcome::Diagnostics { .. }
         | Outcome::Answer { .. } => None,
     }
 }
@@ -369,6 +375,10 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         }),
         // Waits, so only [`run`] takes it.
         Command::Await { .. } => Err("await runs only through the app's socket".into()),
+        // Wait for a language server, so only [`run`] takes them.
+        Command::Symbol { .. } | Command::Diagnostics { .. } => {
+            Err("language server questions run only through the app's socket".into())
+        }
         Command::Start { path } => {
             let opening = crate::Start::for_path(&path).open(cx);
             cx.spawn(async move |cx| match opening.await {
