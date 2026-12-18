@@ -3,15 +3,37 @@
 
 use detente_core::navigate::Location;
 use detente_core::vim::{self, Motion, Operator};
+use gpui::base::input::RopeExt;
 use gpui::component::Sizable;
 use gpui::component::input::{
     Backspace, DeleteToBeginningOfLine, DeleteToPreviousWordStart, Escape, GoToDefinition, Input,
-    InputEvent, InputState, Position, ShowHover,
+    InputEvent, InputState, Position, Rope, ShowHover,
 };
 use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
 use std::path::PathBuf;
 
 use crate::code::CodeView;
+
+/// [`vim::visual_range`], read from the rope: it runs on every frame of a visual mode.
+pub(crate) fn visual_range(
+    rope: &Rope,
+    anchor: usize,
+    head: usize,
+    line: bool,
+) -> std::ops::Range<usize> {
+    let first = anchor.min(head).min(rope.len());
+    let last = anchor.max(head).min(rope.len());
+    if line {
+        let start = rope.line_start_offset(rope.offset_to_point(first).row);
+        let next = rope.offset_to_point(last).row + 1;
+        let end = match next < rope.lines_len() {
+            true => rope.line_start_offset(next),
+            false => rope.len(),
+        };
+        return start..end;
+    }
+    first..last + rope.char_at(last).map_or(0, char::len_utf8)
+}
 
 /// The key context of a code view in normal mode, beside [`crate::CODE_CONTEXT`].
 pub const NORMAL_CONTEXT: &str = "VimNormal";
@@ -869,12 +891,7 @@ impl CodeView {
         // A block shows as the cursor alone, and fills of its columns.
         let range = match visual.block {
             true => visual.head..visual.head,
-            false => vim::visual_range(
-                &editor.text().to_string(),
-                visual.anchor,
-                visual.head,
-                visual.line,
-            ),
+            false => visual_range(editor.text(), visual.anchor, visual.head, visual.line),
         };
         if editor.selected_range() != range {
             self.vim.visual = None;
