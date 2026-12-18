@@ -246,7 +246,10 @@ panel's Message the agent section (shown in a session's window, or while message
 secondary-alt-m, starts a message with the focused view's selection (the cursor's line when
 nothing is selected); Send queues it with the note, and the panel counts those waiting until
 the agent reads them (`crates/detente-gui/tests/workspace.rs`,
-`crates/detente-core/src/mcp.rs`). The server lists the resource `detente://selection` and reads
+`crates/detente-core/src/mcp.rs`). In a diff that is not a pull request's, the comment box
+(alt-c, REVIEW-6) sends its text to the queue with its rows' lines and text as the selection
+(`SentToAgent`); it shows under the rows until `get_messages` reads it
+(`crates/detente-gui/tests/diff.rs`). The server lists the resource `detente://selection` and reads
 it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).
 `resources/subscribe` watches it: while subscribed, the server reads the selection every half
 second between requests and sends `notifications/resources/updated` when it differs from the

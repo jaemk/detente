@@ -1514,6 +1514,56 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
 }
 
 #[gpui::test]
+fn comments_on_a_local_diff_go_to_the_agent(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    // The cursor is on the first change: "four", added as line 4.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_draft(window, cx).unwrap();
+            assert!(v.drafting.is_some(), "the box opens on a local diff");
+            v.set_draft_text("why four?", window, cx);
+            v.post_draft(false, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let (drafting, notes, shown) = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        let shown = v.items.iter().any(|i| matches!(i, Item::ForAgent(_)));
+        (v.drafting.clone(), v.for_agent.clone(), shown)
+    });
+    assert_eq!(drafting, None, "the box closes");
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].new, Some(Lines { start: 4, end: 4 }));
+    assert!(shown, "it shows under its line");
+
+    let request = Request {
+        id: 2,
+        target: Target::Window(1),
+        session: None,
+        named: false,
+        command: Command::GetMessages,
+    };
+    let messages = match vcx.update(|_, cx| detente_gui::instance::execute(request, cx)) {
+        Ok(Outcome::Messages { messages, .. }) => messages,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].note, "why four?");
+    let selection = messages[0].selection.as_ref().unwrap();
+    assert_eq!(selection.view.path, Path::new("a.rs"));
+    assert_eq!(selection.lines, Lines { start: 4, end: 4 });
+    assert_eq!(selection.text, "four\n");
+    let notes = vcx.update(|_, cx| view.read(cx).for_agent.len());
+    assert_eq!(notes, 0, "read, it stops showing");
+}
+
+#[gpui::test]
 fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

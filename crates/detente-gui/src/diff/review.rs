@@ -111,14 +111,14 @@ impl DiffView {
         })
     }
 
-    /// Opens the box for a new comment on the selected rows.
+    /// Opens the box for a new comment on the selected rows: for the pull request, or for the
+    /// agent on any other diff.
     pub fn open_draft(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.pull.as_ref().ok_or("not a pull request")?;
-        if self.full_range.is_some() {
+        if self.pull.is_some() && self.full_range.is_some() {
             return Err("comments are on all the changes: show them first".into());
         }
         if self.diff.rows.is_empty() {
@@ -199,6 +199,10 @@ impl DiffView {
         if body.is_empty() {
             return Err("the comment is empty".into());
         }
+        if self.pull.is_none() {
+            self.send_to_agent(rows, body, window, cx);
+            return Ok(());
+        }
         let (pull, review) = self.review_target()?;
         if !in_review && review.is_some() {
             return Err("a review is pending: add the comment to it, or submit it first".into());
@@ -264,6 +268,28 @@ impl DiffView {
         })
         .detach();
         Ok(())
+    }
+
+    /// Sends `body`, a comment on `rows`, to the agent: the window queues it with the lines
+    /// (AGENT-9), and it shows under them until the agent reads it. The box closes.
+    fn send_to_agent(
+        &mut self,
+        rows: std::ops::Range<usize>,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (new, old) = self.row_lines(rows.clone());
+        let note = super::AgentNote {
+            path: self.path().to_path_buf(),
+            new,
+            old,
+            body,
+            text: self.rows_text(rows),
+        };
+        self.for_agent.push(note.clone());
+        cx.emit(super::SentToAgent(note));
+        self.close_draft(window, cx);
     }
 
     /// Adds `new` to the pending review as threads, in order, starting a review when there is
@@ -485,15 +511,21 @@ impl DiffView {
             return div().into_any_element();
         };
         let path = self.path().to_string_lossy().into_owned();
+        let local = self.pull.is_none();
         let lines = match new_thread(&path, &self.diff.rows[rows], "") {
             Ok(new) => {
                 let side = match new.side {
                     Side::Left => "old ",
                     Side::Right => "",
                 };
+                let what = if local {
+                    "comment for the agent"
+                } else {
+                    "new comment"
+                };
                 match new.start_line {
-                    Some(start) => format!("new comment on {side}lines {start}-{}", new.line),
-                    None => format!("new comment on {side}line {}", new.line),
+                    Some(start) => format!("{what} on {side}lines {start}-{}", new.line),
+                    None => format!("{what} on {side}line {}", new.line),
                 }
             }
             Err(error) => error,
@@ -516,7 +548,18 @@ impl DiffView {
             .pull
             .as_ref()
             .is_some_and(|p| p.pending_review.is_some());
-        let buttons = if pending {
+        let buttons = if local {
+            h_flex().gap_2().child(
+                Button::new("send-to-agent")
+                    .small()
+                    .primary()
+                    .label("Send to agent")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let result = this.post_draft(false, window, cx);
+                        this.report(result, cx);
+                    })),
+            )
+        } else if pending {
             h_flex()
                 .flex_wrap()
                 .gap_2()
@@ -569,7 +612,7 @@ impl DiffView {
                     .child(
                         buttons
                             .items_center()
-                            .child(suggest)
+                            .when(!local, |d| d.child(suggest))
                             .child(cancel)
                             .child(crate::chrome::send_hint(cx)),
                     ),

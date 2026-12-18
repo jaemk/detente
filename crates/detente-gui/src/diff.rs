@@ -101,9 +101,31 @@ pub enum Item {
     Draft,
     /// Annotations (ids of marks with a note) whose last line is the row before (WORKSP-4).
     Notes(Vec<u64>),
+    /// Comments for the agent (indexes into [`DiffView::for_agent`]) whose last line is the
+    /// row before.
+    ForAgent(Vec<usize>),
     /// Side by side, a removed row beside the added row across from it; either can be absent.
     Pair(Option<usize>, Option<usize>),
 }
+
+/// A comment on lines of a diff that is not a pull request's, sent to the agent (AGENT-9) and
+/// shown under them until the agent reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentNote {
+    pub path: PathBuf,
+    /// The lines it is on in the new version, when it has any.
+    pub new: Option<Lines>,
+    /// The lines it is on in the old version, when it has any.
+    pub old: Option<Lines>,
+    pub body: String,
+    /// The text of the lines.
+    pub text: String,
+}
+
+/// A comment sent to the agent from a diff's comment box.
+pub struct SentToAgent(pub AgentNote);
+
+impl gpui::EventEmitter<SentToAgent> for DiffView {}
 
 /// The GitHub client for a write, and what the write holds until it is done: a view's
 /// [`DiffView::writes`].
@@ -397,6 +419,8 @@ pub struct DiffView {
     on_right: bool,
     /// The tree's directories whose files are hidden.
     pub collapsed_dirs: HashSet<PathBuf>,
+    /// Comments sent to the agent that it has not read yet.
+    pub for_agent: Vec<AgentNote>,
 }
 
 /// Where byte `at` of `line` is in the line as shown, with each tab as 4 spaces.
@@ -732,6 +756,7 @@ impl DiffView {
             problems: Vec::new(),
             problems_from: None,
             lsp_opened: None,
+            for_agent: Vec::new(),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
@@ -1117,6 +1142,29 @@ impl DiffView {
                 noted.entry(row).or_default().push(note.id);
             }
         }
+        // Comments for the agent go under the row of their last line, in its version.
+        let mut for_agent: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, note) in self.for_agent.iter().enumerate() {
+            if note.path != self.path() {
+                continue;
+            }
+            let row = self
+                .diff
+                .rows
+                .iter()
+                .position(|row| match (row, note.new, note.old) {
+                    (Row::Same { new, .. } | Row::Added { new }, Some(lines), _) => {
+                        *new == lines.end
+                    }
+                    (Row::Same { old, .. } | Row::Removed { old }, None, Some(lines)) => {
+                        *old == lines.end
+                    }
+                    _ => false,
+                });
+            if let Some(row) = row.or(self.diff.rows.len().checked_sub(1)) {
+                for_agent.entry(row).or_default().push(i);
+            }
+        }
         // Highlighted rows show too, with or without a note.
         let path = self.path();
         let marked = (self.diff.rows.iter().enumerate()).filter_map(|(row, line)| match line {
@@ -1126,9 +1174,13 @@ impl DiffView {
             Row::Removed { .. } => None,
         });
         let marked: Vec<usize> = marked.collect();
-        let shown = (after.keys().chain(noted.keys()).copied())
-            .chain(draft_after)
-            .chain(marked);
+        let shown = (after
+            .keys()
+            .chain(noted.keys())
+            .chain(for_agent.keys())
+            .copied())
+        .chain(draft_after)
+        .chain(marked);
         let folds = self.folds(shown.collect::<Vec<_>>().into_iter());
         let mut folds = folds.into_iter().peekable();
         let mut row = 0;
@@ -1181,6 +1233,9 @@ impl DiffView {
                     }
                     if let Some(threads) = after.remove(&row) {
                         self.items.push(Item::Threads(threads));
+                    }
+                    if let Some(notes) = for_agent.remove(&row) {
+                        self.items.push(Item::ForAgent(notes));
                     }
                     if draft_after == Some(row) {
                         self.items.push(Item::Draft);
@@ -1651,6 +1706,67 @@ impl DiffView {
             .text_size(theme.font_size)
             .children(rows)
             .into_any_element()
+    }
+
+    /// The comments for the agent `notes` (indexes into `for_agent`), drawn below the row of
+    /// their last line.
+    fn agent_notes_card(&self, notes: &[usize], cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let rows = notes
+            .iter()
+            .filter_map(|&i| Some((i, self.for_agent.get(i)?)))
+            .map(|(i, note)| {
+                let (side, lines) = match (note.new, note.old) {
+                    (Some(lines), _) => ("", lines),
+                    (None, Some(lines)) => ("old ", lines),
+                    (None, None) => ("", Lines { start: 0, end: 0 }),
+                };
+                let at = if lines.start == lines.end {
+                    format!("{side}line {}", lines.start)
+                } else {
+                    format!("{side}lines {}-{}", lines.start, lines.end)
+                };
+                v_flex()
+                    .id(("for-agent", i))
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .border_l_2()
+                    .border_color(theme.info)
+                    .bg(theme.muted.opacity(0.5))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!("for the agent, on {at}; waiting for it to read")),
+                    )
+                    .child(crate::chrome::web_links(
+                        TextView::markdown(("for-agent-text", i), note.body.clone()),
+                        None,
+                    ))
+            });
+        v_flex()
+            .w_full()
+            .max_w(px(816.))
+            .gap_1()
+            .py_1()
+            .pl(px(96.))
+            .pr_4()
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size)
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// Forgets the comments sent to the agent: it read them.
+    pub fn agent_read(&mut self, cx: &mut Context<Self>) {
+        if self.for_agent.is_empty() {
+            return;
+        }
+        self.for_agent.clear();
+        self.lay_out();
+        cx.notify();
     }
 
     /// Whether `lines` are all in the shown file's new version.
@@ -2768,6 +2884,7 @@ impl DiffView {
                     | Item::Fold(_)
                     | Item::Draft
                     | Item::Notes(_)
+                    | Item::ForAgent(_)
                     | Item::Pair(..) => false,
                 });
                 if let Some(item) = item {
@@ -3250,6 +3367,7 @@ impl DiffView {
             }
             Some(Item::Draft) => self.draft_card(cx),
             Some(Item::Notes(ids)) => self.notes_card(&ids, cx),
+            Some(Item::ForAgent(notes)) => self.agent_notes_card(&notes, cx),
             None => div().into_any_element(),
         }
     }
@@ -4253,13 +4371,18 @@ impl Render for DiffView {
             .error
             .clone()
             .map(|error| div().px_2().py_1().text_color(muted).child(error));
-        let comment = self.pull.is_some().then(|| {
+        // A diff that is not a pull request's sends its comments to the agent.
+        let comment = (!self.diff.rows.is_empty()).then(|| {
+            let tooltip = match self.pull {
+                Some(_) => "Comment on the selected lines",
+                None => "Comment on the selected lines for the agent",
+            };
             Button::new("new-comment")
                 .ghost()
                 .small()
                 .icon(IconName::MessageSquarePlus)
                 .label("Comment")
-                .tooltip_with_action("Comment on the selected lines", &crate::NewComment, context)
+                .tooltip_with_action(tooltip, &crate::NewComment, context)
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.open_draft(window, cx);
                     this.report(result, cx);
