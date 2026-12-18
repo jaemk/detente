@@ -75,7 +75,7 @@ closing, reopening, merging, draft changes, renames, and dismissals) are read wi
 request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header shows
 the state as a chip with its icon, the branches as chips, and icon buttons with tooltips: the
 description, Threads (unresolved / all), Conversation (its event count), refresh, and GitHub,
-then Review. The Conversation button shows them in a panel beside the diff, with review and comment bodies as
+then Review. The Conversation button shows them in the workspace's side panel (REVIEW-5), with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
 timeline once GitHub has it. Each comment or review card has Quote, which adds its lines
 after `> ` to the box; clicking a force-push limits the diff to the heads before and after it
@@ -154,7 +154,10 @@ Name)` wherever GitHub gives a name different from the login (`timeline::handle`
 Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under
 its path, then by line (`DiffView::threads_order`), with the same rows
 and filter, in the conversation's place; the two take turns
-(`crates/detente-gui/tests/pulls.rs`). Clicking one opens it in the list,
+(`crates/detente-gui/tests/pulls.rs`). Either shows at the top of the workspace's side panel
+(WORKSP-8) while its pull request is the active view, above the pull request list and the
+activity, and keeps the side panel shown until it is closed, so the diff keeps the window's
+width (`crates/detente-gui/tests/pulls.rs`). Clicking one opens it in the list,
 with its comments as Markdown, Go to code, Reply, and Resolve (or Unresolve), without moving
 the diff; the reply box opens in the list, with REVIEW-4's Reply now and Add to review, and
 closes when the thread is closed. Go to code shows its file at its first line, expanding the
