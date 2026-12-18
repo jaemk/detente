@@ -25,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pickers (definitions, references, find everywhere, the outline) open over the top of the editor, up to 60% of its height, so the code no longer moves down when one opens; their rows use the editor's text size.
 - A pull request's description is the first card of its conversation, which opens with the pull request when it has one, in place of a block between the header and the diff. The header's description button is gone.
 - The side panel shows one section at a time under tabs, in place of stacking them: a new question, patch, tour, or finding comes to the front, and a dot marks a waiting section behind another. It starts hidden to its strip while it holds only the activity.
 - A pull request's conversation and threads panels show at the top of the window's side panel, in place of a column beside the diff. An open one keeps the side panel shown until it is closed.

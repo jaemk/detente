@@ -1536,7 +1536,7 @@ impl CodeView {
                 .gap_2()
                 .px_2()
                 .pt_1()
-                .text_xs()
+                .text_sm()
                 .font_semibold()
                 .child(div().flex_1().child(text.to_owned()))
                 .child(div().text_color(muted).child(n.to_string()))
@@ -1576,7 +1576,7 @@ impl CodeView {
                         .gap_2()
                         .px_2()
                         .pt_1()
-                        .text_xs()
+                        .text_sm()
                         .font_semibold()
                         .child(div().flex_1().child(l.path.display().to_string()))
                         .child(div().text_color(muted).child(n.to_string()))
@@ -1596,7 +1596,6 @@ impl CodeView {
                             .min_w(gpui::rems(0.65 * digits as f32))
                             .text_right()
                             .font_family(mono.clone())
-                            .text_sm()
                             .child(labels[i].clone()),
                     )
                     .child({
@@ -1610,7 +1609,6 @@ impl CodeView {
                             .min_w_0()
                             .truncate()
                             .font_family(mono.clone())
-                            .text_sm()
                             .child(
                                 gpui::StyledText::new(preview)
                                     .with_highlights(found.into_iter().map(|r| (r, fill))),
@@ -1635,7 +1633,6 @@ impl CodeView {
             .border_l_1()
             .border_color(border)
             .px_2()
-            .text_xs()
             .font_family(cx.theme().mono_font_family.clone())
             .children(
                 self.surroundings
@@ -1700,12 +1697,25 @@ impl CodeView {
                         cx.notify();
                     })),
             );
+        // Over the top of the editor, so the text does not move when it opens or closes.
+        let ground = cx.theme().popover;
         v_flex()
             .id("picker")
+            .debug_selector(|| "picker".into())
             .key_context(crate::PICKER_CONTEXT)
             .track_focus(&self.picker)
-            .max_h(px(260.0))
-            .border_b_1()
+            .occlude()
+            .absolute()
+            .top_0()
+            .left(px(8.))
+            .right(px(8.))
+            .max_h(gpui::relative(0.6))
+            .overflow_hidden()
+            .bg(ground)
+            .border_1()
+            .border_t_0()
+            .rounded_b_md()
+            .shadow_lg()
             .border_color(border)
             .child(header)
             .when(self.finding, |d| {
@@ -1739,12 +1749,13 @@ impl CodeView {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .items_start()
+                    .items_stretch()
                     .child(
                         v_flex()
                             .id("picker-list")
+                            .debug_selector(|| "picker-list".into())
                             .flex_1()
-                            .h_full()
+                            .min_h_0()
                             .overflow_y_scroll()
                             .children(rows),
                     )
@@ -2855,12 +2866,12 @@ impl Render for CodeView {
             true => view,
             false => self.navigation(view, cx),
         };
+        let picker =
+            (!self.choices.is_empty() || self.finding).then(|| self.picker(cx).into_any_element());
         view.when(!scratch, |d| d.child(self.header(modified, cx)))
-            .when(!self.choices.is_empty() || self.finding, |d| {
-                d.child(self.picker(cx))
-            })
             .child(
                 div()
+                    .debug_selector(|| "code-body".into())
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -2898,7 +2909,8 @@ impl Render for CodeView {
                     .child(self.paint_notes(cx))
                     .when(painted, |d| d.child(self.paint_numbers(relative, cx)))
                     .child(self.paint_block_cursor(block, cx))
-                    .children(self.peek_panel(cx)),
+                    .children(self.peek_panel(cx))
+                    .children(picker),
             )
             .children(
                 self.vim_search_prompt()

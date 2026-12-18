@@ -649,6 +649,28 @@ fn references_open_in_the_picker(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_long_picker_scrolls_inside_its_box(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("many.rs"), "helper();\n".repeat(200)).unwrap();
+    git(dir.path(), &["add", "many.rs"]);
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let key: &'static str = format!("{}-shift-f", detente_gui::SECONDARY).leak();
+    cx.simulate_keystrokes(key);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.choices.len(), 100));
+    let body = cx.debug_bounds("code-body").expect("the editor");
+    let picker = cx.debug_bounds("picker").expect("the picker");
+    let list = cx.debug_bounds("picker-list").expect("the list");
+    assert!(picker.size.height < body.size.height);
+    assert!(
+        list.bottom() <= picker.bottom(),
+        "{body:?} {picker:?} {list:?}"
+    );
+}
+
+#[gpui::test]
 fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("helper_notes.md"), "see helper\n").unwrap();
@@ -680,9 +702,14 @@ fn find_everywhere_lists_files_and_lines_as_typed(cx: &mut TestAppContext) {
     };
     assert_eq!(action_in_editor(replace, cx), Some("input::Replace"));
 
-    // It starts with the word at the cursor: files whose path matches, then lines.
+    // It starts with the word at the cursor: files whose path matches, then lines. It opens
+    // over the editor, which stays where it was.
+    let body = cx.debug_bounds("code-body").expect("the editor");
     cx.simulate_keystrokes(key);
     settle(cx);
+    assert_eq!(cx.debug_bounds("code-body"), Some(body));
+    let picker = cx.debug_bounds("picker").expect("the picker");
+    assert_eq!(picker.top(), body.top());
     view.read_with(cx, |v, cx| {
         assert!(v.finding);
         assert_eq!(v.find_box.read(cx).value().as_ref(), "helper");
