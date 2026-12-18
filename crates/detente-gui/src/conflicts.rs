@@ -1521,6 +1521,53 @@ impl ConflictView {
                 .bg(theme.background)
                 .child(crate::chrome::chip(label, theme.muted_foreground))
         });
+        // An open conflict's sides are taken from its own row, as the toolbar takes them.
+        let take = (conflict && unresolved).then(|| {
+            let button =
+                |id: &'static str, label: &'static str, tip: &'static str, choice: Choice| {
+                    div()
+                        .debug_selector(move || format!("{id}-{i}"))
+                        .not_italic()
+                        .child(
+                            Button::new((id, i))
+                                .ghost()
+                                .xsmall()
+                                .label(label)
+                                .tooltip(tip)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_region(i);
+                                    this.set(State::Chosen(choice.clone()));
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                })),
+                        )
+                };
+            h_flex()
+                .absolute()
+                .top_0()
+                .right_1()
+                .gap_0p5()
+                .rounded_sm()
+                .bg(theme.background)
+                .child(button(
+                    "take-ours",
+                    "Ours",
+                    "Take ours (alt-left)",
+                    Choice::Ours,
+                ))
+                .child(button(
+                    "take-theirs",
+                    "Theirs",
+                    "Take theirs (alt-right)",
+                    Choice::Theirs,
+                ))
+                .child(button(
+                    "take-both",
+                    "Both",
+                    "Take ours, then theirs (alt-shift-left)",
+                    Choice::OursThenTheirs,
+                ))
+        });
         let file = self.file;
         // What each side changed from the base is filled, ours and theirs in their own color,
         // over the syntax styles. Changed regions are never collapsed, so their ranges are the
@@ -1609,6 +1656,7 @@ impl ConflictView {
                 )
                 .relative()
                 .children(label)
+                .children(take)
                 // The placeholder is not code.
                 .when(unresolved, |d| d.text_color(muted).italic()),
             )

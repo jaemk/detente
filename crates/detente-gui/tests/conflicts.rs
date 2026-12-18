@@ -279,6 +279,31 @@ fn selecting_files_and_regions(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn sides_are_taken_from_the_conflict_s_row(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    let chosen = |cx: &mut VisualTestContext, region: usize| {
+        view.read_with(cx, |v, _| match &v.session.files[0].regions[region] {
+            Region::Conflict {
+                state: State::Chosen(choice),
+                ..
+            } => Some(choice.clone()),
+            _ => None,
+        })
+    };
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "take-both-0");
+    assert_eq!(chosen(cx, 0), Some(Choice::OursThenTheirs));
+    // The second conflict's Theirs, though the first is the one acted on.
+    click(cx, "take-theirs-2");
+    assert_eq!(chosen(cx, 2), Some(Choice::Theirs));
+}
+
+#[gpui::test]
 fn mark_resolved_needs_a_resolved_file(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     cx.dispatch_action(MarkResolved);
