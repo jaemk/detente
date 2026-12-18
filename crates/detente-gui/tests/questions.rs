@@ -215,9 +215,12 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
         [Path::new("a.rs")],
         "choosing an option shows its anchor"
     );
-    vcx.update(|window, cx| {
-        ws.update(cx, |ws, cx| ws.choose(1, 1, window, cx)).unwrap();
-    });
+    // A click on an option's radio chooses it, as one anywhere on its row does.
+    vcx.run_until_parked();
+    let mark = vcx
+        .debug_bounds("option-mark-1")
+        .expect("the second option's radio");
+    vcx.simulate_click(mark.center(), gpui::Modifiers::none());
     assert_eq!(
         vcx.update(|_, cx| ws.read(cx).questions[0].chosen.clone()),
         [1]

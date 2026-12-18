@@ -283,7 +283,7 @@ scenario_question() {
   q=$(jq -r .question <<<"$r")
   r=$(gui send "{\"command\":\"get_answer\",\"question\":$q}")
   check "the question is pending" "$r" '.status == "pending"'
-  shot asked "side panel: 'Which function should change?' (function bold), options f3 and f20, a text box, Answer and Dismiss"
+  shot asked "side panel: 'Which function should change?' (function bold), options f3 and f20 each after an empty round radio, a text box, Answer and Dismiss"
   # An await is held until the question settles; other requests are answered meanwhile.
   gui send "{\"command\":\"await\",\"check\":{\"command\":\"get_answer\",\"question\":$q},\"timeout_ms\":20000}" \
     >"$out/await.json" &
