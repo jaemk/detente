@@ -71,7 +71,9 @@ and Mark resolved (the primary action once the shown file has nothing open), wit
 and its steps on the right; each tooltip shows its key. The file list shows each file's icon,
 name, and directory, with its open count, a check once resolved, or two once staged, under a
 count of the conflicts open in all. Unchanged text longer than 8 lines shows its first and last
-3. Clicking a conflict row makes it current, marked by a bar on its left.
+3. Clicking a conflict row makes it current, marked by a bar on its left. An open conflict's
+result cell has Ours, Theirs, and Both (ours, then theirs) buttons at its top right, which make
+that conflict current and take the side, as the toolbar does.
 
 | Action | Keys |
 |--------|------|
