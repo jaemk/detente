@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A question's options are drawn with radios, or checkboxes for a multiple choice question, in place of `( )` and `[ ]` text.
 - The `focus` highlight fills its lines lighter, so it is no longer a heavy grey block in the light theme.
 - Quit is only in the detente menu; File no longer has it too.
 - Pickers (definitions, references, find everywhere, the outline) open over the top of the editor, up to 60% of its height, so the code no longer moves down when one opens; their rows use the editor's text size.

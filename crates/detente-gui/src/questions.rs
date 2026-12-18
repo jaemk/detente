@@ -4,10 +4,12 @@
 use detente_core::command::{Answer, Question};
 use detente_core::git::Repo;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::checkbox::Checkbox;
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::component::radio::Radio;
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, px};
 
 use crate::workspace::Workspace;
 
@@ -331,11 +333,16 @@ impl Workspace {
             .enumerate()
             .map(|(i, option)| {
                 let chosen = asked.chosen.contains(&i);
-                let mark = match (asked.question.multiple, chosen) {
-                    (true, true) => "[x]",
-                    (true, false) => "[ ]",
-                    (false, true) => "(*)",
-                    (false, false) => "( )",
+                // Only shows the choice: a click anywhere on the row makes it.
+                let mark = match asked.question.multiple {
+                    true => Checkbox::new(("option-mark", i))
+                        .checked(chosen)
+                        .tab_stop(false)
+                        .into_any_element(),
+                    false => Radio::new(("option-mark", i))
+                        .checked(chosen)
+                        .tab_stop(false)
+                        .into_any_element(),
                 };
                 let place = option.anchor.as_ref().map(|a| {
                     let lines = a
@@ -360,7 +367,12 @@ impl Workspace {
                     .rounded_md()
                     .when(chosen, |d| d.bg(active))
                     .hover(|d| d.bg(active))
-                    .child(div().font_family("monospace").child(mark))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("option-mark-{i}"))
+                            .pt(px(3.))
+                            .child(mark),
+                    )
                     .child(
                         v_flex()
                             .min_w_0()

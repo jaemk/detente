@@ -93,7 +93,8 @@ asks to wait, and the `detente` skill (AGENT-10) has a section of these rules
 
 Built: the commands `ask`, `get_answer`, and `cancel_question`, and the MCP tools `ask`,
 `await_answer`, and `cancel_question`, which wait by checking `get_answer` every 200 ms. The
-window shows the oldest open question in a side panel: its text (Markdown), its options (choosing one
+window shows the oldest open question in a side panel: its text (Markdown), its options, each
+after a radio, or a checkbox for a multiple choice question (clicking anywhere on one chooses it and
 shows its anchor, a location as for `open`), a text box for a question with `free_text`, and
 Answer and Dismiss buttons. Answers are `answered` (option indexes and labels in option order,
 and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
