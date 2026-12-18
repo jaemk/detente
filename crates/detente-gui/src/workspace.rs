@@ -536,6 +536,14 @@ impl Workspace {
         )
     }
 
+    /// Shows why an action the user took did nothing, in the notice bar, and logs it.
+    pub fn tell(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
+        let error = error.to_string();
+        log::info!("{error}");
+        self.notice = Some(error);
+        cx.notify();
+    }
+
     /// The bar saying what in the settings file could not be put in effect (an unknown action
     /// in `[keys]`, a font not installed, a file that does not parse), with buttons to open the
     /// file and dismiss the bar until the error changes.
@@ -1832,7 +1840,7 @@ impl Workspace {
                 let _ = this.update(cx, |this, cx| {
                     for id in kept {
                         if let Err(error) = this.close_view(id, true, window, cx) {
-                            log::warn!("{error}");
+                            this.tell(error, cx);
                         }
                     }
                 });
@@ -1989,7 +1997,7 @@ impl Workspace {
         let root = std::mem::replace(&mut self.root, empty_pane(0));
         self.root = self.insert_beside(root, focused, Direction::Row, &mut new);
         if let Err(error) = self.open_from_tree_in(path, Some(id), window, cx) {
-            log::warn!("{error}");
+            self.tell(error, cx);
             let root = std::mem::replace(&mut self.root, empty_pane(0));
             self.root = self.prune(root).unwrap_or_else(|| empty_pane(focused));
             self.focused = focused;
@@ -2106,7 +2114,7 @@ impl Workspace {
         if to != self.focused
             && let Err(error) = self.move_tab(view, to, None, window, cx)
         {
-            log::warn!("{error}");
+            self.tell(error, cx);
         }
     }
 
@@ -2331,7 +2339,7 @@ impl Workspace {
                 })
                 .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
                     if let Err(error) = this.move_tab(tab.view, id, Some(i), window, cx) {
-                        log::warn!("{error}");
+                        this.tell(error, cx);
                     }
                 }))
                 .child(
@@ -2400,7 +2408,7 @@ impl Workspace {
             .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(primary.opacity(0.08)))
             .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
                 if let Err(error) = this.move_tab(tab.view, id, None, window, cx) {
-                    log::warn!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .when(marked, |d| d.child(div().h(px(2.)).bg(primary)))
@@ -2865,7 +2873,7 @@ impl Render for Workspace {
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.touched()))
             .on_action(cx.listener(|this, _: &crate::GoToAgent, window, cx| {
                 if let Err(error) = this.go_to_pending(window, cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::OpenFile, window, cx| {
@@ -2907,7 +2915,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, close: &crate::CloseTabs, window, cx| {
                 for error in this.close_tabs(close.view, close.which, window, cx) {
-                    log::warn!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .on_action(cx.listener(|this, reveal: &crate::RevealPath, window, cx| {
@@ -3028,13 +3036,13 @@ impl Render for Workspace {
                 if this.pull_list.is_some() {
                     this.close_pull_list(window, cx);
                 } else if let Err(error) = this.toggle_list(None, window, cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::ListIssues, window, cx| {
                 let issues = Some(crate::pulls::ListTab::Issues);
                 if let Err(error) = this.toggle_list(issues, window, cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::OpenInGitHub, _, cx| {
@@ -3047,18 +3055,18 @@ impl Render for Workspace {
                             )
                         });
                     }
-                    Err(error) => this.notice = Some(error),
+                    Err(error) => this.tell(error, cx),
                 }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &crate::ToggleHighlight, _, cx| {
                 if let Err(error) = this.toggle_highlight(cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::MarkReviewed, _, cx| {
                 if let Err(error) = this.mark_reviewed(cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .when(self.open_question().is_some(), |root| {
@@ -3075,12 +3083,12 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &NextActivity, window, cx| {
                 if let Err(error) = this.step_activity(true, window, cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &PreviousActivity, window, cx| {
                 if let Err(error) = this.step_activity(false, window, cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             }))
             .child(

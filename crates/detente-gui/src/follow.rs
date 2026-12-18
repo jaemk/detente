@@ -133,7 +133,7 @@ impl Workspace {
                         .label("Go there")
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Err(error) = this.go_to_pending(window, cx) {
-                                log::info!("{error}");
+                                this.tell(error, cx);
                             }
                         })),
                 )

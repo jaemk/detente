@@ -506,7 +506,7 @@ impl Workspace {
         let place = found.finding.place.clone();
         comment.update(cx, |state, cx| state.set_value(text, window, cx));
         if let Err(error) = self.show_place(place, window, cx) {
-            log::warn!("could not show finding {id}: {error}");
+            self.tell(format!("could not show finding {id}: {error}"), cx);
         }
         cx.notify();
         Ok(())
@@ -571,7 +571,7 @@ impl Workspace {
             && let Some(&id) = ids.get(to as usize)
             && let Err(error) = self.select_finding(id, window, cx)
         {
-            log::warn!("{error}");
+            self.tell(error, cx);
         }
     }
 
@@ -669,7 +669,7 @@ impl Workspace {
                     .tooltip("Act on this finding: fix it, or add it to the review")
                     .on_click(cx.listener(move |this, _: &bool, _, cx| {
                         if let Err(error) = this.triage(id, Triage::Accepted, cx) {
-                            log::warn!("{error}");
+                            this.tell(error, cx);
                         }
                     }));
                 let row = h_flex()
@@ -705,7 +705,7 @@ impl Workspace {
                     .children(status.map(|s| div().text_xs().text_color(muted).child(s)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(error) = this.select_finding(id, window, cx) {
-                            log::warn!("{error}");
+                            this.tell(error, cx);
                         }
                     }));
                 let detail = selected.then(|| self.finding_detail(f, cx));
@@ -759,7 +759,7 @@ impl Workspace {
                                 .label("Tour the open findings")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Err(error) = this.tour_findings(window, cx) {
-                                        log::warn!("{error}");
+                                        this.tell(error, cx);
                                     }
                                 })),
                         ),
@@ -774,7 +774,7 @@ impl Workspace {
                                 .tooltip("Send the agent the chosen findings and your notes")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Err(error) = this.ask_to_fix(cx) {
-                                        log::warn!("{error}");
+                                        this.tell(error, cx);
                                     }
                                 })),
                         ),
@@ -789,7 +789,7 @@ impl Workspace {
                                 .tooltip("Comment them on the pull request's pending review")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Err(error) = this.review_findings(window, cx) {
-                                        log::warn!("{error}");
+                                        this.tell(error, cx);
                                     }
                                 })),
                         ),
@@ -809,7 +809,7 @@ impl Workspace {
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = this.triage(id, to, cx) {
-                            log::warn!("{error}");
+                            this.tell(error, cx);
                         }
                     }));
             if status == to {

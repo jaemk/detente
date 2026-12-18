@@ -64,7 +64,7 @@ impl Workspace {
                     {
                         match this.submit(id, cx) {
                             Ok(_) => this.focus_after_question(window, cx),
-                            Err(error) => log::warn!("{error}"),
+                            Err(error) => this.tell(error, cx),
                         }
                     }
                 },
@@ -100,7 +100,7 @@ impl Workspace {
         };
         match self.submit(id, cx) {
             Ok(_) => self.focus_after_question(window, cx),
-            Err(error) => log::warn!("{error}"),
+            Err(error) => self.tell(error, cx),
         }
     }
 
@@ -271,10 +271,10 @@ impl Workspace {
         if let Some(anchor) = anchor
             && let Err(error) = self.show_place(anchor, window, cx)
         {
-            log::warn!("could not show option {index}: {error}");
+            self.tell(format!("could not show option {index}: {error}"), cx);
         }
         if let Err(error) = self.show_option_patch(id, index, window, cx) {
-            log::warn!("could not show option {index}: {error}");
+            self.tell(format!("could not show option {index}: {error}"), cx);
         }
         cx.notify();
         Ok(())
@@ -369,7 +369,7 @@ impl Workspace {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(error) = this.choose(id, i, window, cx) {
-                            log::warn!("{error}");
+                            this.tell(error, cx);
                         }
                     }))
             });
@@ -411,14 +411,14 @@ impl Workspace {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     match this.submit(id, cx) {
                                         Ok(_) => this.focus_after_question(window, cx),
-                                        Err(error) => log::warn!("{error}"),
+                                        Err(error) => this.tell(error, cx),
                                     }
                                 })),
                         )
                         .child(Button::new("dismiss").ghost().label("Dismiss").on_click(
                             cx.listener(move |this, _, window, cx| match this.dismiss(id, cx) {
                                 Ok(_) => this.focus_after_question(window, cx),
-                                Err(error) => log::warn!("{error}"),
+                                Err(error) => this.tell(error, cx),
                             }),
                         ))
                         .child(crate::chrome::send_hint(cx)),
