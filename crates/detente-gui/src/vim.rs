@@ -24,6 +24,9 @@ pub const VISUAL_CONTEXT: &str = "VimVisual";
 pub const DIFF_CONTEXT: &str = "VimDiff";
 /// The context of the file tree with vim mode on.
 pub const TREE_CONTEXT: &str = "VimTree";
+/// The context of the pull request and issue list with vim mode on, while it has the focus
+/// itself (not a box in it being typed in).
+pub const LIST_CONTEXT: &str = "VimList";
 /// The context of the conflict view with vim mode on.
 pub const CONFLICTS_CONTEXT: &str = "VimConflicts";
 /// The key context of a code view while a command waits for a mark's letter. It has no
@@ -455,6 +458,12 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("o", crate::Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("g g", FileStart, Some(TREE_CONTEXT)),
         KeyBinding::new("shift-g", FileEnd, Some(TREE_CONTEXT)),
+        // The pull request and issue list.
+        KeyBinding::new("j", crate::SelectNext, Some(LIST_CONTEXT)),
+        KeyBinding::new("k", crate::SelectPrevious, Some(LIST_CONTEXT)),
+        KeyBinding::new("o", crate::Confirm, Some(LIST_CONTEXT)),
+        KeyBinding::new("g g", FileStart, Some(LIST_CONTEXT)),
+        KeyBinding::new("shift-g", FileEnd, Some(LIST_CONTEXT)),
         // The conflict view, as git-conflict.nvim and vim-unimpaired have them.
         KeyBinding::new("] x", crate::NextConflict, Some(CONFLICTS_CONTEXT)),
         KeyBinding::new("[ x", crate::PreviousConflict, Some(CONFLICTS_CONTEXT)),

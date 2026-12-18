@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Keys in the pull request and issue list: `secondary-alt-p` and `secondary-alt-o` focus it, `up` and `down` (`j` and `k` in vim mode) move through the rows, `enter` opens one, and `escape` goes back to the view.
 - Ignore whitespace in a diff: `alt-w`, the whitespace button over the diff, or View > Ignore Whitespace leaves out lines that differ only in whitespace.
 - Diff folds name the declaration their rows end in, and a fold of more than 20 rows has arrows that show 20 rows at a time next to the change above or below it.
 - Find in a diff: `secondary-f` finds text in the shown file, filling each match; `enter` and `f3` step forward, `shift-enter` and `shift-f3` back, and `/`, `n`, and `N` in vim mode.

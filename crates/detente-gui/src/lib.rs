@@ -117,13 +117,13 @@ actions!(
         GoToLine,
         /// Write the shown file to the work tree (NAVIGA-9).
         Save,
-        /// Highlight the previous item of a picker.
+        /// Highlight the previous item of a picker or list.
         SelectPrevious,
-        /// Highlight the next item of a picker.
+        /// Highlight the next item of a picker or list.
         SelectNext,
-        /// Take the highlighted item of a picker.
+        /// Take the highlighted item of a picker or list.
         Confirm,
-        /// Close a picker.
+        /// Close a picker, or leave a list.
         Cancel,
         /// Close the focused pane's shown tab (WORKSP-2).
         CloseTab,
@@ -370,6 +370,15 @@ pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Key context of the file tree.
 pub const TREE_CONTEXT: &str = "FileTree";
 
+/// Key context of the pull request and issue list.
+pub const PULL_LIST_CONTEXT: &str = "PullList";
+
+/// Key context around the list's search box.
+pub const PULL_SEARCH_CONTEXT: &str = "PullSearch";
+
+/// The list's search box.
+const PULL_SEARCH_INPUT_CONTEXT: &str = "PullSearch > Input";
+
 /// Key context of the definition picker.
 pub const PICKER_CONTEXT: &str = "Picker";
 
@@ -537,6 +546,12 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("left", CloseDirectory, Some(TREE_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
+        KeyBinding::new("up", SelectPrevious, Some(PULL_LIST_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(PULL_LIST_CONTEXT)),
+        KeyBinding::new("enter", Confirm, Some(PULL_LIST_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(PULL_LIST_CONTEXT)),
+        // Over the box's own down: to the results.
+        KeyBinding::new("down", SelectNext, Some(PULL_SEARCH_INPUT_CONTEXT)),
         KeyBinding::new(secondary("cmd-shift-p", "ctrl-shift-p"), CommandPalette, w),
         KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new(secondary("cmd-p", "ctrl-p"), FindEverywhere, w),
