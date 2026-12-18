@@ -195,6 +195,17 @@ impl Default for GitHub {
 /// How often a work tree diff reads its language server's diagnostics (NAVIGA-10).
 const LSP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// How often a work tree diff checks whether the work tree changed under it.
+const WORK_TREE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A file's size and modification time, to tell when it changes; `None` when it is gone.
+type Stamp = Option<(u64, std::time::SystemTime)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
 /// A diagnostic on a row of the diff: the bytes of the row's line it covers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowProblem {
@@ -289,6 +300,12 @@ pub struct DiffView {
     /// The file `reload` lists again, with the cursor's line in its old and new versions: shown
     /// again, it keeps its place.
     reloading: Option<(PathBuf, Option<usize>, Option<usize>)>,
+    /// The shown work tree file's stamp when its diff was computed.
+    shown_stamp: Stamp,
+    /// Whether a check of the work tree is out.
+    checking: bool,
+    /// Why the last check of the work tree found nothing to show, so it is said once.
+    unfollowed: Option<String>,
     lines: ListState,
     highlighter: SyntaxHighlighter,
     focus: FocusHandle,
@@ -573,6 +590,9 @@ impl DiffView {
             words: Vec::new(),
             unfolded: Vec::new(),
             reloading: None,
+            shown_stamp: None,
+            checking: false,
+            unfollowed: None,
             error: None,
             cursor: 0,
             items: Vec::new(),
@@ -704,6 +724,17 @@ impl DiffView {
                         .update(cx, |this, cx| this.check_diagnostics(cx))
                         .is_err()
                     {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(WORK_TREE_POLL).await;
+                    let alive =
+                        this.update_in(cx, |this, window, cx| this.check_work_tree(window, cx));
+                    if alive.is_err() {
                         break;
                     }
                 }
@@ -1219,6 +1250,73 @@ impl DiffView {
             self.rev.as_deref(),
             self.scope.as_deref(),
         )?;
+        self.reload_with(files, window, cx);
+        Ok(())
+    }
+
+    /// Checks whether the work tree changed under a work tree diff: the files changed, or the
+    /// shown file's size or time. One that did is listed again and the shown file diffed again,
+    /// keeping its place. Read off the UI thread.
+    pub fn check_work_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Not while a file is being computed to show.
+        if self.rev.is_some() || self.checking || self.loading.is_some() {
+            return;
+        }
+        self.checking = true;
+        let (repo, base, scope) = (self.repo.clone(), self.base.clone(), self.scope.clone());
+        let shown = self.path().to_path_buf();
+        let read = cx.background_spawn(async move {
+            let files = changed(&repo, &base, None, scope.as_deref());
+            (files, stamp(&repo.root().join(&shown)), shown)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (files, stamp, shown) = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.checking = false;
+                this.took_work_tree(files, stamp, &shown, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn took_work_tree(
+        &mut self,
+        files: Result<Vec<Changed>, String>,
+        stamp: Stamp,
+        shown: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Another file was chosen while the work tree was read.
+        if self.loading.is_some() || self.path() != shown {
+            return;
+        }
+        let files = match files {
+            Ok(files) => files,
+            Err(error) => {
+                // Said once: the diff stays as it was until something changes again.
+                if self.unfollowed.as_ref() != Some(&error) {
+                    log::info!("{error}");
+                    self.notice = Some(error.clone());
+                    self.unfollowed = Some(error);
+                    cx.notify();
+                }
+                return;
+            }
+        };
+        if let Some(gone) = self.unfollowed.take() {
+            self.notice.take_if(|notice| *notice == gone);
+        }
+        if files == self.files && stamp == self.shown_stamp {
+            return;
+        }
+        self.status = Some("the work tree changed; reloaded".into());
+        self.reload_with(files, window, cx);
+    }
+
+    /// Shows `files`, the changed files listed again, keeping the shown one when it is still
+    /// changed.
+    fn reload_with(&mut self, files: Vec<Changed>, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.path().to_path_buf();
         let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
         let (old, new) = match self.diff.rows.get(self.cursor) {
@@ -1234,7 +1332,6 @@ impl DiffView {
         self.files = files;
         self.selected = listed.unwrap_or(self.files.len());
         self.select_later(selected, false, window, cx);
-        Ok(())
     }
 
     /// Whether `file`'s diff is folded without computing it: generated, or with more changed
@@ -1328,6 +1425,7 @@ impl DiffView {
         // A work tree file's language server answers its definitions and references (NAVIGA-8).
         if self.rev.is_none() {
             crate::lsp::start(self.repo.root(), &self.files[index].path, cx);
+            self.shown_stamp = stamp(&self.repo.root().join(&self.files[index].path));
         }
         self.skipped = matches!(computed, Ok(None));
         let (prepared, error) = match computed {
