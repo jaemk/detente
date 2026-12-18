@@ -10,6 +10,16 @@ detente mcp                 # the MCP server agents drive the window with
 detente agent TOOL ARGS     # the same tools from the shell, for agents without MCP
 ```
 
+## Let an agent drive it
+
+For Claude Code:
+
+```sh
+claude mcp add detente -- detente mcp
+```
+
+Then ask the agent to open a diff, tour a change, or review a branch or pull request. It opens a window of its own and works in it while you watch, answer its questions, and tick its findings. See [Working with an agent](agents.md).
+
 ## Look at some code
 
 ```sh
@@ -25,16 +35,6 @@ detente review 12
 ```
 
 `12` is a number in the current repository's `github.com` remote. `OWNER/NAME#12` and a URL work too. The pull request opens as a diff with its description, files, and review threads; see [Pull requests](review.md). This needs a [GitHub token](github-token.md).
-
-## Let an agent show you things
-
-For Claude Code:
-
-```sh
-claude mcp add detente -- detente mcp
-```
-
-Then ask the agent to open a diff, tour a change, or review a pull request. See [Working with an agent](agents.md).
 
 ## Settings
 

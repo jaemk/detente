@@ -1,11 +1,30 @@
 # detente
 
-A native GUI for reviewing and exploring code beside a coding agent: the agent drives the window
-over MCP (or `detente agent` from the shell) to show files, diffs, and pull requests, ask
-questions anchored to code, and walk through its findings, and the user reviews, resolves
-conflicts, and works with GitHub pull requests across repositories.
+A native code review window for working beside a coding agent. It navigates code like an IDE,
+reviews diffs and GitHub pull requests, and resolves merge conflicts, and an agent can drive all
+of it over MCP (or `detente agent` from the shell) while you read along, answer, and steer.
 
 It is early development. The docs describe what is built; `spec/` lists what is planned.
+
+## What it does
+
+- **Driven by agents**: an agent opens files, diffs, and pull requests, arranges panes,
+  highlights and annotates lines, asks questions anchored to code, walks you through a change as
+  a tour, lists findings for you to tick, proposes patches, writes and submits pull request
+  reviews, replies to and resolves threads, and settles merge conflicts. Each agent session gets
+  its own window, and your selections, answers, and messages go back to it.
+- **IDE navigation**: a file tree with git status, go to definition, references, hover, and
+  diagnostics from the language's server (rust-analyzer, gopls, pyright,
+  typescript-language-server, clangd), falling back to a search by name at any revision. Also an
+  outline, find everywhere, a command palette, split panes, back and forward, editing of work
+  tree files, and a vim mode.
+- **Code review**: word-level and side-by-side diffs, folded context, generated files collapsed,
+  highlights with notes, and review snapshots that show only what changed since you last looked.
+- **GitHub**: pull requests without a checkout, with files' viewed state synced, threads under
+  their lines, pending reviews, suggestions, checks, the conversation, and review since your last
+  one across force-pushes. Lists of the pull requests asking for your review, and issues.
+- **Merge conflicts**: a magic wand settles the obvious ones by lines then by words; you step
+  through the rest, keep a side of binary or deleted files, and continue the merge or rebase.
 
 ## Install
 
