@@ -115,6 +115,14 @@ impl View {
         }
     }
 
+    /// Tells the view whether it is its pane's shown tab: one behind another is not polled.
+    fn set_in_front(&self, front: bool, cx: &gpui::App) {
+        match self {
+            View::Code(v) => v.read(cx).in_front.set(front),
+            View::Diff(v) => v.read(cx).in_front.set(front),
+        }
+    }
+
     /// The view's tab label.
     pub fn label(&self, cx: &gpui::App) -> String {
         label(self, cx)
@@ -2064,6 +2072,16 @@ impl Workspace {
         if let Some(view) = self.active_view().cloned() {
             let focus = view.focus_handle(cx);
             window.focus(&focus, cx);
+            // A view behind another was not polled: what changed meanwhile shows at once.
+            match &view {
+                View::Code(v) if !v.read(cx).in_front.replace(true) => {
+                    v.update(cx, |v, cx| v.check_disk(window, cx));
+                }
+                View::Diff(v) if !v.read(cx).in_front.replace(true) => {
+                    v.update(cx, |v, cx| v.check_work_tree(window, cx));
+                }
+                _ => {}
+            }
         }
         cx.notify();
     }
@@ -2489,6 +2507,9 @@ impl Workspace {
             .map(|t| t.view.code().map(|c| c.read(cx).location.path.clone()))
             .collect();
         let hints = tab_hints(&labels, &paths);
+        for (i, tab) in pane.tabs.iter().enumerate() {
+            tab.view.set_in_front(i == pane.active, cx);
+        }
         let tabs = pane.tabs.iter().enumerate().map(|(i, tab)| {
             let shown = i == pane.active;
             let view = tab.id;

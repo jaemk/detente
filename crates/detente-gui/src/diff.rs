@@ -300,6 +300,9 @@ pub(crate) fn thread_lines(thread: &ReviewThread) -> Option<Lines> {
 
 pub struct DiffView {
     repo: Repo,
+    /// Whether the view is its pane's shown tab, as the workspace last drew it: the work
+    /// tree, the language server, and GitHub are polled only then.
+    pub(crate) in_front: std::cell::Cell<bool>,
     /// The file or directory the diff is limited to; the whole repository when `None`.
     pub scope: Option<PathBuf>,
     /// The revision compared with `rev`.
@@ -676,6 +679,7 @@ impl DiffView {
         let mut view = DiffView {
             commit,
             repo,
+            in_front: std::cell::Cell::new(true),
             scope,
             base,
             rev,
@@ -790,10 +794,12 @@ impl DiffView {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(LSP_POLL).await;
-                    if this
-                        .update(cx, |this, cx| this.check_diagnostics(cx))
-                        .is_err()
-                    {
+                    let alive = this.update(cx, |this, cx| {
+                        if this.in_front.get() {
+                            this.check_diagnostics(cx);
+                        }
+                    });
+                    if alive.is_err() {
                         break;
                     }
                 }
@@ -802,8 +808,11 @@ impl DiffView {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(WORK_TREE_POLL).await;
-                    let alive =
-                        this.update_in(cx, |this, window, cx| this.check_work_tree(window, cx));
+                    let alive = this.update_in(cx, |this, window, cx| {
+                        if this.in_front.get() {
+                            this.check_work_tree(window, cx);
+                        }
+                    });
                     if alive.is_err() {
                         break;
                     }

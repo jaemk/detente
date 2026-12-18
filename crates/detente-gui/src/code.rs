@@ -449,6 +449,9 @@ pub struct CodeView {
     stale: Option<String>,
     /// The shown file's size and modification time when it was last read from disk.
     disk_stamp: Option<(u64, std::time::SystemTime)>,
+    /// Whether the view is its pane's shown tab, as the workspace last drew it: the disk and
+    /// the language server are checked only then.
+    pub(crate) in_front: std::cell::Cell<bool>,
     /// Highlights of every file the view has shown; those of the shown file are drawn.
     pub highlights: Vec<Highlight>,
     decorations: Decorations,
@@ -680,6 +683,7 @@ impl CodeView {
             overwrite: None,
             stale: None,
             disk_stamp: None,
+            in_front: std::cell::Cell::new(true),
             highlights: Vec::new(),
             decorations,
             notes,
@@ -718,7 +722,11 @@ impl CodeView {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(DISK_POLL).await;
-                    let alive = this.update_in(cx, |this, window, cx| this.check_disk(window, cx));
+                    let alive = this.update_in(cx, |this, window, cx| {
+                        if this.in_front.get() {
+                            this.check_disk(window, cx);
+                        }
+                    });
                     if alive.is_err() {
                         break;
                     }
@@ -728,10 +736,12 @@ impl CodeView {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(LSP_POLL).await;
-                    if this
-                        .update(cx, |this, cx| this.check_diagnostics(cx))
-                        .is_err()
-                    {
+                    let alive = this.update(cx, |this, cx| {
+                        if this.in_front.get() {
+                            this.check_diagnostics(cx);
+                        }
+                    });
+                    if alive.is_err() {
                         break;
                     }
                 }

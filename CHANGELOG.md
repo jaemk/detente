@@ -36,6 +36,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Only the shown tab of each pane checks its file or work tree on disk, asks the language server for diagnostics, and asks GitHub whether its pull request changed. A tab brought to the front checks its file or work tree at once.
 - A code view no longer copies its whole text on each frame of a selection or a vim visual mode: the status bar's place and selection size, and the visual selection, are read from the editor's rope.
 - A file opened from the work tree is not read from disk again by the first check for changes made to it while its size and time stay.
 - `Client::items` and `github::search` take a `Page` (a limit and an `after` cursor) in place of a limit, and `Items::next` is where the next page starts.
