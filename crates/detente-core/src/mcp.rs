@@ -402,6 +402,10 @@ impl<'a> Server<'a> {
             "open_diff" => self.open_diff(args),
             "open_pr" => self.open_pr(args),
             "list_pull_requests" => self.list_pull_requests(args),
+            "definition" => self.symbol(args, command::SymbolAsk::Definition),
+            "references" => self.symbol(args, command::SymbolAsk::References),
+            "hover" => self.symbol(args, command::SymbolAsk::Hover),
+            "diagnostics" => self.diagnostics(args),
             "list_issues" => self.list_issues(args),
             "get_issue" => self.get_issue(args),
             "get_checks" => self.get_checks(args),
@@ -661,6 +665,46 @@ impl<'a> Server<'a> {
         };
         let outcome = self.send_making_window(open)?;
         to_value(outcome)
+    }
+
+    /// The repository and work tree file `args`' `path` names, from `repo` or the server's
+    /// directory.
+    fn file_of(&self, args: &Value, tool: &str) -> Result<(PathBuf, PathBuf), String> {
+        let path = string(args, "path")?.ok_or(format!("{tool} needs a path"))?;
+        match command::open_command(&self.repo_dir(args)?, &path, None, None)? {
+            Command::Open { repo, path, .. } => Ok((repo, path)),
+            _ => Err(format!("{path}: not a file")),
+        }
+    }
+
+    fn symbol(&mut self, args: &Value, ask: command::SymbolAsk) -> Result<Value, String> {
+        let tool = match ask {
+            command::SymbolAsk::Definition => "definition",
+            command::SymbolAsk::References => "references",
+            command::SymbolAsk::Hover => "hover",
+        };
+        let (repo, path) = self.file_of(args, tool)?;
+        let line = int(args, "line")?.ok_or(format!("{tool} needs a line"))?;
+        let column = int(args, "column")?.ok_or(format!("{tool} needs a column"))?;
+        let symbol = Command::Symbol {
+            repo,
+            path,
+            line: usize::try_from(line).map_err(|e| e.to_string())?,
+            column: usize::try_from(column).map_err(|e| e.to_string())?,
+            ask,
+        };
+        to_value(self.send(Target::Focused, symbol)?)
+    }
+
+    fn diagnostics(&mut self, args: &Value) -> Result<Value, String> {
+        let (repo, path) = match args.get("path") {
+            None | Some(Value::Null) => (self.repo_dir(args)?, None),
+            Some(_) => {
+                let (repo, path) = self.file_of(args, "diagnostics")?;
+                (repo, Some(path))
+            }
+        };
+        to_value(self.send(Target::Focused, Command::Diagnostics { repo, path })?)
     }
 
     fn list_issues(&mut self, args: &Value) -> Result<Value, String> {
@@ -1442,6 +1486,42 @@ pub fn tools() -> Value {
             "required": ["pull"],
         },
     });
+    let at_symbol = json!({
+        "type": "object",
+        "properties": {
+            "path": { "type": "string", "description": "A work tree file, absolute or relative to `repo` or the server's working directory." },
+            "line": { "type": "integer", "minimum": 1, "description": "The symbol's line, 1-based." },
+            "column": { "type": "integer", "minimum": 1, "description": "A character of the symbol in the line, 1-based." },
+            "repo": { "type": "string", "description": "Directory relative paths start from." },
+        },
+        "required": ["path", "line", "column"],
+    });
+    let server_note = "Answered by the language server the app runs for the file (started when it is not running), with the text the user sees: a code view's unsaved edits when one shows the file. Places are relative to the repository root, lines and columns 1-based.";
+    let language = [
+        ("definition", "Go to a definition", "Where the symbol at a place in a file is defined, in the work tree."),
+        ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included."),
+        ("hover", "Read a hover", "What the language server says about the symbol at a place in a file (its type, signature, and documentation), as Markdown; none when it says nothing."),
+    ]
+    .map(|(name, title, does)| {
+        json!({
+            "name": name,
+            "title": title,
+            "description": format!("{does} {server_note} Opens nothing."),
+            "inputSchema": at_symbol,
+        })
+    });
+    let diagnostics = json!({
+        "name": "diagnostics",
+        "title": "Read diagnostics",
+        "description": format!("The errors, warnings, and hints the language servers published: for a file, or with no path, for every file of the repository the running servers checked. {server_note} A file no view shows is given to its server first, waiting a few seconds for its diagnostics. Opens nothing."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "A work tree file, absolute or relative to `repo` or the server's working directory; every file the running servers checked when omitted." },
+                "repo": { "type": "string", "description": "Directory relative paths start from." },
+            },
+        },
+    });
     let tools = json!([
         {
             "name": "open",
@@ -1852,7 +1932,19 @@ pub fn tools() -> Value {
         .iter()
         .position(|t| t["name"] == "list_pull_requests")
         .map_or(all.len(), |i| i + 1);
-    all.splice(at..at, [list_issues, get_issue, get_checks]);
+    let [definition, references, hover] = language;
+    all.splice(
+        at..at,
+        [
+            definition,
+            references,
+            hover,
+            diagnostics,
+            list_issues,
+            get_issue,
+            get_checks,
+        ],
+    );
     all.push(review_findings);
     let mut comment = json!({
         "path": { "type": "string", "description": "A file the pull request changes, absolute or relative to `repo` or the server's working directory." },
@@ -2360,6 +2452,10 @@ mod tests {
                         text: "two\nthree".into(),
                     },
                 }),
+                (_, Command::Symbol { .. }) => Ok(Outcome::Places { places: Vec::new() }),
+                (_, Command::Diagnostics { .. }) => Ok(Outcome::Diagnostics {
+                    diagnostics: Vec::new(),
+                }),
                 (
                     _,
                     Command::Ping
@@ -2445,6 +2541,10 @@ mod tests {
                 "open_diff",
                 "open_pr",
                 "list_pull_requests",
+                "definition",
+                "references",
+                "hover",
+                "diagnostics",
                 "list_issues",
                 "get_issue",
                 "get_checks",
@@ -2654,6 +2754,60 @@ mod tests {
         );
         assert!(sent.borrow().is_empty(), "nothing is opened");
         assert_eq!(server.window, None);
+    }
+
+    #[test]
+    fn language_tools_ask_the_app_about_a_file() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+        let root = crate::git::Repo::discover(dir.path())
+            .unwrap()
+            .root()
+            .to_path_buf();
+        let text = |result: Value| result["content"][0]["text"].as_str().unwrap().to_owned();
+
+        assert_eq!(
+            text(call(
+                &mut server,
+                1,
+                "hover",
+                json!({"path": "src/a.rs", "line": 2})
+            )),
+            "hover needs a column"
+        );
+        call(
+            &mut server,
+            2,
+            "references",
+            json!({"path": "src/a.rs", "line": 2, "column": 5}),
+        );
+        call(&mut server, 3, "diagnostics", json!({}));
+        call(&mut server, 4, "diagnostics", json!({"path": "src/a.rs"}));
+        let sent = sent.borrow();
+        let commands: Vec<&Command> = sent.iter().map(|(_, c)| c).collect();
+        assert_eq!(
+            commands,
+            [
+                &Command::Symbol {
+                    repo: root.clone(),
+                    path: dir.path().join("src/a.rs"),
+                    line: 2,
+                    column: 5,
+                    ask: command::SymbolAsk::References,
+                },
+                &Command::Diagnostics {
+                    repo: dir.path().to_path_buf(),
+                    path: None,
+                },
+                &Command::Diagnostics {
+                    repo: root,
+                    path: Some(dir.path().join("src/a.rs")),
+                },
+            ]
+        );
+        assert!(sent.iter().all(|(target, _)| *target == Target::Focused));
+        assert_eq!(server.window, None, "no window is made");
     }
 
     #[test]

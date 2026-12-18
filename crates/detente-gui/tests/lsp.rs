@@ -636,6 +636,112 @@ fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
 }
 
 #[gpui::test]
+fn agents_ask_the_server_about_the_text_the_user_sees(cx: &mut TestAppContext) {
+    use detente_core::command::{Diagnostic, SourcePlace, SymbolAsk};
+    let (dir, _repo) = repo();
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/definition" => json!([place(&root.join("lib.rs"), 0, 7)]),
+        "textDocument/hover" => json!({"contents": {"kind": "markdown", "value": "fn helper()"}}),
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {"uri": file_uri(&root.join("main.rs")),
+                       "diagnostics": [diagnostic(1, 4, 10, 1, "no `helper`")]},
+        }),
+        _ => Value::Null,
+    });
+    cx.update(detente_gui::init);
+    cx.update(|cx| cx.set_global(LanguageServers(servers.clone())));
+    let symbol = |ask| Command::Symbol {
+        repo: dir.path().to_path_buf(),
+        path: "main.rs".into(),
+        line: 2,
+        column: 7,
+        ask,
+    };
+
+    // No view shows main.rs: its file is read, and closed in the server after.
+    assert_eq!(
+        run(cx, symbol(SymbolAsk::Definition)),
+        Ok(Outcome::Places {
+            places: vec![SourcePlace {
+                path: "lib.rs".into(),
+                line: 1,
+                column: 8
+            }]
+        })
+    );
+    let received = started.lock().unwrap()[0].clone();
+    assert_eq!(
+        received.method("textDocument/definition")[0]["params"]["position"],
+        json!({"line": 1, "character": 6})
+    );
+    assert_eq!(
+        run(cx, symbol(SymbolAsk::Hover)),
+        Ok(Outcome::Hover {
+            hover: Some("fn helper()".into())
+        })
+    );
+    // Closed before the hover was asked: the fake has read it once it answered. The hover's
+    // own close may not be read yet.
+    assert!(!received.method("textDocument/didClose").is_empty());
+    let diagnostics = Command::Diagnostics {
+        repo: dir.path().to_path_buf(),
+        path: Some("main.rs".into()),
+    };
+    assert_eq!(
+        run(cx, diagnostics),
+        Ok(Outcome::Diagnostics {
+            diagnostics: vec![Diagnostic {
+                place: SourcePlace {
+                    path: "main.rs".into(),
+                    line: 2,
+                    column: 5
+                },
+                severity: "error".into(),
+                message: "no `helper`".into(),
+                source: None,
+            }]
+        })
+    );
+    let past = Command::Symbol {
+        repo: dir.path().to_path_buf(),
+        path: "main.rs".into(),
+        line: 9,
+        column: 1,
+        ask: SymbolAsk::Hover,
+    };
+    assert_eq!(run(cx, past), Err("main.rs has no line 9".into()));
+
+    // A view's unsaved edits are what the server is given, and the file stays open there.
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "main.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.simulate_input("// edited\n");
+    vcx.run_until_parked();
+    let closed = received.method("textDocument/didClose").len();
+    run(vcx, symbol(SymbolAsk::Definition)).unwrap();
+    let synced = received.all();
+    let last_text = synced
+        .iter()
+        .rev()
+        .find_map(|m| {
+            let params = &m["params"];
+            (params["contentChanges"][0]["text"].as_str())
+                .or(params["textDocument"]["text"].as_str())
+        })
+        .unwrap();
+    assert!(last_text.starts_with("// edited\n"), "{last_text}");
+    assert_eq!(received.method("textDocument/didClose").len(), closed);
+}
+
+#[gpui::test]
 fn work_tree_diffs_ask_the_server_first(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let d = dir.path();

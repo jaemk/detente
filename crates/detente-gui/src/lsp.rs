@@ -8,10 +8,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
+use detente_core::git::Repo;
 use detente_core::lsp::{Client, Problem, Servers, language_of};
 use detente_core::navigate::Location;
 use gpui::component::input::{HoverProvider, Rope};
-use gpui::{App, AppContext, Global, Task, Window};
+use gpui::{App, AppContext, AsyncApp, Global, Task, Window};
 use lsp_types::DiagnosticSeverity;
 
 /// How long a definition or reference request waits for the server before searching instead.
@@ -371,6 +373,182 @@ pub fn ask(
             None
         }
     }
+}
+
+/// How long an agent's question waits for the server, which may have just started.
+const AGENT_WAIT: Duration = Duration::from_secs(20);
+
+/// How long [`answer`] waits for diagnostics of a file it gave the server.
+const PUBLISH_WAIT: Duration = Duration::from_secs(5);
+
+/// Answers [`Command::Symbol`] and [`Command::Diagnostics`] from the work tree's language
+/// servers, off the UI thread: with the text a code view shows of the file, else the file's.
+/// A file no view shows is closed in its server again after.
+pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, String> {
+    let (dir, path) = match &command {
+        Command::Symbol { repo, path, .. } => (repo, Some(path)),
+        Command::Diagnostics { repo, path } => (repo, path.as_ref()),
+        _ => return Err("not a language server question".into()),
+    };
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let root = repo.root().to_owned();
+    let path = match path {
+        Some(path) => Some(crate::instance::within(&repo, path)?),
+        None => None,
+    };
+    let servers = cx
+        .update(|cx| servers(cx))
+        .ok_or("language servers are off")?;
+    let Some(path) = path else {
+        let mut diagnostics: Vec<Diagnostic> = (servers.clients(&root).iter())
+            .flat_map(|client| client.problems())
+            .map(|problem| diagnostic(&problem))
+            .collect();
+        if servers.clients(&root).is_empty() {
+            return Err(format!(
+                "no language server runs for {}; name a file to start its server",
+                root.display()
+            ));
+        }
+        diagnostics
+            .sort_by(|a, b| (&a.place.path, a.place.line).cmp(&(&b.place.path, b.place.line)));
+        return Ok(Outcome::Diagnostics { diagnostics });
+    };
+    let shown = cx.update(|cx| shown_text(&root, &path, cx));
+    let viewed = shown.is_some();
+    let (at, file) = (root.clone(), path.clone());
+    let asking = cx.background_executor().spawn(async move {
+        let text = match shown {
+            Some(text) => text,
+            None => std::fs::read_to_string(at.join(&file))
+                .map_err(|e| format!("{}: {e}", file.display()))?,
+        };
+        let client = servers
+            .get(&at, &file)
+            .map_err(|e| format!("the language server did not start: {e}"))?
+            .ok_or(format!("no language server is set for {}", file.display()))?;
+        let answered = ask_client(&client, &command, &file, &text);
+        Ok::<_, String>((client, answered))
+    });
+    let (client, answered) = asking.await?;
+    if !viewed {
+        cx.update(|cx| {
+            let showing = cx.try_global::<Showing>();
+            if !showing.is_some_and(|s| s.0.contains_key(&(root.clone(), path.clone()))) {
+                cx.background_spawn(async move {
+                    if let Err(error) = client.close(&path) {
+                        log::debug!("language server: {error}");
+                    }
+                })
+                .detach();
+            }
+        });
+    }
+    answered
+}
+
+/// [`answer`]'s question to `client` about `path` holding `text`. Blocks.
+fn ask_client(
+    client: &Client,
+    command: &Command,
+    path: &Path,
+    text: &str,
+) -> Result<Outcome, String> {
+    let place = |l: Location| SourcePlace {
+        path: l.path,
+        line: l.line + 1,
+        column: l.column + 1,
+    };
+    let Command::Symbol {
+        line, column, ask, ..
+    } = *command
+    else {
+        // Diagnostics: given the text, the server publishes for it.
+        let published = client.published();
+        let held = client.holds(path, text);
+        client.sync(path, text)?;
+        let waited = std::time::Instant::now();
+        while !held && client.published() == published && waited.elapsed() < PUBLISH_WAIT {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let diagnostics = (client.problems().iter())
+            .filter(|problem| problem.location.path == path)
+            .map(diagnostic)
+            .collect();
+        return Ok(Outcome::Diagnostics { diagnostics });
+    };
+    let offset =
+        detente_core::vim::line_byte(text, line.saturating_sub(1), column.saturating_sub(1))
+            .ok_or(format!("{} has no line {line}", path.display()))?;
+    Ok(match ask {
+        SymbolAsk::Definition => Outcome::Places {
+            places: (client
+                .definitions(path, text, offset, AGENT_WAIT)?
+                .into_iter())
+            .map(place)
+            .collect(),
+        },
+        SymbolAsk::References => Outcome::Places {
+            places: (client
+                .references(path, text, offset, AGENT_WAIT)?
+                .into_iter())
+            .map(place)
+            .collect(),
+        },
+        SymbolAsk::Hover => Outcome::Hover {
+            hover: client
+                .hover(path, text, offset, AGENT_WAIT)?
+                .map(|hover| hover_markdown(hover.contents))
+                .filter(|text| !text.trim().is_empty()),
+        },
+    })
+}
+
+/// `problem` as a command's outcome names it.
+fn diagnostic(problem: &Problem) -> Diagnostic {
+    Diagnostic {
+        place: SourcePlace {
+            path: problem.location.path.clone(),
+            line: problem.location.line + 1,
+            column: problem.location.column + 1,
+        },
+        severity: severity_name(problem.severity).into(),
+        message: problem.message.clone(),
+        source: problem.source.clone(),
+    }
+}
+
+/// A hover's contents as Markdown: marked code as fenced blocks.
+fn hover_markdown(contents: lsp_types::HoverContents) -> String {
+    use lsp_types::{HoverContents, MarkedString};
+    let marked = |marked: MarkedString| match marked {
+        MarkedString::String(text) => text,
+        MarkedString::LanguageString(code) => {
+            format!("```{}\n{}\n```", code.language, code.value)
+        }
+    };
+    match contents {
+        HoverContents::Scalar(one) => marked(one),
+        HoverContents::Array(many) => many
+            .into_iter()
+            .map(marked)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        HoverContents::Markup(markup) => markup.value,
+    }
+}
+
+/// The text a code view shows of work tree file `path` of the repository at `root`, with
+/// any unsaved edits.
+fn shown_text(root: &Path, path: &Path, cx: &App) -> Option<String> {
+    let instance = cx.try_global::<crate::instance::Instance>()?;
+    instance.windows.iter().find_map(|window| {
+        window.workspace.read(cx).tabs().find_map(|tab| {
+            let code = tab.view.code()?.read(cx);
+            let showing = code.rev.is_none() && code.repo().root() == root;
+            (showing && code.location.path == path).then(|| code.editor.read(cx).text().to_string())
+        })
+    })
 }
 
 /// Hovers from the work tree's server (NAVIGA-7).

@@ -88,6 +88,10 @@ bar the user can follow. Do not repeat the call.
 - `get_visible`, `get_layout`: what each pane shows.
 - `get_messages`: notes the user sent from the window, with their selections. Read them when the
   user says they sent you something.
+- `definition`, `references`, `hover` (`path`, `line`, `column`) and `diagnostics` (`path`
+  optional): the app's language server, with the user's unsaved edits.
+- `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
+  GitHub.
 
 ## Ask, tour, and propose
 

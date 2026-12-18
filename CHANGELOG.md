@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Agent tools `definition`, `references`, `hover`, and `diagnostics` ask the language server the app runs for a file (starting it when needed), with the text the user sees, unsaved edits included. Commands `symbol` and `diagnostics` carry them.
 - Agent tools `list_issues`, `get_issue`, and `get_checks` read the repository's issues and a pull request's checks from GitHub without starting the app.
 - View > Zoom In, Zoom Out, and Actual Size (`secondary-=`, `secondary--`, `secondary-0`) change both font sizes in every window until the app quits.
 - The conflict view shows the merge base as a column left of ours on request: `alt-shift-b`, the toolbar's Base, or Conflicts > Show Base.
