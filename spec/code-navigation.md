@@ -203,3 +203,22 @@ work tree, or one to create, rename, or delete. An answer to text that changed s
 asked is dropped, and the status bar says so. Other revisions, and files without a running
 server, say so in the status bar (`detente_gui::code::refactor`,
 `crates/detente-gui/tests/lsp.rs`).
+
+## NAVIGA-12 Blame and file history
+
+A file shows the commit each of its lines last changed in, and the commits that changed it.
+
+Built: View > Blame (`ToggleBlame`, and the editor's context menu) shows a column left of the
+text with the date and author of the commit each line last changed in, at the first line of
+each run of lines from one commit, or "not committed" for lines only in the work tree
+(`detente_core::history::Repo::blame`: `git blame --line-porcelain`, given the shown text with
+`--contents -` in the work tree, so unsaved edits count). It is read off the UI thread, again
+when another file is shown or the text changed (checked every second). Clicking a line's entry
+shows what that commit changed in the file (`ShowCommit`).
+
+View > File History... (`FileHistory`, and the context menu) lists in the palette the commits
+of the shown revision that changed the file, newest first and following renames
+(`Repo::file_log`: `git log --follow`, at most 200), each as its short hash and subject with its
+date, author, and the file's path then when it differed. Choosing one shows a diff tab of what
+it changed in the file: from its first parent, or from the empty tree for a first commit
+(`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`).

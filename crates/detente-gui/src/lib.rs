@@ -127,6 +127,12 @@ actions!(
         /// List the edits the file's language server offers at the cursor or for the selection,
         /// such as quick fixes, in a picker; picking one makes it (NAVIGA-11).
         CodeActions,
+        /// Show beside the shown file's lines the date and author of the commit each last
+        /// changed in, or stop showing them; clicking one shows that commit (NAVIGA-12).
+        ToggleBlame,
+        /// List the commits that changed the shown file, following renames; choosing one shows
+        /// what it changed in the file (NAVIGA-12).
+        FileHistory,
         /// Soft wrap the shown file's lines, or stop wrapping them. Files over 5,000 lines or
         /// 1 MiB are shown unwrapped.
         ToggleWrap,
@@ -338,6 +344,15 @@ pub struct OpenFromTree {
 #[action(namespace = detente, no_json, no_register)]
 pub struct CompareWithRevision {
     pub rev: String,
+}
+
+/// Show what commit `rev` changed in file `path` (its path in that commit), in a diff tab
+/// (NAVIGA-12).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ShowCommit {
+    pub rev: String,
+    pub path: std::path::PathBuf,
 }
 
 /// Show `path` in the system's file manager.
@@ -915,6 +930,8 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Problems", Problems),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Wrap Lines", ToggleWrap),
+                MenuItem::action("Blame", ToggleBlame),
+                MenuItem::action("File History...", FileHistory),
                 MenuItem::separator(),
                 MenuItem::action("Zoom In", ZoomIn),
                 MenuItem::action("Zoom Out", ZoomOut),

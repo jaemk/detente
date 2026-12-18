@@ -28,6 +28,7 @@ use gpui::{
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
+pub mod history;
 mod notes;
 pub mod refactor;
 
@@ -473,6 +474,11 @@ pub struct CodeView {
     pub line_box: Entity<InputState>,
     /// Whether the line box is open.
     pub going_to_line: bool,
+    /// Whether blame shows beside the text (`ToggleBlame`).
+    pub blaming: bool,
+    /// The shown file's blame, while blaming, once read.
+    pub blame: Option<history::Blame>,
+    blame_running: bool,
     /// The box a new name is typed in (`Rename`).
     pub rename_box: Entity<InputState>,
     /// Whether the rename box is open.
@@ -705,6 +711,9 @@ impl CodeView {
             vim_search,
             line_box: line_box(window, cx),
             going_to_line: false,
+            blaming: false,
+            blame: None,
+            blame_running: false,
             rename_box: refactor::rename_box(window, cx),
             renaming: false,
             peek: None,
@@ -740,6 +749,7 @@ impl CodeView {
                     let alive = this.update_in(cx, |this, window, cx| {
                         if this.in_front.get() {
                             this.check_disk(window, cx);
+                            this.refresh_blame(cx);
                         }
                     });
                     if alive.is_err() {
@@ -2675,6 +2685,7 @@ impl CodeView {
                     if self.rev.is_none() {
                         crate::lsp::start(self.repo.root(), &to.path, cx);
                     }
+                    self.refresh_blame(cx);
                 }
                 Err(error) => {
                     self.status = error.to_string();
@@ -3045,6 +3056,11 @@ impl Render for CodeView {
             .on_action(cx.listener(|this, _: &crate::GoToLine, window, cx| {
                 this.go_to_line_start(window, cx);
             }))
+            .when(!scratch, |d| {
+                d.on_action(cx.listener(|this, _: &crate::ToggleBlame, _, cx| {
+                    this.toggle_blame(cx);
+                }))
+            })
             .on_action(cx.listener(|this, _: &Save, window, cx| {
                 match this.scratch {
                     true => window.dispatch_action(Box::new(crate::ApplyEdit), cx),
@@ -3059,6 +3075,44 @@ impl Render for CodeView {
         };
         let picker =
             (!self.choices.is_empty() || self.finding).then(|| self.picker(cx).into_any_element());
+        let blame = self.blame_column(cx);
+        let editor = Editor::new(&self.editor)
+            // Painted numbers go over the editor's own, made clear.
+            .when(painted, |editor| {
+                let clear = gpui::transparent_black();
+                editor.gutter_style(
+                    GutterStyle::default()
+                        .with_gap(number_gap)
+                        .with_line_number_color(clear)
+                        .with_active_line_number_color(clear),
+                )
+            })
+            .h(gpui::relative(1.0))
+            // In vim's normal mode keys are commands, not text.
+            .readonly(self.rev.is_some() || normal)
+            .context_menu({
+                let editor = self.editor.clone();
+                let work_tree = self.rev.is_none() && !scratch;
+                move |menu, _, cx| {
+                    let can = editor.read(cx).context_menu_capabilities();
+                    let menu = gpui::component::input::default_context_menu(menu, can);
+                    let menu = match work_tree {
+                        true => menu
+                            .separator()
+                            .menu("Rename Symbol...", Box::new(crate::Rename))
+                            .menu("Code Actions...", Box::new(crate::CodeActions)),
+                        false => menu,
+                    };
+                    match scratch {
+                        true => menu,
+                        false => menu
+                            .separator()
+                            .menu("Blame", Box::new(crate::ToggleBlame))
+                            .menu("File History...", Box::new(crate::FileHistory))
+                            .menu("Open in GitHub", Box::new(crate::OpenInGitHub)),
+                    }
+                }
+            });
         view.when(!scratch, |d| d.child(self.header(modified, cx)))
             .child(
                 div()
@@ -3067,42 +3121,10 @@ impl Render for CodeView {
                     .flex_1()
                     .min_h_0()
                     .child(
-                        Editor::new(&self.editor)
-                            // Painted numbers go over the editor's own, made clear.
-                            .when(painted, |editor| {
-                                let clear = gpui::transparent_black();
-                                editor.gutter_style(
-                                    GutterStyle::default()
-                                        .with_gap(number_gap)
-                                        .with_line_number_color(clear)
-                                        .with_active_line_number_color(clear),
-                                )
-                            })
-                            .h(gpui::relative(1.0))
-                            // In vim's normal mode keys are commands, not text.
-                            .readonly(self.rev.is_some() || normal)
-                            .context_menu({
-                                let editor = self.editor.clone();
-                                let work_tree = self.rev.is_none() && !scratch;
-                                move |menu, _, cx| {
-                                    let can = editor.read(cx).context_menu_capabilities();
-                                    let menu =
-                                        gpui::component::input::default_context_menu(menu, can);
-                                    let menu = match work_tree {
-                                        true => menu
-                                            .separator()
-                                            .menu("Rename Symbol...", Box::new(crate::Rename))
-                                            .menu("Code Actions...", Box::new(crate::CodeActions)),
-                                        false => menu,
-                                    };
-                                    match scratch {
-                                        true => menu,
-                                        false => menu
-                                            .separator()
-                                            .menu("Open in GitHub", Box::new(crate::OpenInGitHub)),
-                                    }
-                                }
-                            }),
+                        h_flex()
+                            .size_full()
+                            .children(blame)
+                            .child(div().flex_1().min_w_0().h_full().child(editor)),
                     )
                     .child(self.paint_badges(cx))
                     .child(self.paint_notes(cx))

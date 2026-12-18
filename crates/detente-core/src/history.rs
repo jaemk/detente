@@ -1,0 +1,280 @@
+//! A file's history (NAVIGA-12): the commit each of its lines last changed in, and the commits
+//! that changed it.
+
+use std::path::{Path, PathBuf};
+
+use crate::git::{Error, Repo};
+
+/// The tree of no files, a diff base for a commit without a parent.
+pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// The commit a line last changed in (see [`Repo::blame`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blamed {
+    /// The full hash; all zeros for a line not committed yet.
+    pub hash: String,
+    pub author: String,
+    /// When it was authored, in seconds since the Unix epoch.
+    pub time: i64,
+    pub summary: String,
+    /// The file's path in that commit, relative to the root.
+    pub path: PathBuf,
+}
+
+impl Blamed {
+    /// Whether the line is in a commit, not only in the work tree.
+    pub fn committed(&self) -> bool {
+        !self.hash.bytes().all(|b| b == b'0')
+    }
+}
+
+/// A commit that changed a file (see [`Repo::file_log`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileCommit {
+    /// The abbreviated hash.
+    pub hash: String,
+    pub author: String,
+    /// When it was authored, in seconds since the Unix epoch.
+    pub time: i64,
+    pub subject: String,
+    /// The file's path in that commit, relative to the root: another before a rename.
+    pub path: PathBuf,
+}
+
+impl Repo {
+    /// The commit each line of `path` last changed in, one for each line, as of revision `rev`;
+    /// in the work tree when `None`, holding `text` (unsaved edits included) when given, its
+    /// changed lines not committed yet.
+    pub fn blame(
+        &self,
+        rev: Option<&str>,
+        path: &Path,
+        text: Option<&str>,
+    ) -> Result<Vec<Blamed>, Error> {
+        let shown = path.to_string_lossy();
+        let mut args = vec!["blame", "--line-porcelain"];
+        let rev = rev.map(|rev| self.revision("blame", rev)).transpose()?;
+        match (rev, text) {
+            (Some(rev), _) => args.push(rev),
+            (None, Some(_)) => args.extend(["--contents", "-"]),
+            (None, None) => {}
+        }
+        args.extend(["--", &shown]);
+        let out = match (rev, text) {
+            (None, Some(text)) => self.git_with(&args, &[], text.as_bytes())?,
+            _ => self.git(&args)?,
+        };
+        Ok(parse_blame(&String::from_utf8_lossy(&out), path))
+    }
+
+    /// The last `count` commits of revision `rev` (`HEAD` when `None`) that changed `path`,
+    /// newest first, following it through renames.
+    pub fn file_log(
+        &self,
+        rev: Option<&str>,
+        path: &Path,
+        count: usize,
+    ) -> Result<Vec<FileCommit>, Error> {
+        let rev = match rev {
+            Some(rev) => self.revision("log", rev)?,
+            None if self.has_commit("HEAD") => "HEAD",
+            None => return Ok(Vec::new()),
+        };
+        let count = format!("-n{count}");
+        let shown = path.to_string_lossy();
+        let out = self.git(&[
+            "log",
+            &count,
+            "--follow",
+            "--no-show-signature",
+            "--format=%x1e%h%x00%an%x00%at%x00%s",
+            "--name-only",
+            "-z",
+            rev,
+            "--",
+            &shown,
+        ])?;
+        let out = String::from_utf8_lossy(&out);
+        let commits = out
+            .split('\x1e')
+            .filter_map(|record| {
+                let mut fields = record.split('\0');
+                let hash = fields.next()?.trim().to_owned();
+                let author = fields.next()?.to_owned();
+                let time = fields.next()?.parse().unwrap_or(0);
+                // The subject, then the names, each after a line break or NUL.
+                let rest: Vec<&str> = fields.collect();
+                let (subject, names) = rest.split_first()?;
+                let (subject, first) = match subject.split_once('\n') {
+                    Some((subject, after)) => (subject, Some(after)),
+                    None => (*subject, None),
+                };
+                let named = first
+                    .into_iter()
+                    .chain(names.iter().copied())
+                    .map(str::trim)
+                    .find(|n| !n.is_empty());
+                Some(FileCommit {
+                    hash,
+                    author,
+                    time,
+                    subject: subject.to_owned(),
+                    path: named.map_or_else(|| path.to_owned(), PathBuf::from),
+                })
+            })
+            .filter(|c| !c.hash.is_empty())
+            .collect();
+        Ok(commits)
+    }
+
+    /// The base to diff commit `rev` from to show what it changed: its first parent, else
+    /// the empty tree.
+    pub fn parent_or_empty(&self, rev: &str) -> String {
+        let parent = format!("{rev}^");
+        match self.has_commit(&parent) {
+            true => parent,
+            false => EMPTY_TREE.to_owned(),
+        }
+    }
+}
+
+/// The lines of `git blame --line-porcelain`'s output, one for each line of the file: each a
+/// header naming the commit, its fields, then the line after a tab. `path` stands for a
+/// commit's missing `filename`.
+fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
+    let mut blamed = Vec::new();
+    let mut current: Option<Blamed> = None;
+    for line in out.lines() {
+        if line.starts_with('\t') {
+            blamed.extend(current.take());
+            continue;
+        }
+        let Some(at) = current.as_mut() else {
+            let hash = line.split(' ').next().unwrap_or_default();
+            current = Some(Blamed {
+                hash: hash.to_owned(),
+                author: String::new(),
+                time: 0,
+                summary: String::new(),
+                path: path.to_owned(),
+            });
+            continue;
+        };
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        match key {
+            "author" => at.author = value.to_owned(),
+            "author-time" => at.time = value.parse().unwrap_or(0),
+            "summary" => at.summary = value.to_owned(),
+            "filename" => at.path = PathBuf::from(value),
+            _ => {}
+        }
+    }
+    blamed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str], at: &str) {
+        let ok = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "init.defaultBranch=main"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_DATE", at)
+            .env("GIT_COMMITTER_DATE", at)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// A repository where `a.txt` is committed, changed, then renamed to `b.txt`.
+    fn repo() -> (tempfile::TempDir, Repo) {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"], "1000000000 +0000");
+        std::fs::write(d.join("a.txt"), "one\ntwo\n").unwrap();
+        git(d, &["add", "."], "1000000000 +0000");
+        git(d, &["commit", "-qm", "add a"], "1000000000 +0000");
+        std::fs::write(d.join("a.txt"), "one\n2\n").unwrap();
+        git(d, &["commit", "-qam", "change two"], "1000086400 +0000");
+        git(d, &["mv", "a.txt", "b.txt"], "1000172800 +0000");
+        git(
+            d,
+            &["commit", "-qm", "rename\n\nThe body."],
+            "1000172800 +0000",
+        );
+        let repo = Repo::discover(d).unwrap();
+        (dir, repo)
+    }
+
+    #[test]
+    fn blame_names_each_line_s_commit() {
+        let (_dir, repo) = repo();
+        let b = Path::new("b.txt");
+        let blamed = repo.blame(None, b, None).unwrap();
+        let summary: Vec<(&str, i64, &str)> = (blamed.iter())
+            .map(|l| (l.summary.as_str(), l.time, l.path.to_str().unwrap()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("add a", 1000000000, "a.txt"),
+                ("change two", 1000086400, "a.txt")
+            ],
+            "through the rename"
+        );
+        assert_eq!(blamed[0].author, "t");
+        assert!(blamed.iter().all(Blamed::committed));
+
+        // Unsaved text: changed and added lines are not committed yet.
+        let blamed = repo.blame(None, b, Some("one\nTWO\nthree\n")).unwrap();
+        let committed: Vec<bool> = blamed.iter().map(Blamed::committed).collect();
+        assert_eq!(committed, [true, false, false]);
+
+        // A revision's file.
+        let blamed = repo
+            .blame(Some("HEAD~1"), Path::new("a.txt"), None)
+            .unwrap();
+        assert_eq!(blamed.len(), 2);
+        assert!(repo.blame(Some("-x"), b, None).is_err(), "not a revision");
+    }
+
+    #[test]
+    fn file_logs_follow_renames_newest_first() {
+        let (_dir, repo) = repo();
+        let log = repo.file_log(None, Path::new("b.txt"), 10).unwrap();
+        let summary: Vec<(&str, &str, i64)> = (log.iter())
+            .map(|c| (c.subject.as_str(), c.path.to_str().unwrap(), c.time))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("rename", "b.txt", 1000172800),
+                ("change two", "a.txt", 1000086400),
+                ("add a", "a.txt", 1000000000)
+            ]
+        );
+        assert_eq!(log[0].author, "t");
+        assert_eq!(log[0].hash.len(), 7);
+        assert_eq!(repo.file_log(None, Path::new("b.txt"), 1).unwrap().len(), 1);
+        assert_eq!(
+            repo.file_log(Some("HEAD~2"), Path::new("a.txt"), 10)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        assert_eq!(
+            repo.parent_or_empty(&log[0].hash),
+            format!("{}^", log[0].hash)
+        );
+        assert_eq!(repo.parent_or_empty(&log[2].hash), EMPTY_TREE);
+    }
+}

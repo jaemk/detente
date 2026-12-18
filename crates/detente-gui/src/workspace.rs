@@ -1693,6 +1693,98 @@ impl Workspace {
         .detach();
     }
 
+    /// Lists the commits that changed the shown code view's file in the palette (NAVIGA-12),
+    /// read off the UI thread; choosing one shows what it changed in the file.
+    pub fn file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(View::Code(code)) = self.active_view().cloned() else {
+            self.tell("file history is of a file shown in a code view", cx);
+            return;
+        };
+        let code = code.read(cx);
+        let (repo, rev, path) = (
+            code.repo().clone(),
+            code.rev.clone(),
+            code.location.path.clone(),
+        );
+        let asked = path.clone();
+        let reading =
+            cx.background_spawn(async move { repo.file_log(rev.as_deref(), &asked, 200) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                Ok(commits) if commits.is_empty() => {
+                    this.tell(format!("{} has no commits", path.display()), cx)
+                }
+                Ok(commits) => {
+                    let entries = (commits.into_iter())
+                        .map(|c| crate::palette::Entry {
+                            title: format!("{} {}", c.hash, c.subject),
+                            doc: Some(format!(
+                                "{} {}{}",
+                                crate::code::history::date(c.time),
+                                c.author,
+                                match c.path == path {
+                                    true => String::new(),
+                                    false => format!(", as {}", c.path.display()),
+                                }
+                            )),
+                            action: Box::new(crate::ShowCommit {
+                                rev: c.hash,
+                                path: c.path,
+                            }),
+                            keys: None,
+                            recent: false,
+                        })
+                        .collect();
+                    this.palette_show(
+                        entries,
+                        "Commits that changed the file, newest first",
+                        "no commits match",
+                        window,
+                        cx,
+                    );
+                }
+                Err(error) => this.tell(error.to_string(), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Shows what commit `rev` changed in file `path` in a diff tab (NAVIGA-12), read off the
+    /// UI thread: from its first parent, or from nothing for a first commit.
+    pub fn show_commit(
+        &mut self,
+        rev: String,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.shown_repo(cx) else {
+            self.tell("no repository is shown", cx);
+            return;
+        };
+        let read = repo.clone();
+        let scope = path.clone();
+        let reading = cx.background_spawn(async move {
+            let base = read.parent_or_empty(&rev);
+            let diff = crate::diff::Read::new(&read, &base, Some(&rev), Some(&scope))?;
+            Ok::<_, String>((base, rev, diff))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let opened = read.and_then(|(base, rev, read)| {
+                    let scope = Some(path);
+                    this.open_diff_read(repo, scope, base, Some(rev), Some(read), None, window, cx)
+                });
+                if let Err(error) = opened {
+                    this.tell(error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Shows what changed in the shown repository's work tree from the revision `base` finds,
     /// read off the UI thread, and lists it in the activity list; says why when nothing
     /// changed.
@@ -3480,6 +3572,14 @@ impl Render for Workspace {
                     this.compare_with(window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::FileHistory, window, cx| {
+                    this.file_history(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, shown: &crate::ShowCommit, window, cx| {
+                this.show_commit(shown.rev.clone(), shown.path.clone(), window, cx)
+            }))
             .on_action(
                 cx.listener(|this, chosen: &crate::CompareWithRevision, window, cx| {
                     let rev = chosen.rev.clone();
