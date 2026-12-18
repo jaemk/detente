@@ -2305,8 +2305,10 @@ impl DiffView {
         let selection = theme.selection;
         let (text, layout) = self.row_text(row, "row-text", cx);
         let moved = layout.clone();
+        let fill = self.mark_fill(row, cx);
         h_flex()
             .id(("row", row))
+            .relative()
             .w_full()
             .items_start()
             .border_1()
@@ -2317,6 +2319,7 @@ impl DiffView {
             })
             .when_some(color, |d, c| d.bg(c.opacity(0.15)))
             .when(selected, |d| d.bg(selection.opacity(0.5)))
+            .children(fill)
             .child(self.number(old, cx))
             .child(Self::badge_cell(marked, cx))
             .child(self.number(new, cx))
@@ -2371,12 +2374,14 @@ impl DiffView {
             };
             let color = self.row_color(row, cx);
             let marked = self.marked(row, cx).filter(|_| !old);
+            let fill = self.mark_fill(row, cx).filter(|_| !old);
             let selected = self.rows_selected() && self.selected_rows().contains(&row);
             let id = if old { "left-text" } else { "right-text" };
             let (text, layout) = self.row_text(row, id, cx);
             let moved = layout.clone();
             let here = row == self.cursor;
             side.id((if old { "left" } else { "right" }, row))
+                .relative()
                 .flex()
                 .items_start()
                 .border_color(if here {
@@ -2386,6 +2391,7 @@ impl DiffView {
                 })
                 .when_some(color, |d, c| d.bg(c.opacity(0.15)))
                 .when(selected, |d| d.bg(selection.opacity(0.5)))
+                .children(fill)
                 .when(!old, |d| d.child(Self::badge_cell(marked.clone(), cx)))
                 .child(self.number(Some(line), cx))
                 .child(
@@ -2506,9 +2512,8 @@ impl DiffView {
         }
     }
 
-    /// The last whole-line highlight on the row's line of the new version: its color, and
-    /// its gutter label on its first line.
-    fn marked(&self, row: usize, cx: &gpui::App) -> Option<(gpui::Hsla, Option<String>)> {
+    /// The last whole-line highlight on the row's line of the new version, and the line.
+    fn row_mark(&self, row: usize) -> Option<(&Mark, usize)> {
         let (Row::Same { new: line, .. } | Row::Added { new: line }) = self.diff.rows[row] else {
             return None;
         };
@@ -2518,10 +2523,31 @@ impl DiffView {
             .rev()
             .filter(|m| m.columns.is_none())
             .find(|m| m.path == path && (m.lines.start..=m.lines.end).contains(&line))
-            .map(|m| {
-                let label = (m.lines.start == line).then(|| crate::code::badge(m.owner, m.id));
-                (crate::code::style_color(m.style, cx.theme()), label)
-            })
+            .map(|m| (m, line))
+    }
+
+    /// The last whole-line highlight on the row's line of the new version: its color, and
+    /// its gutter label on its first line.
+    fn marked(&self, row: usize, cx: &gpui::App) -> Option<(gpui::Hsla, Option<String>)> {
+        self.row_mark(row).map(|(m, line)| {
+            let label = (m.lines.start == line).then(|| crate::code::badge(m.owner, m.id));
+            (crate::code::style_color(m.style, cx.theme()), label)
+        })
+    }
+
+    /// The fill over a row in a whole-line highlight, drawn over its removed or added color
+    /// as a code view's highlight is over its lines.
+    fn mark_fill(&self, row: usize, cx: &gpui::App) -> Option<gpui::Div> {
+        let (m, _) = self.row_mark(row)?;
+        let color = crate::code::style_color(m.style, cx.theme());
+        let fill = color.opacity(0.18 * crate::code::fill_share(m.style));
+        Some(
+            div()
+                .debug_selector(move || format!("mark-fill-{row}"))
+                .absolute()
+                .inset_0()
+                .bg(fill),
+        )
     }
 
     /// The gutter labels of the shown file's highlights, by row.

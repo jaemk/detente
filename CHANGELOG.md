@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Highlights in a diff view, a tour step's included, fill their rows over the removed or added color, as in a code view, in place of coloring only the line number.
 - A question's options are drawn with radios, or checkboxes for a multiple choice question, in place of `( )` and `[ ]` text.
 - The `focus` highlight fills its lines lighter, so it is no longer a heavy grey block in the light theme.
 - Quit is only in the detente menu; File no longer has it too.

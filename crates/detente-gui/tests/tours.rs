@@ -309,6 +309,24 @@ fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
             ("a.rs".into(), lines(4, 4), Style::Warning, None),
         ]
     );
+    // Their rows are filled, as a code view fills a highlight's lines.
+    let rows = vcx.update(|_, cx| {
+        let diff = ws.read(cx).tabs().find_map(|t| t.view.diff().cloned());
+        diff.unwrap().read(cx).diff.rows.clone()
+    });
+    let filled: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(r, _)| {
+            let selector: &'static str = format!("mark-fill-{r}").leak();
+            vcx.debug_bounds(selector).is_some()
+        })
+        .filter_map(|(_, row)| match row {
+            Row::Same { new, .. } | Row::Added { new } => Some(*new),
+            Row::Removed { .. } => None,
+        })
+        .collect();
+    assert_eq!(filled, [2, 3, 4]);
     vcx.simulate_keystrokes("f9");
     assert_eq!(marks(vcx), [], "leaving the step clears its highlights");
     vcx.simulate_keystrokes("shift-f9");
