@@ -727,8 +727,6 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Close Tab", CloseTab),
-                MenuItem::separator(),
-                MenuItem::action("Quit", Quit),
             ])
             .collect(),
         ),

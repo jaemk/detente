@@ -48,9 +48,7 @@ fn each_action_is_in_one_menu(cx: &mut TestAppContext) {
     let mut seen = std::collections::HashSet::new();
     for menu in cx.update(|cx| detente_gui::menus(cx)) {
         for item in menu.items {
-            if let MenuItem::Action { name, action, .. } = item
-                && action.name() != "detente::Quit"
-            {
+            if let MenuItem::Action { name, action, .. } = item {
                 assert!(seen.insert(action.name()), "{name} is in two menus");
             }
         }
