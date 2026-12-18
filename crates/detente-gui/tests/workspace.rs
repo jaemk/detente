@@ -2423,6 +2423,41 @@ fn marks_read_for_a_repository_the_tree_moved_from_are_dropped(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn the_tree_names_the_branch_checked_out(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["checkout", "-q", "-b", "topic"]);
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let checkout =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tree.checkout.clone());
+    let topic = checkout(vcx).expect("read with the files");
+    assert_eq!(topic.label(), "topic");
+    assert_eq!(topic.describe(), "on branch topic");
+
+    // A revision's files have no checkout.
+    run(vcx, Target::Focused, open(d, "b.rs", Some("HEAD"), None)).unwrap();
+    vcx.run_until_parked();
+    assert_eq!(checkout(vcx), None);
+
+    // Detached: the commit, read again with the marks.
+    git(d, &["checkout", "-q", "--detach"]);
+    run(vcx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    vcx.run_until_parked();
+    let detached = checkout(vcx).unwrap();
+    assert_eq!(detached.head.branch, None);
+    assert!(
+        detached.describe().starts_with("detached at "),
+        "{}",
+        detached.describe()
+    );
+}
+
+#[gpui::test]
 fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

@@ -6,7 +6,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use detente_core::filetree::{self, Row};
-use detente_core::git::Repo;
+use detente_core::git::{Head, Repo};
+use detente_core::operation::Operation;
 use gpui::assets::IconName;
 use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
@@ -85,6 +86,8 @@ pub struct FileTree {
     revealed: Option<PathBuf>,
     /// The work tree's changed files and their marks (`Repo::status`); empty for a revision.
     pub marks: BTreeMap<PathBuf, char>,
+    /// What the work tree has checked out, read with the marks; `None` for a revision.
+    pub checkout: Option<Checkout>,
     /// The directories holding a changed file.
     changed_dirs: HashSet<PathBuf>,
     /// Why the files could not be listed.
@@ -107,18 +110,72 @@ pub struct FileTree {
 /// used: saves, reloads, and staging show within this.
 pub const MARKS_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Lists the files of the repository at `root` (in `rev`, else the work tree) and the work
-/// tree's marks.
-fn list(
-    root: &Path,
-    rev: Option<&str>,
-) -> Result<(Vec<PathBuf>, BTreeMap<PathBuf, char>), detente_core::git::Error> {
+/// What the repository has checked out, shown in the tree's header (WORKSP-13).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Checkout {
+    pub head: Head,
+    /// A merge, rebase, cherry-pick, revert, or `git am` in progress.
+    pub operation: Option<Operation>,
+}
+
+impl Checkout {
+    /// The branch, else the commit checked out.
+    pub fn label(&self) -> String {
+        let head = &self.head;
+        head.branch
+            .clone()
+            .or_else(|| head.commit.clone())
+            .unwrap_or_else(|| "HEAD".into())
+    }
+
+    /// What the header's tooltip says: the branch and its upstream, the counts, the operation.
+    pub fn describe(&self) -> String {
+        let head = &self.head;
+        let mut text = match (&head.branch, &head.commit) {
+            (Some(branch), _) => format!("on branch {branch}"),
+            (None, Some(commit)) => format!("detached at {commit}"),
+            (None, None) => "detached".into(),
+        };
+        if let Some(upstream) = &head.upstream {
+            text.push_str(&format!(", tracking {upstream}"));
+            match (head.ahead, head.behind) {
+                (0, 0) => text.push_str(", up to date"),
+                (ahead, 0) => text.push_str(&format!(", {ahead} ahead")),
+                (0, behind) => text.push_str(&format!(", {behind} behind")),
+                (ahead, behind) => text.push_str(&format!(", {ahead} ahead, {behind} behind")),
+            }
+        }
+        if let Some(op) = self.operation {
+            text.push_str(&format!("; {op} in progress"));
+        }
+        text
+    }
+}
+
+/// Reads the work tree's marks and what it has checked out.
+fn read_status(
+    repo: &Repo,
+) -> Result<(BTreeMap<PathBuf, char>, Checkout), detente_core::git::Error> {
+    let (marks, head) = repo.status_and_head()?;
+    let operation = repo.operation();
+    Ok((marks, Checkout { head, operation }))
+}
+
+/// What [`list`] reads: the files, the work tree's marks, and what it has checked out.
+type Listed = (Vec<PathBuf>, BTreeMap<PathBuf, char>, Option<Checkout>);
+
+/// Lists the files of the repository at `root` (in `rev`, else the work tree), the work tree's
+/// marks, and what it has checked out.
+fn list(root: &Path, rev: Option<&str>) -> Result<Listed, detente_core::git::Error> {
     let repo = Repo::discover(root)?;
     let mut files = repo.files(rev)?;
     // A revision has no changes to mark.
-    let marks = match rev {
-        None => repo.status()?,
-        Some(_) => BTreeMap::new(),
+    let (marks, checkout) = match rev {
+        None => {
+            let (marks, checkout) = read_status(&repo)?;
+            (marks, Some(checkout))
+        }
+        Some(_) => (BTreeMap::new(), None),
     };
     // Deleted files are listed too, with their mark, though the work tree has them no more.
     let listed: HashSet<&PathBuf> = files.iter().collect();
@@ -130,7 +187,7 @@ fn list(
         files.extend(deleted);
         files.sort();
     }
-    Ok((files, marks))
+    Ok((files, marks, checkout))
 }
 
 impl Default for FileTree {
@@ -144,6 +201,7 @@ impl Default for FileTree {
             rows: Vec::new(),
             revealed: None,
             marks: BTreeMap::new(),
+            checkout: None,
             changed_dirs: HashSet::new(),
             error: None,
             scroll: UniformListScrollHandle::new(),
@@ -320,7 +378,7 @@ impl Workspace {
     fn show_listed(
         &mut self,
         key: (PathBuf, Option<String>),
-        listed: Result<(Vec<PathBuf>, BTreeMap<PathBuf, char>), detente_core::git::Error>,
+        listed: Result<Listed, detente_core::git::Error>,
         cx: &mut Context<Self>,
     ) {
         let same_repo = self.tree.shown.as_ref().is_some_and(|(r, _)| *r == key.0);
@@ -328,13 +386,15 @@ impl Workspace {
             crate::start::record_recent(&key.0, cx);
         }
         match listed {
-            Ok((files, marks)) => {
+            Ok((files, marks, checkout)) => {
                 self.tree.files = files;
                 self.tree.set_marks(marks);
+                self.tree.checkout = checkout;
                 self.tree.error = None;
             }
             Err(error) => {
                 self.tree.files.clear();
+                self.tree.checkout = None;
                 self.tree.set_marks(BTreeMap::new());
                 self.tree.error = Some(error.to_string());
             }
@@ -366,10 +426,23 @@ impl Workspace {
         }
         self.tree.reading_marks = true;
         let read_root = root.clone();
-        let read = cx.background_spawn(async move { Repo::discover(&read_root)?.status() });
+        let read = cx.background_spawn(async move { read_status(&Repo::discover(&read_root)?) });
         cx.spawn(async move |this, cx| {
-            let read = read.await;
-            let _ = this.update(cx, |this, cx| this.take_marks(root, read, cx));
+            let (marks, checkout) = match read.await {
+                Ok((marks, checkout)) => (Ok(marks), Some(checkout)),
+                Err(error) => (Err(error), None),
+            };
+            let _ = this.update(cx, |this, cx| {
+                // As the marks: only for the work tree still listed.
+                if let Some(checkout) = checkout
+                    && this.tree.shown.as_ref() == Some(&(root.clone(), None))
+                    && this.tree.checkout.as_ref() != Some(&checkout)
+                {
+                    this.tree.checkout = Some(checkout);
+                    cx.notify();
+                }
+                this.take_marks(root, marks, cx)
+            });
         })
         .detach();
     }
@@ -679,15 +752,46 @@ impl Workspace {
                         let (name, rev) = self.tree_heading();
                         let full =
                             (self.tree.shown.as_ref()).map(|(root, _)| root.display().to_string());
+                        let checkout = rev.is_none().then(|| self.tree.checkout.clone()).flatten();
+                        let tip = match (&full, &checkout) {
+                            (Some(full), Some(checkout)) => {
+                                Some(format!("{full}\n{}", checkout.describe()))
+                            }
+                            (full, _) => full.clone(),
+                        };
+                        let busy = cx.theme().warning;
                         h_flex()
                             .id("tree-heading")
                             .min_w_0()
                             .gap_1()
-                            .child(div().truncate().child(name))
+                            .child(div().flex_shrink_0().max_w(px(120.)).truncate().child(name))
                             .children(rev.map(|rev| div().flex_none().text_xs().child(rev)))
-                            .when_some(full, |d, full| {
+                            .children(checkout.map(|checkout| {
+                                let counts = [
+                                    (checkout.head.ahead, IconName::ArrowUp),
+                                    (checkout.head.behind, IconName::ArrowDown),
+                                ];
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .text_xs()
+                                    .child(Icon::new(IconName::GitBranch).xsmall())
+                                    .child(div().min_w_0().truncate().child(checkout.label()))
+                                    .children(counts.into_iter().filter(|(n, _)| *n > 0).map(
+                                        |(n, icon)| {
+                                            h_flex()
+                                                .flex_none()
+                                                .child(Icon::new(icon).xsmall())
+                                                .child(n.to_string())
+                                        },
+                                    ))
+                                    .children(checkout.operation.map(|op| {
+                                        div().flex_none().text_color(busy).child(format!("{op}"))
+                                    }))
+                            }))
+                            .when_some(tip, |d, tip| {
                                 d.tooltip(move |window, cx| {
-                                    gpui::component::tooltip::Tooltip::new(full.clone())
+                                    gpui::component::tooltip::Tooltip::new(tip.clone())
                                         .build(window, cx)
                                 })
                             })

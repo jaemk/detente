@@ -17,6 +17,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Conflicts that are not a text merge (deleted on one side, binary, a symbolic link, a submodule) have Ours and Theirs buttons in the conflict view's file list, which keep that side's version or deletion and stage it; agents do the same with `resolve_conflict`. The tooltip says which side deleted the file.
 - A pull request closed and opened again from the list shows at once as it was left, then updates when it has been read again.
 - `detente wait` and the agent tools that wait for the user (`ask`, `await_answer`, `tour`, `await_tour`, `propose_patch`, `await_patch`) send one `await` request the app answers once the user is done, in place of asking every 200ms. `step_operation` answers once its step ends.
+- The file tree's header names the branch checked out (or the commit, when detached), the commits it is ahead of and behind its upstream, and a merge, rebase, cherry-pick, revert, or `git am` in progress. `Repo::status_and_head` reads the branch with the status.
 
 ### Changed
 
