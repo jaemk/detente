@@ -81,8 +81,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The messages queued for the agent, oldest first, leaving none.
+    /// The messages queued for the agent, oldest first, leaving none. Comments written for it
+    /// in diffs stop showing under their lines.
     pub fn take_messages(&mut self, cx: &mut Context<Self>) -> Vec<Message> {
+        let diffs: Vec<_> = self.tabs().filter_map(|t| t.view.diff().cloned()).collect();
+        for diff in diffs {
+            diff.update(cx, |diff, cx| diff.agent_read(cx));
+        }
         cx.notify();
         std::mem::take(&mut self.messages)
     }

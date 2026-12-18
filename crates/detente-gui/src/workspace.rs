@@ -1244,6 +1244,40 @@ impl Workspace {
         }
     }
 
+    /// Queues a comment written in diff view `diff` for the agent, with its lines, as a message
+    /// (AGENT-9).
+    fn queue_for_agent(
+        &mut self,
+        diff: &Entity<DiffView>,
+        sent: &crate::diff::SentToAgent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let note = &sent.0;
+        let Some(tab) = self.tabs().find(|tab| tab.view.diff() == Some(diff)) else {
+            return;
+        };
+        let (lines, base_lines) = match (note.new, note.old) {
+            (Some(new), old) => (new, old),
+            (None, Some(old)) => (old, Some(old)),
+            (None, None) => return,
+        };
+        let mut view = self.info(tab, cx);
+        view.path = note.path.clone();
+        let selection = command::Selected {
+            view,
+            lines,
+            base_lines,
+            columns: None,
+            text: note.text.clone(),
+        };
+        self.messages.push(command::Message {
+            note: note.body.clone(),
+            selection: Some(selection),
+        });
+        cx.notify();
+    }
+
     /// Shows the file and line a diff view asked for in a code view of the focused pane, where
     /// definitions and references are a key away (REVIEW-8).
     fn open_file_of_diff(
@@ -1663,6 +1697,8 @@ impl Workspace {
                     .detach();
                 cx.subscribe_in(&view, window, Self::record_user_did)
                     .detach();
+                cx.subscribe_in(&view, window, Self::queue_for_agent)
+                    .detach();
                 self.add_tab(target, View::Diff(view))?
             }
         };
@@ -1714,6 +1750,8 @@ impl Workspace {
                 cx.subscribe_in(&view, window, Self::open_definition)
                     .detach();
                 cx.subscribe_in(&view, window, Self::record_user_did)
+                    .detach();
+                cx.subscribe_in(&view, window, Self::queue_for_agent)
                     .detach();
                 self.add_tab(target, View::Diff(view))?
             }

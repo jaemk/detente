@@ -139,4 +139,6 @@ Tabs an agent opened have a dot before their label. The activity panel lists wha
 
 `secondary-alt-m` starts a message with the focused view's selection (the cursor's line when nothing is selected). Send, or `secondary-enter` in the note box, queues it with your note, and the agent reads the queue with `get_messages`. The server also offers the selection as the resource `detente://selection`.
 
+In a diff that is not a pull request's (the work tree's changes, a commit, a comparison), `alt-c` or Comment opens a comment box on the selected rows, as on a pull request. Send to agent queues the comment with its lines, and it shows under them until the agent reads it. Reviewing an agent's work this way is the same as reviewing a pull request.
+
 ![The side panel's message box holding a note, with the selection's place above it](images/message.png)
