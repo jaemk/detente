@@ -76,6 +76,8 @@ actions!(
         AcceptTheirsThenOurs,
         /// Resolve the current conflict with the merge base.
         AcceptBase,
+        /// Show or hide the merge base as a column of the conflict view.
+        ToggleBase,
         /// Reopen the current conflict.
         Reopen,
         /// Write and stage the shown file when it has no open conflicts.
@@ -426,6 +428,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("alt-shift-left", AcceptOursThenTheirs, c),
         KeyBinding::new("alt-shift-right", AcceptTheirsThenOurs, c),
         KeyBinding::new("alt-b", AcceptBase, c),
+        KeyBinding::new("alt-shift-b", ToggleBase, c),
         KeyBinding::new("alt-backspace", Reopen, c),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), MarkResolved, c),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, c),
@@ -933,6 +936,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Magic Wand", MagicWand),
                 MenuItem::action("Next Conflict", NextConflict),
                 MenuItem::action("Previous Conflict", PreviousConflict),
+                MenuItem::action("Show Base", ToggleBase),
                 MenuItem::separator(),
                 MenuItem::action("Take Ours", AcceptOurs),
                 MenuItem::action("Take Theirs", AcceptTheirs),

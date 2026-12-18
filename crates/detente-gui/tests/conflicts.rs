@@ -180,6 +180,40 @@ fn cells_are_numbered_by_their_side_s_lines(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn the_base_shows_as_a_column_on_request(cx: &mut TestAppContext) {
+    let file = FileResolution::new(
+        "a.rs".into(),
+        "let x = 1;\nkeep();\nlet y = 1;\n",
+        "let x = 2;\nkeep();\nlet y = 2;\n",
+        "let x = 3;\nkeep();\nlet y = 3;\n",
+    );
+    let session = Session {
+        files: vec![file],
+        other: Vec::new(),
+    };
+    let (view, cx) = open(cx, session, None);
+    let shown = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds("base-heading").is_some()
+    };
+    assert!(!shown(cx), "hidden at first");
+    cx.simulate_keystrokes("alt-shift-b");
+    assert!(view.read_with(cx, |v, _| v.show_base));
+    assert!(shown(cx));
+    view.update(cx, |v, _| {
+        let text = v.session.files[0].regions[2].base().to_owned();
+        let styled: Vec<String> = (v.cell_styles(0, 2, Side::Base, &text, false).into_iter())
+            .map(|(r, _)| text[r].to_owned())
+            .collect();
+        assert!(styled.contains(&"let".to_owned()), "{styled:?}");
+        let numbers = v.cell_numbers(0, 2, Side::Base, &text, false);
+        assert_eq!(numbers.map(|(n, _)| n), Some(vec![Some(3)]));
+    });
+    cx.dispatch_action(detente_gui::ToggleBase);
+    assert!(!view.read_with(cx, |v, _| v.show_base));
+}
+
 #[test]
 fn collapsed_text_keeps_the_styles_of_the_lines_it_shows() {
     let text: String = (0..10).map(|i| format!("let a = {i};\n")).collect();
