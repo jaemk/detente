@@ -261,6 +261,49 @@ impl Repo {
         Ok(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
+    /// Switches the work tree to branch `branch` at commit `oid` (e.g. a pull request's head),
+    /// making the branch there when there is none. A branch of that name at another commit is
+    /// left alone and the switch refused. Changes in the work tree carry over as `git switch`
+    /// carries them, and it refuses when they would be lost. Returns what was done, in a line.
+    pub fn check_out(&self, branch: &str, oid: &str) -> Result<String, Error> {
+        let branch = self.revision("switch", branch)?;
+        let oid = self.revision("switch", oid)?;
+        self.git(&["check-ref-format", "--branch", branch])?;
+        let full = format!("refs/heads/{branch}");
+        let at = self
+            .git(&["rev-parse", "--verify", "-q", "--end-of-options", &full])
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out).trim().to_owned());
+        let wanted = self.git(&["rev-parse", "--verify", "--end-of-options", oid])?;
+        let wanted = String::from_utf8_lossy(&wanted).trim().to_owned();
+        let short = |oid: &str| oid.get(..7).unwrap_or(oid).to_owned();
+        match at {
+            Some(at) if at != wanted => Err(Error {
+                command: format!("switch {branch}"),
+                message: format!(
+                    "branch {branch} is at {}, not {}: switch to it or move it yourself",
+                    short(&at),
+                    short(&wanted)
+                ),
+            }),
+            Some(_) => {
+                let head = self.git(&["symbolic-ref", "-q", "HEAD"]).ok();
+                if head.is_some_and(|h| String::from_utf8_lossy(&h).trim() == full) {
+                    return Ok(format!("already on branch {branch}"));
+                }
+                self.git(&["switch", branch])?;
+                Ok(format!("switched to branch {branch}"))
+            }
+            None => {
+                self.git(&["switch", "-c", branch, &wanted])?;
+                Ok(format!(
+                    "made branch {branch} at {} and switched to it",
+                    short(&wanted)
+                ))
+            }
+        }
+    }
+
     /// Whether `rev` names a commit.
     pub fn has_commit(&self, rev: &str) -> bool {
         let spec = format!("{rev}^{{commit}}");
@@ -966,6 +1009,76 @@ mod tests {
         assert!(marks.is_empty());
         assert_eq!(head.branch, None);
         assert_eq!(head.commit.as_ref().map(|c| c.len() >= 7), Some(true));
+    }
+
+    #[test]
+    fn check_out_makes_or_switches_to_a_branch_at_the_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a"), "a\n").unwrap();
+        git(&["add", "a"]);
+        git(&["commit", "-qm", "a"]);
+        let first = git(&["rev-parse", "HEAD"]);
+        std::fs::write(d.join("a"), "b\n").unwrap();
+        git(&["commit", "-qam", "b"]);
+        let second = git(&["rev-parse", "HEAD"]);
+        let repo = Repo::at(d);
+        let branch = || git(&["branch", "--show-current"]);
+
+        assert_eq!(
+            repo.check_out("fix", &first).unwrap(),
+            format!("made branch fix at {} and switched to it", &first[..7])
+        );
+        assert_eq!(
+            (branch(), git(&["rev-parse", "HEAD"])),
+            ("fix".into(), first.clone())
+        );
+        assert_eq!(
+            repo.check_out("fix", &first).unwrap(),
+            "already on branch fix"
+        );
+        git(&["switch", "-q", "main"]);
+        assert_eq!(
+            repo.check_out("fix", &first).unwrap(),
+            "switched to branch fix"
+        );
+        assert_eq!(branch(), "fix");
+
+        // A branch elsewhere is left alone.
+        let moved = repo.check_out("fix", &second).unwrap_err();
+        assert_eq!(
+            moved.message,
+            format!(
+                "branch fix is at {}, not {}: switch to it or move it yourself",
+                &first[..7],
+                &second[..7]
+            )
+        );
+        assert_eq!(git(&["rev-parse", "fix"]), first);
+        assert!(repo.check_out("-f", &second).is_err());
+        assert!(
+            repo.check_out("a..b", &second).is_err(),
+            "not a branch name"
+        );
+
+        // Changes that would be lost refuse the switch.
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        assert!(repo.check_out("other", &second).is_err());
+        assert_eq!(branch(), "fix");
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "mine\n");
     }
 
     #[test]

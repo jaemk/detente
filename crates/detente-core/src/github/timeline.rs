@@ -22,6 +22,9 @@ pub struct Reviewer {
     /// The latest review's state (`approved`, `changes_requested`, `commented`, `dismissed`),
     /// or `None` while their review is requested.
     pub state: Option<String>,
+    /// A user's node id, to request their review again; `None` for a team.
+    #[serde(default)]
+    pub user_id: Option<String>,
 }
 
 /// A check or commit status on the head commit.
@@ -165,8 +168,8 @@ impl TimelineItem {
 /// The overview fields read with the first page (labels, reviewers, the first page of checks).
 pub(super) const OVERVIEW_FIELDS: &str = "
       labels(first: 100) { nodes { name color } }
-      reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login name } ... on Team { name } } } }
-      latestReviews(first: 100) { nodes { author { login ... on User { name } } state } }
+      reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { id login name } ... on Team { name } } } }
+      latestReviews(first: 100) { nodes { author { login ... on User { id name } } state } }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
         pageInfo { hasNextPage endCursor }
         nodes { __typename
@@ -267,12 +270,19 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
         Some(Reviewer {
             name: handle(&r["author"])?,
             state: lower(&r["state"]),
+            user_id: r["author"]["id"].as_str().map(str::to_owned),
         })
     });
     let requested = nodes(&node["reviewRequests"]).filter_map(|r| {
+        let reviewer = &r["requestedReviewer"];
         Some(Reviewer {
-            name: reviewer_name(&r["requestedReviewer"])?,
+            name: reviewer_name(reviewer)?,
             state: None,
+            // A team has no login.
+            user_id: reviewer["login"]
+                .as_str()
+                .and(reviewer["id"].as_str())
+                .map(str::to_owned),
         })
     });
     let mut all: Vec<Reviewer> = Vec::new();

@@ -66,6 +66,12 @@ pub struct PullViewState {
     pub deleting: Option<String>,
     /// The comment showing the reactions to choose from.
     pub reacting: Option<String>,
+    /// Whether the actions panel (merge, close, check out) shows under the header.
+    pub actions_open: bool,
+    /// The merge waiting to be confirmed.
+    pub merging: Option<github::MergeMethod>,
+    /// Whether a merge, close, reopen, or ready for review is being sent.
+    pub acting: bool,
 }
 
 impl PullViewState {
@@ -111,6 +117,9 @@ impl PullViewState {
             edit: cx.new(|cx| TextareaState::new(window, cx).rows(4)),
             deleting: None,
             reacting: None,
+            actions_open: false,
+            merging: None,
+            acting: false,
         }
     }
 }
@@ -920,6 +929,7 @@ impl DiffView {
     /// The pull request's title, state, and branches.
     pub(super) fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
+        let (actions, actions_panel) = (self.actions_button(cx), self.actions_panel(cx));
         let conversation = self.conversation_button(pull, cx);
         let threads_button = self.threads_button(pull, cx);
         let theme = cx.theme();
@@ -1083,6 +1093,7 @@ impl DiffView {
                             .child(conversation)
                             .child(refresh)
                             .child(github)
+                            .child(actions)
                             .child(review),
                     ),
             )
@@ -1104,6 +1115,7 @@ impl DiffView {
                     .text_color(muted)
                     .child(notice)
             }))
+            .children(actions_panel)
             .children(finish)
             .into_any_element()
     }

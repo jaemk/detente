@@ -69,6 +69,15 @@ unless the diff is limited to some commits, a reply or new comment box is open, 
 being sent, when the header says it changed and it is read once that ends, or on Refresh
 (`DiffView::polled`).
 
+The header's Actions opens a row under it with what the pull request's state allows: Squash
+and merge, Merge commit, and Rebase and merge for an open one that is not a draft, each asking
+to confirm (`Confirm: ...` or Not yet) and expecting the head shown, so it fails if the branch
+has moved (`Client::merge`); Ready for review for a draft (`Client::ready_for_review`); Close
+for an open one and Reopen for a closed one (`Client::set_open`); and Check out (REVIEW-8).
+Each change is sent off the UI thread, then the pull request is read again and the notice says
+what was done; when GitHub refuses, the error shows and the row stays open
+(`crates/detente-gui/tests/pulls.rs`).
+
 ## REVIEW-2 Overview
 
 The pull request's description (rendered Markdown), state, checks, reviewers, and labels, beside
@@ -82,7 +91,11 @@ of the timeline (commits, force-pushes, submitted reviews, comments, review requ
 closing, reopening, merging, draft changes, renames, and dismissals) are read with the pull
 request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header shows
 the state as a chip with its icon, the branches as chips, and icon buttons with tooltips:
-Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Review.
+Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Actions
+(REVIEW-1) and Review. A check with a page opens it in the browser when clicked (its run and
+logs). A reviewer who reviewed has a button requesting their review again
+(`Client::request_review`, by the user's node id; not for a team), after which they show as
+requested.
 The Conversation button shows them in the workspace's side panel (REVIEW-5), led by the
 description as Markdown in a card, with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
@@ -236,4 +249,9 @@ cursor's line; escape removes it. With the caret on an identifier, F12 searches 
 definitions instead, and shift-F12 (`FindReferences`) for its references (NAVIGA-2), in the
 row's revision, listed in a code view's picker. In a diff of the work tree, an identifier in a row of the work
 tree's file asks its language server first (NAVIGA-8), at its place in the file on disk, and
-showing such a file starts the server (`crates/detente-gui/tests/lsp.rs`). Not yet: Checkout.
+showing such a file starts the server (`crates/detente-gui/tests/lsp.rs`). Actions > Check out
+(REVIEW-1) switches the work tree to the pull request's head branch, named after the fork's
+owner when it is from a fork (`checkout_branch`): it makes the branch at the head when there is
+none, switches to it when it is at the head, and refuses when it is elsewhere, leaving it
+alone; changes in the work tree carry over as `git switch` carries them, and it refuses when
+they would be lost (`Repo::check_out`). No upstream is set.

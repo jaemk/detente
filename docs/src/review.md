@@ -30,6 +30,8 @@ Select rows and press `alt-c` to comment on them. With no review pending, Commen
 
 The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit.
 
+The header's Actions opens a row with Squash and merge, Merge commit, and Rebase and merge (each asks to confirm, and fails if the branch moved since it was read), Ready for review for a draft, Close or Reopen, and Check out, which switches the work tree to the pull request's branch at its head. In the conversation, a check opens its run and logs in the browser, and a reviewer who reviewed has a button to request their review again.
+
 ## Incremental review
 
 Click a commit in the timeline to limit the diff to it, and shift-click another to take the range. Since my review limits the diff to what changed after the commit you last reviewed, across force-pushes. All changes goes back.

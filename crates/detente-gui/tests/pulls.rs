@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, Event, NewThread, PullFile, PullRequest, PullState, Reaction, Repository,
-    ReviewComment, ReviewEvent, ReviewThread, Side, TimelineItem, Viewed,
+    Client, Event, MergeMethod, NewThread, PullFile, PullRequest, PullState, Reaction, Repository,
+    ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
 };
-use detente_gui::diff::{GitHub, Item, new_thread, shown_body};
+use detente_gui::diff::{GitHub, Item, PullAction, new_thread, shown_body};
 use detente_gui::instance::Instance;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -877,6 +877,149 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     let (query, vars) = last(&sent);
     assert!(query.contains("deleteIssueComment("), "{query}");
     assert_eq!(vars, json!({"id": "IC_1"}));
+}
+
+#[gpui::test]
+fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses a rebase merge (the branch moved) and takes the other changes; reading the
+    // pull request again fails, as nothing here answers it.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(body.clone());
+                }
+                Ok(if body["variables"]["method"] == "REBASE" {
+                    json!({"errors": [{"message": "Head branch was modified"}]})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.reviewers = vec![
+        Reviewer {
+            name: "bob".into(),
+            state: Some("changes_requested".into()),
+            user_id: Some("U_bob".into()),
+        },
+        Reviewer {
+            name: "core".into(),
+            state: None,
+            user_id: None,
+        },
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let act = |vcx: &mut VisualTestContext, action: PullAction| {
+        let result =
+            vcx.update(|window, cx| diff.update(cx, |d, cx| d.pull_action(action, window, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.pr.actions_open, d.notice.clone(), d.pr.sync_error.clone())
+        })
+    };
+    let last = |sent: &Arc<Mutex<Vec<Value>>>| {
+        let sent = sent.lock().unwrap();
+        let body = sent.last().unwrap().clone();
+        (
+            body["query"].as_str().unwrap().to_owned(),
+            body["variables"].clone(),
+        )
+    };
+
+    // Only what the state allows.
+    assert_eq!(
+        act(vcx, PullAction::Ready),
+        Err("the pull request is open".into())
+    );
+    assert_eq!(
+        act(vcx, PullAction::Reopen),
+        Err("the pull request is open".into())
+    );
+
+    // A merge asks to confirm, and expects the head shown.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_merge(Some(MergeMethod::Rebase), cx)));
+    vcx.run_until_parked();
+    act(vcx, PullAction::Merge(MergeMethod::Rebase)).unwrap();
+    assert_eq!(
+        shown(vcx),
+        (
+            true,
+            None,
+            Some("could not merge: Head branch was modified".into())
+        ),
+        "the panel stays open"
+    );
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.merging), None);
+    act(vcx, PullAction::Merge(MergeMethod::Squash)).unwrap();
+    let (open, notice, error) = shown(vcx);
+    assert_eq!(
+        (open, notice.as_deref()),
+        (false, Some("the pull request was squashed and merged"))
+    );
+    assert!(
+        error.unwrap().starts_with("could not refresh"),
+        "it is read again"
+    );
+    let (query, vars) = last(&sent);
+    assert!(query.contains("mergePullRequest("), "{query}");
+    assert_eq!(
+        vars,
+        json!({"pull": "PR_12", "method": "SQUASH", "head": head})
+    );
+    act(vcx, PullAction::Close).unwrap();
+    assert_eq!(shown(vcx).1.as_deref(), Some("the pull request was closed"));
+    assert!(last(&sent).0.contains("closePullRequest("));
+
+    // A reviewer who reviewed is asked again; a team cannot be.
+    let request = |vcx: &mut VisualTestContext, user: &str| {
+        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.request_review(user, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    assert_eq!(request(vcx, "U_x"), Err("no reviewer U_x".into()));
+    request(vcx, "U_bob").unwrap();
+    let states: Vec<Option<String>> = vcx.update(|_, cx| {
+        let pull = diff.read(cx).pull.clone().unwrap();
+        pull.reviewers.into_iter().map(|r| r.state).collect()
+    });
+    assert_eq!(states, [None, None], "bob shows as requested");
+    assert_eq!(last(&sent).1, json!({"pull": "PR_12", "user": "U_bob"}));
+
+    // Checking out switches the work tree to the head branch.
+    assert_eq!(git(d, &["branch", "--show-current"]), "main");
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.check_out_pull(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx).1.as_deref(), Some("switched to branch fix"));
+    assert_eq!(git(d, &["branch", "--show-current"]), "fix");
 }
 
 #[gpui::test]
