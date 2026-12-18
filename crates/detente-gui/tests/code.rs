@@ -920,6 +920,30 @@ fn a_file_is_read_again_only_when_its_size_or_time_changed(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn an_opened_file_is_not_read_again_by_the_first_disk_check(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let file = dir.path().join("main.rs");
+    let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let touch = || {
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(settled)
+            .unwrap();
+    };
+    touch();
+    let shown = std::fs::read_to_string(&file).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+
+    // The same size and time as when it was opened: the check does not read it.
+    std::fs::write(&file, shown.replace("main", "mian")).unwrap();
+    touch();
+    assert!(!view.update_in(cx, |v, w, cx| v.check_disk(w, cx)));
+    assert_eq!(text(&view, cx), shown);
+}
+
+#[gpui::test]
 fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
