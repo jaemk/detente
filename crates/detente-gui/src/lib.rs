@@ -121,6 +121,12 @@ actions!(
         /// List the repository's declarations whose name holds what is typed, in a picker: the
         /// language servers' workspace symbols, else those found by name.
         GoToSymbol,
+        /// Ask for a new name for the identifier at the cursor and rename it everywhere the
+        /// file's language server finds it (NAVIGA-11).
+        Rename,
+        /// List the edits the file's language server offers at the cursor or for the selection,
+        /// such as quick fixes, in a picker; picking one makes it (NAVIGA-11).
+        CodeActions,
         /// Soft wrap the shown file's lines, or stop wrapping them. Files over 5,000 lines or
         /// 1 MiB are shown unwrapped.
         ToggleWrap,
@@ -506,6 +512,18 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             Some(CODE_CONTEXT),
         ),
         KeyBinding::new(secondary("cmd-t", "ctrl-t"), GoToSymbol, Some(CODE_CONTEXT)),
+        KeyBinding::new("f2", Rename, Some(CODE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-.", "ctrl-."),
+            CodeActions,
+            Some(CODE_CONTEXT),
+        ),
+        // Over the editor's own code actions, which have no source here.
+        KeyBinding::new(
+            secondary("cmd-.", "ctrl-."),
+            CodeActions,
+            Some(CODE_EDITOR_CONTEXT),
+        ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-z", ToggleWrap, Some(CODE_CONTEXT)),
         KeyBinding::new("ctrl-g", GoToLine, Some(CODE_CONTEXT)),
@@ -878,6 +896,9 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Find in File", input::Search),
                 MenuItem::action("Replace in File", input::Replace),
                 MenuItem::action("Find Everywhere", FindEverywhere),
+                MenuItem::separator(),
+                MenuItem::action("Rename Symbol...", Rename),
+                MenuItem::action("Code Actions...", CodeActions),
             ],
         ),
         menu(

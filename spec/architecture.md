@@ -50,9 +50,10 @@ token comes from without printing it (`detente_core::github::find_token`, tests 
 
 - Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Outlines from them
   *(planned)*: NAVIGA-6 reads declarations by indentation.
-- Go to definition, references, and hover from language servers (LSP) when one is installed
-  for the language, started per work tree when one of its files is shown (NAVIGA-8), and their
-  diagnostics in the code view (NAVIGA-10). A server whose program is not on `PATH` is offered
+- Go to definition, references, hover, and workspace symbols from language servers (LSP) when
+  one is installed for the language, started per work tree when one of its files is shown
+  (NAVIGA-8), their diagnostics in the code view (NAVIGA-10), and their rename and code actions
+  (NAVIGA-11). A server whose program is not on `PATH` is offered
   to install in a bar over each window (`lsp::Missing`): the default server's install command
   (`Language::install`), run on Install, which then starts the server for the file that asked
   for it, or says why it failed; Copy Command copies it; the close button stops asking until

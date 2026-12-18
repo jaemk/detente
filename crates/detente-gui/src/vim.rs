@@ -822,7 +822,7 @@ impl CodeView {
         if self.vim_on(cx) && self.vim.pending.is_some() {
             return format!("{} {PENDING_CONTEXT}", crate::CODE_CONTEXT);
         }
-        let typing = self.vim.typing.is_some() || self.going_to_line;
+        let typing = self.vim.typing.is_some() || self.going_to_line || self.renaming;
         let mode = match (self.vim_on(cx), self.vim.insert, typing) {
             (false, ..) => return crate::CODE_CONTEXT.to_owned(),
             // Keys typed in the search box or the line box are text, not commands.
@@ -2670,6 +2670,7 @@ impl CodeView {
             && vim.visual.is_none()
             && vim.typing.is_none()
             && !self.going_to_line
+            && !self.renaming
     }
 
     /// Records `keystroke` for `.`: in plain normal mode the keys before it, if they changed
@@ -3536,7 +3537,10 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         // The editor takes escape first; it leaves insert mode too.
         .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-            if this.go_to_line_close(window, cx) || this.cancel_search(cx) {
+            if this.go_to_line_close(window, cx)
+                || this.rename_close(window, cx)
+                || this.cancel_search(cx)
+            {
                 cx.stop_propagation();
             } else if this.vim_on(cx) {
                 this.vim_escape(window, cx);

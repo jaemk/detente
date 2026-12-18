@@ -1,0 +1,339 @@
+//! Rename and code actions from the work tree's language servers (NAVIGA-11): their edits are
+//! made in the shown text (undone as one edit), in the unsaved edits of a file navigated away
+//! from, else in the work tree's file, written.
+
+use std::ops::Range;
+use std::path::PathBuf;
+
+use detente_core::lsp::{Client, FileEdit};
+use detente_core::navigate::Location;
+use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::{Sizable, h_flex};
+use gpui::{AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
+
+use super::CodeView;
+
+impl CodeView {
+    /// Opens the box to type a new name for the cursor's symbol in (`Rename`), holding its
+    /// name.
+    pub fn rename_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.can_ask_server("rename", cx) else {
+            return;
+        };
+        self.renaming = true;
+        self.rename_box.update(cx, |input, cx| {
+            input.set_value(name, window, cx);
+            input.select_all(window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// The identifier at the cursor, when the shown file is of the work tree and its server
+    /// runs; else says why not in the status bar, for `what`.
+    fn can_ask_server(&mut self, what: &str, cx: &mut Context<Self>) -> Option<String> {
+        if self.rev.is_some() {
+            self.status = format!("{what} is for the work tree");
+        } else if self.at_cursor(cx).0.is_none() {
+            self.status = format!("{what} needs the file's language server running");
+        } else {
+            return self.word_at_cursor(cx).or_else(|| {
+                self.status = "no identifier at the cursor".into();
+                None
+            });
+        }
+        cx.notify();
+        None
+    }
+
+    /// Closes the rename box, returning to the text. True when it was open.
+    pub fn rename_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !std::mem::take(&mut self.renaming) {
+            return false;
+        }
+        self.editor.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+        true
+    }
+
+    /// Asks the server to rename the cursor's symbol to the name typed, off the UI thread, and
+    /// makes its edits once the text is still what it was asked about.
+    fn rename_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.rename_close(window, cx) {
+            return;
+        }
+        let name = self.rename_box.read(cx).value().trim().to_owned();
+        let (Some(client), path, text, offset) = self.at_cursor(cx) else {
+            return;
+        };
+        if name.is_empty() {
+            return;
+        }
+        let asked = (client.clone(), path.clone(), text.clone());
+        let found = cx.background_spawn(async move {
+            let (client, path, text) = asked;
+            client.rename(&path, &text, offset, &name, crate::lsp::WAIT)
+        });
+        self.status = "renaming...".into();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.status = match found {
+                    Ok(_) if !this.still_shows(&path, &text, cx) => {
+                        "the file changed while renaming; rename again".into()
+                    }
+                    Ok(edits) => match this.apply_file_edits(&client, &edits, window, cx) {
+                        Ok((0, _)) => "nothing to rename".into(),
+                        Ok((n, 1)) => format!("renamed {n} places"),
+                        Ok((n, files)) => format!("renamed {n} places in {files} files"),
+                        Err(error) => error,
+                    },
+                    Err(error) => error,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the view shows `path` holding `text`, as it did when a server was asked.
+    fn still_shows(&self, path: &std::path::Path, text: &str, cx: &Context<Self>) -> bool {
+        *self.shown.borrow() == path && *self.editor.read(cx).text() == text
+    }
+
+    /// The rename box with what it is for, while it is open.
+    pub(super) fn rename_prompt(&self) -> Option<impl IntoElement + use<>> {
+        self.renaming.then(|| {
+            h_flex()
+                .gap_1()
+                .child("Rename to")
+                .child(div().flex_1().child(Input::new(&self.rename_box).small()))
+        })
+    }
+
+    /// Lists the code actions the server offers at the cursor, or for the selection, in the
+    /// picker (`CodeActions`); picking one makes its edits.
+    pub fn code_actions_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (client, path, text, _) = self.at_cursor(cx);
+        if self.rev.is_some() || client.is_none() {
+            self.can_ask_server("code actions", cx);
+            return;
+        }
+        let Some(client) = client else {
+            return;
+        };
+        let range = self.editor.read(cx).selected_range();
+        let asked = (client.clone(), path.clone(), text.clone());
+        let found = cx.background_spawn(async move {
+            let (client, path, text) = asked;
+            client.code_actions(&path, &text, range, crate::lsp::WAIT)
+        });
+        let cursor = self.editor.read(cx).cursor_position();
+        let at = Location {
+            path: path.clone(),
+            line: cursor.line as usize,
+            column: cursor.character as usize,
+        };
+        self.status = "asking for code actions...".into();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match found {
+                    Ok(_) if !this.still_shows(&path, &text, cx) => {
+                        this.status = "the file changed meanwhile".into();
+                    }
+                    Ok(actions) if actions.is_empty() => {
+                        this.status = "no code actions here".into();
+                    }
+                    Ok(actions) => {
+                        this.finding = false;
+                        this.name_matches = 0;
+                        this.found_query.clear();
+                        this.load_choices(vec![at.clone(); actions.len()], cx);
+                        this.previews = actions.iter().map(|a| a.title.clone()).collect();
+                        this.actions = actions;
+                        this.acting_with = Some(client);
+                        this.status = match this.actions.len() {
+                            1 => "1 code action".into(),
+                            n => format!("{n} code actions"),
+                        };
+                        this.choices_title = this.status.clone();
+                        window.focus(&this.picker, cx);
+                    }
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Makes the edits of code action `ix` of those listed, closing the picker. False when
+    /// the picker lists no code actions.
+    pub(super) fn take_action(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.finding || self.actions.is_empty() {
+            return false;
+        }
+        let actions = std::mem::take(&mut self.actions);
+        let client = self.acting_with.take();
+        self.choices.clear();
+        let (Some(action), Some(client)) = (actions.get(ix), client) else {
+            return true;
+        };
+        self.status = match self.apply_file_edits(&client, &action.edits, window, cx) {
+            Ok(_) => action.title.clone(),
+            Err(error) => error,
+        };
+        self.editor.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+        true
+    }
+
+    /// Makes `files`' edits: in the shown text, in the unsaved edits of a file navigated away
+    /// from, else in the work tree's file, written. Returns how many edits in how many files.
+    /// Nothing is changed when one cannot be made.
+    pub(crate) fn apply_file_edits(
+        &mut self,
+        client: &Client,
+        files: &[FileEdit],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(usize, usize), String> {
+        let shown = self.shown.borrow().clone();
+        let root = self.repo.root().to_owned();
+        let mut made: Vec<(PathBuf, String)> = Vec::new();
+        for file in files.iter().filter(|f| !f.edits.is_empty()) {
+            let text = match (file.path == shown, self.unsaved.get(&file.path)) {
+                (true, _) => self.editor.read(cx).text().to_string(),
+                (false, Some((_, edited))) => edited.clone(),
+                (false, None) => std::fs::read_to_string(root.join(&file.path))
+                    .map_err(|e| format!("could not read {}: {e}", file.path.display()))?,
+            };
+            made.push((file.path.clone(), client.apply(&text, &file.edits)?));
+        }
+        for (path, text) in &made {
+            if *path == shown {
+                let before = self.editor.read(cx).text().to_string();
+                let edits = files.iter().find(|f| f.path == *path);
+                let moves = edits
+                    .and_then(|f| client.byte_edits(&before, &f.edits).ok())
+                    .unwrap_or_default();
+                let moves: Vec<(Range<usize>, usize)> =
+                    moves.into_iter().map(|(r, with)| (r, with.len())).collect();
+                self.replace_changed(&before, text, &moves, window, cx);
+            } else if let Some((_, edited)) = self.unsaved.get_mut(path) {
+                edited.clone_from(text);
+            } else {
+                std::fs::write(root.join(path), text)
+                    .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+            }
+        }
+        let edits = files.iter().map(|f| f.edits.len()).sum();
+        Ok((edits, made.len()))
+    }
+
+    /// Replaces the shown text `before` with `after` as one edit, over the bytes between
+    /// what they start and end with alike, keeping the cursor where it was among the edits
+    /// `moves` (each the bytes it replaced and the length of its new text).
+    fn replace_changed(
+        &mut self,
+        before: &str,
+        after: &str,
+        moves: &[(Range<usize>, usize)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (range, with) = changed_span(before, after);
+        let cursor = moved(self.editor.read(cx).cursor(), moves);
+        let with = with.to_owned();
+        self.editor.update(cx, |state, cx| {
+            state.set_selected_range_with_direction(range, false, cx);
+            state.replace(&with, window, cx);
+            let cursor = cursor.min(after.len());
+            state.set_selected_range_with_direction(cursor..cursor, false, cx);
+        });
+    }
+}
+
+/// The bytes of `before` that differ from `after`, between what both start and end with,
+/// and what replaces them.
+pub fn changed_span<'a>(before: &str, after: &'a str) -> (Range<usize>, &'a str) {
+    let mut start = (before.bytes().zip(after.bytes()))
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(start) || !after.is_char_boundary(start) {
+        start -= 1;
+    }
+    let most = before.len().min(after.len()) - start;
+    let mut end = (before.bytes().rev().zip(after.bytes().rev()))
+        .take(most)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !before.is_char_boundary(before.len() - end) || !after.is_char_boundary(after.len() - end)
+    {
+        end -= 1;
+    }
+    (start..before.len() - end, &after[start..after.len() - end])
+}
+
+/// Where byte `offset` is once `moves` (each the bytes it replaced, in order, and the length
+/// of its new text) are made: at the start of one it was inside.
+pub fn moved(offset: usize, moves: &[(Range<usize>, usize)]) -> usize {
+    let mut shift: isize = 0;
+    for (range, len) in moves {
+        if range.start >= offset {
+            break;
+        }
+        if range.end > offset {
+            return (range.start as isize + shift) as usize;
+        }
+        shift += *len as isize - range.len() as isize;
+    }
+    (offset as isize + shift).max(0) as usize
+}
+
+/// The box a new name is typed in, entered with enter.
+pub(super) fn rename_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("New name"));
+    cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+        if let InputEvent::PressEnter { .. } = event {
+            this.rename_entered(window, cx);
+        }
+    })
+    .detach();
+    input
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_changed_span_is_between_what_is_alike() {
+        assert_eq!(
+            changed_span("let a = a;", "let bb = bb;"),
+            (4..9, "bb = bb")
+        );
+        assert_eq!(changed_span("same", "same"), (4..4, ""));
+        assert_eq!(changed_span("aéb", "aèb"), (1..3, "è"), "whole characters");
+        assert_eq!(changed_span("ab", "aab"), (1..1, "a"));
+    }
+
+    #[test]
+    fn the_cursor_moves_with_the_edits_before_it() {
+        let moves = [(4..5, 2), (8..9, 2)];
+        assert_eq!(moved(2, &moves), 2, "before them");
+        assert_eq!(moved(4, &moves), 4, "at the start of one");
+        assert_eq!(moved(7, &moves), 8, "after one");
+        assert_eq!(moved(12, &moves), 14, "after both");
+        let inside = [(4..8, 1)];
+        assert_eq!(moved(6, &inside), 4, "inside one");
+    }
+}

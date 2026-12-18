@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Rename and code actions from the language server: `f2` (Edit > Rename Symbol...) renames the identifier at the cursor, and `secondary-.` (Edit > Code Actions...) lists the edits offered at the cursor, preferred fixes first. Both are in the editor's right-click menu.
 - Go to symbol: `secondary-t` (Go > Go to Symbol...) lists the repository's declarations whose name has what is typed, from the language servers' workspace symbols in the work tree, else by name (`Repo::symbols`).
 - Agent tools `definition`, `references`, `hover`, and `diagnostics` ask the language server the app runs for a file (starting it when needed), with the text the user sees, unsaved edits included. Commands `symbol` and `diagnostics` carry them.
 - Agent tools `list_issues`, `get_issue`, and `get_checks` read the repository's issues and a pull request's checks from GitHub without starting the app.

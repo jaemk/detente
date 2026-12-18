@@ -169,7 +169,7 @@ when no code view has it open, and reads what it published every 250ms
 ## NAVIGA-9 Basic editing
 
 Typing, selection, cut/copy/paste, undo/redo, find/replace in the file, and save. No
-refactorings, completion, or formatting.
+completion or formatting; the language server's rename and code actions are NAVIGA-11.
 
 The code view edits work tree files (`rev` is `None`); other revisions are read-only. The
 editor provides selection, clipboard, undo/redo (secondary-z, redo cmd-shift-z or ctrl-y),
@@ -182,3 +182,24 @@ asks first (Discard or Cancel; `crates/detente-gui/src/guard.rs`). A work tree f
 disk meanwhile (an agent's edit, a checkout) is checked for every second: without unsaved edits
 it is reloaded with the cursor kept; with them the edits stay, and the status says so once
 (`CodeView::check_disk`).
+
+## NAVIGA-11 Rename and code actions
+
+A work tree file's language server renames symbols and offers edits such as quick fixes.
+
+Built: F2 (`Rename`, Edit > Rename Symbol..., and the editor's context menu) opens a box below
+the text holding the identifier at the cursor; enter asks the file's running server to rename
+it (`textDocument/rename`, `detente_core::lsp::Client::rename`), escape closes it. Secondary-.
+(`CodeActions`, Edit > Code Actions..., and the context menu) asks it for the code actions at
+the cursor or for the selection, with the diagnostics it published there
+(`textDocument/codeAction`, `Client::code_actions`), and lists them in the picker, the server's
+preferred fixes first; enter or a click makes one. Only actions that are edits are listed: one
+that runs a server command, or that the server marks disabled, is left out.
+
+The edits are made in the shown text as one edit (undone at once, the cursor kept among them),
+in the unsaved text of a file the view navigated away from, else in the work tree's file,
+written. Nothing is changed when one cannot be made: edits that overlap, a file outside the
+work tree, or one to create, rename, or delete. An answer to text that changed since it was
+asked is dropped, and the status bar says so. Other revisions, and files without a running
+server, say so in the status bar (`detente_gui::code::refactor`,
+`crates/detente-gui/tests/lsp.rs`).
