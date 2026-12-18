@@ -961,12 +961,21 @@ fn list_pulls() -> ExitCode {
 }
 
 fn list_issues(query: &str, open: detente_core::github::Open) -> ExitCode {
-    use detente_core::github::{self, Kind};
+    use detente_core::github::{self, Kind, Page};
 
     let cwd = std::env::current_dir().unwrap_or_default();
     let listed = github::token()
         .map(|token| github::Client::new(github::http(token)))
-        .and_then(|mut client| github::search(&cwd, Kind::Issues, open, query, 100, &mut client));
+        .and_then(|mut client| {
+            github::search(
+                &cwd,
+                Kind::Issues,
+                open,
+                query,
+                Page::first(100),
+                &mut client,
+            )
+        });
     match listed {
         Ok(found) => {
             for item in &found.items {

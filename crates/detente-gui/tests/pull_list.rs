@@ -544,6 +544,107 @@ fn the_list_takes_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn more_results_are_read_a_page_at_a_time(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    // Three pages: #1 and #2, then #2 again (updated meanwhile) and #3, then #4.
+    let afters = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = afters.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                if body["variables"]["q"].is_null() {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                }
+                let after = body["variables"]["after"].clone();
+                record.lock().unwrap().push(after.clone());
+                let node = |n: u64| {
+                    json!({"number": n, "title": "T", "url": "u", "state": "OPEN",
+                        "updatedAt": "t", "author": null, "labels": {"nodes": []},
+                        "comments": {"totalCount": 0}})
+                };
+                let (nodes, next) = match after.as_str() {
+                    None => (vec![node(1), node(2)], Some("c1")),
+                    Some("c1") => (vec![node(2), node(3)], Some("c2")),
+                    _ => (vec![node(4)], None),
+                };
+                Ok(json!({"data": {"search": {"issueCount": 4, "nodes": nodes,
+                    "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next}}}}))
+            })))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    vcx.run_until_parked();
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let search = list.search.as_ref().unwrap();
+            let numbers: Vec<u64> = search.items.iter().map(|i| i.number).collect();
+            (numbers, search.next.clone(), search.more)
+        })
+    };
+    assert_eq!(listed(vcx), (vec![1, 2], Some("c1".into()), false));
+
+    // Load more adds the next page, less what is listed already.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.load_more_items(cx)));
+    assert!(vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        list.search.as_ref().unwrap().more
+    }));
+    assert_eq!(listed(vcx), (vec![1, 2, 3], Some("c2".into()), false));
+
+    // Down from the last row reads the next page; the cursor stays until it is there.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_pull_list(window, cx)));
+    vcx.simulate_keystrokes("down down down");
+    assert_eq!(listed(vcx).0, [1, 2, 3], "at the last row");
+    vcx.simulate_keystrokes("down");
+    assert_eq!(listed(vcx), (vec![1, 2, 3, 4], None, false));
+    let at = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().cursor);
+    assert_eq!(at, Some(2));
+    vcx.simulate_keystrokes("down");
+    let at = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().unwrap().cursor);
+    assert_eq!(at, Some(3));
+    vcx.simulate_keystrokes("down");
+    assert_eq!(
+        *afters.lock().unwrap(),
+        [Value::Null, json!("c1"), json!("c2")],
+        "no page after the last"
+    );
+}
+
+#[gpui::test]
 fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
