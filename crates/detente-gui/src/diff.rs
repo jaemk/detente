@@ -26,7 +26,7 @@ use gpui::component::{
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveText, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, ScrollHandle, SharedString, StyledText, Task, TextLayout,
+    MouseMoveEvent, Pixels, Point, SharedString, StyledText, Task, TextLayout,
     UniformListScrollHandle, Window, div, list, prelude::*, px, relative, uniform_list,
 };
 
@@ -37,10 +37,12 @@ use crate::{
 };
 
 mod conversation;
+mod pull;
 mod range;
 mod review;
 mod tree;
 
+pub use pull::PullViewState;
 pub use review::{new_thread, shown_body};
 pub use tree::ListRow;
 
@@ -334,36 +336,10 @@ pub struct DiffView {
     list: UniformListScrollHandle,
     /// The pull request the diff is of (REVIEW-1), from its merge base to its head.
     pub pull: Option<PullRequest>,
-    /// Where each of the pull request's files is in its `files`, by path.
-    pull_files: HashMap<String, usize>,
-    /// Why the last change sent to GitHub failed.
-    pub sync_error: Option<String>,
-    /// The thread (an index into the pull request's) the reply box is open on.
-    pub replying: Option<usize>,
-    /// Whether the reply box is in the conversation panel rather than under the thread's lines.
-    pub reply_in_panel: bool,
-    /// Threads open in the conversation panel's list, by node id (REVIEW-5).
-    pub panel_threads: HashSet<String>,
-    /// Whether the conversation panel lists only unresolved threads.
-    pub unresolved_only: bool,
-    /// Whether the pull request is being read again.
-    pub refreshing: bool,
-    /// Counts each write to GitHub's start and end, and is held by each write in flight: a
-    /// refresh that read the pull request while one ran may be missing it.
-    writes: Rc<std::cell::Cell<u64>>,
-    /// When GitHub last said the pull request changed, to tell when it did again.
-    pub updated_seen: Option<String>,
-    /// Whether a change on GitHub waits for what held it (see [`DiffView::polled`]) to end.
-    pub held: bool,
-    /// Whether the loop checking for a change on GitHub is going.
-    polling: bool,
-    /// Whether a check is out.
-    asking: bool,
-    /// Resolved threads shown in full, by node id; the others show one line (REVIEW-4).
-    pub expanded: HashSet<String>,
+    /// What is kept for `pull`: its threads, replies, review, and polling.
+    pub pr: PullViewState,
     /// Whether a reply, comment, or review is being sent.
     pub sending: bool,
-    reply: Entity<TextareaState>,
     /// Where a selection of rows started; the rows from it to the cursor are selected.
     anchor: Option<usize>,
     /// When text within lines is selected rather than whole rows: the byte of the anchor
@@ -380,34 +356,15 @@ pub struct DiffView {
     /// The rows the new comment box is on.
     pub drafting: Option<Range<usize>>,
     draft: Entity<TextareaState>,
-    /// Whether the box submitting the review is open.
-    pub finishing: bool,
-    summary: Entity<TextareaState>,
     /// What the last change sent to GitHub did, when it is worth saying.
     pub notice: Option<String>,
-    /// The comments whose suggestions were committed here (REVIEW-4), by node id, with the
-    /// commit; `None` while it is being sent.
-    pub committed: HashMap<String, Option<String>>,
-    /// Whether the pull request's conversation shows in the workspace's side panel.
-    pub conversation: bool,
-    /// Whether the pull request's list of threads shows in the workspace's side panel
-    /// (instead of the conversation).
-    pub threads_open: bool,
-    comment: Entity<TextareaState>,
-    timeline_scroll: ScrollHandle,
     /// The box the file list's filter is typed in (REVIEW-3).
     pub filter: Entity<InputState>,
-    /// Whether the file list leaves out files marked viewed.
-    pub unviewed_only: bool,
     /// Folded files (generated or large) whose diff is shown on request; the others show a
     /// placeholder (REVIEW-3).
     pub shown_folded: HashSet<PathBuf>,
     /// Whether the shown file's diff was folded, not computed.
     pub skipped: bool,
-    /// The pull request's full range, while the diff is limited to part of it (REVIEW-7).
-    pub full_range: Option<(String, Option<String>)>,
-    /// The first commit of the commits the diff is limited to, when it is.
-    pub range_start: Option<String>,
     /// Whether the file list is a tree of directories.
     pub tree: bool,
     /// Whether the old and new versions are shown side by side.
@@ -688,29 +645,12 @@ impl DiffView {
             focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
             pull: None,
-            pull_files: HashMap::new(),
+            pr: PullViewState::new(window, cx),
             label: None,
             status: None,
             definitions_asked: 0,
             searching: None,
-            sync_error: None,
-            replying: None,
-            reply_in_panel: false,
-            panel_threads: HashSet::new(),
-            unresolved_only: false,
-            refreshing: false,
-            writes: Rc::default(),
-            updated_seen: None,
-            held: false,
-            polling: false,
-            asking: false,
-            expanded: HashSet::new(),
             sending: false,
-            reply: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .rows(4)
-                    .placeholder("Reply to this thread")
-            }),
             anchor: None,
             columns: None,
             caret: None,
@@ -723,29 +663,11 @@ impl DiffView {
                     .rows(4)
                     .placeholder("Comment on these lines")
             }),
-            finishing: false,
-            summary: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .rows(3)
-                    .placeholder("Summary (optional)")
-            }),
             notice: None,
-            committed: HashMap::new(),
-            conversation: false,
-            threads_open: false,
-            comment: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .rows(3)
-                    .placeholder("Comment on the pull request")
-            }),
-            timeline_scroll: ScrollHandle::new(),
             filter: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Filter: path, *.rs, !test")),
-            unviewed_only: false,
             shown_folded: HashSet::new(),
             skipped: false,
-            full_range: None,
-            range_start: None,
             tree: false,
             split: false,
             on_right: false,
@@ -763,6 +685,7 @@ impl DiffView {
             if let Some(pull) = &this.pull {
                 // The whole pull request's base, not that of the commits it was limited to.
                 let base = this
+                    .pr
                     .full_range
                     .as_ref()
                     .map_or(&this.base, |(base, _)| base);
@@ -781,7 +704,7 @@ impl DiffView {
                 }
             )
         };
-        cx.subscribe_in(&view.reply, window, move |this, _, event, window, cx| {
+        cx.subscribe_in(&view.pr.reply, window, move |this, _, event, window, cx| {
             if sent(event) {
                 let result = this.send_reply(this.review_pending(), window, cx);
                 this.report(result, cx);
@@ -795,12 +718,16 @@ impl DiffView {
             }
         })
         .detach();
-        cx.subscribe_in(&view.comment, window, move |this, _, event, window, cx| {
-            if sent(event) {
-                let result = this.post_comment(window, cx);
-                this.report(result, cx);
-            }
-        })
+        cx.subscribe_in(
+            &view.pr.comment,
+            window,
+            move |this, _, event, window, cx| {
+                if sent(event) {
+                    let result = this.post_comment(window, cx);
+                    this.report(result, cx);
+                }
+            },
+        )
         .detach();
         if view.rev.is_none() {
             cx.spawn(async move |this, cx| {
@@ -836,278 +763,6 @@ impl DiffView {
             None => view.select(0, window, cx),
         }
         view
-    }
-
-    /// Shows the view as pull request `pull`.
-    pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
-        // The reply box stays on its thread, found by id: thread indexes change with the list.
-        let replying = self.replying.and_then(|i| self.thread_id(i).ok());
-        self.replying = replying.and_then(|id| pull.threads.iter().position(|t| t.id == id));
-        if self.replying.is_none() {
-            self.reply_in_panel = false;
-        }
-        // Checks compare against when it changed as read: a change before the first check is
-        // one too.
-        if pull.updated_at.is_some() {
-            self.updated_seen = pull.updated_at.clone();
-        }
-        if self.pull.as_ref().map(|p| &p.head_oid) != Some(&pull.head_oid) {
-            self.committed.clear();
-        }
-        self.pull_files = (pull.files.iter().enumerate())
-            .map(|(at, file)| (file.path.clone(), at))
-            .collect();
-        self.pull = Some(pull);
-        self.full_range = None;
-        self.range_start = None;
-        // Read again (Refresh, a change on GitHub), it stays where it was scrolled to.
-        self.lay_out();
-        window.set_window_title(&self.title());
-        if !self.polling {
-            self.polling = true;
-            cx.spawn_in(window, async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(PULL_POLL).await;
-                    let alive = this.update_in(cx, |this, window, cx| this.poll_pull(window, cx));
-                    if alive.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-        cx.notify();
-    }
-
-    /// Asks GitHub when the pull request last changed, unless the window is in the
-    /// background or a comment is being sent (a read then could show it twice), and passes the
-    /// answer to [`DiffView::polled`]. Failures are ignored: the next check tries again.
-    fn poll_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.pull.as_ref().map(|p| p.id.clone()) else {
-            return;
-        };
-        let busy = self.asking || self.refreshing || self.sending;
-        if id.is_empty() || busy || !window.is_window_active() {
-            return;
-        }
-        self.asking = true;
-        let connect = cx.default_global::<GitHub>().clone();
-        let asked = cx.background_spawn(async move { connect.0()?.pull_updated_at(&id) });
-        cx.spawn_in(window, async move |this, cx| {
-            let asked = asked.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.asking = false;
-                if let Ok(at) = asked {
-                    this.polled(at, window, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Takes GitHub's answer for when the pull request last changed. The baseline is when it
-    /// changed as read, else the first answer. A later one that differs reads the pull request again, unless that would drop
-    /// something the user is in the middle of (a diff limited to some commits, a reply or new
-    /// comment box open, a comment being sent): then the header says it changed, and it is
-    /// read once that ends, or on Refresh.
-    pub fn polled(&mut self, at: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(seen) = self.updated_seen.replace(at.clone()) else {
-            return;
-        };
-        if seen == at {
-            return;
-        }
-        if self.sending {
-            // Asked before a comment went out: the next check, after it, sees the change again.
-            self.updated_seen = Some(seen);
-            return;
-        }
-        if self.holds_refresh() {
-            self.held = true;
-            self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
-            cx.notify();
-        } else {
-            // A read that fails keeps the baseline from before this answer, so the next
-            // check tries again.
-            self.updated_seen = Some(seen);
-            let _ = self.refresh_pull(window, cx);
-        }
-    }
-
-    /// Whether reading the pull request again now would drop something the user is in the
-    /// middle of, or miss a write still running.
-    fn holds_refresh(&self) -> bool {
-        self.full_range.is_some()
-            || self.replying.is_some()
-            || self.drafting.is_some()
-            || self.sending
-            || Rc::strong_count(&self.writes) > 1
-    }
-
-    /// Reads the pull request again when a held change (see [`DiffView::polled`]) is no
-    /// longer held. Runs whenever the view changes.
-    fn release_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.held && !self.refreshing && !self.holds_refresh() {
-            let _ = self.refresh_pull(window, cx);
-        }
-    }
-
-    /// Reads the shown pull request from GitHub again, with its commits, off the UI thread,
-    /// then shows it with [`DiffView::update_pull`]. When it cannot be read, the error is shown
-    /// and the view stays as it was.
-    pub fn refresh_pull(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        if self.refreshing {
-            return Err("the pull request is being read".into());
-        }
-        let (root, url) = (self.repo.root().to_path_buf(), pull.url.clone());
-        self.refreshing = true;
-        self.held = false;
-        let writes = self.writes.get();
-        // What this reads sets the baseline again (or, without it, the next check); a read
-        // that fails keeps the old one, so the next check tries again.
-        let seen = self.updated_seen.take();
-        self.sync_error = None;
-        self.notice = None;
-        cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
-        let loaded =
-            cx.background_spawn(async move { github::load(&root, &url, &mut connect.0()?) });
-        cx.spawn_in(window, async move |this, cx| {
-            let loaded = loaded.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.refreshing = false;
-                // A write ran meanwhile: what was read may be from before it, and would undo
-                // what the view shows of it. Read again once no write runs.
-                if loaded.is_ok() && this.writes.get() != writes {
-                    this.updated_seen = this.updated_seen.take().or(seen);
-                    match Rc::strong_count(&this.writes) > 1 {
-                        true => this.held = true,
-                        false => {
-                            let _ = this.refresh_pull(window, cx);
-                        }
-                    }
-                    cx.notify();
-                    return;
-                }
-                let shown = loaded
-                    .and_then(|loaded| this.update_pull(loaded.pull, loaded.base, window, cx));
-                if let Err(error) = shown {
-                    this.updated_seen = this.updated_seen.take().or(seen);
-                    this.sync_error = Some(format!("could not refresh: {error}"));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        Ok(())
-    }
-
-    /// Shows `pull`, opened again in this view, diffed from `base` to its head. When it was
-    /// read while [`writes_counted`] was another number than `read_at`, or a write of this view
-    /// still runs, it may be missing a write: the pull request is read again instead, or once
-    /// nothing holds that (see [`DiffView::polled`]).
-    pub fn reopen(
-        &mut self,
-        pull: PullRequest,
-        base: String,
-        read_at: Option<u64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let missing = read_at.is_some_and(|at| at != writes_counted(cx));
-        if missing || Rc::strong_count(&self.writes) > 1 {
-            if self.holds_refresh() {
-                self.held = true;
-                self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
-                cx.notify();
-            } else if !self.refreshing {
-                self.refresh_pull(window, cx)?;
-            }
-            return Ok(());
-        }
-        self.base = base;
-        self.rev = Some(pull.head_oid.clone());
-        self.set_pull(pull, window, cx);
-        self.reload(window, cx)
-    }
-
-    /// Shows `pull`, diffed from `base` to its head, in place of the pull request shown,
-    /// keeping the shown file, the reply box (when its thread is still there), and the threads
-    /// open in the conversation. A diff limited to some commits shows all the changes again.
-    pub fn update_pull(
-        &mut self,
-        pull: PullRequest,
-        base: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.base = base;
-        self.rev = Some(pull.head_oid.clone());
-        self.set_pull(pull, window, cx);
-        let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
-        let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
-        self.panel_threads.retain(|id| ids.contains(id));
-        self.reload(window, cx)
-    }
-
-    /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its
-    /// `threads` with the diff rows each is on: in row order, then outdated ones (no rows) by
-    /// their original line. None while the diff is limited to part of the pull request.
-    pub fn threads(&self) -> Vec<(usize, Option<Range<usize>>)> {
-        let Some(pull) = self.pull.as_ref().filter(|_| self.full_range.is_none()) else {
-            return Vec::new();
-        };
-        let path = self.path();
-        let mut threads: Vec<_> = pull
-            .threads
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| Path::new(&t.path) == path)
-            .map(|(i, t)| (i, self.thread_rows(t)))
-            .collect();
-        threads.sort_by_key(|(i, rows)| {
-            let original = pull.threads[*i].original_line;
-            (rows.is_none(), rows.as_ref().map(|r| r.start), original)
-        });
-        threads
-    }
-
-    /// The rows of the shown diff thread `thread` is on, unless it is outdated.
-    fn thread_rows(&self, thread: &ReviewThread) -> Option<Range<usize>> {
-        let row_of = |line: u64, side: Side| {
-            let line = line as usize;
-            self.diff.rows.iter().position(|row| match (side, row) {
-                (Side::Right, Row::Same { new, .. } | Row::Added { new }) => *new == line,
-                (Side::Left, Row::Same { old, .. } | Row::Removed { old }) => *old == line,
-                _ => false,
-            })
-        };
-        let end = row_of(thread.line?, thread.side)?;
-        // The first line is in the old version when the thread starts on a removed line.
-        let start_side = thread.start_side.unwrap_or(thread.side);
-        let start = (thread.start_line)
-            .and_then(|line| row_of(line, start_side))
-            .unwrap_or(end)
-            .min(end);
-        Some(start..end + 1)
-    }
-
-    /// Moves the cursor to the first line of thread `index` of the pull request, when it is on
-    /// the shown file and not outdated.
-    pub fn show_thread(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self
-            .threads()
-            .into_iter()
-            .find(|(i, _)| *i == index)
-            .and_then(|(_, rows)| rows);
-        if let Some(rows) = rows {
-            self.move_to(rows.start, window, cx);
-        }
     }
 
     /// Lists the shown diff's rows with the threads after the rows they end on, scrolled to the
@@ -2159,10 +1814,10 @@ impl DiffView {
     /// review summary box, the new comment box (open or not), or the conversation's comment box.
     pub fn has_unsent(&self, cx: &App) -> bool {
         let written = |state: &Entity<TextareaState>| !state.read(cx).value().trim().is_empty();
-        (self.replying.is_some() && written(&self.reply))
+        (self.pr.replying.is_some() && written(&self.pr.reply))
             || written(&self.draft)
-            || (self.finishing && written(&self.summary))
-            || written(&self.comment)
+            || (self.pr.finishing && written(&self.pr.summary))
+            || written(&self.pr.comment)
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
@@ -2206,7 +1861,8 @@ impl DiffView {
             .iter()
             .enumerate()
             .filter(|(_, f)| {
-                let unviewed = !self.unviewed_only || self.viewed(&f.path) != Some(Viewed::Viewed);
+                let unviewed =
+                    !self.pr.unviewed_only || self.viewed(&f.path) != Some(Viewed::Viewed);
                 unviewed && filter_matches(&filter, &f.path)
             })
             .map(|(i, _)| i)
@@ -2490,718 +2146,6 @@ impl DiffView {
             Some(pull) => format!("detente: #{} {}", pull.number, pull.title),
             None => format!("detente: {} {}", self.path().display(), self.revs()),
         }
-    }
-
-    /// Whether the user marked file `path` viewed on GitHub, for a pull request.
-    pub fn viewed(&self, path: &Path) -> Option<Viewed> {
-        let pull = self.pull.as_ref()?;
-        let path = path.to_str()?;
-        // Asked for every listed file on every frame: by the index, checked, else searched.
-        let indexed = (self.pull_files.get(path))
-            .and_then(|at| pull.files.get(*at))
-            .filter(|f| f.path == path);
-        indexed
-            .or_else(|| pull.files.iter().find(|f| f.path == path))
-            .map(|f| f.viewed)
-    }
-
-    /// The pull request's review progress (REVIEW-3): files viewed of the files listed, and
-    /// their changed lines of all changed lines.
-    pub fn progress(&self) -> Option<Progress> {
-        self.pull.as_ref()?;
-        let mut progress = Progress::default();
-        for file in &self.files {
-            let lines = file.additions + file.deletions;
-            progress.files += 1;
-            progress.lines += lines;
-            if self.viewed(&file.path) == Some(Viewed::Viewed) {
-                progress.viewed_files += 1;
-                progress.viewed_lines += lines;
-            }
-        }
-        Some(progress)
-    }
-
-    /// Marks file `path` of the pull request viewed, or not, here and then on GitHub. When
-    /// GitHub refuses, the file goes back to how it was and the error is shown.
-    pub fn set_viewed(
-        &mut self,
-        path: &Path,
-        viewed: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let shown = path.display().to_string();
-        let pull = self.pull.as_mut().ok_or("not a pull request")?;
-        let file = pull
-            .files
-            .iter_mut()
-            .find(|f| f.path == shown)
-            .ok_or(format!("{shown} is not a file of the pull request"))?;
-        let was = file.viewed;
-        let now = if viewed {
-            Viewed::Viewed
-        } else {
-            Viewed::Unviewed
-        };
-        if was == now {
-            return Ok(());
-        }
-        file.viewed = now;
-        self.sync_error = None;
-        cx.notify();
-        let (connect, writing) = writer(&self.writes, cx);
-        let id = pull.id.clone();
-        let path = shown.clone();
-        let sent = cx.background_spawn(async move { connect.0()?.set_viewed(&id, &path, viewed) });
-        let number = pull.number;
-        cx.spawn(async move |this, cx| {
-            let sent = sent.await;
-            // The write is done: a refresh held for it can run (see `DiffView::writes`).
-            drop(writing);
-            let Err(error) = sent else {
-                let did = Did::Viewed { number, viewed };
-                let path = Some(PathBuf::from(&shown));
-                let _ = this.update(cx, |_, cx| {
-                    cx.emit(UserDid { path, did });
-                    // A refresh held for the write runs now.
-                    cx.notify();
-                });
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                let file = this
-                    .pull
-                    .as_mut()
-                    .and_then(|p| p.files.iter_mut().find(|f| f.path == shown));
-                if let Some(file) = file.filter(|f| f.viewed == now) {
-                    file.viewed = was;
-                }
-                this.sync_error = Some(format!("{shown}: {error}"));
-                cx.notify();
-            });
-        })
-        .detach();
-        Ok(())
-    }
-
-    /// Marks the shown file viewed, or unviewed when it is.
-    pub fn toggle_viewed(&mut self, cx: &mut Context<Self>) {
-        let path = self.path().to_path_buf();
-        let viewed = self.viewed(&path) == Some(Viewed::Viewed);
-        if let Err(error) = self.set_viewed(&path, !viewed, cx) {
-            self.sync_error = Some(error);
-            cx.notify();
-        }
-    }
-
-    /// The node id of thread `index` of the pull request.
-    fn thread_id(&self, index: usize) -> Result<String, String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        let thread = pull
-            .threads
-            .get(index)
-            .ok_or(format!("no review thread {index}"))?;
-        Ok(thread.id.clone())
-    }
-
-    /// Whether thread `index` of the pull request shows one line: resolved, not expanded, and
-    /// not being replied to.
-    pub fn collapsed(&self, index: usize) -> bool {
-        self.pull
-            .as_ref()
-            .and_then(|p| p.threads.get(index))
-            .is_some_and(|t| t.resolved && !self.expanded.contains(&t.id))
-            && self.replying != Some(index)
-    }
-
-    /// Shows resolved thread `index` in full, or collapses it again.
-    pub fn toggle_thread(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
-        let id = self.thread_id(index)?;
-        if !self.expanded.remove(&id) {
-            self.expanded.insert(id);
-        }
-        self.lay_out();
-        cx.notify();
-        Ok(())
-    }
-
-    /// Whether a write to GitHub from this view is still running.
-    pub fn writing(&self) -> bool {
-        Rc::strong_count(&self.writes) > 1
-    }
-
-    /// The index of the pull request's thread with node id `id`.
-    pub fn thread_index(&self, id: &str) -> Result<usize, String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        pull.threads
-            .iter()
-            .position(|thread| thread.id == id)
-            .ok_or(format!(
-                "pull request #{} has no review thread {id}",
-                pull.number
-            ))
-    }
-
-    /// Resolves thread `index` of the pull request, or unresolves it, here and then on GitHub,
-    /// as the user. When GitHub refuses, the thread goes back to how it was and the error is
-    /// shown.
-    pub fn set_resolved(
-        &mut self,
-        index: usize,
-        resolved: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let done = self.resolve(index, resolved, cx)?;
-        cx.spawn(async move |this, cx| {
-            if let Some(done) = done.await {
-                let _ = this.update(cx, |_, cx| cx.emit(done));
-            }
-        })
-        .detach();
-        Ok(())
-    }
-
-    /// Resolves thread `index` of the pull request, or unresolves it, as
-    /// [`Self::set_resolved`] does. The task ends with what was done once GitHub has it, and
-    /// with `None` when the thread already was so or GitHub refused.
-    pub fn resolve(
-        &mut self,
-        index: usize,
-        resolved: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<Task<Option<UserDid>>, String> {
-        let id = self.thread_id(index)?;
-        let pull = self.pull.as_mut().ok_or("not a pull request")?;
-        let number = pull.number;
-        let thread = &mut pull.threads[index];
-        if thread.resolved == resolved {
-            return Ok(Task::ready(None));
-        }
-        thread.resolved = resolved;
-        let done = UserDid {
-            path: Some(PathBuf::from(&thread.path)),
-            did: Did::Resolved {
-                number,
-                lines: thread_lines(thread),
-                resolved,
-            },
-        };
-        // A thread resolved here collapses.
-        self.expanded.remove(&id);
-        self.lay_out();
-        self.sync_error = None;
-        cx.notify();
-        let (connect, writing) = writer(&self.writes, cx);
-        let thread = id.clone();
-        let sent = cx.background_spawn(async move { connect.0()?.set_resolved(&thread, resolved) });
-        Ok(cx.spawn(async move |this, cx| {
-            let sent = sent.await;
-            // The write is done: a refresh held for it can run (see `DiffView::writes`).
-            drop(writing);
-            let Err(error) = sent else {
-                // A refresh held for the write runs now.
-                let _ = this.update(cx, |_, cx| cx.notify());
-                return Some(done);
-            };
-            let _ = this.update(cx, |this, cx| {
-                let thread = this
-                    .pull
-                    .as_mut()
-                    .and_then(|p| p.threads.iter_mut().find(|t| t.id == id));
-                if let Some(thread) = thread.filter(|t| t.resolved == resolved) {
-                    thread.resolved = !resolved;
-                }
-                this.lay_out();
-                let verb = if resolved { "resolve" } else { "unresolve" };
-                this.sync_error = Some(format!("could not {verb} the thread: {error}"));
-                cx.notify();
-            });
-            None
-        }))
-    }
-
-    /// The suggested change in comment `comment` of thread `index`, when it can be committed:
-    /// the thread is on the new lines only (not starting on removed ones), current, and not
-    /// resolved.
-    pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
-        let pull = self.pull.as_ref().filter(|p| p.state == PullState::Open)?;
-        let thread = pull.threads.get(index)?;
-        let new_only = thread.side == Side::Right && thread.start_side.is_none();
-        if !new_only || thread.outdated || thread.resolved {
-            return None;
-        }
-        thread.line?;
-        github::suggestion(&thread.comments.get(comment)?.body)
-    }
-
-    /// Commits the suggested change in comment `comment` of thread `index` to the pull
-    /// request's head branch on GitHub (REVIEW-4). The file is read at the head shown here and
-    /// the commit expects that head, so it fails if the branch has moved since. Once GitHub has
-    /// it, the notice names the commit; when GitHub refuses, the error is shown.
-    pub fn commit_suggestion(
-        &mut self,
-        index: usize,
-        comment: usize,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let pull = self.pull.as_ref().ok_or("not a pull request")?;
-        // A commit to a merged or closed one's branch would not reach its base.
-        match pull.state {
-            PullState::Open => {}
-            PullState::Merged => return Err("the pull request is merged".into()),
-            PullState::Closed => return Err("the pull request is closed".into()),
-        }
-        let thread = pull
-            .threads
-            .get(index)
-            .ok_or_else(|| format!("no review thread {index}"))?;
-        let id = thread
-            .comments
-            .get(comment)
-            .ok_or_else(|| format!("no comment {comment} in the thread"))?
-            .id
-            .clone();
-        let suggested = self
-            .suggestion(index, comment)
-            .ok_or("the comment has no suggestion that can be committed")?;
-        if !self.committed.is_empty() {
-            return Err(
-                "a suggestion was committed: open the pull request again to commit another".into(),
-            );
-        }
-        let repository = pull
-            .head_repository
-            .clone()
-            .ok_or("the pull request's head repository is gone")?;
-        let end = thread.line.unwrap_or_default();
-        let start = thread.start_on_side().unwrap_or(end);
-        let path = thread.path.clone();
-        let text = self
-            .repo
-            .read(Some(&pull.head_oid), Path::new(&path))
-            .map_err(|e| e.to_string())?;
-        let changed = github::apply_suggestion(&text, start, end, &suggested)?;
-        if changed == text {
-            return Err("the file already has the suggestion".into());
-        }
-        let (branch, head) = (pull.head_ref.clone(), pull.head_oid.clone());
-        self.committed.insert(id.clone(), None);
-        self.sync_error = None;
-        self.notice = None;
-        cx.notify();
-        let (connect, writing) = writer(&self.writes, cx);
-        let sent = cx.background_spawn(async move {
-            connect.0()?.commit_file(
-                &repository,
-                &branch,
-                &head,
-                &path,
-                changed.as_bytes(),
-                "Apply suggestion from code review",
-            )
-        });
-        cx.spawn(async move |this, cx| {
-            let result = sent.await;
-            // The write is done: a refresh held for it can run (see `DiffView::writes`).
-            drop(writing);
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(oid) => {
-                        let short = oid.get(..7).unwrap_or(&oid).to_owned();
-                        this.notice = Some(format!(
-                            "committed the suggestion as {short}; open the pull request again to see it"
-                        ));
-                        this.committed.insert(id, Some(oid));
-                    }
-                    Err(error) => {
-                        this.committed.remove(&id);
-                        this.sync_error = Some(format!("could not commit the suggestion: {error}"));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        Ok(())
-    }
-
-    /// Opens the reply box on thread `index` of the pull request, under its lines, or closes it
-    /// with `None`.
-    pub fn open_reply(
-        &mut self,
-        index: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.open_reply_in(index, false, window, cx)
-    }
-
-    /// Opens the reply box on thread `index` of the pull request in the conversation panel's
-    /// list of threads, opening the thread there, or closes it with `None` (REVIEW-5).
-    pub fn open_panel_reply(
-        &mut self,
-        index: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        if let Some(index) = index {
-            let id = self.thread_id(index)?;
-            self.panel_threads.insert(id);
-        }
-        self.open_reply_in(index, true, window, cx)
-    }
-
-    fn open_reply_in(
-        &mut self,
-        index: Option<usize>,
-        panel: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        if let Some(index) = index {
-            self.thread_id(index)?;
-        }
-        if self.replying != index {
-            self.reply
-                .update(cx, |state, cx| state.set_value("", window, cx));
-        }
-        self.replying = index;
-        self.reply_in_panel = panel && index.is_some();
-        self.lay_out();
-        match index {
-            Some(_) if panel => self.reply.update(cx, |state, cx| state.focus(window, cx)),
-            Some(index) => {
-                let item = self.items.iter().position(|item| match item {
-                    Item::Threads(threads) | Item::Outdated(threads) => threads.contains(&index),
-                    Item::Row(_)
-                    | Item::Fold(_)
-                    | Item::Draft
-                    | Item::Notes(_)
-                    | Item::ForAgent(_)
-                    | Item::Pair(..) => false,
-                });
-                if let Some(item) = item {
-                    self.reveal_item_later(item, window);
-                }
-                self.reply.update(cx, |state, cx| state.focus(window, cx));
-            }
-            None => window.focus(&self.focus, cx),
-        }
-        cx.notify();
-        Ok(())
-    }
-
-    /// The text written in the reply box.
-    pub fn reply_text(&self, cx: &App) -> String {
-        self.reply.read(cx).value().to_string()
-    }
-
-    /// Sets the text of the reply box.
-    pub fn set_reply_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.reply
-            .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
-    }
-
-    /// Sends the reply box's text as a reply to its thread: at once, or in the pending review
-    /// when `in_review` (starting one when there is none). Once GitHub has it, the comment
-    /// shows in the thread and, unless more was typed meanwhile, the box closes and the diff
-    /// has the focus again; when GitHub refuses, the box keeps the text and the error is shown.
-    pub fn send_reply(
-        &mut self,
-        in_review: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let index = self.replying.ok_or("no reply is open")?;
-        let sent_body = self.reply_text(cx).trim().to_owned();
-        let done = self.reply(index, &sent_body, in_review, cx)?;
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(done) = done.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                cx.emit(done);
-                // Closed only while it holds what was posted: text typed while it was sent
-                // stays, in the box still open.
-                if this.replying == Some(index) && this.reply_text(cx).trim() == sent_body {
-                    this.replying = None;
-                    this.reply_in_panel = false;
-                    this.reply
-                        .update(cx, |state, cx| state.set_value("", window, cx));
-                    this.refocus(window, cx);
-                    this.lay_out();
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        Ok(())
-    }
-
-    /// Sends `body` as a reply to thread `index`: at once, or in the pending review when
-    /// `in_review` (starting one when there is none). Once GitHub has it, the comment shows in
-    /// the thread and the task ends with what was done; when GitHub refuses, the error is
-    /// shown and the task ends with `None`.
-    pub fn reply(
-        &mut self,
-        index: usize,
-        body: &str,
-        in_review: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<Task<Option<UserDid>>, String> {
-        let id = self.thread_id(index)?;
-        let body = body.trim().to_owned();
-        if body.is_empty() {
-            return Err("the reply is empty".into());
-        }
-        let (pull, review) = self.review_target()?;
-        self.sending = true;
-        self.sync_error = None;
-        self.notice = None;
-        cx.notify();
-        let (connect, writing) = writer(&self.writes, cx);
-        let thread = id.clone();
-        let sent = cx.background_spawn(async move {
-            if in_review {
-                review::send_in_review(connect, &pull, review, |client, review| {
-                    client.reply(&thread, &body, Some(review))
-                })
-            } else {
-                (
-                    None,
-                    connect.0().and_then(|mut c| c.reply(&thread, &body, None)),
-                )
-            }
-        });
-        Ok(cx.spawn(async move |this, cx| {
-            let (review, result) = sent.await;
-            // The write is done: a refresh held for it can run (see `DiffView::writes`).
-            drop(writing);
-            this.update(cx, |this, cx| {
-                this.sending = false;
-                this.set_pending_review(review);
-                let done = match result {
-                    Ok(comment) => {
-                        let number = this.pull.as_ref().map_or(0, |p| p.number);
-                        let thread = this
-                            .pull
-                            .as_mut()
-                            .and_then(|p| p.threads.iter_mut().find(|t| t.id == id));
-                        let (path, lines) = match thread {
-                            Some(thread) => {
-                                thread.comments.push(comment);
-                                (Some(PathBuf::from(&thread.path)), thread_lines(thread))
-                            }
-                            None => (None, None),
-                        };
-                        this.lay_out();
-                        Some(UserDid {
-                            path,
-                            did: Did::Replied { number, lines },
-                        })
-                    }
-                    Err(error) => {
-                        this.sync_error = Some(format!("could not reply: {error}"));
-                        None
-                    }
-                };
-                cx.notify();
-                done
-            })
-            .ok()
-            .flatten()
-        }))
-    }
-
-    /// The pull request's title, state, and branches.
-    fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
-        let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
-        let conversation = self.conversation_button(pull, cx);
-        let threads_button = self.threads_button(pull, cx);
-        let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
-        let (state, color, state_icon) = match (pull.state, pull.draft) {
-            (PullState::Open, true) => ("draft", muted, IconName::GitPullRequestDraft),
-            (PullState::Open, false) => ("open", theme.success, IconName::GitPullRequest),
-            (PullState::Merged, _) => ("merged", theme.info, IconName::GitMerge),
-            (PullState::Closed, _) => ("closed", theme.red, IconName::GitPullRequestClosed),
-        };
-        let author = pull.author.as_deref().unwrap_or("ghost");
-        let (success, red, fg) = (theme.success, theme.red, theme.foreground);
-        // `author  head -> base  N files +a -d`
-        let summary = h_flex()
-            .min_w_0()
-            .gap_2()
-            .overflow_hidden()
-            .child(div().flex_none().text_color(fg).child(author.to_owned()))
-            .child(crate::chrome::chip(pull.head_ref.clone(), muted))
-            .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
-            .child(crate::chrome::chip(pull.base_ref.clone(), muted))
-            .child(
-                div()
-                    .flex_none()
-                    .child(format!("{} files", pull.files.len())),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(success)
-                    .child(format!("+{}", pull.additions)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(red)
-                    .child(format!("-{}", pull.deletions)),
-            );
-        // While limited: what is shown and All changes; else Since my review, when there is a
-        // review of an older head.
-        let range = if self.full_range.is_some() {
-            Some(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_color(theme.warning)
-                            .child(format!("showing {}", self.revs())),
-                    )
-                    .child(
-                        Button::new("all-changes")
-                            .ghost()
-                            .xsmall()
-                            .label("All changes")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let result = this.limit(None, window, cx);
-                                this.report(result, cx);
-                            })),
-                    ),
-            )
-        } else {
-            pull.reviewed_oid
-                .as_ref()
-                .filter(|oid| **oid != pull.head_oid)
-                .map(|_| {
-                    h_flex().child(
-                        Button::new("since-review")
-                            .ghost()
-                            .xsmall()
-                            .label("Since my review")
-                            .tooltip("Changes from the commit you last reviewed to the head")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let result = this.since_review(window, cx);
-                                this.report(result, cx);
-                            })),
-                    )
-                })
-        };
-        let url = pull.url.clone();
-        let github = Button::new("open-on-github")
-            .ghost()
-            .small()
-            .icon(IconName::ExternalLink)
-            .tooltip(format!("Open {url}"))
-            .on_click(move |_, _, cx| cx.open_url(&url));
-        let refresh = Button::new("refresh-pull")
-            .ghost()
-            .small()
-            .icon(IconName::RefreshCw)
-            .loading(self.refreshing)
-            .disabled(self.refreshing)
-            .tooltip("Read the pull request again (F5)")
-            .on_click(cx.listener(|this, _, window, cx| {
-                let result = this.refresh_pull(window, cx);
-                this.report(result, cx);
-            }));
-        v_flex()
-            .border_b_1()
-            .border_color(border)
-            // The title has its own line, so the buttons do not cut it short.
-            .child(
-                h_flex()
-                    .gap_2()
-                    .px_3()
-                    .pt_2()
-                    .pb_1()
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_1()
-                            .px(px(6.))
-                            .py(px(1.))
-                            .rounded_full()
-                            .bg(color.opacity(0.15))
-                            .text_color(color)
-                            .text_xs()
-                            .child(Icon::from(state_icon).xsmall())
-                            .child(state),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(muted)
-                                    .child(format!("#{}", pull.number)),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_semibold()
-                                    .child(pull.title.clone()),
-                            ),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_x_2()
-                    .px_3()
-                    .pb_2()
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w(px(200.))
-                            .gap_2()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(summary),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_0p5()
-                            .child(threads_button)
-                            .child(conversation)
-                            .child(refresh)
-                            .child(github)
-                            .child(review),
-                    ),
-            )
-            // Its own line, so it is not cut short.
-            .children(range.map(|range| range.px_3().pb_2().text_sm()))
-            .children(self.sync_error.clone().map(|error| {
-                div()
-                    .px_3()
-                    .pb_2()
-                    .text_sm()
-                    .text_color(theme.red)
-                    .child(error)
-            }))
-            .children(self.notice.clone().map(|notice| {
-                div()
-                    .px_3()
-                    .pb_2()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(notice)
-            }))
-            .children(finish)
-            .into_any_element()
     }
 
     /// The runs of removed or added rows, in order: each run's rows and change.
@@ -3841,7 +2785,7 @@ impl DiffView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if let Err(error) = this.set_viewed(&path, !viewed, cx) {
-                        this.sync_error = Some(error);
+                        this.pr.sync_error = Some(error);
                         cx.notify();
                     }
                 }))
@@ -3930,318 +2874,6 @@ impl DiffView {
             }))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.select_later(i, false, window, cx)),
-            )
-            .into_any_element()
-    }
-
-    /// Review thread `i` of the pull request: its lines, whether it is resolved or outdated,
-    /// and its comments.
-    fn thread_card(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(thread) = self.pull.as_ref().and_then(|p| p.threads.get(i)) else {
-            return div().into_any_element();
-        };
-        let rows = self.thread_rows(thread);
-        let at = self.cursor;
-        let theme = cx.theme();
-        let (muted, border, active, info, bg, warning) = (
-            theme.muted_foreground,
-            theme.border,
-            theme.list_active,
-            theme.info,
-            theme.background,
-            theme.warning,
-        );
-        {
-            let line = |l: Option<u64>| l.map_or("?".into(), |l| l.to_string());
-            let old = |side: Side| match side {
-                Side::Left => "old ",
-                Side::Right => "",
-            };
-            let side = old(thread.side);
-            let lines = match (thread.start_line, thread.line) {
-                (Some(start), Some(end)) if thread.start_side.is_some() => {
-                    let start_side = old(thread.start_side.unwrap_or(thread.side));
-                    format!("{start_side}line {start} to {side}line {end}")
-                }
-                (Some(start), Some(end)) if start != end => format!("{side}lines {start}-{end}"),
-                (_, Some(end)) => format!("{side}line {end}"),
-                (_, None) => format!("was {side}line {}", line(thread.original_line)),
-            };
-            let (success, fg) = (theme.success, theme.foreground);
-            let tags = || {
-                [
-                    thread
-                        .outdated
-                        .then(|| crate::chrome::chip("outdated", warning)),
-                    thread
-                        .resolved
-                        .then(|| crate::chrome::chip("resolved", success)),
-                ]
-                .into_iter()
-                .flatten()
-            };
-            let here = rows.as_ref().is_some_and(|r| r.contains(&at));
-            let toggle = thread.resolved.then(|| {
-                let collapsed = self.collapsed(i);
-                Button::new(("toggle-thread", i))
-                    .ghost()
-                    .xsmall()
-                    .icon(if collapsed {
-                        IconName::ChevronsUpDown
-                    } else {
-                        IconName::ChevronsDownUp
-                    })
-                    .tooltip(if collapsed {
-                        "Show the thread"
-                    } else {
-                        "Hide the thread"
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        let result = this.toggle_thread(i, cx);
-                        this.report(result, cx);
-                    }))
-            });
-            if self.collapsed(i) {
-                // One line: where, the tags, the first comment's author, and the comment count.
-                let first = thread.comments.first();
-                let author = first
-                    .and_then(|c| c.author.clone())
-                    .unwrap_or("ghost".into());
-                let count = match thread.comments.len() {
-                    1 => "1 comment".to_string(),
-                    n => format!("{n} comments"),
-                };
-                return h_flex()
-                    .id(("thread", i))
-                    .w_full()
-                    .max_w(px(720.))
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .border_1()
-                    .rounded_md()
-                    .bg(bg)
-                    .border_color(if here { info } else { border })
-                    .when(here, |d| d.bg(active))
-                    .opacity(0.7)
-                    .items_center()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(Icon::new(IconName::MessageSquare).xsmall())
-                    .child(div().flex_none().child(lines))
-                    .children(tags())
-                    .child(crate::chrome::avatar(&author))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("{author}   {count}")),
-                    )
-                    .children(toggle.map(|t| div().flex_none().child(t)))
-                    .when(rows.is_some(), |d| {
-                        d.cursor_pointer().on_click(
-                            cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
-                        )
-                    })
-                    .into_any_element();
-            }
-            let comments: Vec<_> = thread
-                .comments
-                .iter()
-                .enumerate()
-                .map(|(j, comment)| {
-                    let commit = self
-                        .suggestion(i, j)
-                        .map(|_| self.commit_button(i, j, &comment.id, cx));
-                    let author = comment.author.clone().unwrap_or("ghost".into());
-                    v_flex()
-                        .gap_1()
-                        .when(j > 0, |d| d.pt_2().border_t_1().border_color(border))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .text_xs()
-                                .child(crate::chrome::avatar(&author))
-                                .child(div().font_semibold().text_color(fg).child(author))
-                                .when(comment.pending, |d| {
-                                    d.child(crate::chrome::chip("pending", warning))
-                                }),
-                        )
-                        .child(
-                            v_flex()
-                                .pl(px(26.))
-                                .gap_1()
-                                .child(crate::chrome::web_links(
-                                    TextView::markdown(
-                                        ("thread-comment", i * 1000 + j),
-                                        review::shown_body(&comment.body),
-                                    ),
-                                    self.pull.as_ref().map(|p| p.url.clone()),
-                                ))
-                                .children(commit),
-                        )
-                })
-                .collect();
-            v_flex()
-                .id(("thread", i))
-                .w_full()
-                .max_w(px(720.))
-                .gap_2()
-                .p_2()
-                .border_1()
-                .rounded_md()
-                .bg(bg)
-                .border_color(if here { info } else { border })
-                .when(here, |d| d.bg(active))
-                .when(rows.is_none() || thread.resolved, |d| d.opacity(0.7))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(Icon::new(IconName::MessageSquare).xsmall())
-                        .child(lines)
-                        .children(tags())
-                        .child(div().flex_1())
-                        .children(toggle),
-                )
-                .children(comments)
-                .child(self.thread_actions(i, thread.resolved, false, cx))
-                .when(rows.is_some(), |d| {
-                    d.cursor_pointer().on_click(
-                        cx.listener(move |this, _, window, cx| this.show_thread(i, window, cx)),
-                    )
-                })
-                .into_any_element()
-        }
-    }
-}
-
-impl DiffView {
-    /// The button committing the suggestion in comment `j` of thread `i`, or what became of it.
-    fn commit_button(&self, i: usize, j: usize, id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let (label, done) = match self.committed.get(id) {
-            Some(Some(_)) => ("Committed", true),
-            Some(None) => ("Committing...", true),
-            None => ("Commit suggestion", false),
-        };
-        h_flex()
-            .child(
-                Button::new(("commit-suggestion", i * 1000 + j))
-                    .ghost()
-                    .small()
-                    .label(label)
-                    .disabled(done)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let result = this.commit_suggestion(i, j, cx);
-                        this.report(result, cx);
-                    })),
-            )
-            .into_any_element()
-    }
-
-    /// Thread `i`'s reply box when it is open here (in the conversation panel when `panel`,
-    /// else under the thread's lines), else its Reply button, and its Resolve or Unresolve
-    /// button.
-    pub(super) fn thread_actions(
-        &self,
-        i: usize,
-        resolved: bool,
-        panel: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let resolve = Button::new(("resolve", i))
-            .ghost()
-            .small()
-            .icon(if resolved {
-                IconName::Undo2
-            } else {
-                IconName::Check
-            })
-            .label(if resolved { "Unresolve" } else { "Resolve" })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                if let Err(error) = this.set_resolved(i, !resolved, cx) {
-                    this.sync_error = Some(error);
-                    cx.notify();
-                }
-            }));
-        if self.replying != Some(i) || self.reply_in_panel != panel {
-            let reply = Button::new(("reply", i))
-                .ghost()
-                .small()
-                .icon(IconName::Reply)
-                .label("Reply")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    let result = if panel {
-                        this.open_panel_reply(Some(i), window, cx)
-                    } else {
-                        this.open_reply(Some(i), window, cx)
-                    };
-                    this.report(result, cx);
-                }));
-            return h_flex()
-                .flex_wrap()
-                .gap_1()
-                .child(reply)
-                .child(resolve)
-                .into_any_element();
-        }
-        let in_review = self
-            .pull
-            .as_ref()
-            .is_some_and(|p| p.pending_review.is_some());
-        let sending = self.sending;
-        let send =
-            |id: &'static str, label: &'static str, in_review: bool, cx: &mut Context<Self>| {
-                Button::new((id, i))
-                    .small()
-                    .label(if sending { "Sending..." } else { label })
-                    .disabled(sending)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let result = this.send_reply(in_review, window, cx);
-                        this.report(result, cx);
-                    }))
-            };
-        // With a review pending, adding to it leads.
-        let (now, review) = (
-            send("send-reply", "Reply now", false, cx),
-            send("add-reply", "Add to review", true, cx),
-        );
-        let (now, review) = if in_review {
-            (now.ghost(), review.primary())
-        } else {
-            (now.primary(), review.ghost())
-        };
-        let cancel = Button::new(("cancel-reply", i))
-            .ghost()
-            .small()
-            .label("Cancel")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let result = this.open_reply(None, window, cx);
-                this.report(result, cx);
-            }));
-        let buttons = if in_review {
-            h_flex().flex_wrap().gap_2().child(review).child(now)
-        } else {
-            h_flex().flex_wrap().gap_2().child(now).child(review)
-        };
-        v_flex()
-            .gap_2()
-            .child(Textarea::new(&self.reply))
-            .child(
-                buttons
-                    .items_center()
-                    .child(cancel)
-                    .child(resolve)
-                    .child(crate::chrome::send_hint(cx)),
             )
             .into_any_element()
     }
@@ -4608,7 +3240,7 @@ impl DiffView {
         });
         let (success, track) = (cx.theme().success, cx.theme().border);
         let tree = self.tree;
-        let unviewed_only = self.unviewed_only;
+        let unviewed_only = self.pr.unviewed_only;
         let progress = v_flex()
             .child(
                 h_flex()
@@ -4641,7 +3273,7 @@ impl DiffView {
                                 .selected(unviewed_only)
                                 .tooltip("Only files not viewed")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.unviewed_only = !this.unviewed_only;
+                                    this.pr.unviewed_only = !this.pr.unviewed_only;
                                     cx.notify();
                                 })),
                         )

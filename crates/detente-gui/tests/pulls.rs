@@ -188,7 +188,7 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
                 viewed,
                 diff.pull.as_ref().unwrap().title.clone(),
                 // The conversation, holding the description, opens with it.
-                diff.conversation,
+                diff.pr.conversation,
                 diff.title(),
             )
         })
@@ -417,7 +417,7 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
         vcx.update(|_, cx| {
             let diff = diff.read(cx);
             let viewed = ["a.rs", "b.rs"].map(|p| diff.viewed(Path::new(p)).unwrap());
-            (viewed, diff.sync_error.clone())
+            (viewed, diff.pr.sync_error.clone())
         })
     };
 
@@ -439,7 +439,7 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
     let unviewed = |vcx: &mut VisualTestContext, on| {
         vcx.update(|_, cx| {
             diff.update(cx, |d, cx| {
-                d.unviewed_only = on;
+                d.pr.unviewed_only = on;
                 d.listed(cx)
             })
         })
@@ -541,7 +541,7 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
                 .iter()
                 .map(|t| t.comments.iter().map(|c| c.body.clone()).collect())
                 .collect();
-            (resolved, comments, d.replying, d.sync_error.clone())
+            (resolved, comments, d.pr.replying, d.pr.sync_error.clone())
         })
     };
 
@@ -830,7 +830,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         vcx.run_until_parked();
         vcx.update(|_, cx| {
             let d = diff.read(cx);
-            (d.sync_error.clone(), d.notice.clone())
+            (d.pr.sync_error.clone(), d.notice.clone())
         })
     };
 
@@ -842,7 +842,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     assert!(error.unwrap().starts_with("could not refresh"));
     assert_eq!(notice, None);
     // It failed, so the baseline stays: the same answer reads it again.
-    vcx.update(|_, cx| diff.update(cx, |d, _| d.sync_error = None));
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pr.sync_error = None));
     let (error, _) = polled(vcx, "T2");
     assert!(
         error.unwrap().starts_with("could not refresh"),
@@ -851,18 +851,18 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     assert_eq!(polled(vcx, "T3").1, None);
 
     // With a reply box open, it only says so.
-    vcx.update(|_, cx| diff.update(cx, |d, _| d.replying = Some(0)));
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pr.replying = Some(0)));
     let (_, notice) = polled(vcx, "T4");
     assert_eq!(
         notice.as_deref(),
         Some("the pull request changed on GitHub; Refresh reads it")
     );
-    assert!(!vcx.update(|_, cx| diff.read(cx).refreshing), "not read");
+    assert!(!vcx.update(|_, cx| diff.read(cx).pr.refreshing), "not read");
 
     // So does a new comment box: reading the pull request again would close it.
     vcx.update(|_, cx| {
         diff.update(cx, |d, _| {
-            d.replying = None;
+            d.pr.replying = None;
             d.drafting = Some(0..1);
             d.notice = None;
         })
@@ -874,7 +874,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     );
     vcx.update(|_, cx| {
         let d = diff.read(cx);
-        assert!(!d.refreshing, "not read");
+        assert!(!d.pr.refreshing, "not read");
         assert_eq!(d.drafting, Some(0..1), "still open");
     });
 
@@ -883,7 +883,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         diff.update(cx, |d, _| {
             d.drafting = None;
             d.sending = true;
-            d.sync_error = None;
+            d.pr.sync_error = None;
             d.notice = None;
         })
     });
@@ -899,24 +899,24 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     assert_eq!(polled(vcx, "T7").1, None, "the baseline again");
     vcx.update(|_, cx| {
         diff.update(cx, |d, _| {
-            d.replying = Some(0);
-            d.sync_error = None;
+            d.pr.replying = Some(0);
+            d.pr.sync_error = None;
         })
     });
     assert!(polled(vcx, "T8").1.is_some());
-    assert!(vcx.update(|_, cx| diff.read(cx).held));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.held));
     vcx.update(|_, cx| {
         diff.update(cx, |d, cx| {
-            d.replying = None;
+            d.pr.replying = None;
             cx.notify();
         })
     });
     vcx.run_until_parked();
     vcx.update(|_, cx| {
         let d = diff.read(cx);
-        assert!(!d.held);
+        assert!(!d.pr.held);
         assert!(
-            d.sync_error
+            d.pr.sync_error
                 .as_deref()
                 .unwrap()
                 .starts_with("could not refresh"),
@@ -928,20 +928,20 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     // miss the write and undo what the view shows of it; once the write is done, it is read.
     vcx.update(|window, cx| {
         diff.update(cx, |d, cx| {
-            d.sync_error = None;
+            d.pr.sync_error = None;
             let pull = d.pull.as_ref().unwrap();
             let file = pull.files.iter().find(|f| f.path == "a.rs").unwrap();
             let viewed = file.viewed == detente_core::github::Viewed::Viewed;
             d.set_viewed(Path::new("a.rs"), !viewed, cx).unwrap();
             d.polled("T9".into(), window, cx);
-            assert!(d.held && !d.refreshing, "held while the write runs");
+            assert!(d.pr.held && !d.pr.refreshing, "held while the write runs");
         })
     });
     vcx.run_until_parked();
     vcx.update(|_, cx| {
         let d = diff.read(cx);
-        assert!(!d.held);
-        let error = d.sync_error.as_deref().unwrap_or_default();
+        assert!(!d.pr.held);
+        let error = d.pr.sync_error.as_deref().unwrap_or_default();
         assert!(
             error.starts_with("could not refresh"),
             "read after: {error}"
@@ -959,7 +959,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         pane: None,
     };
     run(vcx, reopen).unwrap();
-    vcx.update(|_, cx| diff.update(cx, |d, _| d.sync_error = None));
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pr.sync_error = None));
     let (error, _) = polled(vcx, "T10");
     assert!(
         error.unwrap().starts_with("could not refresh"),
@@ -971,7 +971,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let mut stale = vcx.update(|_, cx| {
         diff.update(cx, |d, _| {
-            d.sync_error = None;
+            d.pr.sync_error = None;
             d.notice = None;
         });
         diff.read(cx).pull.clone().unwrap()
@@ -991,7 +991,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     let reopen = |vcx: &mut VisualTestContext, read_at: u64| {
         vcx.update(|window, cx| {
             diff.update(cx, |d, cx| {
-                d.sync_error = None;
+                d.pr.sync_error = None;
                 d.reopen(stale.clone(), base.clone(), Some(read_at), window, cx)
             })
         })
@@ -999,7 +999,10 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         vcx.run_until_parked();
         vcx.update(|_, cx| {
             let d = diff.read(cx);
-            (d.pull.as_ref().unwrap().title.clone(), d.sync_error.clone())
+            (
+                d.pull.as_ref().unwrap().title.clone(),
+                d.pr.sync_error.clone(),
+            )
         })
     };
     let (title, error) = reopen(vcx, read_at);
@@ -1085,7 +1088,7 @@ fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     let shown = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let d = diff.read(cx);
-            (d.conversation, d.threads_open)
+            (d.pr.conversation, d.pr.threads_open)
         })
     };
     assert_eq!(shown(vcx), (false, false));
@@ -1096,7 +1099,7 @@ fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(0, window, cx)))
         .unwrap();
     vcx.run_until_parked();
-    let open = vcx.update(|_, cx| diff.read(cx).panel_threads.len());
+    let open = vcx.update(|_, cx| diff.read(cx).pr.panel_threads.len());
     assert_eq!(open, 1);
 
     // The conversation and the threads take turns in the same place: the workspace's side
@@ -1168,9 +1171,14 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let d = diff.read(cx);
-            let mut open: Vec<String> = d.panel_threads.iter().cloned().collect();
+            let mut open: Vec<String> = d.pr.panel_threads.iter().cloned().collect();
             open.sort();
-            (open, d.replying, d.reply_in_panel, d.path().to_owned())
+            (
+                open,
+                d.pr.replying,
+                d.pr.reply_in_panel,
+                d.path().to_owned(),
+            )
         })
     };
 
@@ -1236,7 +1244,7 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     vcx.run_until_parked();
     let replying = vcx.update(|_, cx| {
         let d = diff.read(cx);
-        d.replying
+        d.pr.replying
             .map(|i| d.pull.as_ref().unwrap().threads[i].id.clone())
     });
     assert_eq!(replying.as_deref(), Some("T_old"));
@@ -1261,8 +1269,12 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     });
     vcx.simulate_keystrokes("f5");
     vcx.run_until_parked();
-    let (refreshing, error) =
-        vcx.update(|_, cx| (diff.read(cx).refreshing, diff.read(cx).sync_error.clone()));
+    let (refreshing, error) = vcx.update(|_, cx| {
+        (
+            diff.read(cx).pr.refreshing,
+            diff.read(cx).pr.sync_error.clone(),
+        )
+    });
     assert!(!refreshing);
     assert!(
         error
@@ -1275,7 +1287,7 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     // in the list, now at their new places.
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(Some(0), window, cx)))
         .unwrap();
-    vcx.update(|_, cx| diff.update(cx, |d, _| d.conversation = false));
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pr.conversation = false));
     let mut read = pull.clone();
     read.title = "Fix, again".into();
     read.threads
@@ -1290,7 +1302,7 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     );
     let (title, description) = vcx.update(|_, cx| {
         let d = diff.read(cx);
-        (d.pull.as_ref().unwrap().title.clone(), d.conversation)
+        (d.pull.as_ref().unwrap().title.clone(), d.pr.conversation)
     });
     assert_eq!((title.as_str(), description), ("Fix, again", false));
 }
@@ -1358,11 +1370,11 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     let state = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let d = diff.read(cx);
-            let committed = d
-                .committed
-                .get("C_Better:\n```suggestion\nTWO\n```\n")
-                .cloned();
-            (committed, d.notice.clone(), d.sync_error.clone())
+            let committed =
+                d.pr.committed
+                    .get("C_Better:\n```suggestion\nTWO\n```\n")
+                    .cloned();
+            (committed, d.notice.clone(), d.pr.sync_error.clone())
         })
     };
     // Not once the pull request is merged or closed: its branch's commits would not reach
@@ -1569,7 +1581,7 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
                 threads,
                 pull.pending_review.clone(),
                 d.pending_count(),
-                d.sync_error.clone(),
+                d.pr.sync_error.clone(),
                 d.notice.clone(),
             )
         })
@@ -1689,7 +1701,7 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
     assert_eq!((review, pending), (Some("PRR_1".into()), 2));
     assert_eq!(error, Some("could not submit the review: no".into()));
     assert!(
-        vcx.update(|_, cx| diff.read(cx).finishing),
+        vcx.update(|_, cx| diff.read(cx).pr.finishing),
         "the box stays open"
     );
     assert!(!focused(vcx), "the summary keeps the focus");
@@ -1705,7 +1717,7 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
             Some("submitted the approval".into())
         )
     );
-    assert!(!vcx.update(|_, cx| diff.read(cx).finishing));
+    assert!(!vcx.update(|_, cx| diff.read(cx).pr.finishing));
     assert!(focused(vcx));
 
     // A new review, discarded: its thread goes, the submitted ones stay.
@@ -1943,7 +1955,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
                 pull.pending_review.clone(),
                 d.pending_count(),
                 d.notice.clone(),
-                d.sync_error.clone(),
+                d.pr.sync_error.clone(),
             )
         })
     };
@@ -2055,12 +2067,12 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     // It opens with the pull request, which has a description.
-    assert!(vcx.update(|_, cx| diff.read(cx).conversation));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.conversation));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(false, window, cx)));
-    assert!(!vcx.update(|_, cx| diff.read(cx).conversation));
+    assert!(!vcx.update(|_, cx| diff.read(cx).pr.conversation));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
     vcx.run_until_parked();
-    assert!(vcx.update(|_, cx| diff.read(cx).conversation));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.conversation));
 
     // Quoting adds a comment's lines after "> ", apart from what is written.
     let quote = |vcx: &mut VisualTestContext, body: &str| {
@@ -2088,7 +2100,7 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
                 .iter()
                 .map(|i| i.summary())
                 .collect();
-            (summaries, d.comment_text(cx), d.sync_error.clone())
+            (summaries, d.comment_text(cx), d.pr.sync_error.clone())
         })
     };
     assert_eq!(post(vcx, "  "), Err("the comment is empty".into()));
@@ -2229,7 +2241,10 @@ fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppCo
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.limit(None, window, cx)))
         .unwrap();
     assert_eq!(state(vcx), all);
-    assert_eq!(vcx.update(|_, cx| diff.read(cx).full_range.clone()), None);
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).pr.full_range.clone()),
+        None
+    );
 }
 
 #[gpui::test]
@@ -2604,7 +2619,7 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let refused = vcx.update(|_, cx| {
         let ws = ws.read(cx);
-        let error = ws.diff(2).unwrap().read(cx).sync_error.clone();
+        let error = ws.diff(2).unwrap().read(cx).pr.sync_error.clone();
         (error, ws.activity.len())
     });
     assert!(

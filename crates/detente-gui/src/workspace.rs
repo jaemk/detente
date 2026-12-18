@@ -1824,7 +1824,7 @@ impl Workspace {
                 let view = cx.new(|cx| {
                     let mut view = DiffView::new(repo, None, base, rev, files, window, cx);
                     view.set_pull(pull, window, cx);
-                    view.conversation = described;
+                    view.pr.conversation = described;
                     view
                 });
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
