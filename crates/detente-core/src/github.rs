@@ -1004,6 +1004,28 @@ pub fn reaction_emoji(content: &str) -> &str {
         .map_or(content, |(_, emoji)| emoji)
 }
 
+/// How a pull request is merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeMethod {
+    /// A merge commit.
+    Merge,
+    /// One commit of all the changes.
+    Squash,
+    /// Each commit applied on the base.
+    Rebase,
+}
+
+impl MergeMethod {
+    fn graphql(self) -> &'static str {
+        match self {
+            MergeMethod::Merge => "MERGE",
+            MergeMethod::Squash => "SQUASH",
+            MergeMethod::Rebase => "REBASE",
+        }
+    }
+}
+
 /// Which kind of comment an id is, for the mutations that differ by kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentKind {
@@ -1781,6 +1803,45 @@ impl Client {
         );
         let variables = json!({ "subject": subject, "content": content.to_uppercase() });
         self.graphql(&query, variables).map(drop)
+    }
+
+    /// Merges the pull request with node id `pull` by `method`, when its head is still `head`.
+    pub fn merge(&mut self, pull: &str, method: MergeMethod, head: &str) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID) { \
+             mergePullRequest(input: {pullRequestId: $pull, mergeMethod: $method, \
+             expectedHeadOid: $head}) { clientMutationId } }";
+        let variables = json!({ "pull": pull, "method": method.graphql(), "head": head });
+        self.graphql(query, variables).map(drop)
+    }
+
+    /// Closes the pull request with node id `pull`, or reopens it.
+    pub fn set_open(&mut self, pull: &str, open: bool) -> Result<(), String> {
+        let mutation = if open {
+            "reopenPullRequest"
+        } else {
+            "closePullRequest"
+        };
+        let query = format!(
+            "mutation($pull: ID!) {{ \
+             {mutation}(input: {{pullRequestId: $pull}}) {{ clientMutationId }} }}"
+        );
+        self.graphql(&query, json!({ "pull": pull })).map(drop)
+    }
+
+    /// Marks the draft pull request with node id `pull` ready for review.
+    pub fn ready_for_review(&mut self, pull: &str) -> Result<(), String> {
+        let query = "mutation($pull: ID!) { \
+             markPullRequestReadyForReview(input: {pullRequestId: $pull}) { clientMutationId } }";
+        self.graphql(query, json!({ "pull": pull })).map(drop)
+    }
+
+    /// Requests the review of the user with node id `user` on the pull request with node id
+    /// `pull`, again when they reviewed it, keeping the other requests.
+    pub fn request_review(&mut self, pull: &str, user: &str) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $user: ID!) { requestReviews(input: \
+             {pullRequestId: $pull, userIds: [$user], union: true}) { clientMutationId } }";
+        self.graphql(query, json!({ "pull": pull, "user": user }))
+            .map(drop)
     }
 
     /// Commits `contents` as file `path` to branch `branch` of repository `repository`
@@ -2578,6 +2639,46 @@ mod tests {
     }
 
     #[test]
+    fn pull_requests_are_merged_closed_reopened_readied_and_rerequested() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let done = |mutation: &str| json!({"data": {mutation: {"clientMutationId": null}}});
+        let pages = vec![
+            done("mergePullRequest"),
+            done("closePullRequest"),
+            done("reopenPullRequest"),
+            done("markPullRequestReadyForReview"),
+            done("requestReviews"),
+            json!({"errors": [{"message": "Head branch was modified"}]}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        assert_eq!(client.merge("PR_1", MergeMethod::Squash, "abc"), Ok(()));
+        assert_eq!(client.set_open("PR_1", false), Ok(()));
+        assert_eq!(client.set_open("PR_1", true), Ok(()));
+        assert_eq!(client.ready_for_review("PR_1"), Ok(()));
+        assert_eq!(client.request_review("PR_1", "U_bob"), Ok(()));
+        assert_eq!(
+            client.merge("PR_1", MergeMethod::Rebase, "old"),
+            Err("Head branch was modified".into())
+        );
+        let sent = sent.lock().unwrap();
+        let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
+        assert!(query(0).contains("mergePullRequest(input"));
+        assert_eq!(
+            sent[0]["variables"],
+            json!({"pull": "PR_1", "method": "SQUASH", "head": "abc"})
+        );
+        assert!(query(1).contains("closePullRequest(input"));
+        assert!(query(2).contains("reopenPullRequest(input"));
+        assert!(query(3).contains("markPullRequestReadyForReview(input"));
+        assert!(query(4).contains("requestReviews(input") && query(4).contains("union: true"));
+        assert_eq!(
+            sent[4]["variables"],
+            json!({"pull": "PR_1", "user": "U_bob"})
+        );
+        assert_eq!(sent[5]["variables"]["method"], "REBASE");
+    }
+
+    #[test]
     fn reviews_are_started_added_to_submitted_and_discarded() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let thread = json!({"id": "T_9", "path": "a.rs", "diffSide": "LEFT", "line": 4,
@@ -2750,11 +2851,11 @@ mod tests {
             "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
             "labels": {"nodes": [{"name": "bug", "color": "d73a4a"}]},
             "latestReviews": {"nodes": [
-                {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED"},
-                {"author": {"login": "cy"}, "state": "APPROVED"}]},
+                {"author": {"login": "bob", "id": "U_bob"}, "state": "CHANGES_REQUESTED"},
+                {"author": {"login": "cy", "id": "U_cy"}, "state": "APPROVED"}]},
             "reviewRequests": {"nodes": [
-                {"requestedReviewer": {"login": "bob"}},
-                {"requestedReviewer": {"name": "core"}}]},
+                {"requestedReviewer": {"login": "bob", "id": "U_bob"}},
+                {"requestedReviewer": {"name": "core", "id": "T_core"}}]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
                 "contexts": {"nodes": [
                     {"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE", "status": "COMPLETED", "detailsUrl": "d"},
@@ -2791,18 +2892,19 @@ mod tests {
                 color: "d73a4a".into()
             }]
         );
-        let reviewer = |name: &str, state: Option<&str>| Reviewer {
+        let reviewer = |name: &str, state: Option<&str>, user: Option<&str>| Reviewer {
             name: name.into(),
             state: state.map(Into::into),
+            user_id: user.map(Into::into),
         };
         assert_eq!(
             pull.reviewers,
             [
-                reviewer("cy", Some("approved")),
-                reviewer("bob", None),
-                reviewer("core", None)
+                reviewer("cy", Some("approved"), Some("U_cy")),
+                reviewer("bob", None, Some("U_bob")),
+                reviewer("core", None, None)
             ],
-            "a re-requested reviewer shows as requested"
+            "a re-requested reviewer shows as requested; a team has no user id"
         );
         assert_eq!(pull.checks_state.as_deref(), Some("failure"));
         let checks: Vec<(&str, &str)> = pull

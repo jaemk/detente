@@ -36,6 +36,7 @@ use crate::{
     NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull, ToggleViewed,
 };
 
+mod actions;
 mod comments;
 mod conversation;
 mod find;
@@ -44,6 +45,7 @@ mod range;
 mod review;
 mod tree;
 
+pub use actions::{PullAction, checkout_branch};
 pub use find::{FIND_CONTEXT, FindState, find_in};
 pub use pull::PullViewState;
 pub use review::{new_thread, shown_body};

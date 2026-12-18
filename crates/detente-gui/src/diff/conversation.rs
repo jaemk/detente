@@ -596,6 +596,7 @@ impl DiffView {
             theme.background,
             theme.sidebar,
         );
+        let hover = theme.list_hover;
         let heading = |text: &'static str| {
             div()
                 .text_sm()
@@ -636,11 +637,21 @@ impl DiffView {
                         .child(heading("Checks"))
                         .child(crate::chrome::chip(state.clone(), state_color(&state, cx))),
                 )
-                .children(pull.checks.iter().map(|check| {
+                .children(pull.checks.iter().enumerate().map(|(i, check)| {
                     let color = state_color(&check.state, cx);
+                    // A check with a page opens it: its run and logs.
+                    let url = check.url.clone();
                     h_flex()
+                        .id(("check", i))
                         .gap_2()
+                        .px_1()
+                        .rounded_md()
                         .text_sm()
+                        .when_some(url, |d, url| {
+                            d.cursor_pointer()
+                                .hover(|d| d.bg(hover))
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                        })
                         .child(
                             Icon::new(check_icon(&check.state))
                                 .small()
@@ -683,6 +694,23 @@ impl DiffView {
                             state.replace('_', " "),
                             state_color(&state, cx),
                         ))
+                        .children(
+                            reviewer
+                                .user_id
+                                .clone()
+                                .filter(|_| reviewer.state.is_some())
+                                .map(|user| {
+                                    Button::new(SharedString::from(format!("re-request-{user}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .tooltip("Request their review again")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let result = this.request_review(&user, cx);
+                                            this.report(result, cx);
+                                        }))
+                                }),
+                        )
                 }))
         });
         let labels = (!pull.labels.is_empty()).then(|| {

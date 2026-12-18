@@ -1,0 +1,355 @@
+//! What can be done with a pull request as a whole (REVIEW-1): merging it, closing or reopening
+//! it, marking a draft ready for review, requesting a review again, and checking its branch out
+//! in the work tree (REVIEW-8).
+
+use detente_core::github::{MergeMethod, PullRequest, PullState};
+use gpui::assets::IconName;
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::{Disableable, Selectable, Sizable, h_flex};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px};
+
+use super::DiffView;
+
+/// A change to a pull request on GitHub, from its actions panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullAction {
+    Merge(MergeMethod),
+    Close,
+    Reopen,
+    Ready,
+}
+
+impl PullAction {
+    /// What it did, after "the pull request was".
+    fn done(self) -> &'static str {
+        match self {
+            PullAction::Merge(MergeMethod::Merge) => "merged with a merge commit",
+            PullAction::Merge(MergeMethod::Squash) => "squashed and merged",
+            PullAction::Merge(MergeMethod::Rebase) => "rebased and merged",
+            PullAction::Close => "closed",
+            PullAction::Reopen => "reopened",
+            PullAction::Ready => "marked ready for review",
+        }
+    }
+
+    /// What it does, after "could not".
+    fn verb(self) -> &'static str {
+        match self {
+            PullAction::Merge(_) => "merge",
+            PullAction::Close => "close",
+            PullAction::Reopen => "reopen",
+            PullAction::Ready => "mark it ready for review",
+        }
+    }
+}
+
+/// The label of a merge by `method`.
+fn merge_label(method: MergeMethod) -> &'static str {
+    match method {
+        MergeMethod::Merge => "Merge commit",
+        MergeMethod::Squash => "Squash and merge",
+        MergeMethod::Rebase => "Rebase and merge",
+    }
+}
+
+/// The branch `pull` is checked out as: its head branch's name, after the owner of the fork it
+/// is from when it is from one.
+pub fn checkout_branch(pull: &PullRequest) -> String {
+    let base = format!("{}/{}", pull.repository.owner, pull.repository.name);
+    match &pull.head_repository {
+        Some(head) if !head.eq_ignore_ascii_case(&base) => {
+            let owner = head.split('/').next().unwrap_or(head);
+            format!("{owner}/{}", pull.head_ref)
+        }
+        _ => pull.head_ref.clone(),
+    }
+}
+
+impl DiffView {
+    /// Opens the pull request's actions panel under its header, or closes it.
+    pub fn show_actions(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.pr.actions_open = open;
+        self.pr.merging = None;
+        cx.notify();
+    }
+
+    /// Asks to confirm merging by `method` (its button then merges), or stops asking with
+    /// `None`.
+    pub fn ask_merge(&mut self, method: Option<MergeMethod>, cx: &mut Context<Self>) {
+        self.pr.merging = method;
+        cx.notify();
+    }
+
+    /// Does `action` to the pull request on GitHub, as the user, then reads it again. When
+    /// GitHub refuses, the error is shown. A merge expects the head shown, so it fails if the
+    /// branch has moved since.
+    pub fn pull_action(
+        &mut self,
+        action: PullAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if self.pr.acting {
+            return Err("a change to the pull request is being sent".into());
+        }
+        let allowed = match (action, pull.state) {
+            (PullAction::Merge(_), PullState::Open) => !pull.draft,
+            (PullAction::Close, PullState::Open) => true,
+            (PullAction::Reopen, PullState::Closed) => true,
+            (PullAction::Ready, PullState::Open) => pull.draft,
+            _ => false,
+        };
+        if !allowed {
+            let state = match (pull.state, pull.draft) {
+                (PullState::Open, true) => "a draft",
+                (PullState::Open, false) => "open",
+                (PullState::Merged, _) => "merged",
+                (PullState::Closed, _) => "closed",
+            };
+            return Err(format!("the pull request is {state}"));
+        }
+        let (id, head) = (pull.id.clone(), pull.head_oid.clone());
+        self.pr.acting = true;
+        self.pr.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let sent = cx.background_spawn(async move {
+            let mut client = connect.0()?;
+            match action {
+                PullAction::Merge(method) => client.merge(&id, method, &head),
+                PullAction::Close => client.set_open(&id, false),
+                PullAction::Reopen => client.set_open(&id, true),
+                PullAction::Ready => client.ready_for_review(&id),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.pr.acting = false;
+                this.pr.merging = None;
+                match result {
+                    Ok(()) => {
+                        this.pr.actions_open = false;
+                        let _ = this.refresh_pull(window, cx);
+                        // After the refresh, which clears the notice.
+                        this.notice = Some(format!("the pull request was {}", action.done()));
+                    }
+                    Err(error) => {
+                        this.pr.sync_error = Some(format!("could not {}: {error}", action.verb()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Switches the work tree to the pull request's branch at its head ([`checkout_branch`],
+    /// `Repo::check_out`), off the UI thread; the notice says what was done, or the error why
+    /// not.
+    pub fn check_out_pull(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        let (branch, head) = (checkout_branch(pull), pull.head_oid.clone());
+        let repo = self.repo.clone();
+        self.pr.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let done = cx.background_spawn(async move { repo.check_out(&branch, &head) });
+        cx.spawn(async move |this, cx| {
+            let done = done.await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(what) => {
+                        this.pr.actions_open = false;
+                        this.notice = Some(what);
+                    }
+                    Err(error) => {
+                        this.pr.sync_error = Some(format!("could not check out: {error}"))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Requests the review of the reviewer with user node id `user` again, as the user. Once
+    /// GitHub has it, they show as requested; when GitHub refuses, the error is shown.
+    pub fn request_review(&mut self, user: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        if !pull
+            .reviewers
+            .iter()
+            .any(|r| r.user_id.as_deref() == Some(user))
+        {
+            return Err(format!("no reviewer {user}"));
+        }
+        let id = pull.id.clone();
+        self.pr.sync_error = None;
+        cx.notify();
+        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (user, sent_user) = (user.to_owned(), user.to_owned());
+        let sent = cx.background_spawn(async move { connect.0()?.request_review(&id, &sent_user) });
+        cx.spawn(async move |this, cx| {
+            let result = sent.await;
+            // The write is done: a refresh held for it can run (see `DiffView::writes`).
+            drop(writing);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        let reviewers = this.pull.as_mut().map(|p| &mut p.reviewers);
+                        for reviewer in reviewers.into_iter().flatten() {
+                            if reviewer.user_id.as_deref() == Some(user.as_str()) {
+                                reviewer.state = None;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        this.pr.sync_error = Some(format!("could not request the review: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// The header's Actions button, opening the actions panel.
+    pub(super) fn actions_button(&self, cx: &mut Context<Self>) -> Button {
+        let open = self.pr.actions_open;
+        Button::new("pull-actions")
+            .ghost()
+            .small()
+            .label("Actions")
+            .icon(IconName::ChevronDown)
+            .selected(open)
+            .tooltip("Merge, close, or check out the pull request")
+            .on_click(cx.listener(move |this, _, _, cx| this.show_actions(!open, cx)))
+    }
+
+    /// The actions panel: merging (each way asking to confirm), marking ready, closing or
+    /// reopening, and checking the branch out, as the pull request's state allows.
+    pub(super) fn actions_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pull = self.pull.as_ref().filter(|_| self.pr.actions_open)?;
+        let acting = self.pr.acting;
+        let act = |id: &'static str, label: String, action: PullAction, cx: &mut Context<Self>| {
+            Button::new(id)
+                .small()
+                .label(label)
+                .disabled(acting)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let result = this.pull_action(action, window, cx);
+                    this.report(result, cx);
+                }))
+        };
+        let merge = (pull.state == PullState::Open && !pull.draft).then(|| match self.pr.merging {
+            Some(method) => h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    act(
+                        "confirm-merge",
+                        format!("Confirm: {}", merge_label(method).to_lowercase()),
+                        PullAction::Merge(method),
+                        cx,
+                    )
+                    .danger(),
+                )
+                .child(
+                    Button::new("keep-open")
+                        .ghost()
+                        .small()
+                        .label("Not yet")
+                        .on_click(cx.listener(|this, _, _, cx| this.ask_merge(None, cx))),
+                ),
+            None => h_flex().gap_2().children(
+                [MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, method)| {
+                        let button = Button::new(("merge", i))
+                            .small()
+                            .label(merge_label(method))
+                            .disabled(acting)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.ask_merge(Some(method), cx);
+                            }));
+                        if i == 0 { button.primary() } else { button }
+                    }),
+            ),
+        });
+        let state = match (pull.state, pull.draft) {
+            (PullState::Open, true) => {
+                Some(act("ready", "Ready for review".into(), PullAction::Ready, cx).primary())
+            }
+            (PullState::Closed, _) => Some(act("reopen", "Reopen".into(), PullAction::Reopen, cx)),
+            _ => None,
+        };
+        let close = (pull.state == PullState::Open)
+            .then(|| act("close-pull", "Close".into(), PullAction::Close, cx).ghost());
+        let branch = checkout_branch(pull);
+        let checkout = Button::new("check-out")
+            .ghost()
+            .small()
+            .icon(IconName::GitBranch)
+            .label(format!("Check out {branch}"))
+            .tooltip("Switch the work tree to the pull request's branch at its head")
+            .on_click(cx.listener(|this, _, _, cx| {
+                let result = this.check_out_pull(cx);
+                this.report(result, cx);
+            }));
+        let cancel = Button::new("close-actions")
+            .ghost()
+            .small()
+            .label("Cancel")
+            .on_click(cx.listener(|this, _, _, cx| this.show_actions(false, cx)));
+        Some(
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .max_w(px(900.))
+                .items_center()
+                .children(merge)
+                .children(state)
+                .children(close)
+                .child(checkout)
+                .child(div().child(cancel))
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forks_check_out_under_their_owner() {
+        let mut pull: PullRequest = serde_json::from_value(serde_json::json!({
+            "id": "PR_1", "repository": {"owner": "o", "name": "n"}, "number": 1,
+            "title": "t", "body": "", "url": "u", "state": "open", "draft": false,
+            "author": null, "base_ref": "main", "head_ref": "fix", "base_oid": "a",
+            "head_oid": "b", "head_repository": "O/N", "additions": 0, "deletions": 0,
+            "files": [], "threads": []
+        }))
+        .unwrap();
+        assert_eq!(
+            checkout_branch(&pull),
+            "fix",
+            "the same repository, any case"
+        );
+        pull.head_repository = Some("them/n".into());
+        assert_eq!(checkout_branch(&pull), "them/fix");
+        pull.head_repository = None;
+        assert_eq!(checkout_branch(&pull), "fix", "a deleted fork");
+    }
+}
