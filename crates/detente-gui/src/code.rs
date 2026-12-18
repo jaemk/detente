@@ -13,7 +13,7 @@ use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::Repo;
 use detente_core::navigate::{Location, word_at};
 
-use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity};
+use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity, RopeExt};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{
     DefinitionProvider, Editor, EditorState, GutterDecoration, GutterDecorationCollection,
@@ -2579,7 +2579,7 @@ impl CodeView {
         // In vim's visual modes the cursor is on the selection's last character, where the
         // editor's is after it.
         let (line, column) = match self.vim.visual {
-            Some(visual) => detente_core::vim::line_column(&editor.text().to_string(), visual.head),
+            Some(visual) => Self::line_column(editor.text(), visual.head),
             None => {
                 let at = editor.cursor_position();
                 (at.line as usize, at.character as usize)
@@ -2587,20 +2587,35 @@ impl CodeView {
         };
         let mut text = format!("Ln {}, Col {}", self.first_line + line + 1, column + 1);
         let range = editor.selected_range();
-        if !range.is_empty() {
-            let selected = editor.text().to_string();
-            let selected = selected.get(range).unwrap_or_default();
+        let rope = editor.text();
+        let whole = range.end <= rope.len()
+            && rope.is_char_boundary(range.start)
+            && rope.is_char_boundary(range.end);
+        if !range.is_empty() && whole {
+            // Read from the rope: this runs on every frame.
+            let (mut chars, mut breaks, mut last) = (0, 0, None);
+            for c in rope.slice(range).chars() {
+                chars += 1;
+                breaks += usize::from(c == '\n');
+                last = Some(c);
+            }
             // Whole lines end with their line break, which starts no line.
-            let body = selected.strip_suffix('\n').unwrap_or(selected);
-            text.push_str(&match selected.contains('\n') {
-                false => format!(" ({} selected)", selected.chars().count()),
-                true => match body.matches('\n').count() + 1 {
-                    1 => " (1 line selected)".into(),
-                    n => format!(" ({n} lines selected)"),
-                },
+            let lines = breaks + 1 - usize::from(last == Some('\n'));
+            text.push_str(&match (breaks, lines) {
+                (0, _) => format!(" ({chars} selected)"),
+                (_, 1) => " (1 line selected)".into(),
+                (_, n) => format!(" ({n} lines selected)"),
             });
         }
         text
+    }
+
+    /// The line and the column in characters (both from 0) of byte `at` of the shown text.
+    fn line_column(rope: &Rope, at: usize) -> (usize, usize) {
+        let point = rope.offset_to_point(at.min(rope.len()));
+        let start = rope.line_start_offset(point.row);
+        let column = rope.slice(start..start + point.column).chars().count();
+        (point.row, column)
     }
 
     /// The cursor's location in the shown file.
@@ -3188,5 +3203,30 @@ mod tests {
         assert_eq!(block_char_in("ab", 2), Some(None));
         assert_eq!(block_char_in("", 0), Some(None));
         assert_eq!(block_char_in("ab", 3), None, "past the end");
+    }
+
+    #[test]
+    fn places_read_from_the_rope_match_the_texts() {
+        let texts = ["", "a", "héllo\nwörld\n", "ab\r\ncd\n\nef", "\n\n"];
+        for text in texts {
+            let rope = ropey::Rope::from_str(text);
+            let ends = text.char_indices().map(|(i, _)| i).chain([text.len()]);
+            for at in ends.clone() {
+                assert_eq!(
+                    super::CodeView::line_column(&rope, at),
+                    detente_core::vim::line_column(text, at),
+                    "{text:?} at {at}"
+                );
+                for anchor in ends.clone() {
+                    for line in [false, true] {
+                        assert_eq!(
+                            crate::vim::visual_range(&rope, anchor, at, line),
+                            detente_core::vim::visual_range(text, anchor, at, line),
+                            "{text:?} from {anchor} to {at}, lines {line}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

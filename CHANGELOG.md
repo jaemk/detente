@@ -36,6 +36,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A code view no longer copies its whole text on each frame of a selection or a vim visual mode: the status bar's place and selection size, and the visual selection, are read from the editor's rope.
 - A file opened from the work tree is not read from disk again by the first check for changes made to it while its size and time stay.
 - `Client::items` and `github::search` take a `Page` (a limit and an `after` cursor) in place of a limit, and `Items::next` is where the next page starts.
 - Code and diff views share one status bar: the cursor's place at the right as `Ln 12, Col 5` (a diff's adds `removed`, `added`, or the old line number), then the file's language and line ending.
