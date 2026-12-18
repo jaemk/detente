@@ -1,10 +1,12 @@
-//! Small pieces drawn the same way across views: a path as a breadcrumb, a chip, and an avatar.
+//! Small pieces drawn the same way across views: a path as a breadcrumb, the status bar, a
+//! chip, and an avatar.
 
 use std::path::{Path, PathBuf};
 
 use gpui::assets::IconName;
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
@@ -76,7 +78,6 @@ pub fn breadcrumb(root: &Path, path: &Path, cx: &App) -> impl IntoElement + use<
         }))
 }
 
-/// A short label in a rounded fill of `color`, e.g. a revision or a state.
 /// The keys a text box takes to send what is written, `secondary-enter`, as the platform
 /// writes them, muted beside its buttons.
 pub fn send_hint(cx: &App) -> impl IntoElement + use<> {
@@ -90,6 +91,57 @@ pub fn send_hint(cx: &App) -> impl IntoElement + use<> {
         .child(keys)
 }
 
+/// What a view's status bar says of its file after the cursor's place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FileKind {
+    /// The language's name, e.g. `Rust` (`Plain Text` for none); empty for no file.
+    pub language: &'static str,
+    /// Whether its lines end in CRLF rather than LF.
+    pub crlf: bool,
+}
+
+impl FileKind {
+    /// The kind of file `path` holding `text`.
+    pub fn of(path: &Path, text: &str) -> Self {
+        FileKind {
+            language: crate::language_name(crate::language_for(path, text)),
+            crlf: text.contains("\r\n"),
+        }
+    }
+}
+
+/// A view's status bar, the same height and edge in every view: its message and actions go
+/// first, then [`status_end`] at the right.
+pub fn status_bar(cx: &App) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .h(px(28.))
+        .gap_3()
+        .px_2()
+        .border_t_1()
+        .border_color(cx.theme().border)
+}
+
+/// The right end of a status bar: `place`, the cursor's (`Ln 4, Col 9`), then the file's
+/// language and line ending, muted.
+pub fn status_end(place: impl IntoElement, kind: FileKind, cx: &App) -> impl IntoElement {
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .flex_none()
+        .ml_auto()
+        .gap_3()
+        .child(place)
+        .when(!kind.language.is_empty(), |d| {
+            d.child(div().text_color(muted).child(kind.language)).child(
+                div().text_color(muted).child(match kind.crlf {
+                    true => "CRLF",
+                    false => "LF",
+                }),
+            )
+        })
+}
+
+/// A short label in a rounded fill of `color`, e.g. a revision or a state.
 pub fn chip(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
     div()
         .flex_none()

@@ -700,6 +700,44 @@ pub fn language_for(path: &Path, text: &str) -> Option<&'static str> {
     })
 }
 
+/// The name `language` (from [`language_for`]) is shown by, e.g. `Rust`; `Plain Text` for none.
+pub fn language_name(language: Option<&str>) -> &'static str {
+    match language.unwrap_or_default() {
+        "rust" => "Rust",
+        "python" => "Python",
+        "javascript" => "JavaScript",
+        "typescript" => "TypeScript",
+        "tsx" => "TSX",
+        "go" => "Go",
+        "c" => "C",
+        "cpp" => "C++",
+        "csharp" => "C#",
+        "java" => "Java",
+        "kotlin" => "Kotlin",
+        "scala" => "Scala",
+        "swift" => "Swift",
+        "ruby" => "Ruby",
+        "php" => "PHP",
+        "lua" => "Lua",
+        "zig" => "Zig",
+        "elixir" => "Elixir",
+        "sql" => "SQL",
+        "graphql" => "GraphQL",
+        "proto" => "Protocol Buffers",
+        "make" => "Makefile",
+        "cmake" => "CMake",
+        "diff" => "Diff",
+        "bash" => "Shell",
+        "json" => "JSON",
+        "toml" => "TOML",
+        "yaml" => "YAML",
+        "markdown" => "Markdown",
+        "html" => "HTML",
+        "css" => "CSS",
+        _ => "Plain Text",
+    }
+}
+
 /// The language a script's `#!` line names, e.g. `#!/usr/bin/env python3` is Python.
 fn shebang_language(text: &str) -> Option<&'static str> {
     let line = text.lines().next()?.strip_prefix("#!")?;
@@ -1306,7 +1344,16 @@ mod tests {
                 registry.language(language).is_some(),
                 "no grammar for {language} ({name})"
             );
+            assert_ne!(
+                language_name(Some(language)),
+                "Plain Text",
+                "no name for {language}"
+            );
         }
+        assert_eq!(
+            language_name(language_for(Path::new("a.txt"), "")),
+            "Plain Text"
+        );
     }
 
     #[test]

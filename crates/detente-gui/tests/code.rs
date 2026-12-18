@@ -2632,7 +2632,12 @@ fn the_status_line_shows_the_cursor(cx: &mut TestAppContext) {
     };
     assert_eq!(position(cx), "Ln 2, Col 5");
     view.read_with(cx, |v, _| {
-        assert_eq!(v.status, "", "no message of where it opened")
+        assert_eq!(v.status, "", "no message of where it opened");
+        let kind = detente_gui::chrome::FileKind {
+            language: "Rust",
+            crlf: false,
+        };
+        assert_eq!(v.kind, kind, "its language and line ending follow");
     });
     vim(cx);
     cx.simulate_keystrokes("l l");

@@ -1129,6 +1129,19 @@ fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
         other => panic!("{other:?}"),
     };
 
+    // The status bar says where the cursor is as a code view does, and the file's kind.
+    let status = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = w.workspace.read(cx).diff(1).unwrap().read(cx);
+            (view.position_text(), view.kind)
+        })
+    };
+    let rust = detente_gui::chrome::FileKind {
+        language: "Rust",
+        crlf: false,
+    };
+    assert_eq!(status(vcx), ("Ln 2, Col 1 (removed)".into(), rust));
+
     let marks = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().read(cx).marks());
     assert_eq!(
         marks,
@@ -1164,6 +1177,10 @@ fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("two\nTWO\nthree\n"));
 
     vcx.simulate_keystrokes("escape down down");
+    assert_eq!(status(vcx).0, "Ln 4, Col 1 (added)");
+    // The first arrow places the caret at the line's start; the next moves it.
+    vcx.simulate_keystrokes("right right");
+    assert_eq!(status(vcx).0, "Ln 4, Col 2 (added)", "the caret's column");
     let (_, at, base, _) = selection(vcx);
     assert_eq!(
         (at, base),
