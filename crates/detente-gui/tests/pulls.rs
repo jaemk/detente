@@ -187,7 +187,8 @@ fn pull_requests_show_their_changes_from_the_merge_base(cx: &mut TestAppContext)
                 files,
                 viewed,
                 diff.pull.as_ref().unwrap().title.clone(),
-                diff.description,
+                // The conversation, holding the description, opens with it.
+                diff.conversation,
                 diff.title(),
             )
         })
@@ -1056,6 +1057,8 @@ fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     let d = dir.path();
     let (fork, head, base_tip) = forked(d);
     let mut pull = pull(&base_tip, &head, "Fix");
+    // Without a description the conversation starts closed.
+    pull.body = String::new();
     pull.threads = vec![
         thread("b.rs", Side::Right, Some(1), "old"),
         thread("a.rs", Side::Right, Some(9), "late"),
@@ -1272,7 +1275,7 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     // in the list, now at their new places.
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(Some(0), window, cx)))
         .unwrap();
-    vcx.update(|_, cx| diff.update(cx, |d, _| d.description = false));
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.conversation = false));
     let mut read = pull.clone();
     read.title = "Fix, again".into();
     read.threads
@@ -1287,7 +1290,7 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     );
     let (title, description) = vcx.update(|_, cx| {
         let d = diff.read(cx);
-        (d.pull.as_ref().unwrap().title.clone(), d.description)
+        (d.pull.as_ref().unwrap().title.clone(), d.conversation)
     });
     assert_eq!((title.as_str(), description), ("Fix, again", false));
 }
@@ -2051,6 +2054,9 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    // It opens with the pull request, which has a description.
+    assert!(vcx.update(|_, cx| diff.read(cx).conversation));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(false, window, cx)));
     assert!(!vcx.update(|_, cx| diff.read(cx).conversation));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
     vcx.run_until_parked();

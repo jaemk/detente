@@ -25,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A pull request's description is the first card of its conversation, which opens with the pull request when it has one, in place of a block between the header and the diff. The header's description button is gone.
 - The side panel shows one section at a time under tabs, in place of stacking them: a new question, patch, tour, or finding comes to the front, and a dot marks a waiting section behind another. It starts hidden to its strip while it holds only the activity.
 - A pull request's conversation and threads panels show at the top of the window's side panel, in place of a column beside the diff. An open one keeps the side panel shown until it is closed.
 - A diff's changed files are listed in the window's left column, in place of a second list beside the rows; Changes and Files over the column switch between them and the repository's tree. The rows get the width back.
