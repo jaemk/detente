@@ -217,7 +217,7 @@ scenario_pull() {
   shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3', conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) +2 -2 with a green check, new.rs (src) +3 with a dot for changed since viewed; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 775 440
   sleep 0.5
-  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar and bold name, a rule between them, and Reply and Resolve with icons"
+  shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar, bold name, and muted date (2026-11-30, 2026-12-01), a rule between them, and Reply and Resolve with icons"
   gui click 476 503
   sleep 0.5
   gui type "Scaling is the point."

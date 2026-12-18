@@ -1230,6 +1230,11 @@ impl DiffView {
                                 .text_xs()
                                 .child(crate::chrome::avatar(&author))
                                 .child(div().font_semibold().text_color(fg).child(author))
+                                .child(
+                                    div()
+                                        .text_color(muted)
+                                        .child(crate::issue::date(&comment.created_at)),
+                                )
                                 .when(comment.pending, |d| {
                                     d.child(crate::chrome::chip("pending", warning))
                                 }),
