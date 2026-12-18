@@ -21,7 +21,8 @@ Built (`detente_core::mcp`; tests there and in `crates/detente/tests/mcp.rs`): t
 reconnecting when the connection drops (a request the dropped connection could not send is
 sent again on the new one; one it sent is an error, since the app may have run it); the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
-the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
+the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1),
+`list_issues`, `get_issue`, and `get_checks` (GitHub reads that open nothing), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,
 `raise` (WORKSP-7), `close`, `focus`, and `scroll` (AGENT-2), and `get_layout`, `get_selection`, and
 `get_visible` (AGENT-3; before the session has a window, `get_selection` reads the window the
 user focused last), and `ask`, `await_answer`, and

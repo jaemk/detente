@@ -109,8 +109,8 @@ agents that cannot add an MCP server, and prints its result as JSON on one line.
 tool's arguments as a JSON object (`{}` when omitted); `-` reads it from standard input. NAME is
 `--session`, else `DETENTE_SESSION`, else the name of the repository containing the working
 directory. Each call first reads the window NAME holds (`session_window`), so calls with the same
-NAME share a window, made by the first that needs one; `list_pull_requests` reads GitHub only and
-does not start the app. `detente agent end` ends the session (`end_session`), printing the
+NAME share a window, made by the first that needs one; `list_pull_requests`, `list_issues`,
+`get_issue`, and `get_checks` read GitHub only and do not start the app. `detente agent end` ends the session (`end_session`), printing the
 window it marked disconnected; with no app running it starts none and prints no window. When a
 call fails and the running app is another version than the command (an app from before named
 sessions refuses them), the error says to quit the app so the next call starts this version. `detente agent tools` lists the tools with the first sentence of

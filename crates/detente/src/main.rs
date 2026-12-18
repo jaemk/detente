@@ -1231,9 +1231,9 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
             }),
         );
     }
-    // Listing pull requests reads GitHub only, so it does not start the app.
+    // Tools that read GitHub only do not start the app.
     let window = match tool {
-        "list_pull_requests" => None,
+        "list_pull_requests" | "list_issues" | "get_issue" | "get_checks" => None,
         _ => match reached(call(
             Target::Focused,
             Cmd::SessionWindow { name: name.clone() },

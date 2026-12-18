@@ -402,6 +402,9 @@ impl<'a> Server<'a> {
             "open_diff" => self.open_diff(args),
             "open_pr" => self.open_pr(args),
             "list_pull_requests" => self.list_pull_requests(args),
+            "list_issues" => self.list_issues(args),
+            "get_issue" => self.get_issue(args),
+            "get_checks" => self.get_checks(args),
             "highlight" => self.highlight(args),
             "annotate" => self.annotate(args),
             "clear" => self.clear(args),
@@ -660,11 +663,65 @@ impl<'a> Server<'a> {
         to_value(outcome)
     }
 
-    fn list_pull_requests(&mut self, args: &Value) -> Result<Value, String> {
-        let dir = match string(args, "repo")? {
-            Some(repo) => self.dir.join(repo),
-            None => self.dir.clone(),
+    fn list_issues(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = self.repo_dir(args)?;
+        let open = match string(args, "state")?.as_deref() {
+            None | Some("open") => github::Open::Open,
+            Some("closed") => github::Open::Closed,
+            Some("all") => github::Open::All,
+            Some(other) => return Err(format!("state must be open, closed, or all, not {other}")),
         };
+        let limit = match int(args, "limit")? {
+            Some(limit) => usize::try_from(limit.clamp(1, 100)).unwrap_or(100),
+            None => 50,
+        };
+        let page = github::Page {
+            limit,
+            after: string(args, "after")?,
+        };
+        let text = string(args, "query")?.unwrap_or_default();
+        let mut client = (self.github)()?;
+        let found = github::search(&dir, github::Kind::Issues, open, &text, page, &mut client)?;
+        Ok(json!({
+            "issues": found.items,
+            "total": found.total,
+            "next": found.next,
+        }))
+    }
+
+    fn get_issue(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = self.repo_dir(args)?;
+        let number = int(args, "number")?.ok_or("get_issue needs a number")?;
+        let mut client = (self.github)()?;
+        let issue = github::issue(&dir, number, &mut client)?;
+        let mut issue = serde_json::to_value(issue).map_err(|e| e.to_string())?;
+        // Node ids are for writes, which no tool makes.
+        if let Some(fields) = issue.as_object_mut() {
+            fields.remove("id");
+            fields.remove("label_ids");
+        }
+        Ok(issue)
+    }
+
+    fn get_checks(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = self.repo_dir(args)?;
+        let pull = match args.get("pull") {
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::String(s)) => s.clone(),
+            _ => return Err("get_checks needs a pull request number or URL".into()),
+        };
+        let mut client = (self.github)()?;
+        let pull = github::read_pull(&dir, &pull, &mut client)?;
+        Ok(json!({
+            "number": pull.number,
+            "head": pull.head_oid,
+            "state": pull.checks_state,
+            "checks": pull.checks,
+        }))
+    }
+
+    fn list_pull_requests(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = self.repo_dir(args)?;
         let mut client = (self.github)()?;
         let (repository, lists) = github::list(&dir, &mut client)?;
         let recent = match &self.recent {
@@ -1343,6 +1400,48 @@ pub fn tools() -> Value {
         "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version with its title, body, and the user's comment. Only findings with lines in files the pull request changes are added; nothing is published until the review is submitted (by the user, or submit_review when the user asks). Returns the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding is on its files.",
         "inputSchema": { "type": "object", "properties": {} },
     });
+    let in_repo = json!({ "type": "string", "description": "A directory in the repository; the server's working directory when omitted." });
+    let list_issues = json!({
+        "name": "list_issues",
+        "title": "List issues",
+        "description": "List the issues of the repository's github.com remote, most recently updated first: each with its number, title, author, state, labels, comment count, update time, and URL. Returns them with the number that matched in all and, when more matched, next: the cursor of the next page. Opens nothing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "Words to search for, in GitHub's search syntax (e.g. `label:bug crash`)." },
+                "state": { "type": "string", "enum": ["open", "closed", "all"], "description": "Defaults to open." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many to list; 50 by default." },
+                "after": { "type": "string", "description": "A previous result's next: list the page after it." },
+                "repo": in_repo,
+            },
+        },
+    });
+    let get_issue = json!({
+        "name": "get_issue",
+        "title": "Read an issue",
+        "description": "Read an issue of the repository's github.com remote: its title, body, state, author, labels, assignees, creation time, URL, and comments, oldest first. Opens nothing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "number": { "type": "integer", "minimum": 1 },
+                "repo": in_repo,
+            },
+            "required": ["number"],
+        },
+    });
+    let get_checks = json!({
+        "name": "get_checks",
+        "title": "Read a pull request's checks",
+        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details. Opens nothing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pull": { "type": ["integer", "string"], "description": "Number (of the repository's github.com remote, upstream first), OWNER/NAME#N, or URL." },
+                "repo": in_repo,
+            },
+            "required": ["pull"],
+        },
+    });
     let tools = json!([
         {
             "name": "open",
@@ -1748,6 +1847,12 @@ pub fn tools() -> Value {
         },
     ]);
     let mut all = tools.as_array().cloned().unwrap_or_default();
+    // After list_pull_requests, apart from the list for `json!`'s recursion limit.
+    let at = all
+        .iter()
+        .position(|t| t["name"] == "list_pull_requests")
+        .map_or(all.len(), |i| i + 1);
+    all.splice(at..at, [list_issues, get_issue, get_checks]);
     all.push(review_findings);
     let mut comment = json!({
         "path": { "type": "string", "description": "A file the pull request changes, absolute or relative to `repo` or the server's working directory." },
@@ -2340,6 +2445,9 @@ mod tests {
                 "open_diff",
                 "open_pr",
                 "list_pull_requests",
+                "list_issues",
+                "get_issue",
+                "get_checks",
                 "highlight",
                 "clear",
                 "get_layout",
@@ -2546,6 +2654,89 @@ mod tests {
         );
         assert!(sent.borrow().is_empty(), "nothing is opened");
         assert_eq!(server.window, None);
+    }
+
+    #[test]
+    fn issues_and_checks_are_read_without_the_app() {
+        let dir = repo();
+        let d = dir.path();
+        let out = Std::new("git")
+            .args(["remote", "add", "origin", "https://github.com/o/n.git"])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let search = json!({"data": {"search": {"issueCount": 9, "nodes": [
+            {"number": 7, "title": "Crash", "url": "u7", "state": "OPEN", "updatedAt": "t",
+             "author": {"login": "ann"}, "labels": {"nodes": [{"name": "bug"}]},
+             "comments": {"totalCount": 3}}],
+            "pageInfo": {"hasNextPage": true, "endCursor": "c2"}}}});
+        let issue = json!({"data": {"repository": {"issue": {
+            "id": "I_1", "number": 7, "title": "Crash", "body": "It crashes", "url": "u7",
+            "state": "OPEN", "createdAt": "s", "author": {"login": "ann"},
+            "labels": {"nodes": [{"id": "L1", "name": "bug"}]}, "assignees": {"nodes": []},
+            "comments": {"pageInfo": {"hasNextPage": false}, "nodes": []}}}}});
+        let pull = json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_2", "number": 2, "title": "Fix", "body": "", "url": "u", "state": "OPEN",
+            "isDraft": false, "author": {"login": "me"}, "baseRefName": "main",
+            "headRefName": "fix", "baseRefOid": "b", "headRefOid": "h",
+            "additions": 1, "deletions": 1,
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
+                "contexts": {"nodes": [{"__typename": "CheckRun", "name": "test",
+                    "conclusion": "FAILURE", "status": "COMPLETED", "detailsUrl": "d"}]}}}}]},
+        }}}});
+        let sent = RefCell::new(Vec::new());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asks = asked.clone();
+        let mut server = Server::new(d.to_path_buf(), app(&sent)).with_github(move || {
+            let (search, issue, pull) = (search.clone(), issue.clone(), pull.clone());
+            let asks = asks.clone();
+            Ok(github::Client::new(Box::new(move |request: Value| {
+                let query = request["query"].as_str().unwrap_or_default().to_owned();
+                asks.lock().unwrap().push(request["variables"].clone());
+                Ok(match () {
+                    _ if query.contains("search(") => search.clone(),
+                    _ if query.contains("issue(") => issue.clone(),
+                    _ => pull.clone(),
+                })
+            })))
+        });
+
+        let listed = call(
+            &mut server,
+            1,
+            "list_issues",
+            json!({"query": "crash", "state": "all", "limit": 5, "after": "c1"}),
+        );
+        assert_eq!(listed["structuredContent"]["total"], 9);
+        assert_eq!(listed["structuredContent"]["next"], "c2");
+        assert_eq!(listed["structuredContent"]["issues"][0]["title"], "Crash");
+        assert_eq!(
+            asked.lock().unwrap()[0],
+            json!({"q": "repo:o/n is:issue crash sort:updated-desc", "limit": 5, "after": "c1"})
+        );
+        let bad = call(&mut server, 2, "list_issues", json!({"state": "shut"}));
+        assert_eq!(bad["isError"], true);
+
+        let read = call(&mut server, 3, "get_issue", json!({"number": 7}));
+        let read = &read["structuredContent"];
+        assert_eq!(
+            (read["body"].as_str(), read["labels"][0].as_str()),
+            (Some("It crashes"), Some("bug"))
+        );
+        assert!(
+            read.get("id").is_none() && read.get("label_ids").is_none(),
+            "no node ids"
+        );
+
+        let checks = call(&mut server, 4, "get_checks", json!({"pull": "#2"}));
+        assert_eq!(
+            checks["structuredContent"],
+            json!({"number": 2, "head": "h", "state": "failure",
+                   "checks": [{"name": "test", "state": "failure", "url": "d"}]})
+        );
+        assert!(sent.borrow().is_empty(), "nothing is opened");
     }
 
     #[test]

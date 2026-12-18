@@ -488,6 +488,27 @@ pub fn load_reporting(
     client: &mut Client,
     report: &dyn Fn(Loading),
 ) -> Result<Loaded, String> {
+    let (repo, source, repository, number) = named_pull(dir, arg)?;
+    report(Loading::Reading);
+    let pull = client.pull_request(&repository, number)?;
+    report(Loading::Fetching);
+    let base = repo.fetch_pull(&source, &pull)?;
+    Ok(Loaded { repo, pull, base })
+}
+
+/// Reads pull request `arg` (as [`parse_pull`] takes) with `client`, fetching nothing.
+pub fn read_pull(
+    dir: &std::path::Path,
+    arg: &str,
+    client: &mut Client,
+) -> Result<PullRequest, String> {
+    let (_, _, repository, number) = named_pull(dir, arg)?;
+    client.pull_request(&repository, number)
+}
+
+/// The work tree at `dir`, and of pull request `arg`: the remote its commits are fetched from,
+/// its repository, and its number.
+fn named_pull(dir: &std::path::Path, arg: &str) -> Result<(Repo, String, Repository, u64), String> {
     let named = parse_pull(arg).ok_or(format!(
         "{arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
     ))?;
@@ -499,11 +520,7 @@ pub fn load_reporting(
         (None, Ok((remote, own))) => (remote, own),
         (None, Err(error)) => return Err(error),
     };
-    report(Loading::Reading);
-    let pull = client.pull_request(&repository, named.number)?;
-    report(Loading::Fetching);
-    let base = repo.fetch_pull(&source, &pull)?;
-    Ok(Loaded { repo, pull, base })
+    Ok((repo, source, repository, named.number))
 }
 
 /// The user's GitHub token, from where the settings file's `[github]` table says (ARCH-3). A
