@@ -1248,11 +1248,24 @@ fn await_app(
     log: &std::path::Path,
     wait: std::time::Duration,
 ) -> std::io::Result<detente_core::ipc::Client> {
+    await_app_with(app, log, wait, &mut || {
+        detente_core::ipc::Client::connect(path)
+    })
+}
+
+/// [`await_app`], connecting with `connect`.
+#[cfg(unix)]
+fn await_app_with(
+    app: &mut std::process::Child,
+    log: &std::path::Path,
+    wait: std::time::Duration,
+    connect: &mut dyn FnMut() -> std::io::Result<detente_core::ipc::Client>,
+) -> std::io::Result<detente_core::ipc::Client> {
     use std::time::{Duration, Instant};
 
     let deadline = Instant::now() + wait;
     loop {
-        let error = match detente_core::ipc::Client::connect(path) {
+        let error = match connect() {
             Ok(client) => return Ok(client),
             Err(error) => error,
         };
@@ -1260,7 +1273,7 @@ fn await_app(
             // Done at once without an error: another app took the socket meanwhile, e.g. one
             // a command started at the same time.
             if status.success()
-                && let Ok(client) = detente_core::ipc::Client::connect(path)
+                && let Ok(client) = connect()
             {
                 return Ok(client);
             }
@@ -1428,6 +1441,54 @@ mod tests {
         assert!(error.to_string().contains("serve.log"), "{error}");
         app.kill().unwrap();
         app.wait().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_finds_another_serving_connects_to_that_one() {
+        use detente_core::ipc::{self, Bound, Client};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, log) = (
+            dir.path().join("detente.sock"),
+            dir.path().join("serve.log"),
+        );
+        let wait = std::time::Duration::from_secs(10);
+        // The app started finds another serving the socket, and exits without an error.
+        let exits = || {
+            let mut app = std::process::Command::new("sh")
+                .args(["-c", "exit 0"])
+                .spawn()
+                .unwrap();
+            app.wait().unwrap();
+            app
+        };
+
+        // Nothing answers: its exit is the error.
+        let mut app = exits();
+        let error = await_app(&socket, &mut app, &log, wait).err().unwrap();
+        assert!(
+            error.to_string().contains("`detente serve` exit status: 0"),
+            "{error}"
+        );
+
+        // The other app bound the socket after the first try to connect, before the started
+        // one exited: that one is connected to.
+        let Ok(Bound::Server(_server)) = ipc::bind(&socket) else {
+            panic!("bind {}", socket.display());
+        };
+        let mut app = exits();
+        let mut tries = 0;
+        let mut connect = || {
+            tries += 1;
+            match tries {
+                1 => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+                _ => Client::connect(&socket),
+            }
+        };
+        let connected = await_app_with(&mut app, &log, wait, &mut connect);
+        assert!(connected.is_ok(), "{:?}", connected.err());
+        assert_eq!(tries, 2, "once more after it exited");
     }
 
     #[test]

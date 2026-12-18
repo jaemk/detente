@@ -2382,6 +2382,47 @@ fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn marks_read_for_a_repository_the_tree_moved_from_are_dropped(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let (first, second) = (repo(), repo());
+    std::fs::write(second.path().join("new.rs"), "new\n").unwrap();
+    run(cx, Target::Focused, open(first.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let marks = |vcx: &mut VisualTestContext| -> Vec<(String, char)> {
+        vcx.update(|_, cx| {
+            (ws.read(cx).tree.marks.iter())
+                .map(|(p, m)| (p.display().to_string(), *m))
+                .collect()
+        })
+    };
+    let first_root = vcx.update(|_, cx| ws.read(cx).tree_repository(cx)).unwrap();
+    assert_eq!(marks(vcx), [("a.rs".to_string(), 'M')]);
+
+    // The tree moves to the second repository while a read of the first's marks runs.
+    run(
+        vcx,
+        Target::Focused,
+        open(second.path(), "a.rs", None, None),
+    )
+    .unwrap();
+    vcx.run_until_parked();
+    let second_marks = [("a.rs".to_string(), 'M'), ("new.rs".to_string(), '?')];
+    assert_eq!(marks(vcx), second_marks);
+    let read = Ok([(PathBuf::from("b.rs"), 'D')].into());
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_marks(first_root, read, cx)));
+    assert_eq!(marks(vcx), second_marks, "the first's marks are dropped");
+
+    // The shown repository's are taken.
+    let second_root = vcx.update(|_, cx| ws.read(cx).tree_repository(cx)).unwrap();
+    let read = Ok([(PathBuf::from("b.rs"), 'D')].into());
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_marks(second_root, read, cx)));
+    assert_eq!(marks(vcx), [("b.rs".to_string(), 'D')]);
+}
+
+#[gpui::test]
 fn the_file_tree_lists_the_shown_repository_and_collapses(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

@@ -369,24 +369,33 @@ impl Workspace {
         let read = cx.background_spawn(async move { Repo::discover(&read_root)?.status() });
         cx.spawn(async move |this, cx| {
             let read = read.await;
-            let _ = this.update(cx, |this, cx| {
-                this.tree.reading_marks = false;
-                // Kept when the read failed, or the tree moved to another repository or a
-                // revision, whose marks were read when it moved.
-                let same = this.tree.shown.as_ref() == Some(&(root, None));
-                if !same {
-                    return;
-                }
-                this.tree.marks_read = Some(cx.background_executor().now());
-                if let Ok(marks) = read
-                    && marks != this.tree.marks
-                {
-                    this.tree.set_marks(marks);
-                    cx.notify();
-                }
-            });
+            let _ = this.update(cx, |this, cx| this.take_marks(root, read, cx));
         })
         .detach();
+    }
+
+    /// Takes the marks read for the work tree at `root` by [`Self::refresh_marks`]. They are
+    /// dropped when the read failed, or the tree moved meanwhile to another repository or a
+    /// revision, whose marks were read when it moved. Public for tests, which can't order the
+    /// read against a move.
+    #[doc(hidden)]
+    pub fn take_marks(
+        &mut self,
+        root: PathBuf,
+        read: Result<BTreeMap<PathBuf, char>, detente_core::git::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tree.reading_marks = false;
+        if self.tree.shown.as_ref() != Some(&(root, None)) {
+            return;
+        }
+        self.tree.marks_read = Some(cx.background_executor().now());
+        if let Ok(marks) = read
+            && marks != self.tree.marks
+        {
+            self.tree.set_marks(marks);
+            cx.notify();
+        }
     }
 
     /// Shows `path` (from the repository root; the shown view's file when `None`) in the
