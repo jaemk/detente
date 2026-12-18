@@ -588,6 +588,19 @@ impl DiffView {
                 .bg(bg)
         };
 
+        let description = (!pull.body.trim().is_empty()).then(|| {
+            card(v_flex())
+                .id("pull-body")
+                .gap_1()
+                .child(heading("Description"))
+                .child(crate::chrome::web_links(
+                    TextView::markdown(
+                        ("pull-description", pull.number as usize),
+                        pull.body.clone(),
+                    ),
+                    Some(pull.url.clone()),
+                ))
+        });
         let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
             let state = pull.checks_state.clone().unwrap_or("none".into());
             card(v_flex())
@@ -807,6 +820,7 @@ impl DiffView {
                         .overflow_y_scroll()
                         .p_2()
                         .gap_3()
+                        .children(description)
                         .children(checks)
                         .children(reviewers)
                         .children(labels)

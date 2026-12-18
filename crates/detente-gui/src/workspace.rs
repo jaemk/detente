@@ -1819,9 +1819,12 @@ impl Workspace {
             None => {
                 let target = self.target_pane(pane)?;
                 let files = crate::diff::changed(&repo, &base, rev.as_deref(), None)?;
+                // The conversation opens on the description when there is one.
+                let described = !pull.body.trim().is_empty();
                 let view = cx.new(|cx| {
                     let mut view = DiffView::new(repo, None, base, rev, files, window, cx);
                     view.set_pull(pull, window, cx);
+                    view.conversation = described;
                     view
                 });
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();

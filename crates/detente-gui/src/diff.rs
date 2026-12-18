@@ -336,8 +336,6 @@ pub struct DiffView {
     pub pull: Option<PullRequest>,
     /// Where each of the pull request's files is in its `files`, by path.
     pull_files: HashMap<String, usize>,
-    /// Whether the pull request's description is shown.
-    pub description: bool,
     /// Why the last change sent to GitHub failed.
     pub sync_error: Option<String>,
     /// The thread (an index into the pull request's) the reply box is open on.
@@ -695,7 +693,6 @@ impl DiffView {
             status: None,
             definitions_asked: 0,
             searching: None,
-            description: false,
             sync_error: None,
             replying: None,
             reply_in_panel: false,
@@ -841,7 +838,7 @@ impl DiffView {
         view
     }
 
-    /// Shows the view as pull request `pull`, with its description open when it has one.
+    /// Shows the view as pull request `pull`.
     pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         // The reply box stays on its thread, found by id: thread indexes change with the list.
         let replying = self.replying.and_then(|i| self.thread_id(i).ok());
@@ -849,7 +846,6 @@ impl DiffView {
         if self.replying.is_none() {
             self.reply_in_panel = false;
         }
-        self.description = !pull.body.trim().is_empty();
         // Checks compare against when it changed as read: a change before the first check is
         // one too.
         if pull.updated_at.is_some() {
@@ -1041,9 +1037,8 @@ impl DiffView {
     }
 
     /// Shows `pull`, diffed from `base` to its head, in place of the pull request shown,
-    /// keeping the shown file, the description's toggle, the reply box (when its thread is
-    /// still there), and the threads open in the conversation. A diff limited to some commits
-    /// shows all the changes again.
+    /// keeping the shown file, the reply box (when its thread is still there), and the threads
+    /// open in the conversation. A diff limited to some commits shows all the changes again.
     pub fn update_pull(
         &mut self,
         pull: PullRequest,
@@ -1051,11 +1046,9 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let description = self.description;
         self.base = base;
         self.rev = Some(pull.head_oid.clone());
         self.set_pull(pull, window, cx);
-        self.description = description;
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.panel_threads.retain(|id| ids.contains(id));
@@ -3020,7 +3013,7 @@ impl DiffView {
         }))
     }
 
-    /// The pull request's title, state, branches, and description.
+    /// The pull request's title, state, and branches.
     fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
         let conversation = self.conversation_button(pull, cx);
@@ -3120,42 +3113,6 @@ impl DiffView {
                 let result = this.refresh_pull(window, cx);
                 this.report(result, cx);
             }));
-        let has_body = !pull.body.trim().is_empty();
-        let toggle = has_body.then(|| {
-            Button::new("description")
-                .ghost()
-                .small()
-                .icon(IconName::FileText)
-                .selected(self.description)
-                .tooltip(if self.description {
-                    "Hide the description"
-                } else {
-                    "Description"
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.description = !this.description;
-                    cx.notify();
-                }))
-        });
-        let (tint, line) = (theme.sidebar, theme.border);
-        let body = (has_body && self.description).then(|| {
-            div()
-                .id("pull-body")
-                .max_h(px(280.))
-                .overflow_y_scroll()
-                .px_3()
-                .py_2()
-                .bg(tint)
-                .border_t_1()
-                .border_color(line)
-                .child(crate::chrome::web_links(
-                    TextView::markdown(
-                        ("pull-description", pull.number as usize),
-                        pull.body.clone(),
-                    ),
-                    Some(pull.url.clone()),
-                ))
-        });
         v_flex()
             .border_b_1()
             .border_color(border)
@@ -3218,7 +3175,6 @@ impl DiffView {
                         h_flex()
                             .flex_none()
                             .gap_0p5()
-                            .children(toggle)
                             .child(threads_button)
                             .child(conversation)
                             .child(refresh)
@@ -3245,7 +3201,6 @@ impl DiffView {
                     .child(notice)
             }))
             .children(finish)
-            .children(body)
             .into_any_element()
     }
 

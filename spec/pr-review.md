@@ -11,8 +11,9 @@ Built: `detente review` (CLI-4), the command `open_pr`, and the MCP tool `open_p
 (the CLI or the MCP server) reads the pull request and fetches its base and head commits
 (`detente_core::github::load`), so the app only reads git. The window shows it as a diff view
 (WORKSP-8) from the merge base to the head, under a header with its state, number, title,
-author, branches, file and line counts, and its description as Markdown, which can be hidden.
-Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). `detente review`
+author, branches, and file and line counts; its description is the first card of the
+conversation (REVIEW-2), which opens with the pull request when it has one, so the diff starts
+under the header. Opening it again updates its tab (`crates/detente-gui/tests/pulls.rs`). `detente review`
 without a pull request, and the MCP tool `list_pull_requests`, list the repository's open pull
 requests that ask for the viewer's review and the viewer's own, most recently updated first
 (`detente_core::github::list`), and then those of the repository opened lately with `detente
@@ -52,8 +53,8 @@ last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Review > Issue
 Issues, or closes it when it shows them, and closing the list focuses the shown view. The
 header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
-shown file, the description's toggle, the reply box when its thread remains, and the threads
-open in the conversation panel; a failure shows in the header and leaves the view as it was
+shown file, whether the conversation is open, the reply box when its thread remains, and the
+threads open in the conversation panel; a failure shows in the header and leaves the view as it was
 (`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
 While its window is in use, a shown pull request is asked every minute when it last changed
 (`Client::pull_updated_at`, a small query); when that moves, it is read again as Refresh does,
@@ -68,14 +69,15 @@ a timeline of events oldest first: commits, force-pushes (with a link to the ran
 reviews, top-level comments, review requests, label and state changes. Top-level comments can be
 replied to from the timeline.
 
-Built: the description, state, and branches in the pull request's header (REVIEW-1). The
+Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
 of the timeline (commits, force-pushes, submitted reviews, comments, review requests, labels,
 closing, reopening, merging, draft changes, renames, and dismissals) are read with the pull
 request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header shows
-the state as a chip with its icon, the branches as chips, and icon buttons with tooltips: the
-description, Threads (unresolved / all), Conversation (its event count), refresh, and GitHub,
-then Review. The Conversation button shows them in the workspace's side panel (REVIEW-5), with review and comment bodies as
+the state as a chip with its icon, the branches as chips, and icon buttons with tooltips:
+Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Review.
+The Conversation button shows them in the workspace's side panel (REVIEW-5), led by the
+description as Markdown in a card, with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
 timeline once GitHub has it. Each comment or review card has Quote, which adds its lines
 after `> ` to the box; clicking a force-push limits the diff to the heads before and after it
@@ -144,9 +146,9 @@ can be collapsed. Selecting a review thread there jumps to its line.
 
 Built: the panel lists the review threads (where, the first author and comment line, its state:
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
-count open), and Unresolved only leaves out resolved ones. Checks, reviewers, labels, threads,
-and the timeline are cards under bold headings on a tinted panel, and the description is a
-tinted block under the header, so the areas tell apart. Checks lead with an icon for their
+count open), and Unresolved only leaves out resolved ones. The description, checks, reviewers,
+labels, threads, and the timeline are cards under bold headings on a tinted panel, so the
+areas tell apart. Checks lead with an icon for their
 state; states and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, with the
 date on the right. A user shows as `login (Display
