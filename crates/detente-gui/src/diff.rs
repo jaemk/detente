@@ -87,6 +87,9 @@ const CONTEXT: usize = 3;
 /// The fewest rows worth folding.
 const FOLD: usize = 4;
 
+/// The rows a fold's arrows show at a time.
+pub const UNFOLD_STEP: usize = 20;
+
 /// The notice when another file shows while a new comment has text.
 const KEPT_DRAFT: &str = "the new comment is kept: Comment on Lines opens it again";
 
@@ -398,6 +401,9 @@ pub struct DiffView {
     pub for_agent: Vec<AgentNote>,
     /// The find bar and what it found in the shown file.
     pub find: FindState,
+    /// The rows of the shown diff that declare something (`navigate::outline`), in order: a
+    /// fold names the last one at or above its end.
+    declarations: Vec<usize>,
 }
 
 /// Where byte `at` of `line` is in the line as shown, with each tab as 4 spaces.
@@ -699,6 +705,7 @@ impl DiffView {
             lsp_opened: None,
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
+            declarations: Vec::new(),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
@@ -1261,6 +1268,9 @@ impl DiffView {
         self.highlighter = prepared.highlighter;
         self.words = prepared.words;
         self.diff = prepared.diff;
+        self.declarations = (detente_core::navigate::outline(&self.diff.text).into_iter())
+            .map(|symbol| symbol.line)
+            .collect();
         self.find_matches(cx);
         if place.is_none() {
             self.unfolded.clear();
@@ -2247,31 +2257,7 @@ impl DiffView {
             Some(Item::Row(row)) if self.split => self.pair(Some(row), Some(row), cx),
             Some(Item::Row(row)) => self.row(row, cx),
             Some(Item::Pair(left, right)) => self.pair(left, right, cx),
-            Some(Item::Fold(rows)) => {
-                let theme = cx.theme();
-                let label = match rows.len() {
-                    1 => "1 unchanged line".to_string(),
-                    count => format!("{count} unchanged lines"),
-                };
-                h_flex()
-                    .id(("fold", rows.start))
-                    .w_full()
-                    // The label lines up with the code; the icon sits before it.
-                    .pl(px(83.))
-                    .py_0p5()
-                    .cursor_pointer()
-                    .bg(theme.muted.opacity(0.5))
-                    .text_color(theme.muted_foreground)
-                    .hover(|d| d.bg(theme.list_active))
-                    .gap_1()
-                    .child(Icon::from(IconName::ChevronsUpDown).xsmall())
-                    .child(label)
-                    .tooltip(|window, cx| {
-                        gpui::component::tooltip::Tooltip::new("Show these lines").build(window, cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.unfold(rows.clone(), cx)))
-                    .into_any_element()
-            }
+            Some(Item::Fold(rows)) => self.fold_row(rows, cx),
             Some(Item::Threads(threads) | Item::Outdated(threads)) => {
                 let cards: Vec<AnyElement> = threads
                     .into_iter()
@@ -2293,6 +2279,99 @@ impl DiffView {
             Some(Item::ForAgent(notes)) => self.agent_notes_card(&notes, cx),
             None => div().into_any_element(),
         }
+    }
+
+    /// Shows [`UNFOLD_STEP`] rows of fold `rows`: those next to the change below it when `up`,
+    /// else those next to the change above it.
+    pub fn unfold_step(&mut self, rows: Range<usize>, up: bool, cx: &mut Context<Self>) {
+        let shown = match up {
+            true => rows.end.saturating_sub(UNFOLD_STEP).max(rows.start)..rows.end,
+            false => rows.start..(rows.start + UNFOLD_STEP).min(rows.end),
+        };
+        self.unfold(shown, cx);
+    }
+
+    /// The declaration fold `rows` ends in, as git names a hunk's function: the text of the
+    /// last row declaring something before its end.
+    pub fn fold_declaration(&self, rows: &Range<usize>) -> Option<String> {
+        let at = (self.declarations)
+            .partition_point(|&row| row < rows.end)
+            .checked_sub(1)?;
+        let span = self.diff.spans.get(self.declarations[at])?;
+        Some(self.diff.text[span.clone()].trim().to_owned())
+    }
+
+    /// A fold: how many rows it hides and the declaration they end in, shown whole when
+    /// clicked, with arrows showing [`UNFOLD_STEP`] rows of a longer one next to a change.
+    fn fold_row(&self, rows: Range<usize>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, hover, fill) = (
+            theme.muted_foreground,
+            theme.list_active,
+            theme.muted.opacity(0.5),
+        );
+        let label = match rows.len() {
+            1 => "1 unchanged line".to_string(),
+            count => format!("{count} unchanged lines"),
+        };
+        let stepped = rows.len() > UNFOLD_STEP;
+        let start = rows.start;
+        let arrow = |up: bool, cx: &mut Context<Self>| {
+            let rows = rows.clone();
+            let (name, icon, tooltip) = match up {
+                true => ("fold-up", IconName::ArrowUp, "Show 20 lines above"),
+                false => ("fold-down", IconName::ArrowDown, "Show 20 lines below"),
+            };
+            div()
+                .debug_selector(move || format!("{name}-{start}"))
+                .child(
+                    Button::new((name, start))
+                        .ghost()
+                        .xsmall()
+                        .icon(icon)
+                        .tooltip(tooltip)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.unfold_step(rows.clone(), up, cx)
+                        })),
+                )
+        };
+        // Up shows the rows above the change below; down those below the change above.
+        let up = (stepped && rows.end < self.diff.rows.len()).then(|| arrow(true, cx));
+        let down = (stepped && rows.start > 0).then(|| arrow(false, cx));
+        let declaration = self.fold_declaration(&rows);
+        h_flex()
+            .w_full()
+            .bg(fill)
+            .text_color(muted)
+            .child(
+                h_flex()
+                    .w(px(80.))
+                    .flex_none()
+                    .justify_end()
+                    .pr_1()
+                    .children(up)
+                    .children(down),
+            )
+            .child(
+                h_flex()
+                    .id(("fold", start))
+                    .debug_selector(move || format!("fold-{start}"))
+                    .flex_1()
+                    .min_w_0()
+                    .py_0p5()
+                    .pl(px(3.))
+                    .gap_1()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(hover))
+                    .child(Icon::from(IconName::ChevronsUpDown).xsmall())
+                    .child(div().flex_none().child(label))
+                    .children(declaration.map(|d| div().min_w_0().truncate().pl_4().child(d)))
+                    .tooltip(|window, cx| {
+                        gpui::component::tooltip::Tooltip::new("Show these lines").build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.unfold(rows.clone(), cx))),
+            )
+            .into_any_element()
     }
 
     /// Row `row` of the diff: its old and new line numbers, and its line filled when removed

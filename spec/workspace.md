@@ -338,8 +338,12 @@ style and its lines; its row is not folded.
 Where a run of removed lines is followed by as many added lines, the words that differ between
 each pair are filled more (`Diff::words`); pairs with no word in common are not.
 Unchanged rows more than 3 rows from a change, a review thread, or the comment box are folded
-into one row (`Item::Fold`, runs of 4 or more) that says how many; clicking it, or going to one
-of its lines (by key or command), unfolds them until another file is shown.
+into one row (`Item::Fold`, runs of 4 or more) that says how many and names the declaration
+they end in, as git names a hunk's function (the last row `navigate::outline` finds before the
+fold's end); clicking it, or going to one of its lines (by key or command), unfolds them until
+another file is shown. A fold of more than 20 rows has arrows that show 20 of them at a time: up
+the rows above the change below it, down those below the change above it
+(`crates/detente-gui/tests/diff.rs`).
 The status bar names the cursor's line, in red when removed and green when added (with the old
 number too when an unchanged line moved), and with more than one file, the file's place between
 buttons for PreviousFile and NextFile.

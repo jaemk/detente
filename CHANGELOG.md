@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Diff folds name the declaration their rows end in, and a fold of more than 20 rows has arrows that show 20 rows at a time next to the change above or below it.
 - Find in a diff: `secondary-f` finds text in the shown file, filling each match; `enter` and `f3` step forward, `shift-enter` and `shift-f3` back, and `/`, `n`, and `N` in vim mode.
 - Syntax highlighting for C#, CMake, diffs, Elixir, GraphQL, Kotlin, Lua, Make, PHP, Protocol Buffers, Scala, SQL, Swift, and Zig; for files known by name (`Makefile`, `CMakeLists.txt`, `Gemfile`) and by more extensions (`.hh`, `.hxx`, `.zsh`, `.jsonc`, `.htm`, `.pyi`); and for scripts by their `#!` line.
 - Setting `[diff] side_by_side`: diff views open side by side. Switching a view to or from side by side also sets how the diff views opened after it start.
