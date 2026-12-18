@@ -146,6 +146,17 @@ commits that to the head branch on GitHub, expecting that head (so it fails if t
 moved); the notice names the commit, and another suggestion waits until the pull request is
 opened again (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/github.rs`).
 
+Comments of threads and top-level comments show their reactions (an emoji and a count, marked
+when the user is one of them), each a button adding the user's reaction or taking it away, and
+a React button listing GitHub's eight to add; the change shows at once and goes back with the
+error shown when GitHub refuses. A comment GitHub lets the user edit (`viewerCanUpdate`) has
+Edit, which opens a box holding its text in its place, with Save (or secondary-enter) and
+Cancel: the comment shows the new text once GitHub has it, and when GitHub refuses, the box
+keeps the text and the error is shown. One GitHub lets the user delete (`viewerCanDelete`) has
+Delete, which asks again (Delete it, Keep it); the comment goes once GitHub has deleted it,
+with its thread when it was the only comment (`crates/detente-gui/tests/pulls.rs`). Not yet:
+the same in the issue view.
+
 ## REVIEW-5 Conversation panel
 
 While reading code, a side panel lists the top-level comments and reviews, newest first, and

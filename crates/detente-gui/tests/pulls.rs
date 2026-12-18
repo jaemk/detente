@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, Event, NewThread, PullFile, PullRequest, PullState, Repository, ReviewComment,
-    ReviewEvent, ReviewThread, Side, TimelineItem, Viewed,
+    Client, Event, NewThread, PullFile, PullRequest, PullState, Reaction, Repository,
+    ReviewComment, ReviewEvent, ReviewThread, Side, TimelineItem, Viewed,
 };
 use detente_gui::diff::{GitHub, Item, new_thread, shown_body};
 use detente_gui::instance::Instance;
@@ -256,6 +256,9 @@ fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread
             created_at: "2026-12-01T00:00:00Z".into(),
             url: "u".into(),
             pending: false,
+            can_edit: true,
+            can_delete: true,
+            reactions: vec![],
         }],
     }
 }
@@ -650,6 +653,230 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
     assert_eq!(comments[0], ["new", "thanks", "one"], "posted");
     assert_eq!(replying, Some(0));
     assert_eq!(vcx.update(|_, cx| diff.read(cx).reply_text(cx)), "one\ntwo");
+}
+
+#[gpui::test]
+fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses changes to comment C_bad and takes the rest.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let vars = &body["variables"];
+                Ok(if vars["id"] == "C_bad" || vars["subject"] == "C_bad" {
+                    json!({"errors": [{"message": "no"}]})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    let mut first = thread("a.rs", Side::Right, Some(1), "new");
+    first.comments.push(ReviewComment {
+        id: "C_other".into(),
+        author: Some("ann".into()),
+        body: "theirs".into(),
+        created_at: "2026-12-02T00:00:00Z".into(),
+        url: "u".into(),
+        pending: false,
+        can_edit: false,
+        can_delete: false,
+        reactions: vec![Reaction {
+            content: "heart".into(),
+            count: 1,
+            viewer: false,
+        }],
+    });
+    pull.threads = vec![
+        first,
+        thread("a.rs", Side::Right, Some(1), "gone"),
+        thread("a.rs", Side::Right, Some(1), "later"),
+        thread("a.rs", Side::Right, Some(1), "bad"),
+    ];
+    pull.timeline = vec![TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("me".into()),
+        event: Event::Comment {
+            id: "IC_1".into(),
+            body: "top".into(),
+            url: "u".into(),
+            can_edit: true,
+            can_delete: true,
+            reactions: vec![],
+        },
+    }];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    // The first thread's comments show in the conversation panel's list too.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(0, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let bodies = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let pull = diff.read(cx).pull.clone().unwrap();
+            let threads: Vec<Vec<String>> = (pull.threads.iter())
+                .map(|t| t.comments.iter().map(|c| c.body.clone()).collect())
+                .collect();
+            let top: Vec<String> = pull
+                .timeline
+                .iter()
+                .filter_map(|i| i.body())
+                .map(String::from)
+                .collect();
+            (threads, top)
+        })
+    };
+    let reactions = |vcx: &mut VisualTestContext, thread: usize, comment: usize| {
+        vcx.update(|_, cx| {
+            let pull = diff.read(cx).pull.clone().unwrap();
+            (pull.threads[thread].comments[comment].reactions.iter())
+                .map(|r| (r.content.clone(), r.count, r.viewer))
+                .collect::<Vec<_>>()
+        })
+    };
+    let error =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    let last = |sent: &Arc<Mutex<Vec<Value>>>| {
+        let sent = sent.lock().unwrap();
+        let body = sent.last().unwrap();
+        (
+            body["query"].as_str().unwrap().to_owned(),
+            body["variables"].clone(),
+        )
+    };
+
+    // Editing: only what GitHub allows, never to nothing.
+    let edit = |vcx: &mut VisualTestContext, id: &str, panel: bool| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| d.edit_comment(Some(id), panel, window, cx))
+        })
+    };
+    let save = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_edit_text(text, window, cx)));
+        let result = vcx.update(|window, cx| diff.update(cx, |d, cx| d.save_edit(window, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    assert_eq!(
+        edit(vcx, "C_other", false),
+        Err("GitHub does not let you edit that comment".into())
+    );
+    assert_eq!(save(vcx, "x"), Err("no comment is being edited".into()));
+    edit(vcx, "C_new", false).unwrap();
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).edit_text(cx)), "new");
+    assert_eq!(
+        save(vcx, "  "),
+        Err("the comment is empty: delete it instead".into())
+    );
+    save(vcx, "newer").unwrap();
+    assert_eq!(bodies(vcx).0[0], ["newer", "theirs"]);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.editing.clone()), None);
+    let (query, vars) = last(&sent);
+    assert!(query.contains("updatePullRequestReviewComment("), "{query}");
+    assert_eq!(vars, json!({"id": "C_new", "body": "newer"}));
+    edit(vcx, "IC_1", true).unwrap();
+    vcx.run_until_parked();
+    save(vcx, "edited").unwrap();
+    assert_eq!(bodies(vcx).1, ["edited"]);
+    assert!(last(&sent).0.contains("updateIssueComment("));
+    edit(vcx, "C_bad", false).unwrap();
+    save(vcx, "worse").unwrap();
+    assert_eq!(bodies(vcx).0[3], ["bad"]);
+    assert_eq!(error(vcx), Some("could not edit the comment: no".into()));
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).pr.editing.clone()),
+        Some(("C_bad".into(), false)),
+        "a refused edit stays open"
+    );
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.edit_comment(None, false, window, cx)))
+        .unwrap();
+
+    // Reactions change here at once, and go back when GitHub refuses.
+    let react = |vcx: &mut VisualTestContext, id: &str, content: &str| {
+        let result =
+            vcx.update(|_, cx| diff.update(cx, |d, cx| d.toggle_reaction(id, content, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.toggle_reactions("C_other", cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).pr.reacting.clone()),
+        Some("C_other".into())
+    );
+    react(vcx, "C_other", "heart").unwrap();
+    assert_eq!(reactions(vcx, 0, 1), [("heart".into(), 2, true)]);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.reacting.clone()), None);
+    let (query, vars) = last(&sent);
+    assert!(query.contains("addReaction("), "{query}");
+    assert_eq!(vars, json!({"subject": "C_other", "content": "HEART"}));
+    react(vcx, "C_other", "thumbs_up").unwrap();
+    assert_eq!(
+        reactions(vcx, 0, 1),
+        [("thumbs_up".into(), 1, true), ("heart".into(), 2, true)]
+    );
+    react(vcx, "C_other", "thumbs_up").unwrap();
+    assert!(last(&sent).0.contains("removeReaction("));
+    assert_eq!(reactions(vcx, 0, 1), [("heart".into(), 2, true)]);
+    react(vcx, "C_bad", "eyes").unwrap();
+    assert_eq!(reactions(vcx, 3, 0), []);
+    assert_eq!(error(vcx), Some("could not react: no".into()));
+    assert_eq!(
+        react(vcx, "C_new", "shrug"),
+        Err("no reaction shrug".into())
+    );
+
+    // Deleting asks first; a thread left empty goes, and the reply box stays on its thread.
+    let delete = |vcx: &mut VisualTestContext, id: &str| {
+        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.delete_comment(id, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    assert_eq!(
+        delete(vcx, "C_other"),
+        Err("GitHub does not let you delete that comment".into())
+    );
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_delete(Some("C_new"), cx)));
+    vcx.run_until_parked();
+    delete(vcx, "C_new").unwrap();
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.deleting.clone()), None);
+    assert_eq!(bodies(vcx).0[0], ["theirs"], "the thread keeps the rest");
+    assert!(last(&sent).0.contains("deletePullRequestReviewComment("));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(Some(2), window, cx)))
+        .unwrap();
+    delete(vcx, "C_gone").unwrap();
+    let (threads, _) = bodies(vcx);
+    assert_eq!(threads, [vec!["theirs"], vec!["later"], vec!["bad"]]);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.replying), Some(1));
+    delete(vcx, "C_bad").unwrap();
+    assert_eq!(bodies(vcx).0.len(), 3, "refused");
+    assert_eq!(error(vcx), Some("could not delete the comment: no".into()));
+    delete(vcx, "IC_1").unwrap();
+    assert!(bodies(vcx).1.is_empty());
+    let (query, vars) = last(&sent);
+    assert!(query.contains("deleteIssueComment("), "{query}");
+    assert_eq!(vars, json!({"id": "IC_1"}));
 }
 
 #[gpui::test]

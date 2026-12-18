@@ -963,6 +963,54 @@ pub struct ReviewComment {
     /// submitted.
     #[serde(default)]
     pub pending: bool,
+    /// Whether the viewer may edit it.
+    #[serde(default)]
+    pub can_edit: bool,
+    /// Whether the viewer may delete it.
+    #[serde(default)]
+    pub can_delete: bool,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+}
+
+/// The reactions of one kind on a comment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    /// One of [`REACTIONS`]' names, e.g. `thumbs_up`.
+    pub content: String,
+    pub count: u64,
+    /// Whether the viewer is one of them.
+    pub viewer: bool,
+}
+
+/// The reactions GitHub has, by name, with the emoji each shows as.
+pub const REACTIONS: [(&str, &str); 8] = [
+    ("thumbs_up", "\u{1F44D}"),
+    ("thumbs_down", "\u{1F44E}"),
+    ("laugh", "\u{1F604}"),
+    ("hooray", "\u{1F389}"),
+    ("confused", "\u{1F615}"),
+    ("heart", "\u{2764}\u{FE0F}"),
+    ("rocket", "\u{1F680}"),
+    ("eyes", "\u{1F440}"),
+];
+
+/// The emoji reaction `content` shows as, or the name itself when it is not one of
+/// [`REACTIONS`].
+pub fn reaction_emoji(content: &str) -> &str {
+    REACTIONS
+        .iter()
+        .find(|(name, _)| *name == content)
+        .map_or(content, |(_, emoji)| emoji)
+}
+
+/// Which kind of comment an id is, for the mutations that differ by kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentKind {
+    /// A comment of a review thread.
+    Review,
+    /// A top-level comment on a pull request or issue.
+    Issue,
 }
 
 /// A review thread to start: a comment on lines of a file.
@@ -1007,7 +1055,9 @@ fn side(side: Side) -> &'static str {
 /// Fields a pull request is read without when the token may not read them.
 const UNREADABLE: &[&str] = &["requestedReviewer"];
 
-const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state";
+const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state \
+     viewerCanUpdate viewerCanDelete \
+     reactionGroups { content viewerHasReacted reactors { totalCount } }";
 
 /// The fields of a review thread read into a [`ReviewThread`], with its first page of comments
 /// (the rest: [`thread_comments_query`]).
@@ -1489,7 +1539,9 @@ impl Client {
              id number title body url state createdAt author { login ... on User { name } } \
              labels(first: 100) { nodes { id name } } assignees(first: 10) { nodes { login } } \
              comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
-               __typename id createdAt author { login ... on User { name } } body url } } } } }";
+               __typename id createdAt author { login ... on User { name } } body url \
+               viewerCanUpdate viewerCanDelete \
+               reactionGroups { content viewerHasReacted reactors { totalCount } } } } } } }";
         let variables = |after: &Value| {
             json!({ "owner": repository.owner, "name": repository.name, "number": number,
                     "after": after })
@@ -1659,7 +1711,9 @@ impl Client {
     pub fn add_comment(&mut self, pull: &str, body: &str) -> Result<TimelineItem, String> {
         let query = "mutation($pull: ID!, $body: String!) { \
              addComment(input: {subjectId: $pull, body: $body}) { commentEdge { node { \
-             __typename id createdAt author { login ... on User { name } } body url } } } }";
+             __typename id createdAt author { login ... on User { name } } body url \
+             viewerCanUpdate viewerCanDelete \
+             reactionGroups { content viewerHasReacted reactors { totalCount } } } } } }";
         let data = self.graphql(query, json!({ "pull": pull, "body": body }))?;
         let node = &data["addComment"]["commentEdge"]["node"];
         timeline::item(node)?.ok_or_else(|| "GitHub sent no comment".to_owned())
@@ -1684,6 +1738,49 @@ impl Client {
              {mutation}(input: {{threadId: $thread}}) {{ thread {{ isResolved }} }} }}"
         );
         self.graphql(&query, json!({ "thread": thread })).map(drop)
+    }
+
+    /// Replaces the body of the comment with node id `id` with `body`.
+    pub fn edit_comment(&mut self, kind: CommentKind, id: &str, body: &str) -> Result<(), String> {
+        let query = match kind {
+            CommentKind::Review => {
+                "mutation($id: ID!, $body: String!) { updatePullRequestReviewComment(input: \
+                 {pullRequestReviewCommentId: $id, body: $body}) { clientMutationId } }"
+            }
+            CommentKind::Issue => {
+                "mutation($id: ID!, $body: String!) { \
+                 updateIssueComment(input: {id: $id, body: $body}) { clientMutationId } }"
+            }
+        };
+        self.graphql(query, json!({ "id": id, "body": body }))
+            .map(drop)
+    }
+
+    /// Deletes the comment with node id `id`.
+    pub fn delete_comment(&mut self, kind: CommentKind, id: &str) -> Result<(), String> {
+        let mutation = match kind {
+            CommentKind::Review => "deletePullRequestReviewComment",
+            CommentKind::Issue => "deleteIssueComment",
+        };
+        let query = format!(
+            "mutation($id: ID!) {{ {mutation}(input: {{id: $id}}) {{ clientMutationId }} }}"
+        );
+        self.graphql(&query, json!({ "id": id })).map(drop)
+    }
+
+    /// Adds the viewer's reaction `content` (one of [`REACTIONS`]' names) to the comment with
+    /// node id `subject`, or removes it.
+    pub fn react(&mut self, subject: &str, content: &str, add: bool) -> Result<(), String> {
+        if !REACTIONS.iter().any(|(name, _)| *name == content) {
+            return Err(format!("no reaction {content}"));
+        }
+        let mutation = if add { "addReaction" } else { "removeReaction" };
+        let query = format!(
+            "mutation($subject: ID!, $content: ReactionContent!) {{ \
+             {mutation}(input: {{subjectId: $subject, content: $content}}) {{ clientMutationId }} }}"
+        );
+        let variables = json!({ "subject": subject, "content": content.to_uppercase() });
+        self.graphql(&query, variables).map(drop)
     }
 
     /// Commits `contents` as file `path` to branch `branch` of repository `repository`
@@ -1878,6 +1975,9 @@ fn review_comment(node: &Value) -> Result<ReviewComment, String> {
         created_at: text(node, "createdAt")?,
         url: text(node, "url")?,
         pending: node["state"] == "PENDING",
+        can_edit: node["viewerCanUpdate"].as_bool().unwrap_or(false),
+        can_delete: node["viewerCanDelete"].as_bool().unwrap_or(false),
+        reactions: timeline::reactions(node),
     })
 }
 
@@ -2373,7 +2473,9 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let comment = json!({"id": "C_9", "author": {"login": "me"}, "body": "done",
             "createdAt": "2026-12-06T00:00:00Z", "url": "https://github.com/o/n/pull/1#c9",
-            "state": "SUBMITTED"});
+            "state": "SUBMITTED", "viewerCanUpdate": true, "viewerCanDelete": true,
+            "reactionGroups": [{"content": "HEART", "viewerHasReacted": false,
+                "reactors": {"totalCount": 1}}]});
         let pending = json!({"id": "C_10", "author": {"login": "me"}, "body": "later",
             "createdAt": "2026-12-06T00:00:00Z", "url": "u", "state": "PENDING"});
         let pages = vec![
@@ -2393,6 +2495,13 @@ mod tests {
                 created_at: "2026-12-06T00:00:00Z".into(),
                 url: "https://github.com/o/n/pull/1#c9".into(),
                 pending: false,
+                can_edit: true,
+                can_delete: true,
+                reactions: vec![Reaction {
+                    content: "heart".into(),
+                    count: 1,
+                    viewer: false,
+                }],
             })
         );
         let later = client.reply("T_1", "later", Some("R_1")).unwrap();
@@ -2414,6 +2523,58 @@ mod tests {
         assert!(query(2).contains("resolveReviewThread(input") && !query(2).contains("unresolve"));
         assert!(query(3).contains("unresolveReviewThread(input"));
         assert_eq!(sent[3]["variables"], json!({"thread": "T_1"}));
+    }
+
+    #[test]
+    fn comments_are_edited_deleted_and_reacted_to() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let done = |mutation: &str| json!({"data": {mutation: {"clientMutationId": null}}});
+        let pages = vec![
+            done("updatePullRequestReviewComment"),
+            done("updateIssueComment"),
+            done("deletePullRequestReviewComment"),
+            done("deleteIssueComment"),
+            done("addReaction"),
+            done("removeReaction"),
+            json!({"errors": [{"message": "Resource not accessible"}]}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        assert_eq!(
+            client.edit_comment(CommentKind::Review, "C_1", "new"),
+            Ok(())
+        );
+        assert_eq!(
+            client.edit_comment(CommentKind::Issue, "IC_1", "new"),
+            Ok(())
+        );
+        assert_eq!(client.delete_comment(CommentKind::Review, "C_1"), Ok(()));
+        assert_eq!(client.delete_comment(CommentKind::Issue, "IC_1"), Ok(()));
+        assert_eq!(client.react("C_1", "thumbs_up", true), Ok(()));
+        assert_eq!(client.react("C_1", "eyes", false), Ok(()));
+        assert_eq!(
+            client.react("C_1", "shrug", true),
+            Err("no reaction shrug".into()),
+            "refused before it is sent"
+        );
+        assert_eq!(
+            client.delete_comment(CommentKind::Issue, "IC_2"),
+            Err("Resource not accessible".into())
+        );
+        let sent = sent.lock().unwrap();
+        let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
+        assert!(query(0).contains("updatePullRequestReviewComment(input"));
+        assert_eq!(sent[0]["variables"], json!({"id": "C_1", "body": "new"}));
+        assert!(query(1).contains("updateIssueComment(input"));
+        assert!(query(2).contains("deletePullRequestReviewComment(input"));
+        assert!(query(3).contains("deleteIssueComment(input"));
+        assert_eq!(sent[3]["variables"], json!({"id": "IC_1"}));
+        assert!(query(4).contains("addReaction(input"));
+        assert_eq!(
+            sent[4]["variables"],
+            json!({"subject": "C_1", "content": "THUMBS_UP"})
+        );
+        assert!(query(5).contains("removeReaction(input"));
+        assert_eq!(sent.len(), 7);
     }
 
     #[test]
@@ -2699,7 +2860,10 @@ mod tests {
                     &Event::Comment {
                         id: "IC1".into(),
                         body: "ok".into(),
-                        url: "c".into()
+                        url: "c".into(),
+                        can_edit: false,
+                        can_delete: false,
+                        reactions: vec![],
                     }
                 ),
                 (
@@ -3024,7 +3188,10 @@ mod tests {
         let pages = vec![
             json!({"data": {"addComment": {"commentEdge": {"node": {"__typename": "IssueComment",
                 "id": "IC_1", "createdAt": "2026-12-07T00:00:00Z", "author": {"login": "me"},
-                "body": "ok", "url": "u"}}}}}),
+                "body": "ok", "url": "u", "viewerCanUpdate": true, "viewerCanDelete": true,
+                "reactionGroups": [
+                    {"content": "THUMBS_UP", "viewerHasReacted": true, "reactors": {"totalCount": 2}},
+                    {"content": "EYES", "viewerHasReacted": false, "reactors": {"totalCount": 0}}]}}}}}),
             json!({"errors": [{"message": "no"}]}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
@@ -3035,8 +3202,16 @@ mod tests {
             Event::Comment {
                 id: "IC_1".into(),
                 body: "ok".into(),
-                url: "u".into()
-            }
+                url: "u".into(),
+                can_edit: true,
+                can_delete: true,
+                reactions: vec![Reaction {
+                    content: "thumbs_up".into(),
+                    count: 2,
+                    viewer: true,
+                }],
+            },
+            "kinds no one has are left out"
         );
         assert_eq!(client.add_comment("PR_1", "ok"), Err("no".into()));
         let sent = sent.lock().unwrap();

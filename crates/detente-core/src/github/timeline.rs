@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::text;
+use super::{Reaction, text};
 
 /// A label on a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +67,14 @@ pub enum Event {
         id: String,
         body: String,
         url: String,
+        /// Whether the viewer may edit it.
+        #[serde(default)]
+        can_edit: bool,
+        /// Whether the viewer may delete it.
+        #[serde(default)]
+        can_delete: bool,
+        #[serde(default)]
+        reactions: Vec<Reaction>,
     },
     ReviewRequested {
         reviewer: Option<String>,
@@ -185,7 +193,9 @@ pub(super) const TIMELINE_FIELDS: &str = "
           ... on HeadRefForcePushedEvent { createdAt actor { login ... on User { name } }
             beforeCommit { oid } afterCommit { oid } }
           ... on PullRequestReview { id submittedAt createdAt author { login ... on User { name } } state body url }
-          ... on IssueComment { id createdAt author { login ... on User { name } } body url }
+          ... on IssueComment { id createdAt author { login ... on User { name } } body url
+            viewerCanUpdate viewerCanDelete
+            reactionGroups { content viewerHasReacted reactors { totalCount } } }
           ... on ReviewRequestedEvent { createdAt actor { login ... on User { name } }
             requestedReviewer { ... on User { login name } ... on Team { name } } }
           ... on ReviewRequestRemovedEvent { createdAt actor { login ... on User { name } }
@@ -217,6 +227,23 @@ pub(super) fn handle(user: &Value) -> Option<String> {
         Some(name) if !name.is_empty() && name != login => Some(format!("{login} ({name})")),
         _ => Some(login.to_owned()),
     }
+}
+
+/// The reactions of a comment's `reactionGroups`, leaving out kinds no one has.
+pub(super) fn reactions(node: &Value) -> Vec<Reaction> {
+    node["reactionGroups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|group| {
+            let reaction = Reaction {
+                content: lower(&group["content"])?,
+                count: group["reactors"]["totalCount"].as_u64().unwrap_or(0),
+                viewer: group["viewerHasReacted"].as_bool().unwrap_or(false),
+            };
+            (reaction.count > 0).then_some(reaction)
+        })
+        .collect()
 }
 
 fn reviewer_name(value: &Value) -> Option<String> {
@@ -342,6 +369,9 @@ pub(super) fn item(node: &Value) -> Result<Option<TimelineItem>, String> {
                 id: text(node, "id")?,
                 body: text(node, "body").unwrap_or_default(),
                 url: text(node, "url").unwrap_or_default(),
+                can_edit: node["viewerCanUpdate"].as_bool().unwrap_or(false),
+                can_delete: node["viewerCanDelete"].as_bool().unwrap_or(false),
+                reactions: reactions(node),
             };
             (at()?, handle(&node["author"]), event)
         }
