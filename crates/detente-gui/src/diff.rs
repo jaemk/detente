@@ -2584,8 +2584,9 @@ impl DiffView {
         }
         .into_iter()
         .map(|(range, style)| {
+            let color = crate::code::style_color(style, theme);
             let fill = gpui::HighlightStyle {
-                background_color: Some(crate::code::style_color(style, theme).opacity(0.35)),
+                background_color: Some(color.opacity(0.35 * crate::code::fill_share(style))),
                 ..Default::default()
             };
             // `marked_columns` gives them as shown already.

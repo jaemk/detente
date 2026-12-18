@@ -293,6 +293,15 @@ pub(crate) fn style_color(style: Style, theme: &gpui::component::Theme) -> Hsla 
     }
 }
 
+/// How strongly a highlight in `style` fills its lines, as a share of the usual fill: the focus
+/// is in the theme's primary color (near black or white), so it is filled lighter.
+pub(crate) fn fill_share(style: Style) -> f32 {
+    match style {
+        Style::Focus => 0.4,
+        _ => 1.,
+    }
+}
+
 /// The editor decorations that draw highlights: a fill over the text, a bar in the gutter
 /// labeled with [`badge`], and a mark on the scrollbar.
 struct Decorations {
@@ -2148,7 +2157,7 @@ impl CodeView {
         let color = |style: Style| style_color(style, theme);
         let mut ids = Vec::new();
         let mut notes = Vec::new();
-        let drawn: Vec<(std::ops::Range<usize>, Hsla, String, bool)> = self
+        let drawn: Vec<(std::ops::Range<usize>, Hsla, String, bool, f32)> = self
             .highlights
             .iter()
             .filter(|h| h.path == shown)
@@ -2165,6 +2174,7 @@ impl CodeView {
                     color(h.style),
                     badge(h.owner, h.id),
                     h.columns.is_none(),
+                    fill_share(h.style),
                 ))
             })
             .collect();
@@ -2173,30 +2183,30 @@ impl CodeView {
         // Whole lines are banded across the editor; only some columns are filled.
         *self.decorations.bands.colors.borrow_mut() = drawn
             .iter()
-            .map(|(_, color, _, whole)| whole.then(|| color.opacity(0.18)))
+            .map(|(_, color, _, whole, share)| whole.then(|| color.opacity(0.18 * share)))
             .collect();
         let fills = drawn
             .iter()
-            .filter(|(_, _, _, whole)| !whole)
-            .map(|(range, color, _, _)| {
+            .filter(|(_, _, _, whole, _)| !whole)
+            .map(|(range, color, _, _, share)| {
                 RangeDecoration::new(range.clone())
                     .with_style(RangeDecorationStyle::Fill)
-                    .with_color(color.opacity(0.25))
+                    .with_color(color.opacity(0.25 * share))
             })
             .collect();
         let gutter = drawn
             .iter()
-            .map(|(range, color, _, _)| {
+            .map(|(range, color, _, _, _)| {
                 GutterDecoration::new(range.clone()).with_color(color.opacity(0.4))
             })
             .collect();
         *self.decorations.labels.borrow_mut() = drawn
             .iter()
-            .map(|(_, color, label, _)| (label.clone().into(), *color))
+            .map(|(_, color, label, _, _)| (label.clone().into(), *color))
             .collect();
         let ruler = drawn
             .iter()
-            .map(|(range, color, _, _)| {
+            .map(|(range, color, _, _, _)| {
                 OverviewRulerDecoration::new(range.clone())
                     .with_lane(OverviewRulerLane::Left)
                     .with_color(*color)
