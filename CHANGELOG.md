@@ -45,6 +45,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Merge conflicts open in a tab of the workspace window (`View::Conflicts`, `Workspace::open_conflicts`), beside the file tree, the side panel, and other tabs, one per repository, instead of a window of their own. Opening a repository with conflicts from a window, or an agent's `get_conflicts`, shows its conflicts in that window. Definitions opened from a conflict open in a code view tab, with back and forward going between them. `conflicts::open` opens a workspace window holding the tab.
 - Only the shown tab of each pane checks its file or work tree on disk, asks the language server for diagnostics, and asks GitHub whether its pull request changed. A tab brought to the front checks its file or work tree at once.
 - A code view no longer copies its whole text on each frame of a selection or a vim visual mode: the status bar's place and selection size, and the visual selection, are read from the editor's rope.
 - A file opened from the work tree is not read from disk again by the first check for changes made to it while its size and time stay.

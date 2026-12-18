@@ -76,7 +76,7 @@ pub async fn run(
     | Command::MarkResolved { repo, .. }
     | Command::StepOperation { repo, .. } = &request.command
     {
-        open_conflicts(repo, cx).await?;
+        open_conflicts(repo, request.target, cx).await?;
     }
     let mut opened = None;
     if cx.update(|cx| opens_window(&request, cx)) {
@@ -131,10 +131,10 @@ async fn settle(
     }
 }
 
-/// Opens a conflict window for the repository containing `dir` unless one is open (AGENT-8).
-/// An open one first takes in a change to the index made since it last checked (CONFLI-1), as
-/// the agent's own git commands make.
-async fn open_conflicts(dir: &Path, cx: &mut AsyncApp) -> Result<(), String> {
+/// Opens a conflict tab for the repository containing `dir` unless one is open (AGENT-8): in
+/// the window `target` names, else in a new one. An open one first takes in a change to the
+/// index made since it last checked (CONFLI-1), as the agent's own git commands make.
+async fn open_conflicts(dir: &Path, target: Target, cx: &mut AsyncApp) -> Result<(), String> {
     let root = Repo::discover(dir).map_err(|e| e.to_string())?;
     let root = root.root();
     if let Some(view) = cx.update(|cx| crate::conflicts::view_of(root, cx)) {
@@ -144,24 +144,31 @@ async fn open_conflicts(dir: &Path, cx: &mut AsyncApp) -> Result<(), String> {
         return Ok(());
     }
     let (session, repo) = crate::load(root)?;
-    let opening = cx.update(|cx| {
-        crate::start::record_recent(repo.root(), cx);
-        crate::conflicts::open(session, Some(repo), cx)
-    });
-    opening
-        .await
-        .map(|_| ())
-        .map_err(|e| format!("could not open a window: {e:#}"))
+    cx.update(|cx| crate::start::record_recent(repo.root(), cx));
+    let shown = match cx.update(|cx| window(target, false, cx).ok()) {
+        Some(shown) => shown,
+        None => new_window(cx).await?,
+    };
+    let workspace = shown.workspace.clone();
+    cx.update(|cx| {
+        shown.handle.update(cx, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.open_conflicts(session, Some(repo), window, cx)
+            })
+        })
+    })
+    .map_err(|e| e.to_string())?
+    .map(drop)
 }
 
-/// The open conflict window's view of the repository containing `dir`.
+/// The open conflict view of the repository containing `dir`.
 fn conflict_view(
     dir: &Path,
     cx: &App,
 ) -> Result<(Repo, Entity<crate::conflicts::ConflictView>), String> {
     let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
     let view = crate::conflicts::view_of(repo.root(), cx).ok_or(format!(
-        "no conflict window is open for {}",
+        "no conflict view is open for {}",
         repo.root().display()
     ))?;
     Ok((repo, view))

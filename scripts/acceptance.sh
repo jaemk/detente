@@ -514,7 +514,7 @@ scenario_docs() {
   )
   app=$(<"$out/conflicts.pid")
   sleep 4
-  shot conflicts "the conflict view: lib.rs with three regions of ours, result, and theirs; two are conflicts (greet, add) and scale (type on one side, return type on the other) is also a conflict until the wand runs; in each conflict what a side changed from the base is filled, ours in green (hi, u64, .wrapping_add(b)) and theirs in blue (the comma and !, u64, .saturating_add(b)); each '(unresolved)' result has Ours, Theirs, and Both buttons at its top right; the file list ends with notes.md, a warning icon, and Ours and Theirs buttons (changed on our side, deleted on theirs)"
+  shot conflicts "the conflict view in a workspace tab ('3 conflicts in conflict-repo', a merge icon), the file tree left of it listing lib.rs and notes.md, and the menu bar with Conflicts and no Review: lib.rs with three regions of ours, result, and theirs; two are conflicts (greet, add) and scale (type on one side, return type on the other) is also a conflict until the wand runs; in each conflict what a side changed from the base is filled, ours in green (hi, u64, .wrapping_add(b)) and theirs in blue (the comma and !, u64, .saturating_add(b)); each '(unresolved)' result has Ours, Theirs, and Both buttons at its top right; the file list ends with notes.md, a warning icon, and Ours and Theirs buttons (changed on our side, deleted on theirs)"
   focus
   key ctrl+shift+m
   sleep 1

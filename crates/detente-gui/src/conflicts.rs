@@ -18,12 +18,10 @@ use std::sync::Arc;
 
 use detente_core::navigate::{Location, is_word};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable, HighlightStyle,
-    Hsla, InteractiveText, IntoElement, ListAlignment, ListOffset, ListState, StyledText,
-    WeakEntity, Window, div, list, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, HighlightStyle, Hsla,
+    InteractiveText, IntoElement, ListAlignment, ListOffset, ListState, StyledText, WeakEntity,
+    Window, div, list, prelude::*, px,
 };
-
-use crate::code::CodeView;
 
 mod agent;
 mod watch;
@@ -313,10 +311,19 @@ fn code_cell(
 /// Pixels of rows laid out beyond each edge of the viewport.
 const OVERDRAW: f32 = 400.0;
 
+/// Definitions found from a conflict, for the workspace to show in a code view tab
+/// (CONFLI-6): the first, with the picker when there are several.
+pub struct ShowDefinitions {
+    pub repo: Repo,
+    pub rev: Option<String>,
+    pub found: Vec<Location>,
+}
+
+impl gpui::EventEmitter<ShowDefinitions> for ConflictView {}
+
+/// A workspace tab resolving a session's conflicts (WORKSP-3).
 pub struct ConflictView {
     pub session: Session,
-    /// The menus along the window's top, where the platform has no menu bar.
-    menu_bar: crate::menu_bar::MenuBar,
     repo: Option<Repo>,
     /// The file shown.
     pub file: usize,
@@ -334,12 +341,6 @@ pub struct ConflictView {
     pub rows_built: usize,
     /// The open result editor.
     pub editing: Option<ResultEdit>,
-    /// The code view last opened by `open_definition`.
-    pub code: Option<Entity<CodeView>>,
-    /// The window this view is in, which a code view opened from it goes back to.
-    window: AnyWindowHandle,
-    /// The code window gone back from, which forward shows again (NAVIGA-3).
-    pub forward: Option<AnyWindowHandle>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
     /// What ours and theirs are: a branch, or a commit's short id and subject.
@@ -390,24 +391,15 @@ impl ConflictView {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        window.set_window_title("detente: conflicts");
-        let this = cx.entity().downgrade();
-        agent::register(this.clone(), cx);
-        crate::guard::watch(window, cx, move |cx| {
-            this.read_with(cx, |view, _| view.has_unwritten())
-                .unwrap_or(false)
-        });
+        agent::register(cx.entity().downgrade(), cx);
         let cursor = session.next_open(None);
         let file = cursor.map_or(0, |c| c.file);
         let count = session.files.get(file).map_or(0, |f| f.regions.len());
         let operation = repo.as_ref().and_then(Repo::operation);
         let sides = repo.as_ref().map(Repo::side_names).unwrap_or_default();
         let mut view = ConflictView {
-            menu_bar: Default::default(),
             operation,
             sides,
-            window: window.window_handle(),
-            forward: None,
             confirming: None,
             confirm_cancel: false,
             overwrite: None,
@@ -427,7 +419,6 @@ impl ConflictView {
             rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
             rows_built: 0,
             editing: None,
-            code: None,
             index: None,
             index_stamp: None,
         };
@@ -435,6 +426,45 @@ impl ConflictView {
         view.status = view.summary();
         view.watch_index(cx);
         view
+    }
+
+    /// The repository the conflicts are in, when there is one.
+    pub fn repo(&self) -> Option<&Repo> {
+        self.repo.as_ref()
+    }
+
+    /// The shown file's path.
+    pub fn path(&self) -> std::path::PathBuf {
+        self.session
+            .files
+            .get(self.file)
+            .map(|f| f.path.clone())
+            .unwrap_or_default()
+    }
+
+    /// What takes the keyboard when the tab is shown.
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// The window title for the view.
+    pub fn title(&self) -> String {
+        match &self.repo {
+            Some(repo) => format!("detente: conflicts in {}", repo_name(repo)),
+            None => "detente: conflicts".into(),
+        }
+    }
+
+    /// The view's tab label: how many conflicts are left, and its repository's name.
+    pub fn label(&self) -> String {
+        let left = match self.session.open_count() {
+            1 => "1 conflict".to_owned(),
+            n => format!("{n} conflicts"),
+        };
+        match self.repo.as_ref().map(repo_name) {
+            Some(name) => format!("{left} in {name}"),
+            None => left,
+        }
     }
 
     /// The index of the first row at least partly in view.
@@ -626,65 +656,11 @@ impl ConflictView {
                     [to] => format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1),
                     many => format!("{name}: {} definitions in {shown}", many.len()),
                 };
-                this.show_code(repo, rev, found, cx);
+                cx.emit(ShowDefinitions { repo, rev, found });
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    fn show_code(
-        &mut self,
-        repo: Repo,
-        rev: Option<String>,
-        found: Vec<Location>,
-        cx: &mut Context<Self>,
-    ) {
-        let opening = crate::code::open_choices(repo, rev, found, cx);
-        // Back from the code view's first location comes here again, to this conflict.
-        let (view, window, cursor, file) =
-            (cx.entity().downgrade(), self.window, self.cursor, self.file);
-        let came_from = std::rc::Rc::new(move |code: AnyWindowHandle, cx: &mut App| {
-            let _ = window.update(cx, |_, window, cx| {
-                window.activate_window();
-                let _ = view.update(cx, |this, cx| {
-                    match cursor {
-                        Some(cursor) => this.go(Some(cursor)),
-                        None => this.show(file),
-                    }
-                    this.forward = Some(code);
-                    cx.notify();
-                });
-            });
-        });
-        // A new trip drops the window gone back from.
-        self.forward = None;
-        cx.spawn(async move |this, cx| {
-            let opened = opening.await;
-            let _ = this.update(cx, |this, cx| {
-                match opened {
-                    Ok((_, code)) => {
-                        code.update(cx, |code, _| code.came_from = Some(came_from));
-                        this.code = Some(code);
-                    }
-                    Err(error) => this.status = format!("could not open a window: {error:#}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Shows the code window gone back from, if it is still open (NAVIGA-3).
-    pub fn go_forward(&mut self, cx: &mut App) {
-        let shown = self.forward.is_some_and(|code| {
-            code.update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-        });
-        if !shown {
-            self.forward = None;
-            self.status = "nothing to go forward to".into();
-        }
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
@@ -1803,7 +1779,6 @@ impl Render for ConflictView {
                 });
             }
         }
-        let menus = self.menu_bar.render(&["Review"], cx);
         let theme = cx.theme();
         let (bg, fg, border) = (theme.background, theme.foreground, theme.border);
         let updated = |cx: &mut Context<Self>| cx.notify();
@@ -1811,7 +1786,6 @@ impl Render for ConflictView {
             .size_full()
             .bg(bg)
             .text_color(fg)
-            .children(menus)
             .on_action(cx.listener(|this, _: &EditResult, window, cx| {
                 this.edit(window, cx);
                 cx.notify();
@@ -1876,14 +1850,6 @@ impl Render for ConflictView {
                 this.step(Step::Abort, cx);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &GoForward, _, cx| {
-                this.go_forward(cx);
-                cx.notify();
-            }))
-            .on_mouse_down(
-                gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
-                |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
-            )
             .child(
                 v_flex()
                     .flex_1()
@@ -1919,14 +1885,31 @@ impl Render for ConflictView {
     }
 }
 
-/// Opens a window resolving `session`.
+/// The name of `repo`'s directory.
+fn repo_name(repo: &Repo) -> String {
+    let root = repo.root();
+    root.file_name().map_or_else(
+        || root.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// Opens a workspace window with a tab resolving `session`.
 pub fn open(
     session: Session,
     repo: Option<Repo>,
     cx: &mut App,
 ) -> gpui::Task<anyhow::Result<(gpui::AnyWindowHandle, gpui::Entity<ConflictView>)>> {
-    crate::open_window("detente: conflicts", cx, move |window, cx| {
-        ConflictView::new(session, repo, window, cx)
+    cx.spawn(async move |cx| {
+        let target = crate::instance::new_window(cx)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let workspace = target.workspace.clone();
+        let opened = target.handle.update(cx, |_, window, cx| {
+            workspace.update(cx, |ws, cx| ws.open_conflicts(session, repo, window, cx))
+        })?;
+        let (_, view) = opened.map_err(anyhow::Error::msg)?;
+        Ok((target.handle, view))
     })
 }
 

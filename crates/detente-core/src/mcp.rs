@@ -2049,7 +2049,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "get_conflicts",
         "title": "Read the conflicts",
-        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict window, opening one beside the terminal when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
+        "description": "Read the unmerged files of a merge, rebase, cherry-pick, or revert stopped on conflicts, from the repository's conflict tab, opening one in the window when none is open. Returns the operation, how many conflicts are open, and for each file its path, whether the window wrote and staged it, and its conflicts: number (from 0), line (where it starts in the result, 1-based), state (open, or ours, theirs, ours_then_theirs, theirs_then_ours, base, wand, text: what settled it), the ours, base, and theirs text, and the result text once settled. Files that are not a text merge (deleted on one side, binary, a link or submodule) are listed under other with the reason. Fails when the repository has no unmerged files.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2060,7 +2060,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "resolve_conflict",
         "title": "Settle a conflict",
-        "description": "Settle a conflict in the repository's conflict window, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
+        "description": "Settle a conflict in the repository's conflict tab, as the user would there, for the user to review: with take (a side, both sides in either order, the merge base, the magic wand's word-by-word merge, or open to reopen it), or with text as its result. Nothing is written to the file until it is marked resolved, by the user in the window or with mark_resolved. A file listed under other (not a text merge) has one conflict, 0, settled with take ours or theirs: that side's version, or its deletion, is kept and staged at once. Returns the conflicts as get_conflicts does. Fails when the file is not unmerged, there is no such conflict, the wand cannot merge it, or the user is editing its result.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2076,7 +2076,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "mark_resolved",
         "title": "Mark a file resolved",
-        "description": "Mark an unmerged file resolved in the repository's conflict window, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window, and a result with a conflict marker left in it, is written only when marked a second time (ask the user first); one already added with git is left as it is. Returns the conflicts as get_conflicts does. Fails, with the reason, when a conflict of the file is open or it needs marking again.",
+        "description": "Mark an unmerged file resolved in the repository's conflict tab, as the user would there: write the result settled in the window to the file and stage it (git add). Call it once the user has reviewed the file's resolutions, or asked you to. A file edited outside the window, and a result with a conflict marker left in it, is written only when marked a second time (ask the user first); one already added with git is left as it is. Returns the conflicts as get_conflicts does. Fails, with the reason, when a conflict of the file is open or it needs marking again.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2089,7 +2089,7 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "step_operation",
         "title": "Continue, skip, or abort",
-        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict window, as its toolbar does. continue first writes and stages every resolved file, and needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
+        "description": "Continue, skip, or abort the merge, rebase, cherry-pick, revert, or git am in progress from the repository's conflict tab, as its toolbar does. continue first writes and stages every resolved file, and needs no open conflicts; skip and abort lose the resolutions, so call them only when the user asks. Answers once the git command ends, or after a minute with running true (then call get_conflicts until it is false), with the conflicts as get_conflicts gives them: read the status, and the conflicts of a later commit the operation stopped on. Fails, with the reason, when the step cannot start.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -3711,12 +3711,12 @@ mod tests {
     }
 
     #[test]
-    fn conflicts_are_read_and_settled_in_the_repository_s_conflict_window() {
+    fn conflicts_are_read_and_settled_in_the_repository_s_conflict_tab() {
         let dir = repo();
         let d = dir.path();
         let sent = RefCell::new(Vec::new());
         let mut server = Server::new(d.to_path_buf(), app(&sent));
-        // No session window is needed: the conflict window is the repository's.
+        // No session window is needed: the conflict tab is the repository's.
         let read = call(&mut server, 1, "get_conflicts", json!({}));
         assert_eq!(
             read["structuredContent"],
