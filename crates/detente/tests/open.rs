@@ -1,4 +1,4 @@
-//! `detente open` (CLI-5) against a stand-in app listening on a socket in a temporary directory.
+//! `detente open` (CLI-5) and `detente diff` (CLI-13) against a stand-in app listening on a socket in a temporary directory.
 
 #![cfg(unix)]
 
@@ -28,6 +28,15 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     window: 7,
                     view: seen.len() as u64,
                     highlight: lines.map(|_| 1),
+                    held: false,
+                }),
+                Cmd::OpenDiff { base, .. } if base.as_deref() == Some("missing") => {
+                    Err("nothing changed".into())
+                }
+                Cmd::OpenDiff { .. } => Ok(Outcome::Opened {
+                    window: 7,
+                    view: seen.len() as u64,
+                    highlight: None,
                     held: false,
                 }),
                 _ => Err("unsupported".into()),
@@ -101,6 +110,53 @@ fn opens_each_path_in_one_window() {
                 Some(Lines { start: 3, end: 5 })
             ),
             expect(Target::Window(7), &src.join("../README.md"), None),
+        ]
+    );
+}
+
+#[test]
+fn diffs_revisions_or_the_work_tree() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = repo();
+    let src = std::fs::canonicalize(repo.path()).unwrap().join("src");
+    let diff = |args: &[&str]| {
+        Command::cargo_bin("detente")
+            .unwrap()
+            .arg("diff")
+            .args(args)
+            .current_dir(&src)
+            .env(ipc::SOCKET_ENV, &socket)
+            .assert()
+    };
+
+    diff(&[]).success().stdout("window 7, view 1\n");
+    diff(&["--new-window", "main", "topic", "--", "lib.rs"])
+        .success()
+        .stdout("window 7, view 2\n");
+    diff(&["missing"])
+        .code(2)
+        .stderr("error: nothing changed\n");
+
+    let seen = seen.lock().unwrap();
+    let sent: Vec<(Target, Cmd)> = seen.iter().map(|r| (r.target, r.command.clone())).collect();
+    let open_diff = |path: Option<&str>, base: Option<&str>, rev: Option<&str>| Cmd::OpenDiff {
+        repo: src.clone(),
+        path: path.map(|p| src.join(p)),
+        base: base.map(Into::into),
+        rev: rev.map(Into::into),
+        pane: None,
+    };
+    assert_eq!(
+        sent,
+        [
+            (Target::Focused, open_diff(None, None, None)),
+            (
+                Target::New,
+                open_diff(Some("lib.rs"), Some("main"), Some("topic"))
+            ),
+            (Target::Focused, open_diff(None, Some("missing"), None)),
         ]
     );
 }

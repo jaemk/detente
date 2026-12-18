@@ -1048,12 +1048,16 @@ fn bring_forward(window: &mut Window, cx: &App) -> bool {
     }
 }
 
-/// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`.
-/// Both must name commits.
 /// The tree with no files, which git knows in every repository.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-fn diff_base(repo: &Repo, base: Option<String>, rev: Option<&str>) -> Result<String, String> {
+/// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`.
+/// Both must name commits.
+pub(crate) fn diff_base(
+    repo: &Repo,
+    base: Option<String>,
+    rev: Option<&str>,
+) -> Result<String, String> {
     let base = match base {
         // The last review snapshot (WORKSP-9), unless a revision has the name.
         Some(base) if base == "reviewed" && !repo.has_commit("reviewed") => repo

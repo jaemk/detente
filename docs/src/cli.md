@@ -8,6 +8,10 @@ README) and, with a `github.com` remote, its pull requests. PATH may be a file, 
 
 Opens files at a revision in the running app, starting it when none runs: in the most recently focused window, a given one, or a new one. Each file is a tab with the cursor on its first line, and lines get a focus highlight. A file already open at that revision reuses its tab. Prints `PATH: window W, view V` per file, and `, highlight H` after it when lines were given (the id of their focus highlight). Exits 2 when a path is outside a repository, a file is missing at the revision, or no app answers. A started app writes its errors to `serve.log` beside the socket (`detente config socket` prints its path), and an app that exits while starting fails the command with them.
 
+## `detente diff [--window ID | --new-window] [BASE [REV]] [-- PATH]`
+
+Shows the files changed from BASE to REV in the running app, starting it when none runs. BASE defaults to `HEAD` and REV to the work tree; BASE `reviewed` is the last snapshot from Mark Work Tree Reviewed. PATH limits the diff to a file or directory. Prints `window W, view V`. Exits 2 when nothing changed, a revision is unknown, or no app answers.
+
 ## `detente review [--window ID | --new-window] [PR]`
 
 Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately (`--window` and `--new-window` need a `PR`). Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.

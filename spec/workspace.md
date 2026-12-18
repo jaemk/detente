@@ -348,7 +348,11 @@ and is kept as
 (and the MCP tool, AGENT-8) records one, and a diff with base `reviewed` (unless a revision has
 that name) is from the last snapshot (`crates/detente-gui/tests/diff.rs`). The window's
 `MarkReviewed` action (secondary-alt-r, and Mark Work Tree Reviewed in the Review menu) records one for the
-shown view's repository and lists it in the activity list.
+shown view's repository and lists it in the activity list. `ChangesSinceReviewed` (Changes Since
+Reviewed) diffs that repository's work tree from the last snapshot and `ShowChanges` (Show
+Changes) from `HEAD`, read off the UI thread and listed in the activity list; nothing changed
+shows in the notice bar (`Workspace::show_changes`). `detente diff` (CLI-13) does the same from
+the shell.
 
 ## WORKSP-11 Appearance
 
