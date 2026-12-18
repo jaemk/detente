@@ -478,6 +478,8 @@ pub struct CodeView {
     /// The line of the file the text's first line is, from 0: the line numbers shown and
     /// typed (Go to Line, `:N`, `:N,Ms`) are the file's. 0 but in the result editor.
     pub first_line: usize,
+    /// A file's text read before the view showed it, taken in place of reading it again.
+    read_ahead: Option<(PathBuf, String)>,
 }
 
 impl CodeView {
@@ -489,7 +491,19 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(repo, rev, location, None, window, cx)
+        Self::build(repo, rev, location, None, None, window, cx)
+    }
+
+    /// A view of `location`, whose file's text in `rev` was read already as `text`.
+    pub fn with_text(
+        repo: Repo,
+        rev: Option<String>,
+        location: Location,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(repo, rev, location, None, Some(text), window, cx)
     }
 
     /// A view editing `text`, highlighted as the file at `path` is, its first line numbered as
@@ -507,7 +521,7 @@ impl CodeView {
             line: 0,
             column: 0,
         };
-        let mut code = Self::build(repo, None, location, Some(text), window, cx);
+        let mut code = Self::build(repo, None, location, Some(text), None, window, cx);
         code.first_line = first_line;
         code
     }
@@ -522,6 +536,7 @@ impl CodeView {
         rev: Option<String>,
         location: Location,
         scratch: Option<String>,
+        read_ahead: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -672,6 +687,7 @@ impl CodeView {
             wrapped: true,
             scratch: scratch.is_some(),
             first_line: 0,
+            read_ahead: read_ahead.map(|text| (location.path.clone(), text)),
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path).unwrap_or("text");
@@ -2423,9 +2439,11 @@ impl CodeView {
         if !same_file {
             // Unsaved edits are restored with the text they were made to, so saving them
             // notices a change made on disk since.
-            let read = match self.unsaved.get(&to.path) {
-                Some(edit) => Ok(edit.clone()),
-                None => self
+            let read_ahead = self.read_ahead.take().filter(|(path, _)| *path == to.path);
+            let read = match (self.unsaved.get(&to.path), read_ahead) {
+                (Some(edit), _) => Ok(edit.clone()),
+                (None, Some((_, text))) => Ok((text.clone(), text)),
+                (None, None) => self
                     .repo
                     .read(self.rev.as_deref(), &to.path)
                     .map(|text| (text.clone(), text)),

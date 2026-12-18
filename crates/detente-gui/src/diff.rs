@@ -541,6 +541,40 @@ fn compute_prepared(
     Ok(diff.map(|diff| Prepared::new(path, diff)))
 }
 
+/// Whether `file`'s diff is folded without computing it: binary, or generated or with more
+/// changed lines than [`LARGE_LINES`] and not in `shown`.
+fn folds_unseen(file: &Changed, shown: &HashSet<PathBuf>) -> bool {
+    file.binary
+        || !shown.contains(&file.path)
+            && (file.generated || file.additions + file.deletions > LARGE_LINES)
+}
+
+/// A diff's changed files and its first file's diff, read before it shows, off the UI thread.
+pub struct Read {
+    pub files: Vec<Changed>,
+    first: Result<Option<Prepared>, String>,
+}
+
+impl Read {
+    /// Lists the files changed from `base` to `rev` within `scope`, refusing when there are
+    /// none, and diffs the first.
+    pub fn new(
+        repo: &Repo,
+        base: &str,
+        rev: Option<&str>,
+        scope: Option<&Path>,
+    ) -> Result<Read, String> {
+        let files = changed(repo, base, rev, scope)?;
+        let first = match files.first() {
+            Some(file) if !folds_unseen(file, &HashSet::new()) => {
+                compute_prepared(repo, &file.path, file.from.as_deref(), base, rev, true)
+            }
+            _ => Ok(None),
+        };
+        Ok(Read { files, first })
+    }
+}
+
 /// The files changed from `base` to `rev` within `scope`, refusing when there are none.
 pub fn changed(
     repo: &Repo,
@@ -570,6 +604,36 @@ impl DiffView {
         base: String,
         rev: Option<String>,
         files: Vec<Changed>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(repo, scope, base, rev, files, None, window, cx)
+    }
+
+    /// A view of what `read` read, changed from `base` to `rev` within `scope` in `repo`.
+    pub fn with_read(
+        repo: Repo,
+        scope: Option<PathBuf>,
+        base: String,
+        rev: Option<String>,
+        read: Read,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let first = Some(read.first);
+        Self::build(repo, scope, base, rev, read.files, first, window, cx)
+    }
+
+    /// A view of `files`, showing the first file at its first change: `first`, its diff, when
+    /// it was computed already.
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        repo: Repo,
+        scope: Option<PathBuf>,
+        base: String,
+        rev: Option<String>,
+        files: Vec<Changed>,
+        first: Option<Result<Option<Prepared>, String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -745,7 +809,10 @@ impl DiffView {
             this.release_held(window, cx)
         })
         .detach();
-        view.select(0, window, cx);
+        match first {
+            Some(computed) => view.show(0, computed, window, cx),
+            None => view.select(0, window, cx),
+        }
         view
     }
 
@@ -1316,7 +1383,12 @@ impl DiffView {
 
     /// Shows `files`, the changed files listed again, keeping the shown one when it is still
     /// changed.
-    fn reload_with(&mut self, files: Vec<Changed>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reload_with(
+        &mut self,
+        files: Vec<Changed>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let shown = self.path().to_path_buf();
         let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
         let (old, new) = match self.diff.rows.get(self.cursor) {
@@ -1337,9 +1409,7 @@ impl DiffView {
     /// Whether `file`'s diff is folded without computing it: generated, or with more changed
     /// lines than [`LARGE_LINES`], and not shown on request.
     fn folds_unseen(&self, file: &Changed) -> bool {
-        file.binary
-            || !self.shown_folded.contains(&file.path)
-                && (file.generated || file.additions + file.deletions > LARGE_LINES)
+        folds_unseen(file, &self.shown_folded)
     }
 
     /// Shows file `index` at its first change.
