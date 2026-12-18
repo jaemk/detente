@@ -29,6 +29,7 @@ use gpui::{
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
 mod notes;
+pub mod refactor;
 
 use crate::lsp::Ask;
 use crate::{
@@ -429,6 +430,9 @@ pub struct CodeView {
     outline: Vec<detente_core::navigate::Symbol>,
     /// Whether the search box searches the repository's declarations (go to symbol) instead.
     pub symboling: bool,
+    /// The code actions the picker lists, while it lists them, and the server offering them.
+    pub actions: Vec<detente_core::lsp::CodeAction>,
+    acting_with: Option<Arc<detente_core::lsp::Client>>,
     /// How many of the first choices are files whose path matched rather than lines.
     pub name_matches: usize,
     /// What the shown search everywhere results were found for, filled in their lines.
@@ -469,6 +473,10 @@ pub struct CodeView {
     pub line_box: Entity<InputState>,
     /// Whether the line box is open.
     pub going_to_line: bool,
+    /// The box a new name is typed in (`Rename`).
+    pub rename_box: Entity<InputState>,
+    /// Whether the rename box is open.
+    pub renaming: bool,
     /// The definition being peeked at, while one is.
     pub peek: Option<Peek>,
     peek_focus: FocusHandle,
@@ -676,6 +684,8 @@ impl CodeView {
             outlining: false,
             outline: Vec::new(),
             symboling: false,
+            actions: Vec::new(),
+            acting_with: None,
             name_matches: 0,
             found_query: String::new(),
             found_word: false,
@@ -695,6 +705,8 @@ impl CodeView {
             vim_search,
             line_box: line_box(window, cx),
             going_to_line: false,
+            rename_box: refactor::rename_box(window, cx),
+            renaming: false,
             peek: None,
             peek_focus: cx.focus_handle(),
             lsp_synced: false,
@@ -845,6 +857,8 @@ impl CodeView {
     /// Lists `choices` in the picker with each one's line and the lines around it, highlighting
     /// the first.
     fn load_choices(&mut self, choices: Vec<Location>, cx: &App) {
+        self.actions.clear();
+        self.acting_with = None;
         let mut files: HashMap<PathBuf, Option<String>> = HashMap::new();
         self.previews = choices
             .iter()
@@ -1606,6 +1620,9 @@ impl CodeView {
 
     /// Goes to choice `ix` and closes the picker.
     pub fn pick(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.take_action(ix, window, cx) {
+            return;
+        }
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
@@ -1617,6 +1634,10 @@ impl CodeView {
     /// Goes to choice `ix`, keeping the picker open to go on to the others, and the focus in
     /// it.
     pub fn open_choice(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // A code action is made, not visited.
+        if self.take_action(ix, window, cx) {
+            return;
+        }
         let Some(to) = self.choices.get(ix).cloned() else {
             return;
         };
@@ -1631,6 +1652,8 @@ impl CodeView {
     /// Closes the picker without moving.
     pub fn cancel_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choices.clear();
+        self.actions.clear();
+        self.acting_with = None;
         self.close_find();
         self.status.clear();
         let editor = self.editor.focus_handle(cx);
@@ -3060,10 +3083,18 @@ impl Render for CodeView {
                             .readonly(self.rev.is_some() || normal)
                             .context_menu({
                                 let editor = self.editor.clone();
+                                let work_tree = self.rev.is_none() && !scratch;
                                 move |menu, _, cx| {
                                     let can = editor.read(cx).context_menu_capabilities();
                                     let menu =
                                         gpui::component::input::default_context_menu(menu, can);
+                                    let menu = match work_tree {
+                                        true => menu
+                                            .separator()
+                                            .menu("Rename Symbol...", Box::new(crate::Rename))
+                                            .menu("Code Actions...", Box::new(crate::CodeActions)),
+                                        false => menu,
+                                    };
                                     match scratch {
                                         true => menu,
                                         false => menu
@@ -3086,6 +3117,10 @@ impl Render for CodeView {
             )
             .children(
                 self.line_prompt()
+                    .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
+            )
+            .children(
+                self.rename_prompt()
                     .map(|prompt| div().px_2().border_t_1().border_color(border).child(prompt)),
             )
             .children(problem.map(|problem| {
@@ -3205,6 +3240,12 @@ impl CodeView {
             }))
             .on_action(cx.listener(|this, _: &crate::GoToSymbol, window, cx| {
                 this.symbols_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::Rename, window, cx| {
+                this.rename_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::CodeActions, window, cx| {
+                this.code_actions_start(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::Outline, window, cx| {
                 this.outline_start(window, cx);

@@ -287,6 +287,24 @@ pub struct Problem {
     pub source: Option<String>,
 }
 
+/// The edits a server asks for in one file of the work tree, their positions in its encoding
+/// (see [`Client::apply`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileEdit {
+    /// Relative to the work tree.
+    pub path: PathBuf,
+    pub edits: Vec<lsp_types::TextEdit>,
+}
+
+/// A code action that edits files (see [`Client::code_actions`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeAction {
+    pub title: String,
+    /// Whether the server marks it the fix to take.
+    pub preferred: bool,
+    pub edits: Vec<FileEdit>,
+}
+
 /// A position in a text document, as the protocol counts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
@@ -406,8 +424,22 @@ impl Client {
                     "references": {},
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
                     "publishDiagnostics": {"tagSupport": {"valueSet": [1, 2]}},
+                    "rename": {},
+                    "codeAction": {
+                        "codeActionLiteralSupport": {"codeActionKind": {"valueSet": [
+                            "", "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                            "refactor.rewrite", "source", "source.organizeImports",
+                        ]}},
+                        "isPreferredSupport": true,
+                        "disabledSupport": true,
+                    },
                 },
-                "workspace": {"workspaceFolders": true, "configuration": true, "symbol": {}},
+                "workspace": {
+                    "workspaceFolders": true,
+                    "configuration": true,
+                    "symbol": {},
+                    "workspaceEdit": {"documentChanges": true},
+                },
                 "window": {"workDoneProgress": true},
             },
         });
@@ -742,6 +774,201 @@ impl Client {
             }
             hover
         }))
+    }
+
+    /// The edits renaming the symbol at byte `offset` of `path` (holding `text`) to `name`,
+    /// by file. An error when the server cannot rename it, or the rename would change a file
+    /// outside the work tree or create, rename, or delete files.
+    pub fn rename(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        name: &str,
+        timeout: Duration,
+    ) -> Result<Vec<FileEdit>, String> {
+        let mut params = self.at(path, text, offset)?;
+        params["newName"] = json!(name);
+        let answer = self.call("textDocument/rename", params, timeout)?;
+        let edit: Option<lsp_types::WorkspaceEdit> =
+            serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        edit.map_or(Ok(Vec::new()), |edit| self.file_edits(edit))
+    }
+
+    /// The code actions the server offers for bytes `range` of `path` (holding `text`), with
+    /// the diagnostics it published there. Only those that are edits are kept: one that runs a
+    /// command of the server, or the server says cannot apply, is left out.
+    pub fn code_actions(
+        &self,
+        path: &Path,
+        text: &str,
+        range: std::ops::Range<usize>,
+        timeout: Duration,
+    ) -> Result<Vec<CodeAction>, String> {
+        self.sync(path, text)?;
+        let (start, end) = (
+            self.position(text, range.start),
+            self.position(text, range.end),
+        );
+        let overlaps = |d: &lsp_types::Diagnostic| {
+            let (from, to) = (d.range.start, d.range.end);
+            (from.line, from.character) <= (end.line, end.character)
+                && (to.line, to.character) >= (start.line, start.character)
+        };
+        let diagnostics: Vec<lsp_types::Diagnostic> = {
+            let published = (self.shared.diagnostics.lock()).unwrap_or_else(|e| e.into_inner());
+            [&self.root, &self.canonical_root]
+                .iter()
+                .find_map(|root| published.get(&root.join(path)))
+                .map(|found| found.iter().filter(|d| overlaps(d)).cloned().collect())
+                .unwrap_or_default()
+        };
+        let params = json!({
+            "textDocument": {"uri": file_uri(&self.root.join(path))},
+            "range": {
+                "start": {"line": start.line, "character": start.character},
+                "end": {"line": end.line, "character": end.character},
+            },
+            "context": {"diagnostics": diagnostics},
+        });
+        let answer = self.call("textDocument/codeAction", params, timeout)?;
+        let answer: Option<lsp_types::CodeActionResponse> =
+            serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        let mut actions = Vec::new();
+        for offered in answer.unwrap_or_default() {
+            let lsp_types::CodeActionOrCommand::CodeAction(action) = offered else {
+                continue;
+            };
+            let (Some(edit), None, None) = (action.edit, &action.command, &action.disabled) else {
+                continue;
+            };
+            let Ok(edits) = self.file_edits(edit) else {
+                continue;
+            };
+            actions.push(CodeAction {
+                title: action.title,
+                preferred: action.is_preferred.unwrap_or(false),
+                edits,
+            });
+        }
+        // The server's preferred fixes first, otherwise in its order.
+        actions.sort_by_key(|a| !a.preferred);
+        Ok(actions)
+    }
+
+    /// `edit`'s text edits by file in the work tree.
+    fn file_edits(&self, edit: lsp_types::WorkspaceEdit) -> Result<Vec<FileEdit>, String> {
+        let mut by_uri: Vec<(Uri, Vec<lsp_types::TextEdit>)> = Vec::new();
+        if let Some(changes) = edit.document_changes {
+            let documents = match changes {
+                lsp_types::DocumentChanges::Edits(edits) => edits,
+                lsp_types::DocumentChanges::Operations(operations) => {
+                    let mut edits = Vec::new();
+                    for operation in operations {
+                        match operation {
+                            lsp_types::DocumentChangeOperation::Edit(edit) => edits.push(edit),
+                            lsp_types::DocumentChangeOperation::Op(_) => {
+                                return Err("the change creates, renames, or deletes files, \
+                                            which is not supported"
+                                    .into());
+                            }
+                        }
+                    }
+                    edits
+                }
+            };
+            for document in documents {
+                let edits = (document.edits.into_iter())
+                    .map(|e| match e {
+                        lsp_types::OneOf::Left(edit) => edit,
+                        lsp_types::OneOf::Right(annotated) => annotated.text_edit,
+                    })
+                    .collect();
+                by_uri.push((document.text_document.uri, edits));
+            }
+        } else if let Some(changes) = edit.changes {
+            by_uri.extend(changes);
+        }
+        let mut files = Vec::new();
+        for (uri, edits) in by_uri {
+            let relative = path_of(uri.as_str()).and_then(|file| {
+                (file.strip_prefix(&self.root))
+                    .or_else(|_| file.strip_prefix(&self.canonical_root))
+                    .ok()
+                    .map(Path::to_owned)
+            });
+            let Some(path) = relative else {
+                return Err(format!(
+                    "the change edits {}, outside the work tree",
+                    uri.as_str()
+                ));
+            };
+            files.push(FileEdit { path, edits });
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    /// `text` with `edits` made, their positions in the server's encoding. An error when two
+    /// overlap.
+    pub fn apply(&self, text: &str, edits: &[lsp_types::TextEdit]) -> Result<String, String> {
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, with) in self.byte_edits(text, edits)? {
+            out.push_str(&text[at..range.start]);
+            out.push_str(with);
+            at = range.end;
+        }
+        out.push_str(&text[at..]);
+        Ok(out)
+    }
+
+    /// `edits` of `text` as the bytes each replaces and its new text, in order. An error when
+    /// two overlap.
+    pub fn byte_edits<'a>(
+        &self,
+        text: &str,
+        edits: &'a [lsp_types::TextEdit],
+    ) -> Result<Vec<(std::ops::Range<usize>, &'a str)>, String> {
+        let mut ranges: Vec<(std::ops::Range<usize>, &str)> = (edits.iter())
+            .map(|e| {
+                let (from, to) = (
+                    self.offset(text, e.range.start),
+                    self.offset(text, e.range.end),
+                );
+                (from.min(to)..to.max(from), e.new_text.as_str())
+            })
+            .collect();
+        ranges.sort_by_key(|(r, _)| (r.start, r.end));
+        if ranges.windows(2).any(|w| w[0].0.end > w[1].0.start) {
+            return Err("the language server's edits overlap".into());
+        }
+        Ok(ranges)
+    }
+
+    /// The byte of `text` position `at` (in the server's encoding) is at, clamped to its line.
+    fn offset(&self, text: &str, at: lsp_types::Position) -> usize {
+        let mut start = 0;
+        for _ in 0..at.line {
+            match text[start..].find('\n') {
+                Some(i) => start += i + 1,
+                None => return text.len(),
+            }
+        }
+        let line = &text[start..];
+        let line = &line[..line.find('\n').unwrap_or(line.len())];
+        let mut units = 0;
+        for (i, c) in line.char_indices() {
+            if units >= at.character as usize {
+                return start + i;
+            }
+            units += if self.utf8 {
+                c.len_utf8()
+            } else {
+                c.len_utf16()
+            };
+        }
+        start + line.len()
     }
 
     /// The symbols of the whole workspace matching `query`, as the server matches it, in the

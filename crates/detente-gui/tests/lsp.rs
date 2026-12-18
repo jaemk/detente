@@ -239,6 +239,88 @@ fn go_to_symbol_asks_the_server_then_searches_names(cx: &mut TestAppContext) {
     });
 }
 
+/// A protocol text edit replacing `line`'s characters `from` to `to` with `text`.
+fn text_edit(line: u32, from: u32, to: u32, text: &str) -> Value {
+    json!({"range": {"start": {"line": line, "character": from},
+                     "end": {"line": line, "character": to}},
+           "newText": text})
+}
+
+#[gpui::test]
+fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/rename" => json!({"changes": {
+            file_uri(&root.join("main.rs")): [text_edit(1, 4, 10, "assist")],
+            file_uri(&root.join("lib.rs")): [text_edit(0, 7, 13, "assist")],
+        }}),
+        "textDocument/codeAction" => json!([{
+            "title": "Add a doc comment",
+            "edit": {"changes": {file_uri(&root.join("main.rs")): [text_edit(0, 0, 0, "/// Runs.\n")]}},
+        }]),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo.clone(), None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let text = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.editor.read(cx).text().to_string())
+    };
+
+    // F2 asks for the new name, starting with the old; enter renames it in the shown text and
+    // in the other file on disk, the cursor at the name.
+    cx.simulate_keystrokes("f2");
+    view.read_with(cx, |v, cx| {
+        assert!(v.renaming);
+        assert_eq!(v.rename_box.read(cx).value().as_ref(), "helper");
+    });
+    cx.simulate_input("assist");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(cx), "fn main() {\n    assist();\n}\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("lib.rs")).unwrap(),
+        "pub fn assist() {}\n"
+    );
+    view.read_with(cx, |v, cx| {
+        assert!(!v.renaming);
+        assert_eq!(v.status, "renamed 2 places in 2 files");
+        let at = v.editor.read(cx).cursor_position();
+        assert_eq!((at.line, at.character), (1, 4));
+    });
+    let received = started.lock().unwrap()[0].clone();
+    assert_eq!(
+        received.method("textDocument/rename")[0]["params"]["newName"],
+        "assist"
+    );
+    // One edit of the text, undone at once.
+    cx.simulate_keystrokes(&format!("{}-z", detente_gui::SECONDARY));
+    assert_eq!(text(cx), "fn main() {\n    helper();\n}\n");
+
+    // Code actions list in the picker; enter makes the one chosen.
+    cx.simulate_keystrokes(&format!("{}-.", detente_gui::SECONDARY));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "1 code action");
+        assert_eq!(v.previews, ["Add a doc comment"]);
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(text(cx).starts_with("/// Runs.\nfn main()"));
+    view.read_with(cx, |v, _| {
+        assert!(v.choices.is_empty() && v.actions.is_empty());
+        assert_eq!(v.status, "Add a doc comment");
+    });
+
+    // Other revisions are not renamed in.
+    let (view, cx) = open(cx, &servers, repo, Some("HEAD"), at("main.rs", 1, 6));
+    cx.simulate_keystrokes("f2");
+    view.read_with(cx, |v, _| {
+        assert!(!v.renaming);
+        assert_eq!(v.status, "rename is for the work tree");
+    });
+}
+
 #[gpui::test]
 fn without_an_answer_or_in_other_revisions_names_are_searched(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();

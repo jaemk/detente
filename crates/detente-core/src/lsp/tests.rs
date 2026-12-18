@@ -267,6 +267,133 @@ fn workspace_symbols_take_both_answer_shapes_in_the_work_tree() {
     );
 }
 
+/// A protocol text edit replacing `line`'s characters `from` to `to` with `text`.
+fn edit(line: u32, from: u32, to: u32, text: &str) -> Value {
+    json!({"range": {"start": {"line": line, "character": from},
+                     "end": {"line": line, "character": to}},
+           "newText": text})
+}
+
+#[test]
+fn renames_are_edits_by_file_in_the_work_tree() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("lib.rs");
+    let shape = Arc::new(AtomicUsize::new(0));
+    let asked = shape.clone();
+    let (a, b) = (root.join("a.rs"), root.join("b.rs"));
+    let (client, log) = fake(&root, "utf-16", move |_, _| {
+        Some(match asked.load(Ordering::SeqCst) {
+            0 => json!({"changes": {
+                file_uri(&b): [edit(1, 13, 19, "aim")],
+                file_uri(&a): [edit(1, 13, 19, "aim")],
+            }}),
+            1 => json!({"documentChanges": [
+                {"textDocument": {"uri": file_uri(&a), "version": 1},
+                 "edits": [edit(1, 13, 19, "aim")]},
+            ]}),
+            2 => json!({"changes": {file_uri(&outside): [edit(0, 0, 0, "x")]}}),
+            3 => json!({"documentChanges": [{"kind": "create", "uri": file_uri(&a)}]}),
+            _ => Value::Null,
+        })
+    });
+    let rename = |n| {
+        shape.store(n, Ordering::SeqCst);
+        client.rename(Path::new("a.rs"), A, at_target(), "aim", WAIT)
+    };
+    let found = rename(0).unwrap();
+    assert_eq!(
+        found.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
+        [PathBuf::from("a.rs"), PathBuf::from("b.rs")]
+    );
+    let asked = &received(&log, "textDocument/rename")[0]["params"];
+    assert_eq!(asked["newName"], "aim");
+    assert_eq!(asked["position"], json!({"line": 1, "character": 13}));
+    // Positions in UTF-16 units, after a character of two.
+    assert_eq!(
+        client.apply(A, &found[0].edits).unwrap(),
+        "fn main() {\n    let 𝄞 = aim();\n}\n"
+    );
+    assert_eq!(rename(1).unwrap()[0].path, PathBuf::from("a.rs"));
+    assert!(rename(2).unwrap_err().contains("outside the work tree"));
+    assert!(rename(3).unwrap_err().contains("not supported"));
+    assert_eq!(rename(4).unwrap(), vec![], "nothing to rename");
+}
+
+#[test]
+fn edits_apply_in_either_encoding_and_refuse_overlaps() {
+    let dir = work_tree();
+    let text = "a𝄞b\nlast";
+    for (encoding, after) in [("utf-16", 3), ("utf-8", 5)] {
+        let (client, _) = fake(dir.path(), encoding, |_, _| Some(Value::Null));
+        let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(json!([
+            edit(0, after, after + 1, "B"),
+            edit(1, 0, 0, "the "),
+            edit(9, 0, 0, "!"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            client.apply(text, &edits).unwrap(),
+            "a𝄞B\nthe last!",
+            "{encoding}: past the end is the end"
+        );
+        let overlapping: Vec<lsp_types::TextEdit> =
+            serde_json::from_value(json!([edit(0, 0, 2, "x"), edit(0, 1, 2, "y")])).unwrap();
+        assert!(client.apply(text, &overlapping).is_err());
+    }
+}
+
+#[test]
+fn code_actions_are_the_edits_offered_with_the_diagnostics_there() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let a = root.join("a.rs");
+    let uri = file_uri(&a);
+    let (client, log) = fake(&root, "utf-16", move |method, _| {
+        Some(match method {
+            "textDocument/didOpen" => json!({
+                "method": "textDocument/publishDiagnostics",
+                "params": {"uri": uri, "diagnostics": [
+                    {"range": {"start": {"line": 1, "character": 13},
+                               "end": {"line": 1, "character": 19}},
+                     "message": "unknown"},
+                    {"range": {"start": {"line": 0, "character": 0},
+                               "end": {"line": 0, "character": 2}},
+                     "message": "elsewhere"},
+                ]},
+            }),
+            "textDocument/codeAction" => json!([
+                {"title": "Run a command", "command": {"title": "x", "command": "x"}},
+                {"title": "Import target",
+                 "edit": {"changes": {file_uri(&a): [edit(0, 0, 0, "use b::target;\n")]}}},
+                {"title": "Disabled", "disabled": {"reason": "no"},
+                 "edit": {"changes": {}}},
+                {"title": "Create target", "isPreferred": true,
+                 "edit": {"changes": {file_uri(&a): [edit(3, 0, 0, "fn target() {}\n")]}}},
+                {"title": "Only a command", "command": "x"},
+            ]),
+            _ => Value::Null,
+        })
+    });
+    let a_rs = Path::new("a.rs");
+    client.sync(a_rs, A).unwrap();
+    wait_published(&client, 1);
+    let at = at_target();
+    let actions = client.code_actions(a_rs, A, at..at, WAIT).unwrap();
+    assert_eq!(
+        actions.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
+        ["Create target", "Import target"],
+        "preferred first; commands and disabled ones left out"
+    );
+    assert_eq!(actions[1].edits[0].path, PathBuf::from("a.rs"));
+    let asked = &received(&log, "textDocument/codeAction")[0]["params"];
+    let messages: Vec<&Value> = (asked["context"]["diagnostics"].as_array().unwrap().iter())
+        .map(|d| &d["message"])
+        .collect();
+    assert_eq!(messages, [&json!("unknown")], "those at the range");
+}
+
 #[test]
 fn requests_from_the_server_are_answered() {
     let dir = work_tree();
