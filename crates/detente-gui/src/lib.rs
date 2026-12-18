@@ -60,6 +60,12 @@ actions!(
         CommandPalette,
         /// Open an empty workspace window (WORKSP-1).
         NewWindow,
+        /// Make the text larger in every window, until the app quits.
+        ZoomIn,
+        /// Make the text smaller in every window, until the app quits.
+        ZoomOut,
+        /// Show the text at the sizes the settings give.
+        ResetZoom,
         /// Settle every conflict that merges cleanly word by word (CONFLI-3).
         MagicWand,
         /// Go to the next open conflict, across files.
@@ -418,6 +424,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(secondary("cmd-shift-n", "ctrl-shift-n"), NewWindow, None),
         KeyBinding::new(secondary("cmd-,", "ctrl-,"), OpenSettings, None),
+        KeyBinding::new(secondary("cmd-=", "ctrl-="), ZoomIn, None),
+        KeyBinding::new(secondary("cmd--", "ctrl--"), ZoomOut, None),
+        KeyBinding::new(secondary("cmd-0", "ctrl-0"), ResetZoom, None),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), MagicWand, c),
         KeyBinding::new("f7", NextConflict, c),
         KeyBinding::new("alt-down", NextConflict, c),
@@ -881,6 +890,10 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Problems", Problems),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Wrap Lines", ToggleWrap),
+                MenuItem::separator(),
+                MenuItem::action("Zoom In", ZoomIn),
+                MenuItem::action("Zoom Out", ZoomOut),
+                MenuItem::action("Actual Size", ResetZoom),
             ],
         ),
         menu(
@@ -1010,6 +1023,9 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ReportIssue, cx| cx.open_url(ISSUES_URL));
     cx.on_action(|reveal: &RevealInFileManager, cx| cx.reveal_path(&reveal.path));
     cx.on_action(|_: &Quit, cx| guard::quit(cx));
+    cx.on_action(|_: &ZoomIn, cx| settings::zoom(Some(1), cx));
+    cx.on_action(|_: &ZoomOut, cx| settings::zoom(Some(-1), cx));
+    cx.on_action(|_: &ResetZoom, cx| settings::zoom(None, cx));
     cx.on_action(|_: &NewWindow, cx| {
         cx.spawn(async move |cx| {
             if let Err(error) = instance::new_window(cx).await {
