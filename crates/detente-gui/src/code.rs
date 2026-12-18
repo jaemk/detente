@@ -2408,9 +2408,7 @@ impl CodeView {
         }
         let path = self.shown.borrow().clone();
         // Not read again while its size and time stay, once they have settled.
-        let stamp = std::fs::metadata(self.repo.root().join(&path))
-            .ok()
-            .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let stamp = self.disk_stamp_of(&path);
         let settled = stamp.is_some_and(|(_, at)| at.elapsed().is_ok_and(|age| age > DISK_SETTLED));
         if settled && stamp == self.disk_stamp {
             return false;
@@ -2451,6 +2449,12 @@ impl CodeView {
         true
     }
 
+    /// The size and modification time of the work tree file at `path`.
+    fn disk_stamp_of(&self, path: &Path) -> Option<(u64, std::time::SystemTime)> {
+        let meta = std::fs::metadata(self.repo.root().join(path)).ok()?;
+        Some((meta.len(), meta.modified().ok()?))
+    }
+
     /// Shows `to` without touching the history. False, with the error in the status, when its
     /// file cannot be read.
     fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -2465,6 +2469,9 @@ impl CodeView {
             // Unsaved edits are restored with the text they were made to, so saving them
             // notices a change made on disk since.
             let read_ahead = self.read_ahead.take().filter(|(path, _)| *path == to.path);
+            // A file read from disk now is not read again by the next disk check: restored
+            // edits were made to text that may be older.
+            let restored = self.unsaved.contains_key(&to.path);
             let read = match (self.unsaved.get(&to.path), read_ahead) {
                 (Some(edit), _) => Ok(edit.clone()),
                 (None, Some((_, text))) => Ok((text.clone(), text)),
@@ -2482,7 +2489,10 @@ impl CodeView {
                     }
                     self.unsaved.remove(&to.path);
                     self.overwrite = None;
-                    self.disk_stamp = None;
+                    self.disk_stamp = match self.rev {
+                        None if !restored => self.disk_stamp_of(&to.path),
+                        _ => None,
+                    };
                     self.saved = saved;
                     let language = crate::language_for(&to.path, &shown).unwrap_or("text");
                     self.kind = crate::chrome::FileKind::of(&to.path, &self.saved);
