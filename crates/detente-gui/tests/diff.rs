@@ -1134,6 +1134,82 @@ fn text_within_diff_lines_is_selected_and_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_is_found_in_the_shown_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // Rows: one, -two, +TWO, three, +four; the cursor on -two.
+    assert_eq!(run(cx, diff(d, "a.rs", Some("HEAD~1"), None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let at = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            (view.cursor_row(), view.find.at, view.find.found.len())
+        })
+    };
+    let (removed, added) = (
+        |old| Some(Row::Removed { old }),
+        |new| Some(Row::Added { new }),
+    );
+    let same = |old, new| Some(Row::Same { old, new });
+
+    // Typing goes to the first match from the cursor; "o" ignores case: one, two, TWO, four.
+    vcx.simulate_keystrokes(&format!("{}-f", detente_gui::SECONDARY));
+    assert!(
+        vcx.debug_bounds("diff-find").is_some(),
+        "the find bar shows"
+    );
+    vcx.simulate_input("o");
+    assert_eq!(at(vcx), (removed(2), Some(1), 4));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(at(vcx), (added(2), Some(2), 4));
+    vcx.simulate_keystrokes("f3");
+    assert_eq!(at(vcx), (added(4), Some(3), 4));
+    vcx.simulate_keystrokes("f3");
+    assert_eq!(
+        at(vcx),
+        (same(1, 1), Some(0), 4),
+        "past the last, the first"
+    );
+    vcx.simulate_keystrokes("shift-f3");
+    assert_eq!(at(vcx), (added(4), Some(3), 4));
+    vcx.simulate_keystrokes("shift-enter");
+    assert_eq!(at(vcx), (added(2), Some(2), 4));
+    // An uppercase letter matches case.
+    vcx.simulate_keystrokes("backspace");
+    vcx.simulate_input("O");
+    assert_eq!(at(vcx), (added(2), Some(0), 1), "only TWO");
+
+    // Escape closes the bar and gives the rows the keys; F3 still steps.
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("diff-find").is_none());
+    vcx.simulate_keystrokes("up f3");
+    assert_eq!(at(vcx).0, added(2));
+
+    // In vim mode, `/` opens it, and `n` and `N` step.
+    let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+    vcx.update(|_, cx| detente_gui::settings::set(settings, cx));
+    vcx.run_until_parked();
+    // The text it had is selected, so typing replaces it.
+    vcx.simulate_keystrokes("/");
+    vcx.simulate_input("e");
+    vcx.simulate_keystrokes("escape");
+    // "e": one, three (twice).
+    let found = vcx.update(|_, cx| view.read(cx).find.found.clone());
+    assert_eq!(found, [(0, 2..3), (3, 3..4), (3, 4..5)]);
+    assert_eq!(at(vcx), (same(3, 3), Some(1), 3), "from the cursor on +TWO");
+    vcx.simulate_keystrokes("n");
+    assert_eq!(at(vcx), (same(3, 3), Some(2), 3), "the next in the line");
+    vcx.simulate_keystrokes("n");
+    assert_eq!(at(vcx), (same(1, 1), Some(0), 3), "wrapping");
+    vcx.simulate_keystrokes("shift-n");
+    assert_eq!(at(vcx), (same(3, 3), Some(2), 3));
+}
+
+#[gpui::test]
 fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

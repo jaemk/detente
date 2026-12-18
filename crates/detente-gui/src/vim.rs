@@ -491,6 +491,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("[ a", crate::PreviousActivity, Some(DIFF_CONTEXT)),
         KeyBinding::new("g d", crate::OpenInCode, Some(DIFF_CONTEXT)),
         KeyBinding::new("y", crate::CopyRows, Some(DIFF_CONTEXT)),
+        KeyBinding::new("/", crate::FindInDiff, Some(DIFF_CONTEXT)),
+        KeyBinding::new("n", crate::FindNext, Some(DIFF_CONTEXT)),
+        KeyBinding::new("shift-n", crate::FindPrevious, Some(DIFF_CONTEXT)),
         KeyBinding::new("shift-v", VisualLine, normal),
         KeyBinding::new("o", SwapEnds, Some(VISUAL_CONTEXT)),
         // At the editor's depth, over its paste.

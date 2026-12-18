@@ -203,6 +203,12 @@ actions!(
         ClearSelection,
         /// Copy a diff's selected rows, or the cursor's row, to the clipboard.
         CopyRows,
+        /// Find text in the shown file of a diff, filling each match (WORKSP-8).
+        FindInDiff,
+        /// Go to the next match of a diff's find, wrapping.
+        FindNext,
+        /// Go to the previous match of a diff's find, wrapping.
+        FindPrevious,
         /// Go to the next step of the tour under way (AGENT-5).
         NextStep,
         /// Go to the previous step of the tour under way.
@@ -374,6 +380,9 @@ const CODE_EDITOR_CONTEXT: &str = "Code > Input";
 /// A picker's box.
 const PICKER_INPUT_CONTEXT: &str = "Picker > Input";
 
+/// The box of a diff's find bar.
+const DIFF_FIND_INPUT_CONTEXT: &str = "DiffFind > Input";
+
 /// Key context of the conflict view, outside the result editor.
 pub const CONFLICTS_CONTEXT: &str = "Conflicts";
 /// Key context of the result editor panel.
@@ -503,6 +512,12 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("alt-c", NewComment, d),
         KeyBinding::new("escape", ClearSelection, d),
         KeyBinding::new(secondary("cmd-c", "ctrl-c"), CopyRows, d),
+        KeyBinding::new(secondary("cmd-f", "ctrl-f"), FindInDiff, d),
+        KeyBinding::new("f3", FindNext, d),
+        KeyBinding::new("shift-f3", FindPrevious, d),
+        KeyBinding::new("escape", Cancel, Some(diff::FIND_CONTEXT)),
+        // Over the box's own enter.
+        KeyBinding::new("shift-enter", FindPrevious, Some(DIFF_FIND_INPUT_CONTEXT)),
         KeyBinding::new("f9", NextStep, w),
         KeyBinding::new("shift-f9", PreviousStep, w),
         KeyBinding::new("f10", NextFinding, w),

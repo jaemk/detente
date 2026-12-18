@@ -109,6 +109,21 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
 | `escape` | `ClearSelection` | Clear a diff's selection. |
 | `secondary-c` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
+| `secondary-f` | `FindInDiff` | Find text in the shown file of a diff, filling each match (WORKSP-8). |
+| `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
+| `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+
+## `DiffFind`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `escape` | `Cancel` | Close a picker. |
+
+## `DiffFind > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `shift-enter` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
 
 ## `Workspace`
 
@@ -333,6 +348,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
 | `y` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
+| `/` | `FindInDiff` | Find text in the shown file of a diff, filling each match (WORKSP-8). |
+| `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |
+| `shift-n` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
 
 ## `VimNormal || VimDiff`
 
