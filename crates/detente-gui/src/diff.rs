@@ -4557,10 +4557,98 @@ impl Render for DiffView {
         let conversation = self
             .conversation_panel(cx)
             .or_else(|| self.threads_panel(cx));
+        // Vim's keys only while no box in the view is being typed in (WORKSP-12).
+        let vim = crate::settings::settings(cx).vim && self.focus.is_focused(window);
+        let context = match vim {
+            true => format!("{} {}", crate::DIFF_CONTEXT, crate::vim::DIFF_CONTEXT),
+            false => crate::DIFF_CONTEXT.to_owned(),
+        };
+        v_flex()
+            .key_context(context.as_str())
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(bg)
+            .text_color(fg)
+            .children(header)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(diff)
+                    .children(conversation),
+            )
+            .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
+            .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PageDown, window, cx| {
+                    this.move_by(PAGE as isize, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::vim::FileStart, window, cx| {
+                this.move_to(0, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::vim::FileEnd, window, cx| {
+                this.move_to(usize::MAX, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+                this.move_by(-(PAGE as isize), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousChange, window, cx| {
+                    this.previous_change(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(1, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
+            .on_action(cx.listener(|this, _: &RefreshPull, window, cx| {
+                let result = this.refresh_pull(window, cx);
+                this.report(result, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.go_to_definition(cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::CaretLeft, _, cx| this.move_caret(true, cx)))
+            .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
+            .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
+            .on_action(
+                cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| this.extend_by(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &NewComment, window, cx| {
+                let result = this.open_draft(window, cx);
+                this.report(result, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
+            .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))
+    }
+}
+
+impl DiffView {
+    /// Whether the diff lists its files: it has more than one, or is a pull request's.
+    pub fn has_file_list(&self) -> bool {
+        self.files.len() > 1 || self.pull.is_some()
+    }
+
+    /// The list of changed files, with the viewed progress and the filter: drawn by the window
+    /// in its left column while the diff shows (WORKSP-13). `None` when there is no list.
+    pub fn file_list(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.has_file_list() {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
         let progress = self.progress();
         let summary = match &progress {
             Some(p) => format!("{} / {} viewed", p.viewed_files, p.files),
-            None => format!("{count} files"),
+            None => match self.listed(cx).len() {
+                count if count == self.files.len() => format!("{count} files"),
+                count => format!("{count} of {} files", self.files.len()),
+            },
         };
         let lines = progress
             .as_ref()
@@ -4639,111 +4727,35 @@ impl Render for DiffView {
                 .cleanable(true)
                 .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
         );
-        let files = (count > 1 || self.pull.is_some()).then(|| {
+        let list = uniform_list(
+            "files",
+            listed.len(),
+            cx.processor(move |this, range: Range<usize>, _window, cx| {
+                range
+                    .filter_map(|at| listed.get(at))
+                    .map(|row| match row {
+                        ListRow::File { index, depth } => this.file_row(*index, *depth, cx),
+                        ListRow::Dir {
+                            path,
+                            depth,
+                            collapsed,
+                        } => this.dir_row(path, *depth, *collapsed, cx),
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.list)
+        .flex_1()
+        .py_1()
+        .px_1();
+        Some(
             v_flex()
-                .w(px(260.))
-                .min_w(px(200.))
-                .h_full()
-                .flex_shrink(1.)
-                .border_r_1()
-                .border_color(border)
+                .size_full()
+                .min_h_0()
                 .child(progress)
                 .child(filters)
-                .child(
-                    uniform_list(
-                        "files",
-                        listed.len(),
-                        cx.processor(move |this, range: Range<usize>, _window, cx| {
-                            range
-                                .filter_map(|at| listed.get(at))
-                                .map(|row| match row {
-                                    ListRow::File { index, depth } => {
-                                        this.file_row(*index, *depth, cx)
-                                    }
-                                    ListRow::Dir {
-                                        path,
-                                        depth,
-                                        collapsed,
-                                    } => this.dir_row(path, *depth, *collapsed, cx),
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(&self.list)
-                    .flex_1()
-                    .py_1()
-                    .px_1(),
-                )
-        });
-        // Vim's keys only while no box in the view is being typed in (WORKSP-12).
-        let vim = crate::settings::settings(cx).vim && self.focus.is_focused(window);
-        let context = match vim {
-            true => format!("{} {}", crate::DIFF_CONTEXT, crate::vim::DIFF_CONTEXT),
-            false => crate::DIFF_CONTEXT.to_owned(),
-        };
-        v_flex()
-            .key_context(context.as_str())
-            .track_focus(&self.focus)
-            .size_full()
-            .bg(bg)
-            .text_color(fg)
-            .children(header)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .children(files)
-                    .child(diff)
-                    .children(conversation),
-            )
-            .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
-            .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &PageDown, window, cx| {
-                    this.move_by(PAGE as isize, window, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &crate::vim::FileStart, window, cx| {
-                this.move_to(0, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &crate::vim::FileEnd, window, cx| {
-                this.move_to(usize::MAX, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &PageUp, window, cx| {
-                this.move_by(-(PAGE as isize), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &NextChange, window, cx| this.next_change(window, cx)))
-            .on_action(
-                cx.listener(|this, _: &PreviousChange, window, cx| {
-                    this.previous_change(window, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(1, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
-            .on_action(cx.listener(|this, _: &RefreshPull, window, cx| {
-                let result = this.refresh_pull(window, cx);
-                this.report(result, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.go_to_definition(cx)))
-            .on_action(
-                cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),
-            )
-            .on_action(cx.listener(|this, _: &crate::CaretLeft, _, cx| this.move_caret(true, cx)))
-            .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
-            .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
-            .on_action(
-                cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ExtendUp, window, cx| this.extend_by(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &NewComment, window, cx| {
-                let result = this.open_draft(window, cx);
-                this.report(result, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
-            .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))
+                .child(list)
+                .into_any_element(),
+        )
     }
 }

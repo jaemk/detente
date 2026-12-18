@@ -206,7 +206,10 @@ it shows regardless while the agent waits on something in it, so a question is n
 A tree of the files of the shown view's repository on the window's left, collapsible to a strip.
 It lists the work tree's tracked and untracked (not ignored) files, minus tracked files removed
 from the work tree, or the files of the revision when the shown view is a code view of one; a
-diff or pull request view lists the work tree. Directories sort before files, each by name, and
+diff or pull request view lists the work tree. While a diff that lists its files (more than one,
+or a pull request's) shows, the column lists its changed files instead, with Changes and Files
+over it to switch to the repository's tree and back (`FileTree::all_files`), so a diff has one
+file list. Directories sort before files, each by name, and
 are closed until opened, except those holding the shown file, which open once when the shown
 file changes (a directory the user closed stays closed while that file stays shown). Clicking a
 directory opens or closes it; clicking a file shows it in a code view of the focused pane, in the
@@ -273,7 +276,7 @@ Built: the command `open_diff`: the files changed from `base` to `rev`, or to th
 (untracked files included, ignored ones not), within a file or directory or the whole
 repository; `base` defaults to the parent of `rev`, or `HEAD`, and nothing changed is refused.
 The tab lists the changed files (added, modified, deleted, renamed; a file git finds
-renamed is one entry diffed against its old path, headed `old -> new`) in a virtualized list beside the selected file's diff, with every line of both
+renamed is one entry diffed against its old path, headed `old -> new`) in a virtualized list in the window's left column (WORKSP-13; `DiffView::file_list`) while the tab shows, beside the selected file's diff, with every line of both
 versions (`detente_core::diff`, patience line diff) as virtualized rows: each row's line numbers
 in the old and new version, removed lines filled red and added lines green with a bar at their
 edge, syntax highlighting, the counts of removed and added lines, and the cursor's row outlined
