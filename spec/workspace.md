@@ -371,8 +371,12 @@ committed to first, and `HEAD`'s last 50 commits in the palette's picker (`Repo:
 
 ## WORKSP-11 Appearance
 
-- Syntax highlighting by file type (tree-sitter grammars, by extension: `language_for` in
-  `crates/detente-gui/src/lib.rs`), in every view that shows code.
+- Syntax highlighting by file type (tree-sitter grammars, by the file's name such as
+  `Makefile`, else its extension, else the program its `#!` line runs: `language_for` in
+  `crates/detente-gui/src/lib.rs`), in every view that shows code. The languages: Bash, C, C++,
+  C#, CMake, CSS, diffs, Elixir, Go, GraphQL, HTML, Java, JavaScript, JSON, Kotlin, Lua, Make,
+  Markdown, PHP, Protocol Buffers, Python, Ruby, Rust, Scala, SQL, Swift, TOML, TypeScript, TSX,
+  YAML, and Zig.
 - Light and dark themes that follow the system setting and switch when it changes; a setting
   pins one.
 - Color overrides in the settings file (WORKSP-12): theme colors (background, foreground,

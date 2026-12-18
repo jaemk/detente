@@ -1382,7 +1382,7 @@ impl ConflictView {
             column.restyle(text, starts, theme);
             return;
         }
-        let language = crate::language_for(&f.path).unwrap_or("text");
+        let language = crate::language_for(&f.path, &text).unwrap_or("text");
         let mut column = Column {
             highlighter: SyntaxHighlighter::new(language),
             text: String::new(),
