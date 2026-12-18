@@ -445,6 +445,24 @@ fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
             Item::Notes(vec![1])
         ]
     );
+
+    // Views opened after take the last choice; the `diff.side_by_side` setting changed after
+    // it wins.
+    let split_of = |vcx: &mut VisualTestContext, id, base, rev| {
+        let open = diff(d, "a.rs", Some(base), rev);
+        assert_eq!(run(vcx, open), opened(id));
+        vcx.update(|_, cx| w.workspace.read(cx).diff(id).unwrap().read(cx).split)
+    };
+    vcx.simulate_keystrokes("alt-s");
+    assert!(split_of(vcx, 2, "HEAD~1", None));
+    vcx.simulate_keystrokes("alt-s");
+    assert!(!split_of(vcx, 3, "HEAD~1", Some("HEAD")));
+    vcx.update(|_, cx| {
+        let mut settings = detente_gui::settings::settings(cx);
+        settings.diff.side_by_side = true;
+        detente_gui::settings::set(settings, cx);
+    });
+    assert!(split_of(vcx, 4, "HEAD", Some("HEAD~1")));
 }
 
 #[gpui::test]

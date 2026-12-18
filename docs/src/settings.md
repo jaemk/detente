@@ -20,6 +20,9 @@ size = 13
 code_family = ""     # the code's font; "": the system's monospace font
 code_size = 13
 
+[diff]
+side_by_side = false # true: diffs open with the old and new versions side by side
+
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"
