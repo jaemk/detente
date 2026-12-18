@@ -1519,13 +1519,74 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_changes_from(
+            move |repo| crate::instance::diff_base(repo, base, None),
+            window,
+            cx,
+        );
+    }
+
+    /// Lists the shown repository's branches and recent commits to compare the work tree with
+    /// (`CompareWith`), read off the UI thread.
+    pub fn compare_with(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repo) = self.shown_repo(cx) else {
+            self.tell("no repository is shown", cx);
+            return;
+        };
+        let reading = cx.background_spawn(async move {
+            let branches = repo.branches().map_err(|e| e.to_string())?;
+            let commits = repo.log(50).map_err(|e| e.to_string())?;
+            Ok::<_, String>((branches, commits))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                Ok((branches, commits)) => {
+                    let entry = |rev: String, title: String, doc: String| crate::palette::Entry {
+                        action: Box::new(crate::CompareWithRevision { rev }),
+                        title,
+                        doc: Some(doc),
+                        keys: None,
+                        recent: false,
+                    };
+                    let branches = branches
+                        .into_iter()
+                        .map(|b| entry(b.name.clone(), b.name, format!("branch: {}", b.subject)));
+                    let commits = commits.into_iter().map(|c| {
+                        let title = format!("{} {}", c.name, c.subject);
+                        entry(c.name, title, "commit".into())
+                    });
+                    let entries = branches.chain(commits).collect();
+                    this.palette_show(
+                        entries,
+                        "Compare the work tree with a branch or commit",
+                        "no branches or commits match",
+                        window,
+                        cx,
+                    );
+                }
+                Err(error) => this.tell(error, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Shows what changed in the shown repository's work tree from the revision `base` finds,
+    /// read off the UI thread, and lists it in the activity list; says why when nothing
+    /// changed.
+    pub fn show_changes_from(
+        &mut self,
+        base: impl FnOnce(&Repo) -> Result<String, String> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(repo) = self.shown_repo(cx) else {
             self.tell("no repository is shown", cx);
             return;
         };
         let read = repo.clone();
         let reading = cx.background_spawn(async move {
-            let base = crate::instance::diff_base(&read, base, None)?;
+            let base = base(&read)?;
             let diff = crate::diff::Read::new(&read, &base, None, None)?;
             Ok::<_, String>((base, diff))
         });
@@ -3176,6 +3237,21 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::ChangesSinceReviewed, window, cx| {
                     this.show_changes(Some("reviewed".into()), window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::CompareWith, window, cx| {
+                    this.compare_with(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, chosen: &crate::CompareWithRevision, window, cx| {
+                    let rev = chosen.rev.clone();
+                    this.show_changes_from(
+                        move |repo| repo.merge_base(&rev, "HEAD").map_err(|e| e.to_string()),
+                        window,
+                        cx,
+                    )
                 }),
             )
             .when(self.open_question().is_some(), |root| {

@@ -33,6 +33,11 @@ pub struct Palette {
     pub chosen: usize,
     /// What had the keys before: they go back to it, and the action runs on it.
     restore: Option<FocusHandle>,
+    /// Whether it lists commands, which it then remembers as run lately; else it picks
+    /// something else, e.g. a revision to compare with.
+    commands: bool,
+    /// What it says when nothing matches.
+    empty: &'static str,
     scroll: ScrollHandle,
     _typed: gpui::Subscription,
 }
@@ -134,7 +139,27 @@ impl Workspace {
         for entry in &mut entries[..first] {
             entry.recent = true;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command"));
+        self.palette_show(entries, "Type a command", "no commands match", window, cx);
+        if let Some(palette) = self.palette.as_mut() {
+            palette.commands = true;
+        }
+    }
+
+    /// Opens the palette on `entries` instead of the commands: choosing one runs its action on
+    /// what had the keys before.
+    pub fn palette_show(
+        &mut self,
+        entries: Vec<Entry>,
+        placeholder: &'static str,
+        empty: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let restore = match self.palette.take() {
+            Some(palette) => palette.restore,
+            None => window.focused(cx),
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let typed =
             cx.subscribe_in(
                 &input,
@@ -152,6 +177,8 @@ impl Workspace {
             entries,
             chosen: 0,
             restore,
+            commands: false,
+            empty,
             scroll: ScrollHandle::new(),
             _typed: typed,
         });
@@ -203,11 +230,13 @@ impl Workspace {
             window.focus(focus, cx);
         }
         if let Some(entry) = entry {
-            let name = entry.action.name().to_owned();
-            let recent = &mut cx.default_global::<RecentCommands>().0;
-            recent.retain(|r| *r != name);
-            recent.insert(0, name);
-            recent.truncate(RECENT);
+            if palette.commands {
+                let name = entry.action.name().to_owned();
+                let recent = &mut cx.default_global::<RecentCommands>().0;
+                recent.retain(|r| *r != name);
+                recent.insert(0, name);
+                recent.truncate(RECENT);
+            }
             window.dispatch_action(entry.action.boxed_clone(), cx);
         }
         cx.notify();
@@ -270,13 +299,10 @@ impl Workspace {
                         this.palette_run(Some(i), window, cx);
                     }))
             });
-        let empty = palette.shown.is_empty().then(|| {
-            div()
-                .px_2()
-                .py_1()
-                .text_color(muted)
-                .child("no commands match")
-        });
+        let empty = palette
+            .shown
+            .is_empty()
+            .then(|| div().px_2().py_1().text_color(muted).child(palette.empty));
         let panel = v_flex()
             .id("palette")
             .key_context(PICKER_CONTEXT)

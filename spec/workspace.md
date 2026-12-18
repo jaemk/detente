@@ -352,7 +352,10 @@ shown view's repository and lists it in the activity list. `ChangesSinceReviewed
 Reviewed) diffs that repository's work tree from the last snapshot and `ShowChanges` (Show
 Changes) from `HEAD`, read off the UI thread and listed in the activity list; nothing changed
 shows in the notice bar (`Workspace::show_changes`). `detente diff` (CLI-13) does the same from
-the shell.
+the shell. `CompareWith` (Compare With...) lists the repository's branches, most recently
+committed to first, and `HEAD`'s last 50 commits in the palette's picker (`Repo::branches`,
+`Repo::log`), read off the UI thread; choosing one diffs the work tree from its merge base with
+`HEAD` (`Repo::merge_base`).
 
 ## WORKSP-11 Appearance
 
