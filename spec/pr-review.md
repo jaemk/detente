@@ -120,7 +120,7 @@ marked. Selecting a line or range adds a comment; a comment can include a sugges
 Built: the review threads are read with the pull request (`detente_core::github::ReviewThread`:
 side, lines, resolved, outdated, and the first 100 comments of each). The shown file's threads
 show under the last line each is on (outdated ones after the last line), each with its lines,
-its comments as Markdown under each author's avatar and name, and chips for resolved,
+its comments as Markdown under each author's avatar, name, and date, and chips for resolved,
 outdated, and pending comments. The thread at the cursor is
 outlined, and clicking one goes to its first line. Each thread has Resolve (or Unresolve),
 which changes it at once and then on GitHub, going back with the error shown when GitHub
