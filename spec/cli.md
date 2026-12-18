@@ -119,3 +119,11 @@ its arguments, without the app. `set_label` is not a tool here: a named session'
 name. Exits 0 with the result, 1 when the tool fails (its error on standard error), and 2 for an
 unknown tool or arguments that are not a JSON object. Built: `crates/detente/src/main.rs`
 (`crates/detente/tests/agent.rs`, and the `agent` scenario of `scripts/acceptance.sh`).
+
+## CLI-13 `detente diff [--window ID | --new-window] [BASE [REV]] [-- PATH]`
+
+Shows the files changed from BASE to REV (WORKSP-8) in the running app, as `open_diff`, starting
+it as CLI-5 does: BASE defaults to `HEAD` and REV to the work tree; BASE `reviewed` is the last
+review snapshot (WORKSP-9); PATH limits it to a file or directory. The repository is the one
+containing the working directory. Prints `window W, view V`; exits 2 when nothing changed, a
+revision is unknown, or no app answers (`crates/detente/tests/open.rs`).

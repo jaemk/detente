@@ -1510,6 +1510,46 @@ impl Workspace {
         self.open_diff_read(repo, scope, base, rev, None, pane, window, cx)
     }
 
+    /// Shows what changed in the shown repository's work tree from `base` (`reviewed` for the
+    /// last review snapshot), read off the UI thread, and lists it in the activity list; says
+    /// why when nothing changed.
+    pub fn show_changes(
+        &mut self,
+        base: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.shown_repo(cx) else {
+            self.tell("no repository is shown", cx);
+            return;
+        };
+        let read = repo.clone();
+        let reading = cx.background_spawn(async move {
+            let base = crate::instance::diff_base(&read, base, None)?;
+            let diff = crate::diff::Read::new(&read, &base, None, None)?;
+            Ok::<_, String>((base, diff))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let opened = read.and_then(|(base, read)| {
+                    let did = crate::activity::Did::Diffed {
+                        base: base.clone(),
+                        rev: None,
+                    };
+                    let view =
+                        this.open_diff_read(repo, None, base, None, Some(read), None, window, cx)?;
+                    Ok((view, did))
+                });
+                match opened {
+                    Ok((view, did)) => this.record(view, None, did, cx),
+                    Err(error) => this.tell(error, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
     /// [`Workspace::open_diff`], with the changed files and the first one's diff when they
     /// were read already.
     #[allow(clippy::too_many_arguments)]
@@ -3130,6 +3170,14 @@ impl Render for Workspace {
                     this.tell(error, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::ShowChanges, window, cx| {
+                this.show_changes(Some("HEAD".into()), window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::ChangesSinceReviewed, window, cx| {
+                    this.show_changes(Some("reviewed".into()), window, cx)
+                }),
+            )
             .when(self.open_question().is_some(), |root| {
                 self.question_keys(root, cx)
             })

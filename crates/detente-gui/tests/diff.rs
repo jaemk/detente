@@ -1416,6 +1416,50 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
         shown(cx, view).1,
         [Row::Same { old: 1, new: 1 }, Row::Added { new: 2 }]
     );
+
+    // The window's actions diff the shown repository's work tree from the snapshot or `HEAD`.
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = w.workspace.read(cx);
+            let diff = ws.diff(ws.shown().unwrap()).unwrap().read(cx);
+            let files: Vec<_> = diff.files.iter().map(|f| f.path.clone()).collect();
+            (ws.activity.last().unwrap().summary(), files)
+        })
+    };
+    vcx.dispatch_action(detente_gui::ChangesSinceReviewed);
+    vcx.run_until_parked();
+    assert_eq!(
+        listed(vcx),
+        (
+            format!("diff {}..work tree", &marked[..7]),
+            vec![std::path::PathBuf::from("new.rs")]
+        )
+    );
+    vcx.dispatch_action(detente_gui::ShowChanges);
+    vcx.run_until_parked();
+    assert_eq!(
+        listed(vcx),
+        (
+            "diff HEAD..work tree".into(),
+            vec!["a.rs".into(), "new.rs".into()]
+        )
+    );
+
+    // Nothing changed since the snapshot: the bar says so.
+    vcx.dispatch_action(detente_gui::MarkReviewed);
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::ChangesSinceReviewed);
+    vcx.run_until_parked();
+    let notice = vcx.update(|_, cx| w.workspace.read(cx).notice.clone());
+    let marked = detente_core::git::Repo::discover(d)
+        .unwrap()
+        .last_reviewed()
+        .unwrap();
+    assert_eq!(
+        notice,
+        Some(format!("nothing changed from {marked} to the work tree"))
+    );
 }
 
 #[gpui::test]

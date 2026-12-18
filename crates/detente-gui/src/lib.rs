@@ -240,6 +240,11 @@ actions!(
         ListIssues,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
         MarkReviewed,
+        /// Show what changed in the shown repository's work tree since `HEAD` (WORKSP-8).
+        ShowChanges,
+        /// Show what changed in the shown repository's work tree since it was last marked
+        /// reviewed (WORKSP-9).
+        ChangesSinceReviewed,
         /// Go where the agent moved while its moves were held (WORKSP-7).
         GoToAgent,
         /// Highlight the selected lines as the user's, or remove that highlight (WORKSP-4).
@@ -782,6 +787,9 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
                 MenuItem::action("Comment on Lines", NewComment),
+                MenuItem::separator(),
+                MenuItem::action("Show Changes", ShowChanges),
+                MenuItem::action("Changes Since Reviewed", ChangesSinceReviewed),
                 MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
                 MenuItem::separator(),
                 MenuItem::action("Next Tour Step", NextStep),

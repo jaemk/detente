@@ -83,6 +83,27 @@ enum Command {
         #[arg(long)]
         new_window: bool,
     },
+    /// Show the files changed between two revisions, or a revision and the work tree, in the
+    /// detente window (CLI-13, WORKSP-8).
+    ///
+    /// With no revisions, shows the work tree's changes from `HEAD`; with BASE only, from BASE
+    /// to the work tree. BASE `reviewed` is the last review snapshot (WORKSP-9). Prints
+    /// `window W, view V`. Exits 2 when nothing changed or the app can't be reached.
+    Diff {
+        /// The revision to compare from: `HEAD` by default.
+        base: Option<String>,
+        /// The revision to compare to: the work tree by default.
+        rev: Option<String>,
+        /// Only the changes within this file or directory.
+        #[arg(last = true)]
+        path: Option<PathBuf>,
+        /// Open in the window with this id.
+        #[arg(long, conflicts_with = "new_window")]
+        window: Option<u64>,
+        /// Open in a new window.
+        #[arg(long)]
+        new_window: bool,
+    },
     /// Show a GitHub pull request in the detente window (CLI-4, REVIEW-1).
     ///
     /// Reads it with the GitHub token (see `detente auth`), fetches its commits
@@ -481,6 +502,20 @@ fn main() -> ExitCode {
             };
             open(&paths, rev, target)
         }
+        Some(Command::Diff {
+            base,
+            rev,
+            path,
+            window,
+            new_window,
+        }) => {
+            let target = match (window, new_window) {
+                (Some(id), _) => Target::Window(id),
+                (None, true) => Target::New,
+                (None, false) => Target::Focused,
+            };
+            diff(base, rev, path, target)
+        }
         Some(Command::Review {
             pull,
             window,
@@ -798,6 +833,54 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+#[cfg(unix)]
+fn diff(
+    base: Option<String>,
+    rev: Option<String>,
+    path: Option<PathBuf>,
+    target: Target,
+) -> ExitCode {
+    use detente_core::command::{Command as Cmd, Outcome};
+
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let diff = Cmd::OpenDiff {
+        repo: cwd.clone(),
+        path: path.map(|path| cwd.join(path)),
+        base,
+        rev,
+        pane: None,
+    };
+    match connect().and_then(|mut client| client.call(target, diff)) {
+        Ok(Ok(Outcome::Opened { window, view, .. })) => {
+            println!("window {window}, view {view}");
+            ExitCode::SUCCESS
+        }
+        Ok(Ok(other)) => {
+            eprintln!("error: unexpected reply {other:?}");
+            ExitCode::from(2)
+        }
+        Ok(Err(error)) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            eprintln!("error: could not reach the detente app: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn diff(
+    _base: Option<String>,
+    _rev: Option<String>,
+    _path: Option<PathBuf>,
+    _target: Target,
+) -> ExitCode {
+    eprintln!("error: `detente diff` needs a Unix socket, which this platform lacks");
+    ExitCode::from(2)
 }
 
 #[cfg(unix)]

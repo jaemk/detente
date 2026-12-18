@@ -66,7 +66,7 @@ A highlight marks lines or a range of characters, with a style (focus, info, war
 
 ## Review snapshots
 
-Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as reviewed. A diff with base `reviewed` then shows what changed since you last looked, so reviewing an agent's work is incremental.
+Review > Mark Work Tree Reviewed (`secondary-alt-r`) records the work tree as reviewed. Review > Changes Since Reviewed (or `detente diff reviewed`) then shows what changed since you last looked, so reviewing an agent's work is incremental. Review > Show Changes (or `detente diff`) shows the work tree's changes from `HEAD`.
 
 ## Command palette
 
