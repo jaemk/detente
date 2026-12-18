@@ -50,7 +50,12 @@ and a failure shows in the panel (`Client::set_issue_open`, `Client::repo_labels
 `Client::set_labels`). Issues (a back arrow) goes back to the list, Refresh reads it again, and GitHub
 opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
 last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Review > Issues) opens it on
-Issues, or closes it when it shows them, and closing the list focuses the shown view. The
+Issues, or closes it when it shows them, and closing the list focuses the shown view. Either
+key gives the list the keys: the search box on the searched tabs, else the rows. Up and down
+(j and k, g g and G in vim mode) move a ring over the rows, scrolling it into view; down
+from the search box goes to the first result and up from it goes back; enter (o in vim
+mode) opens the row; escape goes back from an issue to the list, else to the focused pane
+(`Workspace::list_move`, `PullList::rows`). The
 header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
 shown file, whether the conversation is open, the reply box when its thread remains, and the

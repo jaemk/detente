@@ -5,7 +5,7 @@
 # only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
 #
 # Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
-# Scenarios: open diff pull question tour findings patch settings session agent docs
+# Scenarios: open diff pull list question tour findings patch settings session agent docs
 #
 # Writes local/acceptance/: report.md (each screenshot and what it should show), the
 # screenshots, and each scenario's app log. Exits 1 when a check fails.
@@ -278,6 +278,25 @@ scenario_pull() {
   shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:5 (outdated) and src/lib.rs:12 (open), by line; no checks, reviewers, or timeline"
 }
 
+# The pull request list on keys: offline it lists the recently viewed, which gui.sh keeps in
+# its state directory, for a repository with a github.com remote.
+scenario_list() {
+  local r
+  git_ remote add origin https://github.com/acceptance/fixture.git
+  jq -n '[range(1; 31) | {repository: "acceptance/fixture", number: ., title: "Change \(.)",
+    author: "someone", draft: false, url: "u"}]' >"$GUI_STATE/recent.json"
+  r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"open", repo:$repo, path:"src/lib.rs"}')")
+  check "open shows the file" "$r" '.outcome == "opened"'
+  focus
+  key ctrl+alt+p
+  sleep 1
+  key Down Down
+  shot list-keys "the side panel lists pull requests: 'no GitHub token' in red, Review requested and Mine with 'none', then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
+  for _ in $(seq 24); do key Down; done
+  shot list-scrolled "the list scrolled so the ringed row #26 Change 26 is whole above the panel's bottom edge, with a small gap under it, the heading out of view above"
+  git_ remote remove origin
+}
+
 scenario_question() {
   local r q
   r=$(gui send "$(jq -nc --arg repo "$repo" '{command:"ask", question:{
@@ -506,7 +525,7 @@ scenario_docs() {
   kill "$app" 2>/dev/null || true
 }
 
-all=(open diff pull question tour findings patch settings session agent docs)
+all=(open diff pull list question tour findings patch settings session agent docs)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 

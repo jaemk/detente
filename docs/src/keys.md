@@ -70,17 +70,17 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `up` | `SelectPrevious` | Highlight the previous item of a picker. |
-| `down` | `SelectNext` | Highlight the next item of a picker. |
-| `enter` | `Confirm` | Take the highlighted item of a picker. |
-| `escape` | `Cancel` | Close a picker. |
+| `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `down` | `SelectNext` | Highlight the next item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `escape` | `Cancel` | Close a picker, or leave a list. |
 
 ## `Picker > Input`
 
 | Keys | Action | Does |
 |------|--------|------|
-| `ctrl-n` | `SelectNext` | Highlight the next item of a picker. |
-| `ctrl-p` | `SelectPrevious` | Highlight the previous item of a picker. |
+| `ctrl-n` | `SelectNext` | Highlight the next item of a picker or list. |
+| `ctrl-p` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 
 ## `Diff`
 
@@ -118,7 +118,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `escape` | `Cancel` | Close a picker. |
+| `escape` | `Cancel` | Close a picker, or leave a list. |
 
 ## `DiffFind > Input`
 
@@ -193,12 +193,27 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `up` | `SelectPrevious` | Highlight the previous item of a picker. |
-| `down` | `SelectNext` | Highlight the next item of a picker. |
+| `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `right` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
 | `left` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
-| `enter` | `Confirm` | Take the highlighted item of a picker. |
-| `escape` | `Cancel` | Close a picker. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `escape` | `Cancel` | Close a picker, or leave a list. |
+
+## `PullList`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `down` | `SelectNext` | Highlight the next item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `escape` | `Cancel` | Close a picker, or leave a list. |
+
+## `PullSearch > Input`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `down` | `SelectNext` | Highlight the next item of a picker or list. |
 
 ## `VimNormal`
 
@@ -393,11 +408,21 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `j` | `SelectNext` | Highlight the next item of a picker. |
-| `k` | `SelectPrevious` | Highlight the previous item of a picker. |
+| `j` | `SelectNext` | Highlight the next item of a picker or list. |
+| `k` | `SelectPrevious` | Highlight the previous item of a picker or list. |
 | `l` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
 | `h` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
-| `o` | `Confirm` | Take the highlighted item of a picker. |
+| `o` | `Confirm` | Take the highlighted item of a picker or list. |
+| `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
+| `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
+
+## `VimList`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `j` | `SelectNext` | Highlight the next item of a picker or list. |
+| `k` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `o` | `Confirm` | Take the highlighted item of a picker or list. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 

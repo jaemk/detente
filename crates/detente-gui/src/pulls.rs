@@ -2,7 +2,9 @@
 //! repository that ask for the user's review, the user's own, and those viewed lately, each
 //! opened from the list.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,7 +14,10 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Entity, Global, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, ScrollHandle, Window, div,
+    prelude::*, px,
+};
 
 use crate::diff::GitHub;
 use crate::workspace::Workspace;
@@ -89,6 +94,49 @@ pub struct PullList {
     pub opening_since: Option<Instant>,
     /// Why the lists could not be read, or a pull request not opened.
     pub error: Option<String>,
+    /// The row the keys are at, in [`PullList::rows`].
+    pub cursor: Option<usize>,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    /// Set when the cursor moves: its row scrolls into view when next drawn.
+    reveal: Rc<Cell<bool>>,
+}
+
+/// What a row of the list opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    Pull(u64),
+    Issue(u64),
+}
+
+impl PullList {
+    /// The rows of the shown tab, in order.
+    pub fn rows(&self) -> Vec<Listed> {
+        let lists = &self.lists;
+        match (self.tab, &self.search) {
+            (ListTab::Yours, _) => [&lists.review_requested, &lists.mine, &lists.recent]
+                .into_iter()
+                .flatten()
+                .map(|pull| Listed::Pull(pull.number))
+                .collect(),
+            (ListTab::Pulls, Some(search)) => search
+                .items
+                .iter()
+                .map(|i| Listed::Pull(i.number))
+                .collect(),
+            (ListTab::Issues, Some(search)) => search
+                .items
+                .iter()
+                .map(|i| Listed::Issue(i.number))
+                .collect(),
+            (_, None) => Vec::new(),
+        }
+    }
+
+    /// The list's focus handle.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
 }
 
 impl Workspace {
@@ -124,6 +172,16 @@ impl Workspace {
             .pull_list
             .take()
             .filter(|list| list.repo.root() == repo.root());
+        // The keys stay where they were.
+        let (cursor, focus, scroll, reveal) = match &kept {
+            Some(list) => (
+                list.cursor,
+                list.focus.clone(),
+                list.scroll.clone(),
+                list.reveal.clone(),
+            ),
+            None => (None, cx.focus_handle(), ScrollHandle::new(), Rc::default()),
+        };
         let (tab, search, issue, repository, lists, opening) = kept.map_or(
             (ListTab::Yours, None, None, None, PullLists::default(), None),
             |list| {
@@ -151,6 +209,10 @@ impl Workspace {
             opening_stage: (opening.as_ref()).map_or_else(Default::default, |(_, s, _)| s.clone()),
             opening_since: opening.and_then(|(_, _, since)| since),
             error: None,
+            cursor,
+            focus,
+            scroll,
+            reveal,
         });
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
@@ -256,10 +318,17 @@ impl Workspace {
         let Some(list) = self.pull_list.as_mut() else {
             return;
         };
-        if list.tab != tab
-            && let Some(search) = list.search.as_mut()
-        {
-            search.items.clear();
+        if list.tab != tab {
+            list.cursor = None;
+            if let Some(search) = list.search.as_mut() {
+                search.items.clear();
+                // The box goes from the tab with no search; the keys go to the rows.
+                if tab == ListTab::Yours
+                    && search.input.read(cx).focus_handle(cx).is_focused(window)
+                {
+                    window.focus(&list.focus, cx);
+                }
+            }
         }
         list.tab = tab;
         if tab != ListTab::Yours && list.search.is_none() {
@@ -337,7 +406,10 @@ impl Workspace {
                 if stale(this) {
                     return;
                 }
-                if let Some(search) = this.pull_list.as_mut().and_then(|l| l.search.as_mut()) {
+                if let Some(list) = this.pull_list.as_mut()
+                    && let Some(search) = list.search.as_mut()
+                {
+                    list.cursor = None;
                     search.searching = false;
                     match found {
                         Ok(found) => {
@@ -463,9 +535,80 @@ impl Workspace {
         }
     }
 
+    /// Gives the list the keys: its search box on the searched tabs, else its rows.
+    pub fn focus_pull_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_ref().filter(|l| l.issue.is_none()) else {
+            return;
+        };
+        match (list.tab, list.search.as_ref()) {
+            (ListTab::Pulls | ListTab::Issues, Some(search)) => {
+                search.input.update(cx, |input, cx| input.focus(window, cx))
+            }
+            _ => window.focus(&list.focus, cx),
+        }
+    }
+
+    /// Moves the list's cursor `by` rows, stopping at the ends, and gives the rows the keys;
+    /// with no cursor yet it goes to the first row. Up from the first row goes to the search
+    /// box, on the tabs that have one.
+    pub fn list_move(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut().filter(|l| l.issue.is_none()) else {
+            return;
+        };
+        let count = list.rows().len();
+        let searched = list.tab != ListTab::Yours;
+        let at = match list.cursor {
+            _ if count == 0 => None,
+            Some(0) if by < 0 && searched => None,
+            Some(at) => Some((at.min(count - 1) as isize + by).clamp(0, count as isize - 1)),
+            None => Some(0),
+        };
+        list.cursor = at.map(|at| at as usize);
+        if list.cursor.is_some() {
+            list.reveal.set(true);
+            window.focus(&list.focus, cx);
+        } else if let Some(search) = list.search.as_ref().filter(|_| searched) {
+            search.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Opens the row at the list's cursor: a pull request in the focused pane, an issue in
+    /// the panel.
+    pub fn list_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_ref().filter(|l| l.issue.is_none()) else {
+            return;
+        };
+        match list.cursor.and_then(|at| list.rows().get(at).copied()) {
+            Some(Listed::Pull(number)) => {
+                let result = self.open_listed(number, window, cx);
+                self.list_failed(result, cx);
+            }
+            Some(Listed::Issue(number)) => self.open_issue(number, window, cx),
+            None => {}
+        }
+    }
+
+    /// Escape in the list: back from an issue to the list, else to the focused pane.
+    pub fn list_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pull_list.as_ref().is_some_and(|l| l.issue.is_some()) {
+            self.close_issue(window, cx);
+        } else {
+            self.focus_pane(0, window, cx);
+        }
+    }
+
     /// The panel listing pull requests, while they are listed.
-    pub(crate) fn pull_list_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn pull_list_panel(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let list = self.pull_list.as_ref()?;
+        let focused = list.focus.is_focused(window);
+        let cursor_at = |at: usize| focused && list.cursor == Some(at);
+        let reveal =
+            |at: usize| cursor_at(at).then(|| reveal_row(list.reveal.clone(), list.scroll.clone()));
         let theme = cx.theme();
         let (muted, danger, success) = (theme.muted_foreground, theme.danger, theme.success);
         let (segment_bg, segment_border, fg) = (theme.muted, theme.border, theme.foreground);
@@ -592,7 +735,7 @@ impl Workspace {
                         }))
                 }),
             );
-            let rows = search.items.iter().map(|item| {
+            let rows = search.items.iter().enumerate().map(|(at, item)| {
                 let number = item.number;
                 let (icon, color) = item_icon(item, issues, cx);
                 let details = h_flex()
@@ -621,8 +764,10 @@ impl Workspace {
                     item.title.clone(),
                     details,
                     !issues && opening == Some(number),
+                    cursor_at(at),
                     cx,
                 )
+                .children(reveal(at))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // A pull request opens in a pane; an issue in this panel.
                     if issues {
@@ -636,10 +781,12 @@ impl Workspace {
             body = body
                 .child(states)
                 .child(
-                    Input::new(&search.input)
-                        .small()
-                        .cleanable(true)
-                        .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
+                    div().key_context(crate::PULL_SEARCH_CONTEXT).child(
+                        Input::new(&search.input)
+                            .small()
+                            .cleanable(true)
+                            .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
+                    ),
                 )
                 .children(
                     search
@@ -659,8 +806,9 @@ impl Workspace {
                 )
                 .children(rows);
         }
+        let mut first = 0;
         for (heading, key, pulls) in sections {
-            let rows = pulls.iter().map(|pull| {
+            let rows = pulls.iter().zip(first..).map(|(pull, at)| {
                 let number = pull.number;
                 // The recently viewed have no state: their icon is muted.
                 let (icon, color) = match (pull.draft, key) {
@@ -685,14 +833,17 @@ impl Workspace {
                     pull.title.clone(),
                     details,
                     opening == Some(number),
+                    cursor_at(at),
                     cx,
                 )
+                .children(reveal(at))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let result = this.open_listed(number, window, cx);
                     this.list_failed(result, cx);
                 }))
             });
             let count = pulls.len();
+            first += count;
             body = body.child(
                 v_flex()
                     .gap_0p5()
@@ -724,6 +875,33 @@ impl Workspace {
         }
         let panel = v_flex()
             .id("pull-list")
+            .track_focus(&list.focus)
+            // Vim's keys only while no box in it is typed in.
+            .key_context(match crate::settings::settings(cx).vim && focused {
+                true => concat!("PullList", " ", "VimList"),
+                false => crate::PULL_LIST_CONTEXT,
+            })
+            .on_action(
+                cx.listener(|this, _: &crate::SelectNext, window, cx| {
+                    this.list_move(1, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::SelectPrevious, window, cx| {
+                this.list_move(-1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::vim::FileStart, window, cx| {
+                this.list_move(isize::MIN / 2, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::vim::FileEnd, window, cx| {
+                this.list_move(isize::MAX / 2, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::Confirm, window, cx| this.list_confirm(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::Cancel, window, cx| this.list_cancel(window, cx)),
+            )
+            .track_scroll(&list.scroll)
             .flex_shrink(1.)
             .min_h_0()
             .overflow_y_scroll()
@@ -762,7 +940,8 @@ fn item_icon(item: &Item, issue: bool, cx: &App) -> (IconName, gpui::Hsla) {
 }
 
 /// A row of the list: an icon, then the title over a muted line of details; filled under the
-/// mouse, and while `selected`.
+/// mouse, and while `selected`; ringed while the keys are `at_cursor`.
+#[allow(clippy::too_many_arguments)]
 fn entry(
     id: impl Into<gpui::ElementId>,
     icon: IconName,
@@ -770,21 +949,27 @@ fn entry(
     title: String,
     details: impl IntoElement,
     selected: bool,
+    at_cursor: bool,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
     let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
+    let ring = theme.ring;
     h_flex()
         .id(id)
+        .relative()
         .w_full()
         .items_start()
         .gap_2()
         .px_2()
         .py_1()
         .rounded_md()
+        .border_1()
+        .border_color(gpui::transparent_black())
         .cursor_pointer()
         .hover(move |d| d.bg(hover))
         .when(selected, |d| d.bg(active))
+        .when(at_cursor, |d| d.border_color(ring))
         .child(
             div()
                 .pt(px(3.))
@@ -804,6 +989,34 @@ fn entry(
                         .child(details),
                 ),
         )
+}
+
+/// Drawn over the row at the cursor: once `reveal` asks, scrolls the list (`scroll`) the least
+/// that shows the row whole.
+fn reveal_row(reveal: Rc<Cell<bool>>, scroll: ScrollHandle) -> impl IntoElement {
+    gpui::canvas(
+        move |row, window, _| {
+            if !reveal.replace(false) {
+                return;
+            }
+            // The list's bounds are this frame's: they are set before its rows are placed. The
+            // row stays clear of its padding.
+            let (shown, margin) = (scroll.bounds(), px(12.));
+            let mut offset = scroll.offset();
+            if row.top() < shown.top() + margin {
+                offset.y += shown.top() + margin - row.top();
+            } else if row.bottom() > shown.bottom() - margin {
+                offset.y -= row.bottom() - (shown.bottom() - margin);
+            } else {
+                return;
+            }
+            scroll.set_offset(offset);
+            window.refresh();
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 /// A search result's line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment

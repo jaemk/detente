@@ -8,7 +8,7 @@ use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::{Client, Event, Item, Open, PullSummary};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
-use detente_gui::pulls::{ListTab, Recent, item_label, row_label};
+use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -449,6 +449,101 @@ fn the_recently_viewed_list_without_github(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_list_takes_keys(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let state = tempfile::tempdir().unwrap();
+    let recent = state.path().join("recent.json");
+    let viewed = [3, 5, 7].map(|n| {
+        json!({"repository": "o/n", "number": n, "title": "T", "author": null,
+               "draft": false, "url": "u"})
+    });
+    std::fs::write(&recent, json!(viewed).to_string()).unwrap();
+    cx.update(|cx| {
+        cx.set_global(Recent(Some(recent.clone())));
+        cx.set_global(GitHub(Arc::new(|| Err("no GitHub token".into()))));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.simulate_keystrokes(&format!("{}-alt-p", detente_gui::SECONDARY));
+    vcx.run_until_parked();
+    let at = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let focused = list.focus_handle().is_focused(window);
+            let row = list.cursor.map(|at| list.rows()[at]);
+            (focused, row, list.error.clone())
+        })
+    };
+    assert_eq!(
+        at(vcx),
+        (true, None, Some("no GitHub token".into())),
+        "the key gives the list the keys"
+    );
+    vcx.simulate_keystrokes("down");
+    assert_eq!(at(vcx).1, Some(Listed::Pull(3)));
+    vcx.simulate_keystrokes("down down down up");
+    assert_eq!(at(vcx).1, Some(Listed::Pull(5)), "the end stops it");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        at(vcx).2.as_deref(),
+        Some("#5: no GitHub token"),
+        "enter opens the row"
+    );
+    vcx.simulate_keystrokes("escape");
+    assert!(!at(vcx).0, "escape goes back to the view");
+
+    // In vim mode, as the tree has them; a box in it still takes the letters.
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_pull_list(window, cx)));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("k");
+    assert!(at(vcx).0);
+    assert_eq!(at(vcx).1, Some(Listed::Pull(3)));
+    vcx.simulate_keystrokes("shift-g");
+    assert_eq!(at(vcx).1, Some(Listed::Pull(7)));
+    vcx.simulate_keystrokes("g g j");
+    assert_eq!(at(vcx).1, Some(Listed::Pull(5)));
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx));
+        ws.update(cx, |ws, cx| ws.focus_pull_list(window, cx));
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("j");
+    let typed = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let search = list.search.as_ref().unwrap();
+        search.input.read(cx).value().to_string()
+    });
+    assert_eq!(typed, "j");
+}
+
+#[gpui::test]
 fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
@@ -844,6 +939,34 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         input.read(cx).focus_handle(cx).is_focused(window)
     });
     assert!(focused, "the search box takes the focus");
+
+    // Down goes from the box to the results; enter opens one, escape goes back.
+    vcx.simulate_keystrokes("down");
+    let keyed = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            (
+                list.focus_handle().is_focused(window),
+                list.cursor.map(|at| list.rows()[at]),
+                list.issue.as_ref().map(|i| i.number),
+            )
+        })
+    };
+    assert_eq!(keyed(vcx), (true, Some(Listed::Issue(7)), None));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(keyed(vcx).2, Some(7));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(keyed(vcx).2, None);
+    vcx.simulate_keystrokes("down");
+    assert!(keyed(vcx).0);
+    vcx.simulate_keystrokes("up");
+    let focused = vcx.update(|window, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let input = list.search.as_ref().unwrap().input.clone();
+        input.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(focused, "up from the first result goes back to the box");
 
     // The issues key closes the list open on issues, and the list opens on the tab shown last.
     vcx.dispatch_action(detente_gui::ListIssues);

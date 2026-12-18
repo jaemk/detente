@@ -3061,7 +3061,8 @@ impl Render for Workspace {
             self.finding_panel(cx).map(|p| (SideTab::Findings, p)),
             self.message_panel(cx).map(|p| (SideTab::Messages, p)),
             conversation,
-            self.pull_list_panel(cx).map(|p| (SideTab::PullRequests, p)),
+            self.pull_list_panel(window, cx)
+                .map(|p| (SideTab::PullRequests, p)),
             self.activity_panel(cx).map(|p| (SideTab::Activity, p)),
         ]
         .into_iter()
@@ -3407,14 +3408,18 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::ListPulls, window, cx| {
                 if this.pull_list.is_some() {
                     this.close_pull_list(window, cx);
-                } else if let Err(error) = this.toggle_list(None, window, cx) {
-                    this.tell(error, cx);
+                } else {
+                    match this.toggle_list(None, window, cx) {
+                        Ok(()) => this.focus_pull_list(window, cx),
+                        Err(error) => this.tell(error, cx),
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::ListIssues, window, cx| {
                 let issues = Some(crate::pulls::ListTab::Issues);
-                if let Err(error) = this.toggle_list(issues, window, cx) {
-                    this.tell(error, cx);
+                match this.toggle_list(issues, window, cx) {
+                    Ok(()) => this.focus_pull_list(window, cx),
+                    Err(error) => this.tell(error, cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::OpenInGitHub, _, cx| {
