@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Std;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use detente_core::lsp::fake::{self, Received};
 use detente_core::lsp::{Client, Servers, file_uri};
 use detente_core::navigate::Location;
 use detente_core::settings::{Lsp, Settings};
+use detente_gui::GoToSymbol;
 use detente_gui::code::{self, CodeView};
 use detente_gui::diff::RowProblem;
 use detente_gui::instance::Instance;
@@ -192,6 +194,49 @@ fn a_shown_work_tree_file_starts_its_server_which_answers_first(cx: &mut TestApp
         1,
         "one server for the work tree"
     );
+}
+
+#[gpui::test]
+fn go_to_symbol_asks_the_server_then_searches_names(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let answer = Arc::new(AtomicBool::new(true));
+    let answers = answer.clone();
+    let (servers, started) = fakes(move |root, method| match method {
+        // A symbol the name search would not find.
+        "workspace/symbol" if answers.load(Ordering::SeqCst) => json!([
+            {"name": "helper", "kind": 12, "location": place(&root.join("main.rs"), 1, 4)},
+        ]),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let settle = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+    };
+
+    cx.dispatch_action(GoToSymbol);
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices_title, "Symbols: 1 from the language server");
+        assert_eq!(v.previews, ["function helper"]);
+        assert_eq!(v.choices, [at("main.rs", 1, 4)]);
+    });
+    let asked = started.lock().unwrap()[0].method("workspace/symbol");
+    assert_eq!(asked[0]["params"], json!({"query": "helper"}));
+
+    // A server without an answer: found by name.
+    answer.store(false, Ordering::SeqCst);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("s");
+    cx.simulate_keystrokes("backspace");
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.choices_title, "Symbols: 1 by name");
+        assert_eq!(v.previews, ["fn helper"]);
+        assert_eq!(v.choices, [at("lib.rs", 0, 7)]);
+    });
 }
 
 #[gpui::test]

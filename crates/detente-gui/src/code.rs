@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::git::Repo;
-use detente_core::navigate::{Location, word_at};
+use detente_core::navigate::{Declared, Location, word_at};
 
 use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity, RopeExt};
 use gpui::component::button::{Button, ButtonVariants};
@@ -427,6 +427,8 @@ pub struct CodeView {
     pub outlining: bool,
     /// The shown file's declarations, while outlining.
     outline: Vec<detente_core::navigate::Symbol>,
+    /// Whether the search box searches the repository's declarations (go to symbol) instead.
+    pub symboling: bool,
     /// How many of the first choices are files whose path matched rather than lines.
     pub name_matches: usize,
     /// What the shown search everywhere results were found for, filled in their lines.
@@ -673,6 +675,7 @@ impl CodeView {
             finding: false,
             outlining: false,
             outline: Vec::new(),
+            symboling: false,
             name_matches: 0,
             found_query: String::new(),
             found_word: false,
@@ -1293,6 +1296,7 @@ impl CodeView {
     pub fn find_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finding = true;
         self.outlining = false;
+        self.symboling = false;
         self.outline.clear();
         self.name_matches = 0;
         self.choices.clear();
@@ -1323,6 +1327,7 @@ impl CodeView {
         self.outline = detente_core::navigate::outline(&editor.text().to_string());
         self.finding = true;
         self.outlining = true;
+        self.symboling = false;
         self.find_box.update(cx, |input, cx| {
             input.set_placeholder("Filter declarations", window, cx);
             input.set_value("", window, cx);
@@ -1333,6 +1338,108 @@ impl CodeView {
         let at = self.choices.iter().rposition(|c| c.line <= line);
         self.chosen = at.unwrap_or(0);
         cx.notify();
+    }
+
+    /// Opens the picker on the repository's declarations (go to symbol), with the box to name
+    /// them, starting with the selected text or the word at the cursor.
+    pub fn symbols_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = true;
+        self.outlining = false;
+        self.symboling = true;
+        self.outline.clear();
+        self.name_matches = 0;
+        self.choices.clear();
+        self.previews.clear();
+        self.surroundings.clear();
+        self.choices_title = "Go to symbol".into();
+        let word = (self.selected_line(cx))
+            .or_else(|| self.word_at_cursor(cx))
+            .unwrap_or_default();
+        self.find_box.update(cx, |input, cx| {
+            input.set_placeholder("Find declarations in the repository", window, cx);
+            input.set_value(word, window, cx);
+            input.select_all(window, cx);
+            input.focus(window, cx);
+        });
+        self.find_run(window, cx);
+        cx.notify();
+    }
+
+    /// Searches the repository's declarations for `query` once typing pauses: the work tree's
+    /// language servers first, else (none running, or none answering with any) the names
+    /// [`Repo::symbols`] finds. A search another one replaced is dropped when it finishes.
+    fn symbols_run(&mut self, query: String, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let (repo, rev) = (self.repo.clone(), self.rev.clone());
+        let clients = match rev {
+            None => (crate::lsp::servers(cx))
+                .map(|s| s.clients(repo.root()))
+                .unwrap_or_default(),
+            Some(_) => Vec::new(),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(FIND_DELAY).await;
+            if this
+                .update(cx, |this, _| this.search_id != id)
+                .unwrap_or(true)
+            {
+                return;
+            }
+            let asked = query.clone();
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut found: Vec<Declared> = (clients.iter())
+                        .filter_map(|c| c.workspace_symbols(&asked, crate::lsp::WAIT).ok())
+                        .flatten()
+                        .collect();
+                    if !found.is_empty() {
+                        found.truncate(FIND_LIMIT);
+                        return Ok((found, true));
+                    }
+                    (repo.symbols(rev.as_deref(), &asked, FIND_LIMIT)).map(|found| (found, false))
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.search_id != id {
+                    return;
+                }
+                this.searching = None;
+                let pick = std::mem::take(&mut this.pick_found);
+                match found {
+                    Ok((found, served)) => {
+                        this.choices_title = match (found.len(), served) {
+                            (n, true) => format!("Symbols: {n} from the language server"),
+                            (n, false) => format!("Symbols: {n} by name"),
+                        };
+                        this.found_query = query.clone();
+                        this.found_word = false;
+                        this.load_symbols(found, cx);
+                        if pick && !this.choices.is_empty() {
+                            this.pick(0, window, cx);
+                        }
+                    }
+                    Err(error) => this.status = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Lists `found` in the picker, each file's under it in the order of its best, each with
+    /// its kind and name and the lines around.
+    fn load_symbols(&mut self, found: Vec<Declared>, cx: &App) {
+        let mut first: HashMap<PathBuf, usize> = HashMap::new();
+        for (i, d) in found.iter().enumerate() {
+            first.entry(d.at.path.clone()).or_insert(i);
+        }
+        let mut found = found;
+        found.sort_by_key(|d| first.get(&d.at.path).copied().unwrap_or(0));
+        let labels: Vec<String> = (found.iter())
+            .map(|d| format!("{} {}", d.kind, d.name))
+            .collect();
+        self.load_choices(found.into_iter().map(|d| d.at).collect(), cx);
+        self.previews = labels;
     }
 
     /// Lists the outline's declarations whose name holds `query` (each character in order,
@@ -1393,8 +1500,18 @@ impl CodeView {
             self.searching = None;
             self.name_matches = 0;
             self.choices.clear();
-            self.choices_title = "Find everywhere".into();
+            self.choices_title = match self.symboling {
+                true => "Go to symbol",
+                false => "Find everywhere",
+            }
+            .into();
             cx.notify();
+            return;
+        }
+        if self.symboling {
+            self.searching = Some(query.clone());
+            cx.notify();
+            self.symbols_run(query, id, window, cx);
             return;
         }
         let (repo, rev) = (self.repo.clone(), self.rev.clone());
@@ -1478,6 +1595,7 @@ impl CodeView {
         if self.finding {
             self.finding = false;
             self.outlining = false;
+            self.symboling = false;
             self.outline.clear();
             self.name_matches = 0;
             self.searching = None;
@@ -3084,6 +3202,9 @@ impl CodeView {
             }))
             .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
                 this.find_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::GoToSymbol, window, cx| {
+                this.symbols_start(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::Outline, window, cx| {
                 this.outline_start(window, cx);
