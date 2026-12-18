@@ -12,7 +12,8 @@ with its message in the header's tooltip (`Repo::commit`, `git::is_parent_of`).
 ## NAVIGA-1 Go to definition
 
 Secondary-click (Cmd on macOS, Ctrl elsewhere) on an identifier, or F12, opens its definition.
-With several candidates, a picker above the code lists them grouped by file, each file under
+With several candidates, a picker drawn over the top of the code (so the code does not move,
+at most 60% of its height, the list scrolling inside it) lists them grouped by file, each file under
 its path with a count and each candidate as its line number and line, those in the file shown
 first, with the lines around the highlighted one beside the list (`CodeView::surroundings`):
 up/down move, enter goes and closes, escape or Close closes,
