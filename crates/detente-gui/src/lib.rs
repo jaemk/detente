@@ -24,6 +24,7 @@ pub mod highlights;
 pub mod instance;
 pub mod issue;
 pub mod keys;
+pub mod layout;
 pub mod lsp;
 pub mod menu_bar;
 pub mod messages;
@@ -45,9 +46,8 @@ use std::path::Path;
 use detente_core::git::Repo;
 use detente_core::resolution::Session;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, KeyBinding, Menu, MenuItem, QuitMode,
-    SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
-    prelude::*, px, size,
+    AnyWindowHandle, App, Context, Entity, KeyBinding, Menu, MenuItem, QuitMode, SharedString,
+    Task, TitlebarOptions, Window, WindowOptions, actions, div, prelude::*, px, size,
 };
 
 actions!(
@@ -1153,7 +1153,7 @@ pub fn open_window<V: Render>(
 ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<V>)>> {
     let size = size(px(1400.0), px(860.0));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+        window_bounds: Some(layout::window_bounds(size, cx)),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(title.to_owned())),
             ..Default::default()
@@ -1166,7 +1166,11 @@ pub fn open_window<V: Render>(
         window
             .observe_window_appearance(|window, cx| settings::apply_theme(Some(window), cx))
             .detach();
-        cx.new(|cx| build(window, cx))
+        cx.new(|cx| {
+            cx.observe_window_bounds(window, |_, window, cx| layout::bounds_changed(window, cx))
+                .detach();
+            build(window, cx)
+        })
     })
 }
 
@@ -1252,6 +1256,7 @@ pub fn serve() -> anyhow::Result<()> {
         watch_settings(cx);
         lsp::init(cx);
         start::init_recent(cx);
+        layout::init(cx);
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
@@ -1335,6 +1340,7 @@ pub fn run(path: &Path) {
         watch_settings(cx);
         lsp::init(cx);
         start::init_recent(cx);
+        layout::init(cx);
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }

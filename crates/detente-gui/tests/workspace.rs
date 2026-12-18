@@ -2195,6 +2195,72 @@ fn the_side_panel_is_resized_and_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn windows_open_with_the_size_place_and_widths_kept(cx: &mut TestAppContext) {
+    use detente_core::recent::{Layout, load_layout, save_layout};
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("layout.json");
+    let kept = Layout {
+        x: 50.,
+        y: 60.,
+        width: 1000.,
+        height: 700.,
+        side_width: Some(420.),
+        tree_width: Some(300.),
+    };
+    save_layout(&file, &kept).unwrap();
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::layout::init_at(file.clone(), cx);
+    });
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let bounds = vcx.update(|window, _| window.window_bounds().get_bounds());
+    assert_eq!(
+        (
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height)
+        ),
+        (50., 60., 1000., 700.)
+    );
+    let widths = workspace.read_with(vcx, |ws, _| (ws.side_width, ws.tree.width));
+    assert_eq!(widths, (420., 300.));
+
+    // A width dragged is written shortly after, once.
+    vcx.update(|window, cx| workspace.update(cx, |ws, cx| ws.set_side_width(480., window, cx)));
+    vcx.update(|window, cx| workspace.update(cx, |ws, cx| ws.set_tree_width(260., window, cx)));
+    assert_eq!(load_layout(&file), Some(kept), "not yet");
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    let written = load_layout(&file).unwrap();
+    assert_eq!(
+        (written.side_width, written.tree_width, written.width),
+        (Some(480.), Some(260.), 1000.)
+    );
+
+    // Another window opens below and right of it, with the widths.
+    run(cx, Target::New, open(dir.path(), "a.rs", None, None)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[1].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let origin = vcx.update(|window, _| window.window_bounds().get_bounds().origin);
+    assert_eq!((f32::from(origin.x), f32::from(origin.y)), (78., 88.));
+    let widths = workspace.read_with(vcx, |ws, _| (ws.side_width, ws.tree.width));
+    assert_eq!(widths, (480., 260.));
+}
+
+#[gpui::test]
 fn agent_moves_wait_while_the_user_is_busy_and_not_following(cx: &mut TestAppContext) {
     use detente_core::settings::Settings;
     use detente_gui::follow::Pending;

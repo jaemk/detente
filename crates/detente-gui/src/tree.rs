@@ -243,6 +243,7 @@ impl Workspace {
     pub fn set_tree_width(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) {
         let most = (f32::from(window.viewport_size().width) * 0.5).max(MIN_TREE_WIDTH);
         self.tree.width = width.clamp(MIN_TREE_WIDTH, most);
+        crate::layout::tree_width_changed(self.tree.width, window, cx);
         cx.notify();
     }
 
