@@ -13,7 +13,7 @@ Built: workspace windows (`detente_gui::workspace`) with an id unique within the
 of tabs of code views, each with an id unique within its window, from any repositories
 (`crates/detente-gui/tests/workspace.rs`), titled with their agent session's label (AGENT-1).
 The app's menus (`detente_gui::menus`) are detente, File, Edit, View, Go, Review, Conflicts,
-Window, and Help: File holds New Window (secondary-shift-n anywhere), which opens an empty
+Window, and Help: detente holds Settings and Quit; File holds New Window (secondary-shift-n anywhere), which opens an empty
 workspace window, Save, and Close Tab; Edit the editor's undo, clipboard, and find; View the
 panels and Side by Side; Go navigation; Review the pull request, tour, finding, and agent
 actions; Conflicts the conflict window's; Window the panes; and Help opens the documentation or
