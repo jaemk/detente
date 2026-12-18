@@ -115,8 +115,9 @@ of the new version's lines in a diff view, and `list_highlights` reports them
 (`crates/detente-gui/tests/diff.rs`). The gutter bar is labeled on a highlight's first line:
 with its id for the agent's, so the agent can name it, and with a dot for the user's; in a
 diff view the bar is a strip beside the new line number, labeled on the last highlight of a line
-(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/diff.rs`). Not yet: notes
-drawn inline in code views.
+(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/diff.rs`). In a code view a
+highlight's note is drawn in rows below its last line, between it and the next
+(`crates/detente-gui/tests/code.rs`).
 
 ## WORKSP-5 Selection
 
@@ -589,4 +590,6 @@ page, `gg G` to the first and last row, `]c [c` to the next and previous change,
 next and previous file, `]a [a` through the activity, `gd` to the definition, and `y` copies the
 selected rows. Their key context is `VimDiff` beside `Diff`.
 
-Not yet: searches and marks as an operator's motion, and vim keys in the conflict view.
+Searches and marks are motions for an operator too: `d/text` deletes up to what the search
+finds, and `d'a` the lines to mark `a` (`crates/detente-gui/tests/code.rs`). The conflict view
+takes vim keys of its own (CONFLI-4, `VimConflicts`).
