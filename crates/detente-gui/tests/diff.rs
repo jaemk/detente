@@ -1463,6 +1463,57 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["branch", "old", "HEAD~1"]);
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.dispatch_action(detente_gui::CompareWith);
+    vcx.run_until_parked();
+    let titles = vcx.update(|_, cx| {
+        let palette = w.workspace.read(cx).palette.as_ref().unwrap();
+        let titles: Vec<String> = palette.entries.iter().map(|e| e.title.clone()).collect();
+        titles
+    });
+    let head = detente_core::git::Repo::discover(d)
+        .unwrap()
+        .commit("HEAD")
+        .unwrap()
+        .hash;
+    assert!(titles.contains(&"old".to_owned()), "{titles:?}");
+    assert!(titles.contains(&format!("{head} two")), "{titles:?}");
+
+    // Choosing the branch diffs the work tree from where it and HEAD meet: the commit before.
+    let old = titles.iter().position(|t| t == "old").unwrap();
+    vcx.update(|window, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            let palette = ws.palette.as_mut().unwrap();
+            palette.shown = vec![old];
+            ws.palette_run(Some(0), window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    let base = detente_core::git::Repo::discover(d)
+        .unwrap()
+        .commit("HEAD~1")
+        .unwrap()
+        .hash;
+    let (summary, text) = vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        let diff = ws.diff(ws.shown().unwrap()).unwrap().read(cx);
+        (
+            ws.activity.last().unwrap().summary(),
+            diff.diff.text.clone(),
+        )
+    });
+    assert_eq!(summary, format!("diff {base}..work tree"));
+    assert_eq!(text, "one\ntwo\nTWO\nthree\nfour");
+}
+
+#[gpui::test]
 fn diffs_of_new_files_and_refusals(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

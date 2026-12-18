@@ -245,6 +245,9 @@ actions!(
         /// Show what changed in the shown repository's work tree since it was last marked
         /// reviewed (WORKSP-9).
         ChangesSinceReviewed,
+        /// Choose a branch or recent commit and show what changed in the work tree since its
+        /// merge base with `HEAD` (WORKSP-8).
+        CompareWith,
         /// Go where the agent moved while its moves were held (WORKSP-7).
         GoToAgent,
         /// Highlight the selected lines as the user's, or remove that highlight (WORKSP-4).
@@ -302,6 +305,14 @@ pub struct RevealPath {
 pub struct OpenFromTree {
     pub path: std::path::PathBuf,
     pub beside: bool,
+}
+
+/// Show what changed in the work tree since the merge base of `rev` and `HEAD`: Compare With's
+/// choice.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct CompareWithRevision {
+    pub rev: String,
 }
 
 /// Show `path` in the system's file manager.
@@ -790,6 +801,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Show Changes", ShowChanges),
                 MenuItem::action("Changes Since Reviewed", ChangesSinceReviewed),
+                MenuItem::action("Compare With...", CompareWith),
                 MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
                 MenuItem::separator(),
                 MenuItem::action("Next Tour Step", NextStep),

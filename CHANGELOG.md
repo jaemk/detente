@@ -19,6 +19,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente wait` and the agent tools that wait for the user (`ask`, `await_answer`, `tour`, `await_tour`, `propose_patch`, `await_patch`) send one `await` request the app answers once the user is done, in place of asking every 200ms. `step_operation` answers once its step ends.
 - `detente diff [BASE [REV]] [-- PATH]` shows a diff in the app: the work tree's changes from `HEAD` by default, or from the last review snapshot with `reviewed`.
 - Review > Show Changes and Review > Changes Since Reviewed (also in the command palette) diff the shown repository's work tree from `HEAD` and from the last review snapshot.
+- Review > Compare With... picks a branch or one of the last 50 commits and diffs the work tree from its merge base with `HEAD`. `Repo::branches`, `Repo::log`, and `Repo::merge_base` read them.
 - The file tree's header names the branch checked out (or the commit, when detached), the commits it is ahead of and behind its upstream, and a merge, rebase, cherry-pick, revert, or `git am` in progress. `Repo::status_and_head` reads the branch with the status.
 
 ### Changed

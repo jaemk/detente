@@ -120,6 +120,29 @@ impl Commit {
     }
 }
 
+/// A branch or commit, as [`Repo::branches`] and [`Repo::log`] list them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    /// What git takes: a branch's short name (`main`, `origin/main`) or a commit's short hash.
+    pub name: String,
+    /// The subject of the commit it names.
+    pub subject: String,
+}
+
+/// Revisions from `out`, one per line as `NAME NUL SUBJECT`.
+fn revisions(out: &[u8]) -> Vec<Revision> {
+    String::from_utf8_lossy(out)
+        .lines()
+        .filter_map(|line| {
+            let (name, subject) = line.split_once('\0')?;
+            Some(Revision {
+                name: name.to_owned(),
+                subject: subject.to_owned(),
+            })
+        })
+        .collect()
+}
+
 /// Whether `base` is `rev`'s first parent as written (`REV^`, `REV^1`, `REV~`, `REV~1`): a diff
 /// from it shows the commit `rev`.
 pub fn is_parent_of(base: &str, rev: &str) -> bool {
@@ -188,6 +211,54 @@ impl Repo {
             hash: hash.to_owned(),
             message: message.trim_end().to_owned(),
         })
+    }
+
+    /// The local and remote-tracking branches, most recently committed to first; a remote's
+    /// `HEAD` is left out.
+    pub fn branches(&self) -> Result<Vec<Revision>, Error> {
+        let out = self.git(&[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)%00%(subject)%00%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ])?;
+        let branches = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|line| {
+                let (rest, symref) = line.rsplit_once('\0')?;
+                let (name, subject) = rest.split_once('\0')?;
+                symref.is_empty().then(|| Revision {
+                    name: name.to_owned(),
+                    subject: subject.to_owned(),
+                })
+            })
+            .collect();
+        Ok(branches)
+    }
+
+    /// The last `count` commits of `HEAD`, newest first; none before the first commit.
+    pub fn log(&self, count: usize) -> Result<Vec<Revision>, Error> {
+        if !self.has_commit("HEAD") {
+            return Ok(Vec::new());
+        }
+        let count = format!("-n{count}");
+        let out = self.git(&[
+            "log",
+            &count,
+            "--no-show-signature",
+            "--format=%h%x00%s",
+            "HEAD",
+        ])?;
+        Ok(revisions(&out))
+    }
+
+    /// The best common ancestor of `a` and `b`, as a full hash.
+    pub fn merge_base(&self, a: &str, b: &str) -> Result<String, Error> {
+        let a = self.revision("merge-base", a)?;
+        let b = self.revision("merge-base", b)?;
+        let out = self.git(&["merge-base", "--end-of-options", a, b])?;
+        Ok(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
     /// Whether `rev` names a commit.
@@ -895,6 +966,69 @@ mod tests {
         assert!(marks.is_empty());
         assert_eq!(head.branch, None);
         assert_eq!(head.commit.as_ref().map(|c| c.len() >= 7), Some(true));
+    }
+
+    #[test]
+    fn branches_and_commits_are_listed_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str], date: &str| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_COMMITTER_DATE", date)
+                .env("GIT_AUTHOR_DATE", date)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"], "");
+        let repo = Repo::discover(d).unwrap();
+        assert_eq!(repo.log(5).unwrap(), [], "before any commit");
+        let commit = |message: &str, date: &str| {
+            git(&["commit", "-q", "--allow-empty", "-m", message], date)
+        };
+        commit("one", "2026-01-01T00:00:00Z");
+        git(&["branch", "old"], "");
+        commit("two", "2026-01-02T00:00:00Z");
+        git(&["checkout", "-q", "-b", "topic"], "");
+        commit("three", "2026-01-03T00:00:00Z");
+        // A remote's HEAD is a symbolic ref, left out.
+        git(&["update-ref", "refs/remotes/origin/main", "main"], "");
+        git(
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+            "",
+        );
+
+        let names = |revs: Vec<Revision>| -> Vec<(String, String)> {
+            revs.into_iter().map(|r| (r.name, r.subject)).collect()
+        };
+        let pair = |name: &str, subject: &str| (name.to_owned(), subject.to_owned());
+        let branches = names(repo.branches().unwrap());
+        assert_eq!(branches[0], pair("topic", "three"));
+        assert_eq!(branches[3], pair("old", "one"));
+        assert!(branches.contains(&pair("origin/main", "two")));
+        assert_eq!(branches.len(), 4, "{branches:?}");
+        let log = repo.log(2).unwrap();
+        assert_eq!(
+            log.iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(),
+            ["three", "two"]
+        );
+        assert!(log[0].name.len() >= 7);
+        let base = repo.merge_base("old", "topic").unwrap();
+        assert_eq!(
+            Some(base[..7].to_owned()),
+            repo.commit("old").map(|c| c.hash[..7].to_owned())
+        );
+        assert!(repo.merge_base("-x", "topic").is_err());
     }
 
     #[test]
