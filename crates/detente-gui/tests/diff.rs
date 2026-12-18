@@ -295,6 +295,68 @@ fn a_reload_keeps_the_shown_file_in_its_new_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_work_tree_diff_follows_the_work_tree(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let polled = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        vcx.run_until_parked();
+    };
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let files = &view.read(cx).files;
+            files.iter().map(|f| f.path.clone()).collect::<Vec<_>>()
+        })
+    };
+    let text = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).diff.text.clone());
+
+    // Nothing changed: nothing is read again.
+    polled(vcx);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).status.clone()), None);
+
+    // The shown file changes with the same counts: its stamp tells.
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfive\n").unwrap();
+    polled(vcx);
+    assert!(text(vcx).contains("five"), "{}", text(vcx));
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).status.clone()).as_deref(),
+        Some("the work tree changed; reloaded")
+    );
+
+    // A new file is listed; the shown one stays.
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    polled(vcx);
+    assert_eq!(listed(vcx), [Path::new("a.rs"), Path::new("b.rs")]);
+    assert_eq!(
+        vcx.update(|_, cx| view.read(cx).path().to_owned()),
+        Path::new("a.rs")
+    );
+
+    // Nothing changed any more: said once, and the diff stays.
+    git(d, &["checkout", "-q", "--", "a.rs"]);
+    std::fs::remove_file(d.join("b.rs")).unwrap();
+    polled(vcx);
+    let notice = vcx.update(|_, cx| view.read(cx).notice.clone());
+    assert_eq!(
+        notice.as_deref(),
+        Some("nothing changed from HEAD to the work tree")
+    );
+    assert!(text(vcx).contains("five"));
+
+    // Changed again: the notice goes.
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    polled(vcx);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).notice.clone()), None);
+    assert_eq!(text(vcx), "one\nTWO\nthree");
+}
+
+#[gpui::test]
 fn side_by_side_pairs_removed_rows_with_added_ones(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

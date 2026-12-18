@@ -280,8 +280,12 @@ edge, syntax highlighting, the counts of removed and added lines, and the cursor
 (moved by keys or a click) with its line numbers in each version below. Selected rows (the cursor's when none are) copy to the clipboard as text. A strip beside
 the rows marks each run of removed or added rows and the cursor, in proportion to the file;
 clicking a mark goes to its rows. Dragging over rows' text selects the text from where the button went down to the mouse, within a line or across rows, filled in the selection color; it copies, and reads in `get_selection`, in place of the rows, and moving the cursor or selecting rows ends it. A file missing on one side diffs as
-empty there; one that is not text shows why. Opening the same diff again reloads its tab, and
-`get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
+empty there; one that is not text shows why. Opening the same diff again reloads its tab. A
+work tree diff follows the work tree: every 2 seconds it lists the changed files again off the UI
+thread, and when the list or the shown file's size or time changed it shows the new list and
+diffs the shown file again, keeping the cursor's line and the folds opened
+(`DiffView::check_work_tree`); when nothing is changed any more it says so once and keeps the
+diff. `get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
 Keys, in the `Diff` key context:
 
 | Action | Keys |
