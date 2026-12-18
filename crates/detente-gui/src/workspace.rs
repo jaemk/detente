@@ -710,12 +710,28 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(u64, Option<u64>), String> {
+        self.open_text(repo, rev, path, None, lines, pane, window, cx)
+    }
+
+    /// [`Workspace::open`], with the file's text when it was read already.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_text(
+        &mut self,
+        repo: Repo,
+        rev: Option<String>,
+        path: std::path::PathBuf,
+        text: Option<String>,
+        lines: Option<Lines>,
+        pane: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(u64, Option<u64>), String> {
         let location = Location {
             path,
             line: lines.map(|l| l.start - 1).unwrap_or(0),
             column: 0,
         };
-        let view = self.show(repo, rev, location, pane, window, cx)?;
+        let view = self.show_text(repo, rev, location, text, pane, window, cx)?;
         if let Some(old) = self.opened_at.remove(&view) {
             let _ = self.clear(Some(view), Some(old), None, cx);
         }
@@ -1424,6 +1440,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        self.show_text(repo, rev, location, None, pane, window, cx)
+    }
+
+    /// [`Workspace::show`], with the file's text when it was read already.
+    #[allow(clippy::too_many_arguments)]
+    fn show_text(
+        &mut self,
+        repo: Repo,
+        rev: Option<String>,
+        location: Location,
+        text: Option<String>,
+        pane: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
         let existing = self.find_tab(pane, cx, |view, cx| {
             view.code().is_some_and(|v| {
                 let v = v.read(cx);
@@ -1449,7 +1480,10 @@ impl Workspace {
             }
             None => {
                 let target = self.target_pane(pane)?;
-                let view = cx.new(|cx| CodeView::new(repo, rev, location, window, cx));
+                let view = cx.new(|cx| match text {
+                    Some(text) => CodeView::with_text(repo, rev, location, text, window, cx),
+                    None => CodeView::new(repo, rev, location, window, cx),
+                });
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
                 self.add_tab(target, View::Code(view))?
             }
@@ -1473,6 +1507,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        self.open_diff_read(repo, scope, base, rev, None, pane, window, cx)
+    }
+
+    /// [`Workspace::open_diff`], with the changed files and the first one's diff when they
+    /// were read already.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_diff_read(
+        &mut self,
+        repo: Repo,
+        scope: Option<std::path::PathBuf>,
+        base: String,
+        rev: Option<String>,
+        read: Option<crate::diff::Read>,
+        pane: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
         let existing = self.find_tab(pane, cx, |view, cx| {
             view.diff().is_some_and(|v| {
                 let v = v.read(cx);
@@ -1486,14 +1537,24 @@ impl Workspace {
         let (pane, index, id) = match existing {
             Some((pane, index, id, view)) => {
                 if let Some(view) = view.diff() {
-                    view.update(cx, |view, cx| view.reload(window, cx))?;
+                    view.update(cx, |view, cx| match read {
+                        Some(read) => {
+                            view.reload_with(read.files, window, cx);
+                            Ok(())
+                        }
+                        None => view.reload(window, cx),
+                    })?;
                 }
                 (pane, index, id)
             }
             None => {
                 let target = self.target_pane(pane)?;
-                let files = crate::diff::changed(&repo, &base, rev.as_deref(), scope.as_deref())?;
-                let view = cx.new(|cx| DiffView::new(repo, scope, base, rev, files, window, cx));
+                let read = match read {
+                    Some(read) => read,
+                    None => crate::diff::Read::new(&repo, &base, rev.as_deref(), scope.as_deref())?,
+                };
+                let view =
+                    cx.new(|cx| DiffView::with_read(repo, scope, base, rev, read, window, cx));
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
                 cx.subscribe_in(&view, window, Self::open_file_of_diff)
                     .detach();

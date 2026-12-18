@@ -281,11 +281,24 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Records the work tree of the shown view's repository as reviewed (WORKSP-9) and lists
-    /// that in the activity list. Returns the snapshot's commit.
-    pub fn mark_reviewed(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
+    /// Records the work tree of the shown view's repository as reviewed (WORKSP-9), off the UI
+    /// thread, then lists that in the activity list; a snapshot that fails says why.
+    pub fn mark_reviewed(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let repo = self.shown_repo(cx).ok_or("no repository is shown")?;
-        let commit = repo.mark_reviewed().map_err(|e| e.to_string())?;
+        let marking = cx.background_spawn(async move { repo.mark_reviewed() });
+        cx.spawn(async move |this, cx| {
+            let marked = marking.await;
+            let _ = this.update(cx, |this, cx| match marked {
+                Ok(commit) => this.marked_reviewed(commit, cx),
+                Err(error) => this.tell(error, cx),
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Lists snapshot `commit` in the activity list.
+    fn marked_reviewed(&mut self, commit: String, cx: &mut Context<Self>) {
         let shown = self
             .panes()
             .into_iter()
@@ -293,11 +306,7 @@ impl Workspace {
             .and_then(|pane| pane.tabs.get(pane.active))
             .map(|tab| tab.id);
         let view = shown.or(self.tabs().next().map(|tab| tab.id)).unwrap_or(0);
-        let did = Did::Marked {
-            commit: commit.clone(),
-        };
-        self.record(view, None, did, cx);
-        Ok(commit)
+        self.record(view, None, Did::Marked { commit }, cx);
     }
 
     /// Whether entry `entry` can still be shown: its view is open and, for a highlight, the

@@ -49,6 +49,25 @@ pub async fn run(
         };
         return settle(connection, check, timeout_ms, cx).await;
     }
+    // Git runs off the UI thread: a snapshot entirely, and what opening a file or diff reads,
+    // before any window opens for it.
+    if let Command::MarkReviewed { repo } = &request.command {
+        let repo = repo.clone();
+        let marking = cx
+            .background_executor()
+            .spawn(async move { mark_reviewed(&repo) });
+        return marking.await;
+    }
+    let read = match &request.command {
+        Command::Open { .. } | Command::OpenDiff { .. } => {
+            let command = request.command.clone();
+            let reading = cx
+                .background_executor()
+                .spawn(async move { read(&command) });
+            reading.await?
+        }
+        _ => Read::Nothing,
+    };
     if let Command::GetConflicts { repo }
     | Command::ResolveConflict { repo, .. }
     | Command::MarkResolved { repo, .. }
@@ -63,8 +82,8 @@ pub async fn run(
         opened = Some(window);
     }
     let result = cx.update(|cx| match connection {
-        Some(connection) => execute_on(connection, request, cx),
-        None => execute(request, cx),
+        Some(connection) => execute_read_on(connection, request, read, cx),
+        None => execute_read(request, read, cx),
     });
     if let (Err(_), Some(window)) = (&result, opened) {
         cx.update(|cx| {
@@ -174,6 +193,17 @@ fn opens_window(request: &Request, cx: &mut App) -> bool {
 /// session's, gives the window it ran in to the session (AGENT-1), unless it reached the
 /// window as the focused one.
 pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Outcome, String> {
+    let read = read(&request.command)?;
+    execute_read_on(connection, request, read, cx)
+}
+
+/// [`execute_on`], with what the command reads from git read already.
+fn execute_read_on(
+    connection: u64,
+    request: Request,
+    read: Read,
+    cx: &mut App,
+) -> Result<Outcome, String> {
     let session = request.session.clone();
     let link = match request.named {
         true => Link::Named,
@@ -192,7 +222,7 @@ pub fn execute_on(connection: u64, request: Request, cx: &mut App) -> Result<Out
             .collect(),
         _ => Vec::new(),
     };
-    let result = execute(request, cx);
+    let result = execute_read(request, read, cx);
     // A request that reached the window the user focused (e.g. reading the selection before
     // the session made a window) leaves it to the user.
     let claims = !matches!(target, Target::Focused);
@@ -275,6 +305,64 @@ fn find_window(id: u64, cx: &App) -> Option<WorkspaceWindow> {
 
 /// Runs `request`'s command in the window it targets.
 pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
+    let read = read(&request.command)?;
+    execute_read(request, read, cx)
+}
+
+/// What a command reads from git before it runs: [`run`] reads it off the UI thread.
+enum Read {
+    Nothing,
+    /// `open`: the repository, the file's path within it, and its text in the revision.
+    File(Repo, PathBuf, String),
+    /// `open_diff`: the repository, the path the diff is limited to, the base, and what the
+    /// diff reads.
+    Diff(Repo, Option<PathBuf>, String, Box<crate::diff::Read>),
+}
+
+/// Reads what `command` needs from git before it runs.
+fn read(command: &Command) -> Result<Read, String> {
+    match command {
+        Command::Open {
+            repo, path, rev, ..
+        } => {
+            let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
+            let path = within(&repo, path)?;
+            let text = repo
+                .read(rev.as_deref(), &path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(Read::File(repo, path, text))
+        }
+        Command::OpenDiff {
+            repo,
+            path,
+            base,
+            rev,
+            ..
+        } => {
+            let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
+            let scope = match path {
+                Some(path) => Some(within(&repo, path)?),
+                None => None,
+            }
+            .filter(|p| !p.as_os_str().is_empty() && p != Path::new("."));
+            let base = diff_base(&repo, base.clone(), rev.as_deref())?;
+            let read = crate::diff::Read::new(&repo, &base, rev.as_deref(), scope.as_deref())?;
+            Ok(Read::Diff(repo, scope, base, Box::new(read)))
+        }
+        _ => Ok(Read::Nothing),
+    }
+}
+
+/// Records a snapshot of `repo`'s work tree as reviewed.
+fn mark_reviewed(repo: &Path) -> Result<Outcome, String> {
+    let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
+    let previous = repo.last_reviewed();
+    let commit = repo.mark_reviewed().map_err(|e| e.to_string())?;
+    Ok(Outcome::Snapshot { commit, previous })
+}
+
+/// [`execute`], with what the command reads from git read already.
+fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, String> {
     match request.command {
         Command::Ping => Ok(Outcome::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
@@ -290,23 +378,13 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
             .detach();
             Ok(Outcome::Starting)
         }
-        Command::MarkReviewed { repo } => {
-            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
-            let previous = repo.last_reviewed();
-            let commit = repo.mark_reviewed().map_err(|e| e.to_string())?;
-            Ok(Outcome::Snapshot { commit, previous })
-        }
+        Command::MarkReviewed { repo } => mark_reviewed(&repo),
         Command::Open {
-            repo,
-            path,
-            rev,
-            lines,
-            pane,
+            rev, lines, pane, ..
         } => {
-            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
-            let path = within(&repo, &path)?;
-            repo.read(rev.as_deref(), &path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let Read::File(repo, path, text) = read else {
+                return Err("the file was not read".into());
+            };
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let (view, highlight) = target
@@ -315,8 +393,16 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
                         ws.moving(window, cx, |ws, window, cx| {
-                            let opened =
-                                ws.open(repo, rev, path.clone(), lines, pane, window, cx)?;
+                            let opened = ws.open_text(
+                                repo,
+                                rev,
+                                path.clone(),
+                                Some(text),
+                                lines,
+                                pane,
+                                window,
+                                cx,
+                            )?;
                             ws.record(opened.0, Some(path), Did::Opened { lines }, cx);
                             Ok::<_, String>(opened)
                         })
@@ -331,20 +417,10 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                 held: target.workspace.read(cx).held,
             })
         }
-        Command::OpenDiff {
-            repo,
-            path,
-            base,
-            rev,
-            pane,
-        } => {
-            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
-            let path = match path {
-                Some(path) => Some(within(&repo, &path)?),
-                None => None,
-            }
-            .filter(|p| !p.as_os_str().is_empty() && p != Path::new("."));
-            let base = diff_base(&repo, base, rev.as_deref())?;
+        Command::OpenDiff { rev, pane, .. } => {
+            let Read::Diff(repo, path, base, read) = read else {
+                return Err("the diff was not read".into());
+            };
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let view = target
@@ -357,8 +433,16 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
                                 base: base.clone(),
                                 rev: rev.clone(),
                             };
-                            let view =
-                                ws.open_diff(repo, path.clone(), base, rev, pane, window, cx)?;
+                            let view = ws.open_diff_read(
+                                repo,
+                                path.clone(),
+                                base,
+                                rev,
+                                Some(*read),
+                                pane,
+                                window,
+                                cx,
+                            )?;
                             ws.record(view, path, did, cx);
                             Ok::<_, String>(view)
                         })
