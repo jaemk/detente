@@ -26,6 +26,16 @@ pub struct Found {
     pub text: Vec<Location>,
 }
 
+/// A declaration found in the repository (see [`Repo::symbols`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declared {
+    pub at: Location,
+    /// The keyword declaring it (`fn`, `struct`, `class`, ...), or the kind of symbol a
+    /// language server names (`function`, `method`, ...).
+    pub kind: String,
+    pub name: String,
+}
+
 /// Keywords that introduce a definition in common languages.
 const KEYWORDS: &[&str] = &[
     "fn",
@@ -361,6 +371,56 @@ impl Repo {
         })
     }
 
+    /// The declarations in revision `rev`, or in the work tree when `None`, whose name holds
+    /// `query` (case ignored unless it has an uppercase letter), found by `git grep` as
+    /// [`outline`] finds them in a file: exact names first, then those starting with it, then
+    /// the rest, shorter names first in each. Cut to `limit`.
+    pub fn symbols(
+        &self,
+        rev: Option<&str>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Declared>, Error> {
+        let query = query.trim();
+        if query.is_empty() || !query.chars().all(is_word) {
+            return Ok(Vec::new());
+        }
+        let smart = !query.chars().any(char::is_uppercase);
+        let fold = |s: &str| match smart {
+            true => s.to_lowercase(),
+            false => s.to_owned(),
+        };
+        let needle = fold(query);
+        let mut args = vec!["-F"];
+        if smart {
+            args.push("-i");
+        }
+        args.extend(["-e", query]);
+        let mut found: Vec<(u8, usize, Declared)> = Vec::new();
+        self.grep_lines(rev, &args, |path, line, text| {
+            let Some((column, kind, name)) = declaration(text) else {
+                return;
+            };
+            let folded = fold(&name);
+            let tier = match () {
+                _ if folded == needle => 0,
+                _ if folded.starts_with(&needle) => 1,
+                _ if folded.contains(&needle) => 2,
+                _ => return,
+            };
+            let at = Location {
+                path: path.into(),
+                line,
+                column,
+            };
+            let kind = kind.to_owned();
+            found.push((tier, name.chars().count(), Declared { at, kind, name }));
+        })?;
+        found.sort_by(|a, b| (a.0, a.1, &a.2.at).cmp(&(b.0, b.1, &b.2.at)));
+        found.truncate(limit);
+        Ok(found.into_iter().map(|(_, _, d)| d).collect())
+    }
+
     /// Runs `git grep` with `pattern_args` in `rev`, giving a location per column `columns`
     /// finds in each matching line.
     fn search(
@@ -369,6 +429,26 @@ impl Repo {
         pattern_args: &[&str],
         columns: impl Fn(&str) -> Vec<usize>,
     ) -> Result<Vec<Location>, Error> {
+        let mut found = Vec::new();
+        self.grep_lines(rev, pattern_args, |path, line, text| {
+            found.extend(columns(text).into_iter().map(|column| Location {
+                path: path.into(),
+                line,
+                column,
+            }));
+        })?;
+        found.sort();
+        Ok(found)
+    }
+
+    /// Runs `git grep` with `pattern_args` in `rev`, calling `each` with the path, 0-based
+    /// line, and text of each matching line.
+    fn grep_lines(
+        &self,
+        rev: Option<&str>,
+        pattern_args: &[&str],
+        mut each: impl FnMut(&str, usize, &str),
+    ) -> Result<(), Error> {
         // The output is parsed, so the user's `color.grep` and `grep.column` must not shape it.
         let rev = rev.map(|rev| self.revision("grep", rev)).transpose()?;
         let mut args = vec!["grep", "-n", "-I", "-z", "--no-color", "--no-column"];
@@ -377,7 +457,6 @@ impl Repo {
         args.push("--");
         let out = self.grep(&args)?;
         let prefix = rev.map(|r| format!("{r}:"));
-        let mut found = Vec::new();
         for record in String::from_utf8_lossy(&out).lines() {
             let mut fields = record.splitn(3, '\0');
             let (Some(path), Some(line), Some(text)) =
@@ -395,14 +474,9 @@ impl Repo {
             let Some(line) = line.parse::<usize>().ok().and_then(|l| l.checked_sub(1)) else {
                 continue;
             };
-            found.extend(columns(text).into_iter().map(|column| Location {
-                path: path.into(),
-                line,
-                column,
-            }));
+            each(path, line, text);
         }
-        found.sort();
-        Ok(found)
+        Ok(())
     }
 
     /// The ref holding "theirs" of the operation in progress: `MERGE_HEAD`, `CHERRY_PICK_HEAD`,
@@ -609,6 +683,57 @@ mod tests {
         assert_eq!(column_of("  impl<T> Run for X", "Run"), 10);
         assert_eq!(column_of("func (r *T) Run() {", "Run"), 12);
         assert_eq!(column_of("x = runner + run", "run"), 13, "whole words only");
+    }
+
+    #[test]
+    fn symbols_across_the_repository_best_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        std::fs::write(
+            d.join("lib.rs"),
+            "pub struct Spinner;\n\nimpl Spinner {\n    pub fn spin(&self) {}\n}\nlet spin = 1;\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("app.py"), "def unspin():\n    spin()\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let repo = Repo::discover(d).unwrap();
+        let declared = |path: &str, line, column, kind: &str, name: &str| Declared {
+            at: at(path, line, column),
+            kind: kind.into(),
+            name: name.into(),
+        };
+
+        assert_eq!(
+            repo.symbols(None, "spin", 10).unwrap(),
+            vec![
+                declared("lib.rs", 3, 11, "fn", "spin"),
+                declared("lib.rs", 0, 11, "struct", "Spinner"),
+                declared("lib.rs", 2, 5, "impl", "Spinner"),
+                declared("app.py", 0, 4, "def", "unspin"),
+            ],
+            "exact, then starting with it, then holding it; calls and locals left out"
+        );
+        assert_eq!(repo.symbols(None, "spin", 2).unwrap().len(), 2, "cut");
+        assert_eq!(
+            repo.symbols(None, "Spin", 10).unwrap().len(),
+            2,
+            "an uppercase letter matches case"
+        );
+        assert_eq!(repo.symbols(None, "a b", 10).unwrap(), vec![], "not a name");
+
+        std::fs::write(d.join("app.py"), "def spin_more():\n    pass\n").unwrap();
+        assert_eq!(
+            repo.symbols(None, "spin", 10).unwrap()[3],
+            declared("app.py", 0, 4, "def", "spin_more"),
+            "work tree, after the shorter names"
+        );
+        assert_eq!(
+            repo.symbols(Some("HEAD"), "unspin", 10).unwrap().len(),
+            1,
+            "the committed revision"
+        );
     }
 
     #[test]

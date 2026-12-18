@@ -407,7 +407,7 @@ impl Client {
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
                     "publishDiagnostics": {"tagSupport": {"valueSet": [1, 2]}},
                 },
-                "workspace": {"workspaceFolders": true, "configuration": true},
+                "workspace": {"workspaceFolders": true, "configuration": true, "symbol": {}},
                 "window": {"workDoneProgress": true},
             },
         });
@@ -744,6 +744,49 @@ impl Client {
         }))
     }
 
+    /// The symbols of the whole workspace matching `query`, as the server matches it, in the
+    /// work tree; those outside it, such as a library's, are left out.
+    pub fn workspace_symbols(
+        &self,
+        query: &str,
+        timeout: Duration,
+    ) -> Result<Vec<crate::navigate::Declared>, String> {
+        let answer = self.call("workspace/symbol", json!({"query": query}), timeout)?;
+        let answer: Option<lsp_types::WorkspaceSymbolResponse> =
+            serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        let symbols: Vec<(String, lsp_types::SymbolKind, Uri, lsp_types::Position)> = match answer {
+            None => Vec::new(),
+            Some(lsp_types::WorkspaceSymbolResponse::Flat(found)) => found
+                .into_iter()
+                .map(|s| (s.name, s.kind, s.location.uri, s.location.range.start))
+                .collect(),
+            Some(lsp_types::WorkspaceSymbolResponse::Nested(found)) => found
+                .into_iter()
+                .map(|s| {
+                    let (uri, at) = match s.location {
+                        lsp_types::OneOf::Left(l) => (l.uri, l.range.start),
+                        lsp_types::OneOf::Right(l) => (l.uri, lsp_types::Position::default()),
+                    };
+                    (s.name, s.kind, uri, at)
+                })
+                .collect(),
+        };
+        let targets = symbols.iter().map(|s| (s.2.clone(), s.3)).collect();
+        let places = self.each_location(Path::new(""), "", targets);
+        Ok(symbols
+            .into_iter()
+            .zip(places)
+            .filter_map(|((name, kind, _, _), at)| {
+                let kind = symbol_kind(kind).to_owned();
+                Some(crate::navigate::Declared {
+                    at: at?,
+                    kind,
+                    name,
+                })
+            })
+            .collect())
+    }
+
     /// `targets` as places in the work tree, their columns in characters, reading the files
     /// other than `path` (holding `text`) from the work tree; those outside it are left out.
     fn locations(
@@ -752,10 +795,24 @@ impl Client {
         text: &str,
         targets: Vec<(Uri, lsp_types::Position)>,
     ) -> Vec<Location> {
+        self.each_location(path, text, targets)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// [`Client::locations`], one for each of `targets`, `None` for those outside the work
+    /// tree.
+    fn each_location(
+        &self,
+        path: &Path,
+        text: &str,
+        targets: Vec<(Uri, lsp_types::Position)>,
+    ) -> Vec<Option<Location>> {
         let mut read: HashMap<PathBuf, Option<String>> = HashMap::new();
         targets
             .into_iter()
-            .filter_map(|(uri, at)| {
+            .map(|(uri, at)| {
                 let file = path_of(uri.as_str())?;
                 let relative = file
                     .strip_prefix(&self.root)
@@ -820,6 +877,33 @@ impl Drop for Client {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+/// The name of a kind of symbol, as the protocol names it, in lower case.
+fn symbol_kind(kind: lsp_types::SymbolKind) -> &'static str {
+    use lsp_types::SymbolKind as K;
+    match kind {
+        K::FILE => "file",
+        K::MODULE => "module",
+        K::NAMESPACE => "namespace",
+        K::PACKAGE => "package",
+        K::CLASS => "class",
+        K::METHOD => "method",
+        K::PROPERTY => "property",
+        K::FIELD => "field",
+        K::CONSTRUCTOR => "constructor",
+        K::ENUM => "enum",
+        K::INTERFACE => "interface",
+        K::FUNCTION => "function",
+        K::VARIABLE => "variable",
+        K::CONSTANT => "constant",
+        K::STRUCT => "struct",
+        K::ENUM_MEMBER => "variant",
+        K::EVENT => "event",
+        K::OPERATOR => "operator",
+        K::TYPE_PARAMETER => "type parameter",
+        _ => "symbol",
     }
 }
 

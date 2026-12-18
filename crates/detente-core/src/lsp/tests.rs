@@ -225,6 +225,49 @@ fn references_are_sorted_and_hover_ranges_count_characters() {
 }
 
 #[test]
+fn workspace_symbols_take_both_answer_shapes_in_the_work_tree() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("lib.rs");
+    let shape = Arc::new(AtomicUsize::new(0));
+    let asked = shape.clone();
+    let b = root.join("b.rs");
+    let (client, log) = fake(&root, "utf-16", move |_, _| {
+        Some(match asked.load(Ordering::SeqCst) {
+            0 => json!([
+                {"name": "target", "kind": 12, "location": place(&b, 1, 13)},
+                {"name": "Vec", "kind": 23, "location": place(&outside, 0, 0)},
+            ]),
+            _ => json!([
+                {"name": "target", "kind": 6, "location": {"uri": file_uri(&b)}},
+            ]),
+        })
+    });
+    let found = client.workspace_symbols("tar", WAIT).unwrap();
+    let target = crate::navigate::Declared {
+        at: Location {
+            path: "b.rs".into(),
+            line: 1,
+            column: 12,
+        },
+        kind: "function".into(),
+        name: "target".into(),
+    };
+    assert_eq!(found, vec![target], "the library's left out");
+    let asked = &received(&log, "workspace/symbol")[0]["params"];
+    assert_eq!(*asked, json!({"query": "tar"}));
+
+    shape.store(1, Ordering::SeqCst);
+    let found = client.workspace_symbols("tar", WAIT).unwrap();
+    assert_eq!(
+        (found[0].at.line, found[0].kind.as_str()),
+        (0, "method"),
+        "a place without a range is the file's start"
+    );
+}
+
+#[test]
 fn requests_from_the_server_are_answered() {
     let dir = work_tree();
     let (client, log) = fake(dir.path(), "utf-16", |_, _| Some(Value::Null));

@@ -832,6 +832,66 @@ fn the_outline_lists_declarations_filtered_as_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn go_to_symbol_lists_the_repository_s_declarations_by_name(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    let helpers = "fn helperz() {}\nfn helper_long_name() {}\n";
+    std::fs::write(d.join("helpers.rs"), helpers).unwrap();
+    std::fs::write(d.join("other.rs"), "fn helper_x() {}\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "two"]);
+    let (view, cx) = open(cx, repo, None, at("main.rs", 1, 4));
+    let settle = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+    };
+
+    // No language server runs: found by name, the exact name first, each file's under it in
+    // the order of its best.
+    cx.simulate_keystrokes(&format!("{}-t", detente_gui::SECONDARY));
+    settle(cx);
+    view.read_with(cx, |v, cx| {
+        assert!(v.finding && v.symboling);
+        assert_eq!(v.find_box.read(cx).value().as_ref(), "helper");
+        assert_eq!(v.choices_title, "Symbols: 4 by name");
+        assert_eq!(
+            v.previews,
+            [
+                "fn helper",
+                "fn helperz",
+                "fn helper_long_name",
+                "fn helper_x"
+            ]
+        );
+        assert_eq!(
+            v.choices,
+            [
+                at("lib.rs", 0, 7),
+                at("helpers.rs", 0, 3),
+                at("helpers.rs", 1, 3),
+                at("other.rs", 0, 3)
+            ]
+        );
+    });
+
+    // Typing narrows it; enter goes there and closes it.
+    cx.simulate_input("helper_x");
+    settle(cx);
+    view.read_with(cx, |v, _| assert_eq!(v.previews, ["fn helper_x"]));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(!v.finding && !v.symboling && v.choices.is_empty());
+        assert_eq!(v.location, at("other.rs", 0, 3));
+    });
+
+    // Find everywhere afterwards searches files and lines again.
+    cx.simulate_keystrokes(&format!("{}-shift-f", detente_gui::SECONDARY));
+    view.read_with(cx, |v, _| assert!(v.finding && !v.symboling));
+}
+
+#[gpui::test]
 fn references_need_an_identifier(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("lib.rs", 0, 16));

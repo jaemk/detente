@@ -86,8 +86,8 @@ a search another replaced is dropped. Up and down choose, enter goes there and c
 picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
 the key first shows the cursor's line in a code view of the focused pane.
 
-Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. Not yet:
-symbol search (secondary-t) and regular expressions.
+Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. Symbol search
+(secondary-t) is in NAVIGA-6. Not yet: regular expressions.
 
 ## NAVIGA-6 File tree and outline
 
@@ -100,6 +100,15 @@ after modifiers such as `pub` or `export`, with a declaration keyword of NAVIGA-
 depth, at the last one starting at or before the cursor. Typing filters them by the name's
 characters in order, ignoring case; enter goes to one and closes the picker, and escape closes
 it (`crates/detente-gui/tests/code.rs`).
+
+Secondary-t (`GoToSymbol`, and Go > Go to Symbol...) opens the picker on the repository's
+declarations, starting with the selected text or the word at the cursor. In the work tree it
+asks the running language servers (`workspace/symbol`), keeping those in the work tree; with
+none running or none found, and in other revisions, it takes `Repo::symbols`: lines `git grep`
+finds holding the text, which NAVIGA-6's outline reads as a declaration whose name holds it
+(exact names, then those starting with it, then the rest, shorter names first; at most 100).
+Each is its kind and name, each file's under it in the order of its best
+(`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/lsp.rs`).
 
 ## NAVIGA-7 Hover
 

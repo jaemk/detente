@@ -57,6 +57,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-k secondary-i` | `input::ShowHover` |  |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
 | `secondary-shift-o` | `Outline` | List the shown file's declarations in a picker, filtered as one types (NAVIGA-6). |
+| `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
 | `secondary-s` | `Save` | Write the shown file to the work tree (NAVIGA-9). |
 | `alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
 | `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file (NAVIGA-3). |
