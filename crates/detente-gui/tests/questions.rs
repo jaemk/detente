@@ -88,6 +88,75 @@ fn window(cx: &mut TestAppContext) -> WorkspaceWindow {
 }
 
 #[gpui::test]
+fn a_question_takes_the_front_of_the_side_panel(cx: &mut TestAppContext) {
+    use detente_gui::workspace::SideTab;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let anchor = Anchor {
+        repo: d.to_path_buf(),
+        path: d.join("a.rs"),
+        rev: None,
+        lines: Some(Lines { start: 2, end: 3 }),
+        diff: false,
+        base: None,
+        pull: None,
+    };
+    let open = Command::Open {
+        repo: d.to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, open).unwrap();
+    run(cx, ask(vec![choice("a", Some(anchor))], false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let side = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            (
+                ws.side_present.clone(),
+                ws.side_front(),
+                ws.side_panel_hidden(),
+            )
+        })
+    };
+    let (present, front, _) = side(vcx);
+    assert_eq!(present, [SideTab::Question, SideTab::Activity]);
+    assert_eq!(front, Some(SideTab::Question), "the question is in front");
+
+    // The activity's tab shows it in the question's place.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_side_tab(SideTab::Activity, cx)));
+    let (present, front, _) = side(vcx);
+    assert_eq!(present, [SideTab::Question, SideTab::Activity]);
+    assert_eq!(front, Some(SideTab::Activity));
+
+    // Another question brings them to the front again.
+    run(cx, ask(vec![choice("b", None)], false, false)).unwrap();
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let (_, front, _) = side(vcx);
+    assert_eq!(front, Some(SideTab::Question));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_side_tab(SideTab::Activity, cx)));
+    assert_eq!(side(vcx).1, Some(SideTab::Activity));
+
+    // Once they are settled, the activity alone is hidden to its strip.
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.dismiss(1, cx).unwrap();
+            ws.dismiss(2, cx).unwrap();
+        })
+    });
+    let (present, front, hidden) = side(vcx);
+    assert_eq!(present, [SideTab::Activity]);
+    assert_eq!(front, Some(SideTab::Activity));
+    assert!(hidden);
+}
+
+#[gpui::test]
 fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

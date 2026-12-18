@@ -113,7 +113,7 @@ scenario_open() {
   r=$(gui send '{"command":"highlight","view":1,"lines":{"start":77,"end":80},"style":"warning"}')
   check "highlight answers with its id" "$r" '.outcome == "highlighted" and .highlight == 2'
   sleep 0.3
-  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the band across the editor's whole width (line numbers included), not only under the text; side panel 'Activity 2' under a chevron listing open src/lib.rs:9-12 and highlight src/lib.rs:77-80, each with a bar in its color"
+  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the band across the editor's whole width (line numbers included), not only under the text; the side panel, holding only the activity, is a narrow strip on the right with a '<' button at its top"
   gui click 1300 164
   sleep 0.3
   shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines banded in the warning color across the editor's whole width, the cursor on line 77"
@@ -142,13 +142,13 @@ scenario_open() {
   sleep 1
   shot find "above the editor, a picker titled '1 file, 1 line for new' with a box holding 'new' under it; a 'Files' heading with src/new.rs, then a heading for src/new.rs with its line under it, the first row highlighted; to its right a numbered preview of the highlighted row's lines"
   key Escape
-  # The side panel's '>', in a strip down its left edge beside the Activity heading.
+  # The side panel holds only the activity, so it starts hidden: its '<' at the strip's top.
+  gui click 1486 112
+  sleep 0.3
+  shot side-shown "the side panel is shown: a '>' at the top of a strip down its left edge, level with 'Activity 3', the panel's lines to its right; no tabs over them (the activity is its only section)"
   gui click 1151 112
   sleep 0.3
   shot side-hidden "the side panel is only a narrow strip on the right with a '<' button at its top, level with where '>' was; the code view is wider"
-  gui click 1486 112
-  sleep 0.3
-  shot side-shown "the side panel is back: a '>' at the top of a strip down its left edge, level with 'Activity 3', the panel's lines to its right"
 }
 
 scenario_diff() {
@@ -218,12 +218,12 @@ scenario_pull() {
   gui click 775 554
   sleep 0.5
   shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar and bold name, a rule between them, and Reply and Resolve with icons"
-  gui click 740 592
+  gui click 476 592
   sleep 0.5
   gui type "Scaling is the point."
   sleep 0.5
   shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Reply now (primary), Add to review, Cancel, and Resolve"
-  gui click 740 680
+  gui click 482 680
   sleep 1
   shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token: ...' in red"
   focus
@@ -236,40 +236,40 @@ scenario_pull() {
   gui type "Is 3 right?"
   sleep 0.5
   shot draft "shift-up selected the removed and added line 12 (both rows filled with the selection color); alt-c opened a box under the line 12 thread: 'new comment on line 12', holding 'Is 3 right?', with Comment now (primary), Start a review, Suggest, and Cancel; status bar has a Comment button with an icon, and up and down buttons around 'file 1 of 2'"
-  gui click 1104 168
+  gui click 1436 168
   sleep 0.5
   gui type "Mostly fine."
   sleep 0.5
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
   gui click 635 289
   sleep 0.3
-  gui click 1017 168
+  gui click 1349 168
   sleep 0.5
-  shot conversation "the header's conversation button (now selected, beside refresh and GitHub) opened the conversation at the top of the side panel on the right (above the activity), with no hide button in the panel's left strip: Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip) and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
+  shot conversation "the header's conversation button (now selected, beside refresh and GitHub) showed the side panel, hidden until then, with tabs Conversation (selected) and Activity over the conversation, and no hide button in the panel's left strip: Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip) and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
   gui click 680 432
   key F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
-  gui click 1230 421
+  gui click 1230 448
   sleep 0.5
   shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
-  gui click 1229 487
+  gui click 1229 514
   sleep 0.5
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
-  gui click 1440 351
+  gui click 1440 378
   sleep 0.5
   shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads, still '2 open of 3'"
   gui click 311 131
   sleep 0.5
   shot unviewed "with Unviewed checked (the crossed eye over the 'Filter: path, *.rs, !test' box in the left column) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
-  gui click 1300 505
+  gui click 1300 532
   sleep 0.5
   shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
   # The header's Threads button, left of Conversation (which is open and takes its place).
   gui click 975 168
   sleep 0.5
-  shot threads "the header's threads button (now selected) replaced the conversation at the top of the side panel with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:5 (outdated) and src/lib.rs:12 (open), by line; no checks, reviewers, or timeline"
+  shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:5 (outdated) and src/lib.rs:12 (open), by line; no checks, reviewers, or timeline"
 }
 
 scenario_question() {

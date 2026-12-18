@@ -2164,8 +2164,12 @@ fn the_side_panel_is_resized_and_hidden(cx: &mut TestAppContext) {
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
     vcx.run_until_parked();
     let state = |cx: &mut VisualTestContext| {
-        workspace.read_with(cx, |ws, _| (ws.side_width, ws.side_hidden))
+        cx.run_until_parked();
+        workspace.read_with(cx, |ws, _| (ws.side_width, ws.side_panel_hidden()))
     };
+    // With only the activity in it, it starts hidden.
+    assert_eq!(state(vcx), (SIDE_WIDTH, true));
+    vcx.simulate_keystrokes(&format!("{}-alt-b", detente_gui::SECONDARY));
     assert_eq!(state(vcx), (SIDE_WIDTH, false));
 
     let size = |cx: &mut VisualTestContext, width: f32| {

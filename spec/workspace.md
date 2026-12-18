@@ -197,10 +197,15 @@ thread, marking a file viewed or unviewed, and submitting or discarding the pend
 
 The side panel (this and the panels of questions, proposals, tours, findings, messages, the
 active pull request's conversation or threads (REVIEW-5), and the pull request list) is as wide
-as its edge is dragged to, from 200 pixels to 70% of the window, 360 until then. Hide (or
-secondary-alt-b) folds it to a strip with a button to show it; it shows regardless while the
-agent waits on something in it, so a question is not missed, and while a conversation is open
-(`Workspace::set_side_width`, `Workspace::toggle_side_panel`).
+as its edge is dragged to, from 200 pixels to 70% of the window, 360 until then. It shows one
+section at a time, with tabs over it when it has more than one (`SideTab`): a section that
+comes takes the front, as does a question, patch, tour, or finding the agent adds, but new
+activity does not; a tab whose section waits on the user and is not shown has a dot
+(`Workspace::side_front`, `crates/detente-gui/tests/questions.rs`). Hide (or secondary-alt-b)
+folds it to a strip with a button to show it; it starts so while it holds only the activity.
+It shows regardless while the agent waits on something in it, so a question is not missed,
+and while a conversation is open (`Workspace::set_side_width`, `Workspace::toggle_side_panel`,
+`crates/detente-gui/tests/workspace.rs`).
 
 ## WORKSP-13 File tree
 

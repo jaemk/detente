@@ -39,6 +39,48 @@ pub const MIN_SIDE_WIDTH: f32 = 200.;
 #[derive(Clone)]
 pub struct DraggedSide;
 
+/// A section of the side panel, each shown under its tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideTab {
+    Question,
+    Patch,
+    Tour,
+    Findings,
+    Messages,
+    Conversation,
+    Threads,
+    PullRequests,
+    Activity,
+}
+
+impl SideTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            SideTab::Question => "Question",
+            SideTab::Patch => "Patch",
+            SideTab::Tour => "Tour",
+            SideTab::Findings => "Findings",
+            SideTab::Messages => "Messages",
+            SideTab::Conversation => "Conversation",
+            SideTab::Threads => "Threads",
+            SideTab::PullRequests => "Pull requests",
+            SideTab::Activity => "Activity",
+        }
+    }
+
+    /// Whether the agent waits on the user in it.
+    pub fn waits(self) -> bool {
+        matches!(
+            self,
+            SideTab::Question
+                | SideTab::Patch
+                | SideTab::Tour
+                | SideTab::Findings
+                | SideTab::Messages
+        )
+    }
+}
+
 impl Render for DraggedSide {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -183,6 +225,16 @@ pub struct Workspace {
     /// Whether the side panel is hidden to a strip. It shows regardless while the agent waits
     /// on something in it: a question, a proposal, a tour, a finding, or a message.
     pub side_hidden: bool,
+    /// Whether the user showed the side panel while it held only the activity, which starts
+    /// hidden.
+    pub side_shown: bool,
+    /// The side panel's section shown, when the user or a section that came chose one.
+    pub side_tab: Option<SideTab>,
+    /// The side panel's sections when last drawn, in order.
+    pub side_present: Vec<SideTab>,
+    /// The next question, patch, tour, and finding ids when the side panel was last drawn, to
+    /// bring one the agent adds to the front.
+    side_seen: [u64; 4],
     /// The file tree on the window's left (WORKSP-13).
     pub tree: crate::tree::FileTree,
     /// Whether the next file a diff view opens in a code view starts a search everywhere there.
@@ -291,6 +343,10 @@ impl Workspace {
             activity_collapsed: false,
             side_width: SIDE_WIDTH,
             side_hidden: false,
+            side_shown: false,
+            side_tab: None,
+            side_present: Vec::new(),
+            side_seen: [1; 4],
             tree: Default::default(),
             find_on_open: false,
             visited: Vec::new(),
@@ -1223,7 +1279,31 @@ impl Workspace {
 
     /// Hides the side panel to a strip, or shows it again.
     pub fn toggle_side_panel(&mut self, cx: &mut Context<Self>) {
-        self.side_hidden = !self.side_hidden;
+        if self.side_panel_hidden() {
+            self.side_hidden = false;
+            self.side_shown = true;
+        } else {
+            self.side_hidden = true;
+        }
+        cx.notify();
+    }
+
+    /// Whether the side panel is hidden to a strip, unless something in it needs it shown:
+    /// hidden by the user, or holding only the activity, which starts hidden.
+    pub fn side_panel_hidden(&self) -> bool {
+        self.side_hidden || (self.side_present == [SideTab::Activity] && !self.side_shown)
+    }
+
+    /// The side panel's section in front: the one chosen while it is there, else the first.
+    pub fn side_front(&self) -> Option<SideTab> {
+        self.side_tab
+            .filter(|tab| self.side_present.contains(tab))
+            .or_else(|| self.side_present.first().copied())
+    }
+
+    /// Shows side panel section `tab`.
+    pub fn show_side_tab(&mut self, tab: SideTab, cx: &mut Context<Self>) {
+        self.side_tab = Some(tab);
         cx.notify();
     }
 
@@ -2961,36 +3041,101 @@ impl Render for Workspace {
             theme.border,
             theme.sidebar,
         );
-        let waiting = [
-            self.question_panel(cx),
-            self.proposal_panel(cx),
-            self.tour_panel(cx),
-            self.finding_panel(cx),
-            self.message_panel(cx),
-        ];
-        let attention = waiting.iter().any(Option::is_some);
         // The active pull request's conversation or threads, which are open until closed.
         let conversation = match self.active_view() {
             Some(View::Diff(diff)) => diff.clone().update(cx, |diff, cx| {
                 diff.conversation_panel(cx)
-                    .or_else(|| diff.threads_panel(cx))
+                    .map(|panel| (SideTab::Conversation, panel))
+                    .or_else(|| diff.threads_panel(cx).map(|p| (SideTab::Threads, p)))
             }),
             _ => None,
         };
         let open = conversation.is_some();
-        let panels: Vec<AnyElement> = waiting
-            .into_iter()
-            .chain([
-                conversation,
-                self.pull_list_panel(cx),
-                self.activity_panel(cx),
-            ])
-            .flatten()
-            .collect();
+        let mut sections: Vec<(SideTab, AnyElement)> = [
+            self.question_panel(cx).map(|p| (SideTab::Question, p)),
+            self.proposal_panel(cx).map(|p| (SideTab::Patch, p)),
+            self.tour_panel(cx).map(|p| (SideTab::Tour, p)),
+            self.finding_panel(cx).map(|p| (SideTab::Findings, p)),
+            self.message_panel(cx).map(|p| (SideTab::Messages, p)),
+            conversation,
+            self.pull_list_panel(cx).map(|p| (SideTab::PullRequests, p)),
+            self.activity_panel(cx).map(|p| (SideTab::Activity, p)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let present: Vec<SideTab> = sections.iter().map(|(tab, _)| *tab).collect();
+        let attention = present.iter().any(|tab| tab.waits());
+        // A section that comes takes the front, as does one the agent adds to; the activity's
+        // entries do not.
+        let seen = [
+            self.next_question,
+            self.next_proposal,
+            self.next_tour,
+            self.next_finding,
+        ];
+        let added = [
+            SideTab::Question,
+            SideTab::Patch,
+            SideTab::Tour,
+            SideTab::Findings,
+        ]
+        .into_iter()
+        .zip(seen.iter().zip(self.side_seen))
+        .filter(|(_, (now, then))| *now > then)
+        .map(|(tab, _)| tab);
+        let came = present
+            .iter()
+            .copied()
+            .filter(|tab| *tab != SideTab::Activity && !self.side_present.contains(tab));
+        if let Some(tab) = added.chain(came).find(|tab| present.contains(tab)) {
+            self.side_tab = Some(tab);
+        }
+        self.side_seen = seen;
+        self.side_present = present;
+        let front = self.side_front();
         self.sync_file_tree(cx);
         let tree = self.file_tree_panel(window, cx);
-        let hidden = self.side_hidden && !attention && !open;
+        let hidden = self.side_panel_hidden() && !attention && !open;
         let muted = cx.theme().muted_foreground;
+        // Tabs over the sections when there is more than one; a waiting one behind another is
+        // marked.
+        let tabs = (self.side_present.len() > 1).then(|| {
+            let theme = cx.theme();
+            let (active, warning) = (theme.list_active, theme.warning);
+            h_flex()
+                .id("side-tabs")
+                .flex_none()
+                .flex_wrap()
+                .gap_1()
+                .p_1()
+                .border_b_1()
+                .border_color(border)
+                .children(self.side_present.iter().map(|&tab| {
+                    let shown = front == Some(tab);
+                    h_flex()
+                        .id(tab.label())
+                        .gap_1()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_md()
+                        .text_xs()
+                        .cursor_pointer()
+                        .text_color(if shown { fg } else { muted })
+                        .when(shown, |d| d.bg(active))
+                        .hover(|d| d.bg(active))
+                        .child(tab.label())
+                        .when(tab.waits() && !shown, |d| {
+                            d.child(div().size(px(6.)).rounded_full().bg(warning))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_side_tab(tab, cx)))
+                }))
+        });
+        let panels: Vec<AnyElement> = sections
+            .drain(..)
+            .filter(|(tab, _)| front == Some(*tab))
+            .map(|(_, panel)| panel)
+            .collect();
         let side =
             (!panels.is_empty()).then(|| {
                 let mut column = v_flex()
@@ -3025,13 +3170,12 @@ impl Render for Workspace {
                         .hover(|d| d.bg(muted.opacity(0.3)))
                         .on_drag(DraggedSide, |side, _, _, cx| cx.new(|_| side.clone())),
                 );
-                let mut stack = v_flex().flex_1().min_w_0().h_full();
-                for (i, panel) in panels.into_iter().enumerate() {
-                    if i > 0 {
-                        stack = stack.child(div().border_t_1().border_color(border));
-                    }
-                    stack = stack.child(panel);
-                }
+                let stack = v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .children(tabs)
+                    .child(v_flex().flex_1().min_h_0().children(panels));
                 // The hide button in a strip down the panel's edge, where the show button is
                 // when it is hidden, so it does not take a line of its own. An open conversation
                 // keeps the panel shown until it is closed in its own header.

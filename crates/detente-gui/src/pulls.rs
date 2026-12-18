@@ -224,8 +224,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let tab = tab.unwrap_or(cx.default_global::<LastTab>().0);
+        let behind = self.side_front() != Some(crate::workspace::SideTab::PullRequests);
+        if behind && self.pull_list.is_some() {
+            self.show_side_tab(crate::workspace::SideTab::PullRequests, cx);
+        }
         match &self.pull_list {
-            Some(list) if list.tab == tab && list.issue.is_none() => {
+            Some(list) if list.tab == tab && list.issue.is_none() && !behind => {
                 self.close_pull_list(window, cx);
                 Ok(())
             }
