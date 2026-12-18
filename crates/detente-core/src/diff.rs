@@ -265,6 +265,8 @@ pub struct Diff {
     /// What changed when the versions differ but no line does: line rows compare lines
     /// without their breaks.
     pub unseen: Option<&'static str>,
+    /// Whether the new version's lines end in CRLF (the old version's when there is no new).
+    pub crlf: bool,
 }
 
 /// The indexes of the tokens `old` and `new` share, each pair after the one before in both.
@@ -370,6 +372,10 @@ impl Diff {
             (was, now) = (at_old + 1, at_new + 1);
         }
         diff.unseen = unseen_change(old_text, new_text, &diff);
+        diff.crlf = match new_text.is_empty() {
+            true => old_text.contains("\r\n"),
+            false => new_text.contains("\r\n"),
+        };
         diff
     }
 
@@ -522,6 +528,13 @@ mod tests {
         );
         assert_eq!(Diff::lines("a\n", "a\n").unseen, None, "nothing changed");
         assert_eq!(Diff::lines("a\r\n", "b\n").unseen, None, "a line changed");
+    }
+
+    #[test]
+    fn line_endings_are_the_shown_versions() {
+        assert!(Diff::lines("a\n", "a\r\n").crlf);
+        assert!(!Diff::lines("a\r\n", "a\n").crlf);
+        assert!(Diff::lines("a\r\n", "").crlf, "a deleted file's");
     }
 
     #[test]

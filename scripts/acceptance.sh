@@ -113,7 +113,7 @@ scenario_open() {
   r=$(gui send '{"command":"highlight","view":1,"lines":{"start":77,"end":80},"style":"warning"}')
   check "highlight answers with its id" "$r" '.outcome == "highlighted" and .highlight == 2'
   sleep 0.3
-  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the band across the editor's whole width (line numbers included), not only under the text; the side panel, holding only the activity, is a narrow strip on the right with a '<' button at its top"
+  shot file "src/lib.rs in one tab, lines 9-12 (f3) highlighted and in view, the status bar ending in 'Ln 1, Col 1', 'Rust', 'LF', the band across the editor's whole width (line numbers included), not only under the text; the side panel, holding only the activity, is a narrow strip on the right with a '<' button at its top"
   gui click 1300 164
   sleep 0.3
   shot highlight "clicking src/lib.rs:77-80 in the panel scrolled to f20, its lines banded in the warning color across the editor's whole width, the cursor on line 77"
@@ -159,7 +159,7 @@ scenario_diff() {
   r=$(gui send '{"command":"get_layout"}')
   check "the diff shows the first changed file" "$r" \
     '.views[0].path == "src/lib.rs" and .views[0].base != null'
-  shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; the folds between them say how many lines and the declaration they end in ('8 unchanged lines  pub fn f2(x: u32) -> u32 {'), the 61-line fold with up and down arrows left of its label and the last fold with only a down arrow; the left column, with Changes selected over it (Files beside), lists lib.rs and new.rs (src) with their counts; no second file list beside the rows"
+  shot lib "diff of src/lib.rs in a monospace font with old and new line number columns (removed lines have only the old, added only the new); two hunks (f3, f20), removed lines red, added green; the cursor's row outlined; the folds between them say how many lines and the declaration they end in ('8 unchanged lines  pub fn f2(x: u32) -> u32 {'), the 61-line fold with up and down arrows left of its label and the last fold with only a down arrow; the status bar has Comment at the left and at the right '^ file 1 of 2 v', 'Ln 12, Col 1' in red, '(removed)', 'Rust', 'LF'; the left column, with Changes selected over it (Files beside), lists lib.rs and new.rs (src) with their counts; no second file list beside the rows"
   focus
   key F7
   sleep 0.5

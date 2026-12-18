@@ -31,6 +31,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Code and diff views share one status bar: the cursor's place at the right as `Ln 12, Col 5` (a diff's adds `removed`, `added`, or the old line number), then the file's language and line ending.
 - Highlights in a diff view, a tour step's included, fill their rows over the removed or added color, as in a code view, in place of coloring only the line number.
 - A question's options are drawn with radios, or checkboxes for a multiple choice question, in place of `( )` and `[ ]` text.
 - The `focus` highlight fills its lines lighter, so it is no longer a heavy grey block in the light theme.

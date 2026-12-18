@@ -406,6 +406,8 @@ pub struct DiffView {
     /// The rows of the shown diff that declare something (`navigate::outline`), in order: a
     /// fold names the last one at or above its end.
     declarations: Vec<usize>,
+    /// The shown file's language and line ending, for the status bar.
+    pub kind: crate::chrome::FileKind,
 }
 
 /// Where byte `at` of `line` is in the line as shown, with each tab as 4 spaces.
@@ -531,19 +533,25 @@ pub struct Prepared {
     diff: Diff,
     highlighter: SyntaxHighlighter,
     words: Vec<Vec<Range<usize>>>,
+    kind: crate::chrome::FileKind,
 }
 
 impl Prepared {
     /// Prepares `diff`, of file `path`.
     pub fn new(path: &Path, diff: Diff) -> Self {
-        let language = crate::language_for(path, &diff.text).unwrap_or("text");
-        let mut highlighter = SyntaxHighlighter::new(language);
+        let language = crate::language_for(path, &diff.text);
+        let mut highlighter = SyntaxHighlighter::new(language.unwrap_or("text"));
         highlighter.update(None, &ropey::Rope::from_str(&diff.text), None);
         let words = diff.words();
+        let kind = crate::chrome::FileKind {
+            language: crate::language_name(language),
+            crlf: diff.crlf,
+        };
         Prepared {
             diff,
             highlighter,
             words,
+            kind,
         }
     }
 }
@@ -724,6 +732,7 @@ impl DiffView {
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
             declarations: Vec::new(),
+            kind: Default::default(),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
@@ -1273,6 +1282,7 @@ impl DiffView {
             diff: Diff::default(),
             highlighter: SyntaxHighlighter::new("text"),
             words: Vec::new(),
+            kind: Default::default(),
         });
         let first = prepared.diff.hunks().first().copied().unwrap_or(0);
         // The file listed again keeps its place: the row of the cursor's line, its unfolded
@@ -1301,6 +1311,7 @@ impl DiffView {
         });
         self.highlighter = prepared.highlighter;
         self.words = prepared.words;
+        self.kind = prepared.kind;
         self.diff = prepared.diff;
         self.declarations = (detente_core::navigate::outline(&self.diff.text).into_iter())
             .map(|symbol| symbol.line)
@@ -2285,6 +2296,32 @@ impl DiffView {
         self.diff.rows.get(self.cursor).copied()
     }
 
+    /// Where the cursor is, as a code view's status bar says it (`Ln 12, Col 5`), with the
+    /// line in its version (the old one for a removed row), and what the row is when not an
+    /// unchanged line in its place: `removed`, `added`, or `was 10`.
+    pub fn position(&self) -> Option<(String, Option<String>)> {
+        let row = self.cursor_row()?;
+        let line = &self.diff.text[self.diff.spans[self.cursor].clone()];
+        let before = line.get(..self.caret.unwrap_or(0));
+        let column = before.map_or(0, |b| b.chars().count()) + 1;
+        let (at, what) = match row {
+            Row::Same { old, new } if old == new => (new, None),
+            Row::Same { old, new } => (new, Some(format!("was {old}"))),
+            Row::Removed { old } => (old, Some("removed".to_string())),
+            Row::Added { new } => (new, Some("added".to_string())),
+        };
+        Some((format!("Ln {at}, Col {column}"), what))
+    }
+
+    /// [`Self::position`] as one line, e.g. `Ln 12, Col 1 (removed)`.
+    pub fn position_text(&self) -> String {
+        match self.position() {
+            Some((at, Some(what))) => format!("{at} ({what})"),
+            Some((at, None)) => at,
+            None => String::new(),
+        }
+    }
+
     /// Item `i` of the diff's list.
     fn item(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.items.get(i).cloned() {
@@ -3092,26 +3129,18 @@ impl Render for DiffView {
             theme.success,
         );
         let (removed, added) = self.diff.counts();
-        // Where the cursor is: the line in each version, colored by the change it is in.
-        let line = |text: String, color: gpui::Hsla| div().text_color(color).child(text);
-        let at = match self.cursor_row() {
-            Some(Row::Same { old, new }) if old == new => {
-                h_flex().gap_1().child(line(format!("line {new}"), fg))
-            }
-            Some(Row::Same { old, new }) => h_flex()
-                .gap_1()
-                .child(line(format!("line {new}"), fg))
-                .child(line(format!("(was {old})"), muted)),
-            Some(Row::Removed { old }) => h_flex()
-                .gap_1()
-                .child(line(format!("line {old}"), red))
-                .child(line("removed".into(), muted)),
-            Some(Row::Added { new }) => h_flex()
-                .gap_1()
-                .child(line(format!("line {new}"), green))
-                .child(line("added".into(), muted)),
-            None => h_flex(),
+        // Where the cursor is, as a code view says it, colored by the change it is in.
+        let color = match self.cursor_row() {
+            Some(Row::Removed { .. }) => red,
+            Some(Row::Added { .. }) => green,
+            _ => muted,
         };
+        let at = self.position().map(|(place, what)| {
+            h_flex()
+                .gap_2()
+                .child(div().text_color(color).child(place))
+                .children(what.map(|what| div().text_color(muted).child(format!("({what})"))))
+        });
         // The arrows step through the files the list shows, so the place is among those; a
         // file shown that the filter leaves out counts in all of them.
         let listed = self.listed(cx);
@@ -3303,17 +3332,12 @@ impl Render for DiffView {
             .children(error)
             .child(body)
             .child(
-                h_flex()
-                    .h(px(28.))
-                    .justify_between()
-                    .px_2()
-                    .border_t_1()
-                    .border_color(border)
+                crate::chrome::status_bar(cx)
                     .child(
                         h_flex()
+                            .flex_1()
                             .min_w_0()
                             .gap_3()
-                            .child(at)
                             .children(comment)
                             .children(
                                 self.status
@@ -3349,7 +3373,11 @@ impl Render for DiffView {
                                     )
                             })),
                     )
-                    .children(place),
+                    .child(crate::chrome::status_end(
+                        h_flex().gap_3().children(place).children(at),
+                        self.kind,
+                        cx,
+                    )),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
         // Vim's keys only while no box in the view is being typed in (WORKSP-12).

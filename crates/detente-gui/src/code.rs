@@ -489,6 +489,8 @@ pub struct CodeView {
     pub first_line: usize,
     /// A file's text read before the view showed it, taken in place of reading it again.
     read_ahead: Option<(PathBuf, String)>,
+    /// The shown file's language and whether its lines end in CRLF, for the status bar.
+    pub kind: crate::chrome::FileKind,
 }
 
 impl CodeView {
@@ -697,9 +699,11 @@ impl CodeView {
             scratch: scratch.is_some(),
             first_line: 0,
             read_ahead: read_ahead.map(|text| (location.path.clone(), text)),
+            kind: Default::default(),
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
+            code.kind = crate::chrome::FileKind::of(&location.path, &text);
             code.editor.update(cx, |state, cx| {
                 state.set_highlighter(language, cx);
                 state.set_value(text.clone(), window, cx);
@@ -2481,6 +2485,7 @@ impl CodeView {
                     self.disk_stamp = None;
                     self.saved = saved;
                     let language = crate::language_for(&to.path, &shown).unwrap_or("text");
+                    self.kind = crate::chrome::FileKind::of(&to.path, &self.saved);
                     // Wrapping stops before the text changes and starts after, so the larger
                     // of the two texts is never wrapped.
                     let wrap = wraps(&shown);
@@ -2953,18 +2958,14 @@ impl Render for CodeView {
                     )
             }))
             .child(
-                h_flex()
-                    .px_2()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(border)
-                    .child(match mode {
+                crate::chrome::status_bar(cx)
+                    .child(div().min_w_0().truncate().child(match mode {
                         Some(mode) => format!("{mode}  {}", self.status),
                         None => self.status.clone(),
-                    })
+                    }))
                     .children(self.searching.as_ref().map(|name| {
                         div()
-                            .ml_3()
+                            .flex_none()
                             .text_color(info)
                             .child(format!("searching for {name}..."))
                     }))
@@ -2974,8 +2975,7 @@ impl Render for CodeView {
                             n => format!("{n} {what}s"),
                         };
                         let (danger, warning) = (cx.theme().danger, cx.theme().warning);
-                        h_flex()
-                            .ml_auto()
+                        let place = h_flex()
                             .gap_3()
                             .when(errors > 0, |d| {
                                 d.child(div().text_color(danger).child(plural(errors, "error")))
@@ -2999,7 +2999,8 @@ impl Render for CodeView {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.go_to_line_start(window, cx)
                                     })),
-                            )
+                            );
+                        crate::chrome::status_end(place, self.kind, cx)
                     }),
             )
     }
