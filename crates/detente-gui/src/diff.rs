@@ -392,6 +392,8 @@ pub struct DiffView {
     pub tree: bool,
     /// Whether the old and new versions are shown side by side.
     pub split: bool,
+    /// Whether lines that differ only in whitespace are left out of the diff.
+    pub ignore_whitespace: bool,
     /// Side by side, whether the cursor last stepped in the new version's column: a row in
     /// both columns keeps it.
     on_right: bool,
@@ -472,16 +474,24 @@ const DIFF_MIN_WIDTH: f32 = 360.;
 /// Changed lines past which a file's diff is folded until asked for.
 pub const LARGE_LINES: usize = 5_000;
 
+/// How a file's diff is computed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Compute {
+    /// A side over [`LARGE_BYTES`] gives `None` instead, without diffing.
+    pub limit: bool,
+    /// Lines that differ only in whitespace are the same (`Diff::lines_ignoring_whitespace`).
+    pub ignore_whitespace: bool,
+}
+
 /// The diff of `path` from `base`, where it was at `from` when renamed, to `rev` (the work tree
-/// when `None`). A file missing on one side diffs as empty there. With `limit`, a side over
-/// [`LARGE_BYTES`] gives `None` instead, without diffing.
+/// when `None`). A file missing on one side diffs as empty there.
 pub fn compute(
     repo: &Repo,
     path: &Path,
     from: Option<&Path>,
     base: &str,
     rev: Option<&str>,
-    limit: bool,
+    how: Compute,
 ) -> Result<Option<Diff>, String> {
     // Against the work tree, both sides as it has them: the base through git's filters (Git
     // LFS content, not pointers) and a symbolic link as its target.
@@ -504,10 +514,13 @@ pub fn compute(
         (Err(_), Err(error)) => Err(format!("{}: {error}", path.display())),
         (old, new) => {
             let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
-            if limit && old.len().max(new.len()) > LARGE_BYTES {
+            if how.limit && old.len().max(new.len()) > LARGE_BYTES {
                 return Ok(None);
             }
-            Ok(Some(Diff::lines(&old, &new)))
+            Ok(Some(match how.ignore_whitespace {
+                true => Diff::lines_ignoring_whitespace(&old, &new),
+                false => Diff::lines(&old, &new),
+            }))
         }
     }
 }
@@ -542,9 +555,9 @@ fn compute_prepared(
     from: Option<&Path>,
     base: &str,
     rev: Option<&str>,
-    limit: bool,
+    how: Compute,
 ) -> Result<Option<Prepared>, String> {
-    let diff = compute(repo, path, from, base, rev, limit)?;
+    let diff = compute(repo, path, from, base, rev, how)?;
     Ok(diff.map(|diff| Prepared::new(path, diff)))
 }
 
@@ -574,7 +587,11 @@ impl Read {
         let files = changed(repo, base, rev, scope)?;
         let first = match files.first() {
             Some(file) if !folds_unseen(file, &HashSet::new()) => {
-                compute_prepared(repo, &file.path, file.from.as_deref(), base, rev, true)
+                let how = Compute {
+                    limit: true,
+                    ignore_whitespace: false,
+                };
+                compute_prepared(repo, &file.path, file.from.as_deref(), base, rev, how)
             }
             _ => Ok(None),
         };
@@ -698,6 +715,7 @@ impl DiffView {
             skipped: false,
             tree: false,
             split: opens_split(cx),
+            ignore_whitespace: false,
             on_right: false,
             collapsed_dirs: HashSet::new(),
             problems: Vec::new(),
@@ -1145,6 +1163,22 @@ impl DiffView {
         folds_unseen(file, &self.shown_folded)
     }
 
+    /// How `file`'s diff is computed in this view.
+    fn compute_for(&self, file: &Changed) -> Compute {
+        Compute {
+            limit: !self.shown_folded.contains(&file.path),
+            ignore_whitespace: self.ignore_whitespace,
+        }
+    }
+
+    /// Diffs with lines that differ only in whitespace left out, or with them again, keeping
+    /// the shown file and the cursor's line.
+    pub fn toggle_whitespace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ignore_whitespace = !self.ignore_whitespace;
+        self.reload_with(self.files.clone(), window, cx);
+        cx.notify();
+    }
+
     /// Shows file `index` at its first change.
     pub fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.files.get(index) else {
@@ -1158,7 +1192,7 @@ impl DiffView {
                 file.from.as_deref(),
                 &self.base,
                 self.rev.as_deref(),
-                !self.shown_folded.contains(&file.path),
+                self.compute_for(file),
             ),
         };
         self.show(index, computed, window, cx);
@@ -1181,12 +1215,12 @@ impl DiffView {
             return;
         }
         self.loading = Some(index);
-        let limit = !self.shown_folded.contains(&file.path);
+        let how = self.compute_for(file);
         let (repo, path, from) = (self.repo.clone(), file.path.clone(), file.from.clone());
         let (base, rev) = (self.base.clone(), self.rev.clone());
         let wanted = path.clone();
         let computed = cx.background_spawn(async move {
-            compute_prepared(&repo, &path, from.as_deref(), &base, rev.as_deref(), limit)
+            compute_prepared(&repo, &path, from.as_deref(), &base, rev.as_deref(), how)
         });
         cx.spawn_in(window, async move |this, cx| {
             let computed = computed.await;
@@ -3241,12 +3275,27 @@ impl Render for DiffView {
                             })
                     })
                     .child(
+                        Button::new("whitespace")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Space)
+                            .selected(self.ignore_whitespace)
+                            .tooltip_with_action(
+                                "Ignore whitespace",
+                                &crate::ToggleWhitespace,
+                                context,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_whitespace(window, cx)
+                            })),
+                    )
+                    .child(
                         Button::new("split")
                             .ghost()
                             .xsmall()
                             .icon(IconName::Columns2)
                             .selected(self.split)
-                            .tooltip("Side by side")
+                            .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
                     ),
             )
@@ -3356,6 +3405,11 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
             .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
             .on_action(
+                cx.listener(|this, _: &crate::ToggleWhitespace, window, cx| {
+                    this.toggle_whitespace(window, cx)
+                }),
+            )
+            .on_action(
                 cx.listener(|this, _: &ExtendDown, window, cx| this.extend_by(1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ExtendUp, window, cx| this.extend_by(-1, window, cx)))
@@ -3373,6 +3427,12 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::FindInDiff, window, cx| this.open_find(window, cx)),
+            )
+            // The Edit menu's Find in File.
+            .on_action(
+                cx.listener(|this, _: &gpui::component::input::Search, window, cx| {
+                    this.open_find(window, cx)
+                }),
             )
             .on_action(
                 cx.listener(|this, _: &crate::FindNext, window, cx| this.find_step(1, window, cx)),

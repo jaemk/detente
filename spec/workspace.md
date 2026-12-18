@@ -313,6 +313,7 @@ Keys, in the `Diff` key context:
 | FindReferences (the references to the caret's identifier) | shift-f12 |
 | CaretLeft / CaretRight | left / right |
 | ToggleSplit (a diff side by side or unified, WORKSP-8) | alt-s |
+| ToggleWhitespace (leave out lines that differ only in whitespace, as `git diff -w`) | alt-w |
 | ExtendDown / ExtendUp (select rows; shift-click too) | shift-down / shift-up |
 | ClearSelection (and the caret) | escape |
 | CopyRows | secondary-c |
@@ -320,7 +321,12 @@ Keys, in the `Diff` key context:
 | FindInDiff (the find bar) | secondary-f |
 | FindNext / FindPrevious (wrapping; enter and shift-enter in the bar) | f3 / shift-f3 |
 
-FindInDiff shows a bar over the rows whose text is found in the shown file's lines as it is
+ToggleWhitespace, or the whitespace button in the diff's heading, diffs the view's files again
+with lines that differ only in whitespace taken as the same (`Diff::lines_ignoring_whitespace`),
+shown as the new version has them, keeping the cursor's line; a file whose only change is
+whitespace says so in place of rows (`crates/detente-gui/tests/diff.rs`).
+
+FindInDiff (also the Edit menu's Find in File) shows a bar over the rows whose text is found in the shown file's lines as it is
 typed, ignoring case unless it has an uppercase letter: each match is filled, the one gone to
 more, and the cursor goes to the first at or after it, with the bar saying which of how many.
 FindNext and FindPrevious step from the cursor. Escape (in the bar, or in the rows with nothing

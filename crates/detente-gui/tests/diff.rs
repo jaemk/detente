@@ -64,7 +64,8 @@ fn a_work_tree_link_diffs_as_its_target() {
     std::fs::remove_file(d.join("link")).unwrap();
     std::os::unix::fs::symlink("gone.rs", d.join("link")).unwrap();
     let repo = detente_core::git::Repo::discover(d).unwrap();
-    let diff = detente_gui::diff::compute(&repo, Path::new("link"), None, "HEAD", None, false)
+    let how = detente_gui::diff::Compute::default();
+    let diff = detente_gui::diff::compute(&repo, Path::new("link"), None, "HEAD", None, how)
         .unwrap()
         .unwrap();
     assert_eq!(diff.counts(), (1, 1), "one target for another");
@@ -1236,6 +1237,45 @@ fn text_within_diff_lines_is_selected_and_copied(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("escape");
     let text = vcx.update(|_, cx| view.read(cx).selected_text());
     assert_eq!(text, "one\n", "the cursor's row");
+}
+
+#[gpui::test]
+fn whitespace_changes_are_left_out_on_request(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.rs"), "fn a() {\nx();\n}\n").unwrap();
+    git(d, &["commit", "-qam", "flat"]);
+    std::fs::write(d.join("a.rs"), "fn a() {\n    x();\n    y();\n}\n").unwrap();
+    assert_eq!(run(cx, diff(d, "a.rs", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let changed = |vcx: &mut VisualTestContext| -> Vec<Row> {
+        vcx.update(|_, cx| {
+            let view = w.workspace.read(cx).diff(1).unwrap().read(cx);
+            (view.diff.rows.iter().copied())
+                .filter(|row| !matches!(row, Row::Same { .. }))
+                .collect()
+        })
+    };
+    let reindented = [
+        Row::Removed { old: 2 },
+        Row::Added { new: 2 },
+        Row::Added { new: 3 },
+    ];
+    assert_eq!(changed(vcx), reindented);
+    vcx.simulate_keystrokes("alt-w");
+    vcx.run_until_parked();
+    assert_eq!(changed(vcx), [Row::Added { new: 3 }], "only y() is new");
+    vcx.simulate_keystrokes("alt-w");
+    vcx.run_until_parked();
+    assert_eq!(changed(vcx), reindented);
+
+    // The Edit menu's Find in File opens the diff's find bar.
+    vcx.dispatch_action(gpui::component::input::Search);
+    let open = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().read(cx).find.open);
+    assert!(open);
 }
 
 #[gpui::test]

@@ -193,6 +193,8 @@ actions!(
         CaretRight,
         /// Show a diff's old and new versions side by side, or unified again (WORKSP-8).
         ToggleSplit,
+        /// Leave lines that differ only in whitespace out of a diff, or show them again.
+        ToggleWhitespace,
         /// Move a diff's cursor down a line, selecting the lines it passes.
         ExtendDown,
         /// Move a diff's cursor up a line, selecting the lines it passes.
@@ -507,6 +509,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("left", CaretLeft, d),
         KeyBinding::new("right", CaretRight, d),
         KeyBinding::new("alt-s", ToggleSplit, d),
+        KeyBinding::new("alt-w", ToggleWhitespace, d),
         KeyBinding::new("shift-down", ExtendDown, d),
         KeyBinding::new("shift-up", ExtendUp, d),
         KeyBinding::new("alt-c", NewComment, d),
@@ -818,6 +821,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Side Panel", ToggleSidePanel),
                 MenuItem::separator(),
                 MenuItem::action("Side by Side", ToggleSplit),
+                MenuItem::action("Ignore Whitespace", ToggleWhitespace),
                 MenuItem::action("Problems", Problems),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Wrap Lines", ToggleWrap),

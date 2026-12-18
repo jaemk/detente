@@ -308,24 +308,55 @@ fn unseen_change(old: &str, new: &str, diff: &Diff) -> Option<&'static str> {
         return None;
     }
     let lf = |text: &str| text.replace("\r\n", "\n");
-    Some(match lf(old) == lf(new) {
-        true => "Only line endings changed",
-        false => "Only the line break at the end changed",
+    let bare = |text: &str| text.split_whitespace().collect::<String>();
+    Some(if lf(old) == lf(new) {
+        "Only line endings changed"
+    } else if lf(old).trim_end_matches('\n') == lf(new).trim_end_matches('\n') {
+        "Only the line break at the end changed"
+    } else if bare(old) == bare(new) {
+        "Only whitespace changed"
+    } else {
+        "Only the line break at the end changed"
     })
+}
+
+/// `line` without its whitespace: lines equal so are the same when whitespace is ignored.
+fn without_whitespace(line: &str) -> String {
+    line.split_whitespace().collect()
 }
 
 impl Diff {
     /// The diff of `old` to `new` by lines.
     pub fn lines(old: &str, new: &str) -> Diff {
+        Diff::lines_by(old, new, false)
+    }
+
+    /// The diff of `old` to `new` by lines, as `git diff -w`: lines that differ only in
+    /// whitespace are the same, shown as the new version has them.
+    pub fn lines_ignoring_whitespace(old: &str, new: &str) -> Diff {
+        Diff::lines_by(old, new, true)
+    }
+
+    fn lines_by(old: &str, new: &str, ignore_whitespace: bool) -> Diff {
         let (old_text, new_text) = (old, new);
         let old: Vec<&str> = old.lines().collect();
         let new: Vec<&str> = new.lines().collect();
         let mut diff = Diff::default();
         let (mut was, mut now) = (0, 0);
+        let pairs = match ignore_whitespace {
+            false => shared(Algorithm::Patience, &old, &new),
+            true => {
+                let bare = |lines: &[&str]| -> Vec<String> {
+                    lines.iter().map(|l| without_whitespace(l)).collect()
+                };
+                let (old_bare, new_bare) = (bare(&old), bare(&new));
+                let old_refs: Vec<&str> = old_bare.iter().map(String::as_str).collect();
+                let new_refs: Vec<&str> = new_bare.iter().map(String::as_str).collect();
+                shared(Algorithm::Patience, &old_refs, &new_refs)
+            }
+        };
         // The end of both, as one more pair, closes the last change.
-        let pairs = shared(Algorithm::Patience, &old, &new)
-            .into_iter()
-            .chain([(old.len(), new.len())]);
+        let pairs = pairs.into_iter().chain([(old.len(), new.len())]);
         for (at_old, at_new) in pairs {
             diff.removed(&old, was, at_old - was);
             diff.added(&new, now, at_new - now);
@@ -334,7 +365,7 @@ impl Diff {
                     old: at_old + 1,
                     new: at_new + 1,
                 };
-                diff.push(row, old[at_old]);
+                diff.push(row, new[at_new]);
             }
             (was, now) = (at_old + 1, at_new + 1);
         }
@@ -491,6 +522,36 @@ mod tests {
         );
         assert_eq!(Diff::lines("a\n", "a\n").unseen, None, "nothing changed");
         assert_eq!(Diff::lines("a\r\n", "b\n").unseen, None, "a line changed");
+    }
+
+    #[test]
+    fn whitespace_is_ignored_on_request() {
+        let (old, new) = (
+            "fn a() {\nx(1, 2);\n}\n",
+            "fn a() {\n    x(1,2);\n    y();\n}\n",
+        );
+        let changed = |diff: &Diff| -> Vec<Row> {
+            (diff.rows.iter().copied())
+                .filter(|row| !matches!(row, Row::Same { .. }))
+                .collect()
+        };
+        assert_eq!(
+            changed(&Diff::lines(old, new)),
+            [
+                Row::Removed { old: 2 },
+                Row::Added { new: 2 },
+                Row::Added { new: 3 }
+            ]
+        );
+        let diff = Diff::lines_ignoring_whitespace(old, new);
+        assert_eq!(changed(&diff), [Row::Added { new: 3 }]);
+        assert_eq!(
+            diff.text, "fn a() {\n    x(1,2);\n    y();\n}",
+            "unchanged lines as the new version has them"
+        );
+        assert_eq!(diff.unseen, None);
+        let diff = Diff::lines_ignoring_whitespace("a b\n", "a  b\n");
+        assert_eq!(diff.unseen, Some("Only whitespace changed"));
     }
 
     #[test]
