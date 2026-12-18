@@ -49,6 +49,61 @@ pub enum Keep {
     Theirs,
 }
 
+/// What is checked out, as [`Repo::status_and_head`] reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Head {
+    /// The branch; `None` when detached.
+    pub branch: Option<String>,
+    /// The commit checked out, abbreviated, when detached.
+    pub commit: Option<String>,
+    /// The branch's upstream, when it has one.
+    pub upstream: Option<String>,
+    /// Commits on the branch and not its upstream, and the other way.
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+impl Head {
+    /// Reads the branch line of `git status --porcelain=v1 --branch`, after its `## `:
+    /// `main...origin/main [ahead 1, behind 2]`, `main`, `No commits yet on main`, or
+    /// `HEAD (no branch)`.
+    fn parse(line: &str) -> Head {
+        let line = line.trim_end();
+        if line == "HEAD (no branch)" {
+            return Head::default();
+        }
+        for unborn in ["No commits yet on ", "Initial commit on "] {
+            if let Some(branch) = line.strip_prefix(unborn) {
+                return Head {
+                    branch: Some(branch.to_owned()),
+                    ..Head::default()
+                };
+            }
+        }
+        let (refs, counts) = match line.split_once(" [") {
+            Some((refs, counts)) => (refs, counts.trim_end_matches(']')),
+            None => (line, ""),
+        };
+        let (branch, upstream) = match refs.split_once("...") {
+            Some((branch, upstream)) => (branch, Some(upstream.to_owned())),
+            None => (refs, None),
+        };
+        let count = |word: &str| {
+            counts
+                .split(", ")
+                .find_map(|part| part.strip_prefix(word)?.trim().parse().ok())
+                .unwrap_or(0)
+        };
+        Head {
+            branch: Some(branch.to_owned()),
+            commit: None,
+            upstream,
+            ahead: count("ahead "),
+            behind: count("behind "),
+        }
+    }
+}
+
 /// A commit, as [`Repo::commit`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
@@ -187,10 +242,34 @@ impl Repo {
     /// `D` deleted, `R` renamed (the new path), `?` untracked, `U` unmerged. Staged and
     /// unstaged changes are not told apart.
     pub fn status(&self) -> Result<std::collections::BTreeMap<PathBuf, char>, Error> {
-        let out = self.git(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+        self.status_and_head().map(|(marks, _)| marks)
+    }
+
+    /// [`Self::status`], with the branch checked out, read by the same `git status`.
+    pub fn status_and_head(
+        &self,
+    ) -> Result<(std::collections::BTreeMap<PathBuf, char>, Head), Error> {
+        let out = self.git(&[
+            "status",
+            "--porcelain=v1",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+        ])?;
         let mut marks = std::collections::BTreeMap::new();
+        let mut head = Head::default();
         let mut entries = out.split(|b| *b == 0).filter(|e| !e.is_empty());
         while let Some(entry) = entries.next() {
+            if let Some(line) = entry.strip_prefix(b"## ") {
+                head = Head::parse(&String::from_utf8_lossy(line));
+                if head.branch.is_none() {
+                    head.commit = self
+                        .git(&["rev-parse", "--short", "HEAD"])
+                        .ok()
+                        .map(|out| String::from_utf8_lossy(&out).trim().to_owned());
+                }
+                continue;
+            }
             let (Some(&x), Some(&y), Some(path)) = (entry.first(), entry.get(1), entry.get(3..))
             else {
                 continue;
@@ -214,7 +293,7 @@ impl Repo {
                 mark,
             );
         }
-        Ok(marks)
+        Ok((marks, head))
     }
 
     /// Paths with unmerged index entries, relative to the root.
@@ -761,6 +840,61 @@ mod tests {
         let paths: Vec<String> = marks.keys().map(|p| p.display().to_string()).collect();
         assert_eq!(paths, ["new/a.rs", "renamed.rs"]);
         assert_eq!(marks[Path::new("renamed.rs")], 'R');
+    }
+
+    #[test]
+    fn branch_lines_name_the_branch_its_upstream_and_counts() {
+        let head = Head::parse("main...origin/main [ahead 1, behind 22]");
+        assert_eq!(head.branch.as_deref(), Some("main"));
+        assert_eq!(head.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((head.ahead, head.behind), (1, 22));
+        let head = Head::parse("fix/a.b...up/fix/a.b [behind 3]");
+        assert_eq!(head.branch.as_deref(), Some("fix/a.b"));
+        assert_eq!((head.ahead, head.behind), (0, 3));
+        let head = Head::parse("topic...origin/topic [gone]");
+        assert_eq!((head.ahead, head.behind), (0, 0));
+        assert_eq!(Head::parse("main").branch.as_deref(), Some("main"));
+        let unborn = Head::parse("No commits yet on trunk");
+        assert_eq!(unborn.branch.as_deref(), Some("trunk"));
+        assert_eq!(Head::parse("HEAD (no branch)"), Head::default());
+    }
+
+    #[test]
+    fn the_head_is_read_with_the_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "work"]);
+        let repo = Repo::discover(d).unwrap();
+        let (_, head) = repo.status_and_head().unwrap();
+        assert_eq!(head.branch.as_deref(), Some("work"), "before any commit");
+        std::fs::write(d.join("a"), "a\n").unwrap();
+        git(&["add", "a"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "a",
+        ]);
+        git(&["checkout", "-q", "--detach"]);
+        let (marks, head) = repo.status_and_head().unwrap();
+        assert!(marks.is_empty());
+        assert_eq!(head.branch, None);
+        assert_eq!(head.commit.as_ref().map(|c| c.len() >= 7), Some(true));
     }
 
     #[test]

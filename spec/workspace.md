@@ -227,7 +227,10 @@ Built: `Repo::files` and `detente_core::filetree` (rows from paths and the open 
 Listing the work tree also reads its status (`Repo::status`): a changed file is marked at the
 row's end and colored by its change (`M` modified, `A` added, `?` untracked, `R` renamed, `D`
 deleted, `U` unmerged; staged and unstaged alike), and a directory holding one is colored as
-changed. The files and marks are listed off the UI thread, the tree keeping its rows until they
+changed. The same `git status` reads the branch checked out (`Repo::status_and_head`), which
+the header shows after the repository's name with the commits ahead of and behind its upstream
+and the operation in progress (`tree::Checkout`), or the commit when detached. The files and
+marks are listed off the UI thread, the tree keeping its rows until they
 arrive, when another repository or revision is shown and on Refresh; the marks are also read
 again, off the UI thread, when the window draws and they are older than 3 seconds
 (`MARKS_EVERY`), so saves and staging show; a revision has none. Deleted files are listed with
