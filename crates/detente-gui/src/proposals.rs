@@ -284,12 +284,12 @@ impl Workspace {
         };
         let accept = cx.listener(move |this, _, window, cx| {
             if let Err(error) = this.decide(id, ProposalStatus::Accepted, window, cx) {
-                log::warn!("{error}");
+                this.tell(error, cx);
             }
         });
         let reject = cx.listener(move |this, _, window, cx| {
             if let Err(error) = this.decide(id, ProposalStatus::Rejected, window, cx) {
-                log::warn!("{error}");
+                this.tell(error, cx);
             }
         });
         let edited = p.edited;
@@ -304,12 +304,12 @@ impl Workspace {
                 if let Some(patch) = patch
                     && let Err(error) = this.save_proposal(id, patch, window, cx)
                 {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             });
             let cancel = cx.listener(move |this, _, window, cx| {
                 if let Err(error) = this.edit_proposal(id, false, window, cx) {
-                    log::info!("{error}");
+                    this.tell(error, cx);
                 }
             });
             return Some(
@@ -346,7 +346,7 @@ impl Workspace {
         }
         let edit = cx.listener(move |this, _, window, cx| {
             if let Err(error) = this.edit_proposal(id, true, window, cx) {
-                log::info!("{error}");
+                this.tell(error, cx);
             }
         });
         Some(
@@ -398,7 +398,7 @@ impl Workspace {
                         .child(Button::new("show-patch").ghost().label("Show").on_click(
                             cx.listener(move |this, _, window, cx| {
                                 if let Err(error) = this.show_proposal(id, window, cx) {
-                                    log::info!("{error}");
+                                    this.tell(error, cx);
                                 }
                             }),
                         )),

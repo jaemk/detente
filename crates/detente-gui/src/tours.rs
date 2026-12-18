@@ -316,7 +316,7 @@ impl Workspace {
         let view = match self.show_place(step.place, window, cx) {
             Ok(view) => view,
             Err(error) => {
-                log::warn!("could not show step: {error}");
+                self.tell(format!("could not show step: {error}"), cx);
                 return;
             }
         };
@@ -392,7 +392,7 @@ impl Workspace {
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = this.judge(id, v, cx) {
-                            log::warn!("{error}");
+                            this.tell(error, cx);
                         }
                     }));
             if verdict == Some(v) {
@@ -452,7 +452,7 @@ impl Workspace {
                                 .label("Done")
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Err(error) = this.close_tour(id, true, window, cx) {
-                                        log::warn!("{error}");
+                                        this.tell(error, cx);
                                     }
                                 }))
                         }),

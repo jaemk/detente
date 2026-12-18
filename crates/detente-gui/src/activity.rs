@@ -444,7 +444,7 @@ impl Workspace {
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Err(error) = this.show_activity(i, window, cx) {
-                                        log::info!("{error}");
+                                        this.tell(error, cx);
                                     }
                                 }))
                                 .into_any_element()
@@ -503,7 +503,7 @@ impl Workspace {
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
                     if let Err(error) = this.step_activity(false, window, cx) {
-                        log::info!("{error}");
+                        this.tell(error, cx);
                     }
                 })),
             )
@@ -515,7 +515,7 @@ impl Workspace {
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
                     if let Err(error) = this.step_activity(true, window, cx) {
-                        log::info!("{error}");
+                        this.tell(error, cx);
                     }
                 })),
             )

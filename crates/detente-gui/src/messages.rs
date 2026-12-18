@@ -35,7 +35,7 @@ impl Workspace {
                     } = event
                         && let Err(error) = this.send_message(window, cx)
                     {
-                        log::info!("{error}");
+                        this.tell(error, cx);
                     }
                 })
                 .detach();
@@ -140,7 +140,7 @@ impl Workspace {
                                 .label("Send")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Err(error) = this.send_message(window, cx) {
-                                        log::info!("{error}");
+                                        this.tell(error, cx);
                                     }
                                 })),
                         )

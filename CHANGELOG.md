@@ -18,6 +18,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request closed and opened again from the list shows at once as it was left, then updates when it has been read again.
 - `detente wait` and the agent tools that wait for the user (`ask`, `await_answer`, `tour`, `await_tour`, `propose_patch`, `await_patch`) send one `await` request the app answers once the user is done, in place of asking every 200ms. `step_operation` answers once its step ends.
 
+### Changed
+
+- An action taken in the window that does nothing says why in a bar over the panes: stepping past the last activity entry, a tab that cannot move, a finding, tour step, question option, or patch that cannot be shown or changed, a message that cannot be sent. These were only logged.
+
 ### Fixed
 
 - A pull request shows all its checks, and a review thread all its comments; past 100 they were cut off.

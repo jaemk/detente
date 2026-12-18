@@ -3465,6 +3465,27 @@ fn hiding_the_tree_with_the_keys_gives_them_to_the_pane(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn an_action_that_does_nothing_says_why(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let notice = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(notice(vcx), None);
+    // The open is the only entry of the activity list: the first step shows it, the second
+    // has nowhere to go.
+    vcx.dispatch_action(detente_gui::NextActivity);
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx), None);
+    vcx.dispatch_action(detente_gui::NextActivity);
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx).as_deref(), Some("no more activity"));
+}
+
+#[gpui::test]
 fn closing_an_edited_tab_asks_first(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

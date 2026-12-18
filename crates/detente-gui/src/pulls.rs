@@ -490,7 +490,7 @@ impl Workspace {
                             .tooltip("Read the lists again")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if let Err(error) = this.refresh_list(window, cx) {
-                                    log::info!("{error}");
+                                    this.tell(error, cx);
                                 }
                             })),
                     )
