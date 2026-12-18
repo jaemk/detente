@@ -37,11 +37,13 @@ use crate::{
 };
 
 mod conversation;
+mod find;
 mod pull;
 mod range;
 mod review;
 mod tree;
 
+pub use find::{FIND_CONTEXT, FindState, find_in};
 pub use pull::PullViewState;
 pub use review::{new_thread, shown_body};
 pub use tree::ListRow;
@@ -394,6 +396,8 @@ pub struct DiffView {
     pub collapsed_dirs: HashSet<PathBuf>,
     /// Comments sent to the agent that it has not read yet.
     pub for_agent: Vec<AgentNote>,
+    /// The find bar and what it found in the shown file.
+    pub find: FindState,
 }
 
 /// Where byte `at` of `line` is in the line as shown, with each tab as 4 spaces.
@@ -694,6 +698,7 @@ impl DiffView {
             problems_from: None,
             lsp_opened: None,
             for_agent: Vec::new(),
+            find: FindState::new(window, cx),
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
@@ -1256,6 +1261,7 @@ impl DiffView {
         self.highlighter = prepared.highlighter;
         self.words = prepared.words;
         self.diff = prepared.diff;
+        self.find_matches(cx);
         if place.is_none() {
             self.unfolded.clear();
         }
@@ -2708,6 +2714,31 @@ impl DiffView {
             true => styles,
             false => gpui::combine_highlights(styles, problems).collect(),
         };
+        // Matches of the find bar's text are filled as the code view's search fills them: the
+        // one gone to in the selection color, which marks the place in place of the caret.
+        let found = self.found_in_row(row);
+        let caret = caret.filter(|_| !found.iter().any(|(_, current)| *current));
+        let found: Vec<_> = (found.into_iter())
+            .filter(|(range, _)| range.end <= text.len())
+            .map(|(range, current)| {
+                let color = match current {
+                    true => theme.selection,
+                    false => gpui::Hsla {
+                        s: 0.1,
+                        ..theme.selection
+                    },
+                };
+                let fill = gpui::HighlightStyle {
+                    background_color: Some(color),
+                    ..Default::default()
+                };
+                (range, fill)
+            })
+            .collect();
+        let styles: Vec<_> = match found.is_empty() {
+            true => styles,
+            false => gpui::combine_highlights(styles, found).collect(),
+        };
         let styles: Vec<_> = match caret {
             Some(caret) => {
                 let under = gpui::HighlightStyle {
@@ -3140,6 +3171,7 @@ impl Render for DiffView {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
                     ),
             )
+            .children(self.find_bar(cx))
             .children(error)
             .child(body)
             .child(
@@ -3252,8 +3284,23 @@ impl Render for DiffView {
                 let result = this.open_draft(window, cx);
                 this.report(result, cx);
             }))
-            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
+            .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                // With nothing selected, escape closes the find bar's fills.
+                match this.anchor.is_none() && this.find.open {
+                    true => this.close_find(window, cx),
+                    false => this.clear_selection(cx),
+                }
+            }))
             .on_action(cx.listener(|this, _: &CopyRows, _, cx| this.copy(cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::FindInDiff, window, cx| this.open_find(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::FindNext, window, cx| this.find_step(1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::FindPrevious, window, cx| {
+                this.find_step(-1, window, cx)
+            }))
     }
 }
 

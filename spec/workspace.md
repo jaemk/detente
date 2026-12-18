@@ -317,6 +317,15 @@ Keys, in the `Diff` key context:
 | ClearSelection (and the caret) | escape |
 | CopyRows | secondary-c |
 | NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
+| FindInDiff (the find bar) | secondary-f |
+| FindNext / FindPrevious (wrapping; enter and shift-enter in the bar) | f3 / shift-f3 |
+
+FindInDiff shows a bar over the rows whose text is found in the shown file's lines as it is
+typed, ignoring case unless it has an uppercase letter: each match is filled, the one gone to
+more, and the cursor goes to the first at or after it, with the bar saying which of how many.
+FindNext and FindPrevious step from the cursor. Escape (in the bar, or in the rows with nothing
+selected) closes the bar and its fills; FindNext and FindPrevious still step through what it had.
+In vim mode `/` opens it and `n` and `N` step (`crates/detente-gui/tests/diff.rs`).
 
 A tour step's highlights mark the new version's lines in a diff as `highlight` does (AGENT-5).
 `highlight` and `annotate` on a diff view mark lines of the new version of the file it shows:

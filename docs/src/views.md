@@ -54,6 +54,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 - Unchanged rows more than 3 rows from a change are folded; click a fold to open it.
 - Select rows with `shift-down` and `shift-up` or `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line.
 - `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files.
+- `secondary-f` finds text in the shown file, filling each match. `enter` or `f3` goes to the next, `shift-enter` or `shift-f3` to the previous; in vim mode, `/`, `n`, and `N`. The search ignores case unless it has an uppercase letter.
 - `alt-h` highlights the selected lines as yours. Your highlights are marked with a dot in the gutter, and an agent's with its number.
 - `f12` goes to the definition of the identifier at the caret (moved with left and right) in the row's revision; with the caret on none, it shows the cursor's line in a code view at that revision. `shift-f12` lists the references to the identifier at the caret.
 - A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.

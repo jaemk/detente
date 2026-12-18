@@ -164,6 +164,13 @@ scenario_diff() {
   key F7
   sleep 0.5
   shot next-change "F7 scrolled to the f20 hunk: lines 75-79 above it at the top, removed old line 80 outlined, added new line 80 below"
+  # Find in the shown file: each match filled, the cursor on the first from it.
+  key ctrl+f
+  gui type "x + 2"
+  key Return
+  sleep 0.5
+  shot diff-find "a bar under the path bar with a box holding 'x + 2', '3 of 11' beside it, up and down arrows, and a close button at the right; enter went from removed line 80 (x + 20, its 'x + 2' filled grey) to line 84 (x + 21), its fold opened, the row outlined and its 'x + 2' filled in the selection color; the lines below (x + 22 ...) have theirs filled grey"
+  key Escape
   key F8
   r=$(gui send '{"command":"get_layout"}')
   check "F8 shows the next file" "$r" '.views[0].path == "src/new.rs"'
