@@ -8,6 +8,8 @@ use detente_core::git::{Keep, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
 use detente_gui::conflicts::{self, ConflictView, Side, display, display_numbers, display_styles};
+use detente_gui::instance::Instance;
+use detente_gui::workspace::{View, Workspace};
 use detente_gui::{
     AbortOperation, AcceptOurs, AcceptTheirs, ContinueOperation, EditResult, GoBack, GoForward,
     MagicWand, MarkResolved, SkipOperation,
@@ -674,11 +676,9 @@ fn definitions_open_in_each_side_revision(cx: &mut TestAppContext) {
     let dir = side_definitions();
     let (session, repo) = detente_gui::load(dir.path()).unwrap();
     let (view, cx) = open(cx, session, Some(repo));
-    let code = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |v, cx| {
-            let code = v.code.as_ref().expect("a code view").read(cx);
-            (code.location.path.clone(), code.rev.clone())
-        })
+    let code = |_: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        let code = shown_code(cx).expect("a code view");
+        code.read_with(cx, |code, _| (code.location.path.clone(), code.rev.clone()))
     };
 
     view.update(cx, |v, cx| {
@@ -723,7 +723,6 @@ fn back_from_a_definition_returns_to_the_conflict(cx: &mut TestAppContext) {
     let dir = side_definitions();
     let (session, repo) = detente_gui::load(dir.path()).unwrap();
     let (view, cx) = open(cx, session, Some(repo));
-    let conflicts = cx.update(|window, _| window.window_handle());
     let conflict = view.read_with(cx, |v, _| v.cursor);
     assert!(conflict.is_some());
 
@@ -731,40 +730,78 @@ fn back_from_a_definition_returns_to_the_conflict(cx: &mut TestAppContext) {
         v.open_definition(Side::Ours, "ours_fn".into(), cx)
     });
     cx.run_until_parked();
-    let code = view.read_with(cx, |v, _| v.code.clone().expect("a code view"));
-    let code_window = cx.update(|_, cx| {
-        cx.windows()
-            .into_iter()
-            .find(|w| *w != conflicts)
-            .expect("the code window")
-    });
-    // Moved away from the conflict in between, back returns to it.
-    view.update(cx, |v, _| v.cursor = None);
+    let code = shown_code(cx).expect("the definition shown in a tab");
+    assert_eq!(cx.read(|cx| cx.windows().len()), 1, "in the same window");
 
-    let code_cx = VisualTestContext::from_window(code_window, cx).into_mut();
-    code.update_in(code_cx, |c, window, cx| {
+    code.update_in(cx, |c, window, cx| {
         let focus = c.editor.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
     });
-    code_cx.dispatch_action(GoBack);
-    code_cx.run_until_parked();
-    view.read_with(cx, |v, _| {
-        assert_eq!(v.cursor, conflict);
-        assert_eq!(v.forward, Some(code_window));
-    });
-    assert_eq!(cx.update(|_, cx| cx.active_window()), Some(conflicts));
+    cx.dispatch_action(GoBack);
+    cx.run_until_parked();
+    assert!(shown_code(cx).is_none(), "the conflicts are shown again");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, conflict));
 
-    // Forward shows the code window again; with it closed there is nothing to go to.
+    // Forward shows the definition again.
     cx.dispatch_action(GoForward);
     cx.run_until_parked();
-    assert_eq!(cx.update(|_, cx| cx.active_window()), Some(code_window));
-    code_cx.update(|window, _| window.remove_window());
-    cx.run_until_parked();
-    cx.dispatch_action(GoForward);
-    view.read_with(cx, |v, _| {
-        assert_eq!(v.forward, None);
-        assert_eq!(v.status, "nothing to go forward to");
+    assert_eq!(shown_code(cx), Some(code));
+}
+
+#[gpui::test]
+fn conflicts_open_in_a_workspace_tab_used_again(cx: &mut TestAppContext) {
+    let dir = side_definitions();
+    let (session, repo) = detente_gui::load(dir.path()).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let workspace = workspace(cx);
+    let name = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    workspace.read_with(cx, |ws, cx| {
+        let shown = ws.active_view().expect("a tab");
+        assert_eq!(shown.conflicts(), Some(&view));
+        assert_eq!(shown.label(cx), format!("1 conflict in {name}"));
     });
+    assert_eq!(
+        cx.window_title().as_deref(),
+        Some(format!("detente: conflicts in {name}").as_str())
+    );
+
+    // A file opened beside the conflicts, then the repository again: its conflict tab shows.
+    workspace
+        .update_in(cx, |ws, window, cx| {
+            let repo = Repo::discover(dir.path()).unwrap();
+            ws.open_repository(repo, Some("ours.rs".into()), window, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(shown_code(cx).is_some(), "the file in a tab of its own");
+    workspace.update_in(cx, |ws, window, cx| ws.open_path(dir.path(), window, cx));
+    cx.run_until_parked();
+    workspace.read_with(cx, |ws, _| {
+        assert!(matches!(ws.active_view(), Some(View::Conflicts(_))));
+        assert_eq!(ws.tabs().count(), 2);
+    });
+    assert_eq!(cx.read(|cx| cx.windows().len()), 1);
+}
+
+/// The window's workspace.
+fn workspace(cx: &mut VisualTestContext) -> Entity<Workspace> {
+    cx.update(|window, cx| {
+        let handle = window.window_handle();
+        let windows = &cx.global::<Instance>().windows;
+        let shown = windows.iter().find(|w| w.handle == handle);
+        shown.expect("a workspace window").workspace.clone()
+    })
+}
+
+/// The code view the window shows, if it shows one.
+fn shown_code(cx: &mut VisualTestContext) -> Option<Entity<detente_gui::code::CodeView>> {
+    let workspace = workspace(cx);
+    workspace.read_with(cx, |ws, _| ws.active_view().and_then(|v| v.code()).cloned())
 }
 
 #[gpui::test]
@@ -773,8 +810,8 @@ fn definitions_need_a_repository(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.open_definition(Side::Ours, "x".into(), cx));
     view.read_with(cx, |v, _| {
         assert_eq!(v.status, "x: no repository to search");
-        assert!(v.code.is_none());
     });
+    assert!(shown_code(cx).is_none());
 }
 
 #[gpui::test]
@@ -1348,6 +1385,26 @@ fn an_operation_ended_outside_the_view_is_noticed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn agents_open_conflicts_in_the_focused_window(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = side_definitions();
+    let repo = Repo::discover(dir.path()).unwrap();
+    let opening = cx.update(|cx| detente_gui::start::open_window(repo, None, cx));
+    cx.foreground_executor().block_test(opening).unwrap();
+    cx.run_until_parked();
+    let command = detente_core::command::Command::GetConflicts {
+        repo: dir.path().to_path_buf(),
+    };
+    run(cx, command).unwrap();
+    cx.update(|cx| {
+        let windows = &cx.global::<Instance>().windows;
+        assert_eq!(windows.len(), 1, "no other window opened");
+        let ws = windows[0].workspace.read(cx);
+        assert!(matches!(ws.active_view(), Some(View::Conflicts(_))));
+    });
+}
+
+#[gpui::test]
 fn agents_see_the_index_as_it_is(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
@@ -1540,7 +1597,7 @@ fn the_result_editor_is_modal_with_vim(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn opening_a_path_from_a_conflict_window_opens_a_workspace(cx: &mut TestAppContext) {
+fn opening_a_path_beside_conflicts_opens_a_tab(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let status = Command::new("git")
@@ -1559,10 +1616,10 @@ fn opening_a_path_from_a_conflict_window_opens_a_workspace(cx: &mut TestAppConte
     let tabs = cx.update(|_, cx| {
         let instance = cx.global::<detente_gui::instance::Instance>();
         let windows = &instance.windows;
-        assert_eq!(windows.len(), 1, "a workspace window opened");
+        assert_eq!(windows.len(), 1, "no other window opened");
         windows[0].workspace.read(cx).panes()[0].tabs.len()
     });
-    assert_eq!(tabs, 1, "showing the file");
+    assert_eq!(tabs, 2, "the file beside the conflicts");
 }
 
 fn run(

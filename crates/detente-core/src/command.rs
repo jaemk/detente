@@ -438,7 +438,7 @@ pub enum Settled {
     Text,
 }
 
-/// A conflict of a file in a conflict window.
+/// A conflict of a file in a conflict view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConflictState {
     /// Its number among the file's conflicts, from 0.
@@ -454,7 +454,7 @@ pub struct ConflictState {
     pub result: Option<String>,
 }
 
-/// An unmerged file in a conflict window.
+/// An unmerged file in a conflict view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConflictFile {
     /// Relative to the repository.
@@ -634,7 +634,7 @@ pub enum Command {
         pane: Option<u64>,
     },
     /// Opens the repository containing `path` (a directory, or a file to show) as `detente PATH`
-    /// does (CLI-1): its conflicts in a conflict window, else a new window showing its work tree.
+    /// does (CLI-1): its conflicts in a conflict tab, else a new window showing its work tree.
     Start { path: PathBuf },
     /// Brings the window to the foreground, or, when the settings turn that off (WORKSP-7),
     /// asks for the user's attention instead.
@@ -761,11 +761,11 @@ pub enum Command {
         #[serde(default = "yes")]
         resolved: bool,
     },
-    /// Reads the conflicts of the repository at `repo` from its conflict window, opening one
+    /// Reads the conflicts of the repository at `repo` from its conflict tab, opening one
     /// when none is open (AGENT-8).
     GetConflicts { repo: PathBuf },
     /// Settles conflict `conflict` (its number among the file's conflicts, from 0) of `path` in
-    /// the conflict window of the repository at `repo`, opening one when none is open, with
+    /// the conflict tab of the repository at `repo`, opening one when none is open, with
     /// `take`, else with `text` as its result (AGENT-8). Nothing is written until the file is
     /// marked resolved.
     ResolveConflict {
@@ -777,11 +777,11 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
-    /// Marks unmerged file `path` resolved in the conflict window of the repository at `repo`,
+    /// Marks unmerged file `path` resolved in the conflict tab of the repository at `repo`,
     /// as the user would (CONFLI-5): writes and stages it when none of its conflicts is open.
     MarkResolved { repo: PathBuf, path: PathBuf },
     /// Continues, skips, or aborts the operation in progress in the repository at `repo` from
-    /// its conflict window (GITOPS-6), without asking first. The step runs in the background:
+    /// its conflict tab (GITOPS-6), without asking first. The step runs in the background:
     /// the outcome's `running` is set until it ends.
     StepOperation { repo: PathBuf, step: OperationStep },
     /// Adds `findings` to the window's findings.
@@ -975,7 +975,7 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    /// The unmerged files of repository `repo` in its conflict window: the operation in
+    /// The unmerged files of repository `repo` in its conflict tab: the operation in
     /// progress, how many conflicts are open, each text file's conflicts, the files that are
     /// not text, the window's status line, and whether a step is running.
     Conflicts {

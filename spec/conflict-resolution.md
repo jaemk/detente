@@ -6,10 +6,10 @@ Resolving the unmerged files of a merge, rebase, cherry-pick, or revert. Tests:
 
 ## CONFLI-1 Conflict list
 
-The window lists the unmerged files with each one's state (conflicts left, resolved, or a
+The conflict view, a workspace tab (WORKSP-3), lists the unmerged files with each one's state (conflicts left, resolved, or a
 non-text conflict, CONFLI-7) and names the operation in progress with Continue and Abort
 actions (GITOPS-6). The list is read again after Continue, Skip, and Abort, and when the index
-changes on disk (checked each second, and before an agent command for the window): a file no
+changes on disk (checked each second, and before an agent command for the view): a file no
 longer unmerged that the view did not stage was added with git and leaves the list; a file whose
 versions changed is read again and loses its choices; other files keep theirs; new ones are added
 at the end. When the operation, or the commit it stopped on, changed, the files are replaced and
@@ -121,9 +121,10 @@ Every pane supports click-through navigation (NAVIGA-1 to NAVIGA-6). Ours and th
 within their own revision's tree (NAVIGA-8), so a definition can be compared on both sides.
 Navigating away and back keeps the resolution state of every file.
 
-Secondary-clicking an identifier in a row opens its definition in a code view window
-(`ConflictView::open_definition`): ours searches `HEAD`, theirs `Repo::their_head` (e.g.
-`MERGE_HEAD`), and the result the work tree. The conflict view stays as it was. References,
+Secondary-clicking an identifier in a row opens its definition in a code view tab
+of the same window (`ConflictView::open_definition`), with the picker when there are several: ours searches `HEAD`, theirs `Repo::their_head` (e.g.
+`MERGE_HEAD`), and the result the work tree. The conflict view stays as it was: back from the
+code view returns to it, and forward goes to the code view again (NAVIGA-3). References,
 peek, and find *(planned)*.
 
 ## CONFLI-7 Non-text conflicts

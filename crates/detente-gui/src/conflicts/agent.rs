@@ -1,4 +1,4 @@
-//! What an agent reads and does in a conflict window (AGENT-8): the windows open, found by
+//! What an agent reads and does in a conflict view (AGENT-8): the windows open, found by
 //! their repository, each conflict's sides and state, settling one, marking a file resolved,
 //! and the operation's steps.
 

@@ -1077,8 +1077,8 @@ pub fn init(cx: &mut App) {
         })
         .detach();
     });
-    // A workspace window handles these; from another window (a conflict window's menu), they
-    // open in a new one.
+    // A workspace window handles these; with none focused (the macOS menu bar), they open in a
+    // new one.
     cx.on_action(|open: &OpenPath, cx| open_elsewhere(open.path.clone(), cx));
     cx.on_action(|_: &OpenFile, cx| choose_elsewhere(false, cx));
     cx.on_action(|_: &OpenFolder, cx| choose_elsewhere(true, cx));
@@ -1115,7 +1115,8 @@ fn choose_elsewhere(folder: bool, cx: &mut App) {
 }
 
 /// Opens `path` as `detente PATH` does, outside a workspace window: its conflicts in a
-/// conflict window, else in a new workspace window, which says what stops it.
+/// conflict tab of a new workspace window, else in a new workspace window, which says what
+/// stops it.
 fn open_elsewhere(path: std::path::PathBuf, cx: &mut App) {
     if let conflicts @ Start::Conflicts(..) = Start::for_path(&path) {
         let opening = conflicts.open(cx);

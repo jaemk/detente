@@ -220,8 +220,9 @@ as the agent's once GitHub has it. They are refused when the pull request is not
 such thread, and a reply while a comment or review is being sent
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`).
 
-`get_conflicts` (command and MCP tool) reads a repository's conflicts from its conflict window
-(CONFLI-1), opening one when none is open, and is refused when it has no unmerged files: the
+`get_conflicts` (command and MCP tool) reads a repository's conflicts from its conflict tab
+(CONFLI-1), opening one in the window the command names (WORKSP-3), else a new one, when none
+is open, and is refused when it has no unmerged files: the
 operation in progress, the open count, each file's conflicts (number, the result line it starts
 on, ours, base, theirs, what settled it, and its result), the files that are not text, and the
 status line. `resolve_conflict` settles a conflict there as the toolbar or result editor would
@@ -229,9 +230,8 @@ status line. `resolve_conflict` settles a conflict there as the toolbar or resul
 writing the file; it is refused for a file that is not unmerged, a conflict that is not there,
 one the wand cannot merge, and one whose result the user is editing. For a file that is not
 text it keeps `ours` or `theirs` for the file's one conflict, 0, and stages it (CONFLI-7),
-refusing any other take. The window reads the index again before each of these commands
-(CONFLI-1). Conflict windows have no
-activity list, so neither is listed in one (`crates/detente-gui/tests/conflicts.rs`,
+refusing any other take. The view reads the index again before each of these commands
+(CONFLI-1). Neither is listed in a window's activity list (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`). `mark_resolved` marks a file resolved there as
 MarkResolved does (CONFLI-5), refused with the status when it cannot, and `step_operation`
 continues, skips, or aborts the operation as the toolbar does (GITOPS-6), skip and abort without

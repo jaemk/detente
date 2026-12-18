@@ -27,7 +27,7 @@ The wand then re-merges each conflict by words (runs of word characters, runs of
 
 ## The conflict view
 
-Run `detente` with no command in a repository with unmerged files to open it.
+Run `detente` with no command in a repository with unmerged files to open it, or open the repository from a window (File > Open Folder...). It is a tab of the workspace window, beside the file tree and any code, diff, or pull request tabs, and agent questions and tours show in the side panel next to it.
 
 Ours, the result, and theirs side by side in one scroll, ours and theirs headed by their branch (or the commit, e.g. the one a rebase is replaying), with the file list showing each file's count of open conflicts in red, a check when none are open, or a double check once it is staged. Each side's lines are numbered as in its own file (an unresolved conflict counts as ours in the result). What each side changed from the base is filled, ours in green and theirs in blue. An open conflict has Ours, Theirs, and Both buttons over its result. `alt-shift-b` (or the toolbar's Base) shows the merge base as a column left of ours. Unchanged text longer than 8 lines shows its first and last 3.
 
@@ -49,7 +49,7 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 | Edit the result | `enter` |
 | Apply the edit | `alt-enter` or `secondary-s` (escape closes the editor without a change, and asks once when its text was edited; with vim, `:w` applies and `:q` closes, `:q!` when edited) |
 
-`secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) in the conflicts window goes to that code view again.
+`secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) goes to that code view again.
 
 While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them, and one git refuses says why. Skip and Abort ask again first, since the resolutions are lost.
 
@@ -59,4 +59,4 @@ The list follows the index: a file you `git add` outside the view leaves it, a f
 
 A conflict that is not a text merge (a file changed on one side and deleted on the other, a binary file, a symbolic link, or a submodule) is listed after the text files with a warning icon; its tooltip says why. Ours or Theirs on its row keeps that side's version, or deletes the file when that side deleted it, and stages it. Continue names any left.
 
-An agent reads the conflicts with `get_conflicts`, which opens the conflict window when none is open, and settles them there with `resolve_conflict`, for you to review. It can also mark files resolved (`mark_resolved`) and continue, skip, or abort the operation (`step_operation`). See [Working with an agent](agents.md).
+An agent reads the conflicts with `get_conflicts`, which opens the conflict tab when none is open, and settles them there with `resolve_conflict`, for you to review. It can also mark files resolved (`mark_resolved`) and continue, skip, or abort the operation (`step_operation`). See [Working with an agent](agents.md).

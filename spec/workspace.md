@@ -16,11 +16,11 @@ The app's menus (`detente_gui::menus`) are detente, File, Edit, View, Go, Review
 Window, and Help: detente holds Settings and Quit; File holds New Window (secondary-shift-n anywhere), which opens an empty
 workspace window, Save, and Close Tab; Edit the editor's undo, clipboard, and find; View the
 panels and Side by Side; Go navigation; Review the pull request, tour, finding, and agent
-actions; Conflicts the conflict window's; Window the panes; and Help opens the documentation or
+actions; Conflicts the conflict view's; Window the panes; and Help opens the documentation or
 the issue tracker in the browser. Each action is in one menu (`crates/detente-gui/tests/menu.rs`).
 macOS shows them in its menu bar; elsewhere each window draws them along its top
-(`crates/detente-gui/src/menu_bar.rs`), leaving out Conflicts in a workspace window and Review
-in a conflict window. An item runs where the keyboard focus was when its menu opened, with its
+(`crates/detente-gui/src/menu_bar.rs`), leaving out Conflicts unless a conflict view is shown,
+and Review while one is. An item runs where the keyboard focus was when its menu opened, with its
 key shown, and is disabled when nothing there handles it.
 
 A new window opens with the size and place of the window that was last moved or resized, down
@@ -77,7 +77,12 @@ Every tab is a view with an id unique within its window, a repository root, and 
   editor's own numbers, which are made clear.
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
-- Conflicts: the conflict view of CONFLI-*.
+- Conflicts: the conflict view of CONFLI-*, one per repository: opening a repository with
+  conflicts (`detente PATH`, Open File..., Open Folder..., or an agent's `get_conflicts`) shows
+  its tab, made in the window it was opened from when there is none, beside any other views.
+  Its tab is labelled with the conflicts left and the repository (`3 conflicts in NAME`); the
+  file tree lists its repository. Closing it with a conflict settled and not marked resolved
+  asks first (`crates/detente-gui/tests/conflicts.rs`).
 - Pull request: the views of REVIEW-*.
 - Findings, tour, and question views (AGENT-4 to AGENT-6).
 
@@ -271,7 +276,7 @@ Not a repository, or a merge whose state can't be read: a window with the reason
 
 File > Open File... (secondary-o) and Open Folder... (secondary-k secondary-o) ask for a path in
 the system's dialog and open it the same way, in the window they were chosen in (a repository
-with conflicts in a conflict window). What stops it shows in a bar over the panes, or in the empty
+with conflicts in a conflict tab). What stops it shows in a bar over the panes, or in the empty
 pane of an empty window, until the next open or a click on its close button. Otherwise an empty
 pane lists Open Folder..., Open File..., Settings, and Documentation, each with the key the keymap
 binds to it in the `Workspace` context (remapped keys included; `key_text`), and clicking one

@@ -159,22 +159,16 @@ impl Workspace {
     }
 
     /// Opens `path` (a file, or a folder in a repository) as `detente PATH` does: in this window,
-    /// or in a conflict window when its repository has conflicts. What stops it is shown here.
+    /// its conflicts in a tab when its repository has them. What stops it is shown here.
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let failed = match crate::Start::for_path(path) {
             crate::Start::Workspace(repo, file) => {
                 self.open_repository(repo, file, window, cx).err()
             }
             crate::Start::Message(message) => Some(message),
-            conflicts @ crate::Start::Conflicts(..) => {
-                let opening = conflicts.open(cx);
-                cx.spawn(async move |_, _| {
-                    if let Err(error) = opening.await {
-                        log::error!("could not open a window: {error:#}");
-                    }
-                })
-                .detach();
-                None
+            crate::Start::Conflicts(session, repo) => {
+                record_recent(repo.root(), cx);
+                self.open_conflicts(session, Some(repo), window, cx).err()
             }
         };
         self.notice = failed;

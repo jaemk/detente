@@ -314,6 +314,11 @@ impl Workspace {
             return Some((root, rev, PathBuf::new()));
         };
         let info = self.info(tab, cx);
+        // Conflicts of no repository list nothing new.
+        if info.repo.as_os_str().is_empty() {
+            let (root, rev) = self.tree.shown.clone()?;
+            return Some((root, rev, PathBuf::new()));
+        }
         // A diff or a pull request is of the work tree here; only a code view of a revision
         // lists that revision's files.
         let rev = match (&tab.view, info.rev) {

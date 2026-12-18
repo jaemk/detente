@@ -1,5 +1,6 @@
 //! A workspace window (WORKSP-1 to WORKSP-3): a tree of splits whose leaves are panes of tabs,
-//! each tab a code or diff view from any repository with an id unique within the window.
+//! each tab a code, diff, or conflict view from any repository with an id unique within the
+//! window.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +19,7 @@ use gpui::{
 };
 
 use crate::code::CodeView;
+use crate::conflicts::ConflictView;
 use crate::diff::DiffView;
 use crate::findings::Found;
 use crate::questions::Asked;
@@ -97,6 +99,7 @@ pub struct Tab {
 pub enum View {
     Code(Entity<CodeView>),
     Diff(Entity<DiffView>),
+    Conflicts(Entity<ConflictView>),
 }
 
 impl View {
@@ -105,6 +108,7 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).editor.focus_handle(cx),
             View::Diff(v) => v.focus_handle(cx),
+            View::Conflicts(v) => v.read(cx).focus_handle(),
         }
     }
 
@@ -112,6 +116,7 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).title(),
             View::Diff(v) => v.read(cx).title(),
+            View::Conflicts(v) => v.read(cx).title(),
         }
     }
 
@@ -120,6 +125,7 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).in_front.set(front),
             View::Diff(v) => v.read(cx).in_front.set(front),
+            View::Conflicts(_) => {}
         }
     }
 
@@ -134,20 +140,28 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).has_unsaved(cx),
             View::Diff(v) => v.read(cx).has_unsent(cx),
+            View::Conflicts(v) => v.read(cx).has_unwritten(),
         }
     }
 
     pub fn code(&self) -> Option<&Entity<CodeView>> {
         match self {
             View::Code(v) => Some(v),
-            View::Diff(_) => None,
+            _ => None,
         }
     }
 
     pub fn diff(&self) -> Option<&Entity<DiffView>> {
         match self {
             View::Diff(v) => Some(v),
-            View::Code(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn conflicts(&self) -> Option<&Entity<ConflictView>> {
+        match self {
+            View::Conflicts(v) => Some(v),
+            _ => None,
         }
     }
 
@@ -155,6 +169,7 @@ impl View {
         match self {
             View::Code(v) => v.clone().into_any_element(),
             View::Diff(v) => v.clone().into_any_element(),
+            View::Conflicts(v) => v.clone().into_any_element(),
         }
     }
 }
@@ -1055,6 +1070,12 @@ impl Workspace {
         };
         let code = match &tab.view {
             View::Code(code) => code,
+            View::Conflicts(_) => {
+                return Err(format!(
+                    "view {} shows conflicts; read them with get_conflicts",
+                    tab.id
+                ));
+            }
             View::Diff(diff) => {
                 let diff = diff.read(cx);
                 let (new, old, text) = diff.selection();
@@ -1122,6 +1143,7 @@ impl Workspace {
                 let lines = match &tab.view {
                     View::Code(code) => code.read(cx).visible_lines(cx),
                     View::Diff(diff) => diff.read(cx).visible_lines(),
+                    View::Conflicts(_) => None,
                 };
                 Some(command::Visible {
                     pane: pane.id,
@@ -1175,6 +1197,9 @@ impl Workspace {
         match (tab.view.clone(), lines, path) {
             (_, None, None) => Err("scroll takes lines or a path".into()),
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
+            (View::Conflicts(_), _, _) => Err(format!(
+                "view {view} shows conflicts; go to one with resolve_conflict"
+            )),
             (shown, lines, path) if self.holding => {
                 if let (View::Code(code), Some(lines)) = (&shown, lines) {
                     let text = code.read(cx).editor.read(cx).text().to_string();
@@ -1944,6 +1969,74 @@ impl Workspace {
         Ok(id)
     }
 
+    /// Shows `session`'s conflicts, which are in `repo`: in the tab showing that repository's
+    /// conflicts, else in a new tab of the focused pane. Returns the tab's view id and view.
+    pub fn open_conflicts(
+        &mut self,
+        session: detente_core::resolution::Session,
+        repo: Option<Repo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(u64, Entity<ConflictView>), String> {
+        let root = repo.as_ref().map(|r| r.root().to_path_buf());
+        let existing = root.as_ref().and_then(|root| {
+            self.find_tab(None, cx, |view, cx| {
+                view.conflicts()
+                    .is_some_and(|v| v.read(cx).repo().is_some_and(|r| r.root() == root))
+            })
+        });
+        if let Some((pane, index, id, view)) = existing
+            && let Some(conflicts) = view.conflicts().cloned()
+        {
+            self.activate(pane, index, window, cx);
+            return Ok((id, conflicts));
+        }
+        let target = self.target_pane(None)?;
+        let view = cx.new(|cx| ConflictView::new(session, repo, window, cx));
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&view, window, Self::show_conflict_definitions)
+            .detach();
+        let (pane, index, id) = self.add_tab(target, View::Conflicts(view.clone()))?;
+        self.activate(pane, index, window, cx);
+        Ok((id, view))
+    }
+
+    /// Shows the definitions a conflict view found in a code view tab of the focused pane, with
+    /// the picker when there are several (CONFLI-6). Back from it returns to the conflicts.
+    fn show_conflict_definitions(
+        &mut self,
+        conflicts: &Entity<ConflictView>,
+        event: &crate::conflicts::ShowDefinitions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(first) = event.found.first().cloned() else {
+            return;
+        };
+        let shown = self.show(
+            event.repo.clone(),
+            event.rev.clone(),
+            first,
+            None,
+            window,
+            cx,
+        );
+        match shown {
+            Ok(view) => {
+                if event.found.len() > 1
+                    && let Some(code) = self.view(view).cloned()
+                {
+                    let found = event.found.clone();
+                    code.update(cx, |code, cx| code.choose(found, window, cx));
+                }
+            }
+            Err(error) => conflicts.update(cx, |conflicts, cx| {
+                conflicts.status = error;
+                cx.notify();
+            }),
+        }
+    }
+
     /// The tab showing the pull request `place` is in, when its file is one the pull request
     /// changes: its pane, index, id, and view.
     fn pull_tab(
@@ -2278,6 +2371,11 @@ impl Workspace {
             return Err(match p.tabs[index].view {
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
+                View::Conflicts(_) => {
+                    format!(
+                        "view {view} has settled conflicts not marked resolved; mark them first"
+                    )
+                }
             });
         }
         p.tabs.remove(index);
@@ -2864,6 +2962,7 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
         }
         View::Diff(diff) if diff.read(cx).pull.is_some() => IconName::GitPullRequest,
         View::Diff(_) => IconName::GitCompare,
+        View::Conflicts(_) => IconName::GitMerge,
     }
 }
 
@@ -2980,6 +3079,20 @@ impl Workspace {
                     path: view.path().to_path_buf(),
                     rev: view.rev.clone(),
                     base: Some(view.base.clone()),
+                    agent,
+                }
+            }
+            View::Conflicts(view) => {
+                let view = view.read(cx);
+                ViewInfo {
+                    view: tab.id,
+                    repo: view
+                        .repo()
+                        .map(|r| r.root().to_path_buf())
+                        .unwrap_or_default(),
+                    path: view.path(),
+                    rev: None,
+                    base: None,
                     agent,
                 }
             }
@@ -3143,6 +3256,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
             let scope = view.scope.as_deref().unwrap_or(view.repo().root());
             format!("{} ({})", name(scope), view.revs())
         }
+        View::Conflicts(view) => view.read(cx).label(),
     }
 }
 
@@ -3336,7 +3450,11 @@ impl Render for Workspace {
         let settings_error = self.settings_bar(cx);
         let missing_server = self.missing_server_bar(cx);
         let pending = self.pending_bar(cx);
-        let menus = self.menu_bar.render(&["Conflicts"], cx);
+        // The Conflicts menu while conflicts are shown, else the Review menu.
+        let menus = match self.active_view() {
+            Some(View::Conflicts(_)) => self.menu_bar.render(&["Review"], cx),
+            _ => self.menu_bar.render(&["Conflicts"], cx),
+        };
         let body = h_flex().flex_1().min_h_0().w_full();
         let diff_shown = matches!(self.active_view(), Some(View::Diff(_)));
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
