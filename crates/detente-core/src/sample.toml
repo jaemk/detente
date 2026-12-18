@@ -19,8 +19,11 @@
 # code_family = ""     # the code's font; "": the system's monospace font
 # code_size = 13
 
+[diff]
+# side_by_side = false  # true: diffs open with the old and new versions side by side
+
 [github]
-# token = "auto"        # where the token comes from: "gh", "env", or "keychain"
+# token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"
 
 ## Language servers, started for a work tree when one of its files is shown. Each language

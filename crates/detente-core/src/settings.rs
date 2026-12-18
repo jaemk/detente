@@ -106,6 +106,15 @@ impl Lsp {
     }
 }
 
+/// Diff views (WORKSP-8).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DiffSettings {
+    /// Whether diff views open with the old and new versions side by side; switching a view
+    /// sets this for the views opened after it, until the app quits.
+    pub side_by_side: bool,
+}
+
 /// The settings. A key missing from the file has its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -131,6 +140,8 @@ pub struct Settings {
     pub github: GitHub,
     /// Language servers (ARCH-4).
     pub lsp: Lsp,
+    /// Diff views.
+    pub diff: DiffSettings,
     /// The window's and the code's fonts (WORKSP-11).
     pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -155,6 +166,7 @@ impl Default for Settings {
             socket: String::new(),
             github: GitHub::default(),
             lsp: Lsp::default(),
+            diff: DiffSettings::default(),
             font: Font::default(),
             colors: Colors::default(),
             leader: "\\".into(),
@@ -577,6 +589,7 @@ mod tests {
         for key in names(&|| serde_json::to_value(&defaults).unwrap())
             .into_iter()
             .chain(names(&|| serde_json::to_value(&defaults.github).unwrap()))
+            .chain(names(&|| serde_json::to_value(&defaults.diff).unwrap()))
         {
             let shown = SAMPLE.lines().any(|line| {
                 line.starts_with(&format!("# {key} = ")) || line.starts_with(&format!("[{key}"))

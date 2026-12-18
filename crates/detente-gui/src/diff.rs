@@ -216,6 +216,24 @@ impl Default for GitHub {
     }
 }
 
+/// The side by side choice last made in a diff view, with the `diff.side_by_side` setting when
+/// it was made: views opened after it take it until the setting changes.
+struct LastSplit {
+    split: bool,
+    setting: bool,
+}
+
+impl Global for LastSplit {}
+
+/// Whether a diff view opens side by side.
+fn opens_split(cx: &App) -> bool {
+    let setting = crate::settings::settings(cx).diff.side_by_side;
+    match cx.try_global::<LastSplit>() {
+        Some(last) if last.setting == setting => last.split,
+        _ => setting,
+    }
+}
+
 /// How often a work tree diff reads its language server's diagnostics (NAVIGA-10).
 const LSP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
@@ -669,7 +687,7 @@ impl DiffView {
             shown_folded: HashSet::new(),
             skipped: false,
             tree: false,
-            split: false,
+            split: opens_split(cx),
             on_right: false,
             collapsed_dirs: HashSet::new(),
             problems: Vec::new(),
@@ -2706,9 +2724,15 @@ impl DiffView {
         (text, layout)
     }
 
-    /// Shows the diff side by side, or unified again.
+    /// Shows the diff side by side, or unified again; diff views opened after this one open
+    /// the same way.
     pub fn toggle_split(&mut self, cx: &mut Context<Self>) {
         self.split = !self.split;
+        let setting = crate::settings::settings(cx).diff.side_by_side;
+        cx.set_global(LastSplit {
+            split: self.split,
+            setting,
+        });
         self.lay_out();
         cx.notify();
     }
