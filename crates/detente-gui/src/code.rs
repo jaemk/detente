@@ -699,7 +699,7 @@ impl CodeView {
             read_ahead: read_ahead.map(|text| (location.path.clone(), text)),
         };
         if let Some(text) = scratch {
-            let language = crate::language_for(&location.path).unwrap_or("text");
+            let language = crate::language_for(&location.path, &text).unwrap_or("text");
             code.editor.update(cx, |state, cx| {
                 state.set_highlighter(language, cx);
                 state.set_value(text.clone(), window, cx);
@@ -2480,7 +2480,7 @@ impl CodeView {
                     self.overwrite = None;
                     self.disk_stamp = None;
                     self.saved = saved;
-                    let language = crate::language_for(&to.path).unwrap_or("text");
+                    let language = crate::language_for(&to.path, &shown).unwrap_or("text");
                     // Wrapping stops before the text changes and starts after, so the larger
                     // of the two texts is never wrapped.
                     let wrap = wraps(&shown);

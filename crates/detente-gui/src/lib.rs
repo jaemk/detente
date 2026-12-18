@@ -634,27 +634,71 @@ pub fn short_rev(rev: &str) -> String {
     }
 }
 
-/// The highlighting language for `path`, by extension, when one is known.
-pub fn language_for(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?;
+/// The highlighting language of file `path` holding `text`, when one is known: by the file's
+/// name, else its extension, else the program its `#!` line runs.
+pub fn language_for(path: &Path, text: &str) -> Option<&'static str> {
+    let name = path.file_name()?.to_str()?;
+    match name {
+        "Makefile" | "makefile" | "GNUmakefile" => return Some("make"),
+        "CMakeLists.txt" => return Some("cmake"),
+        "Gemfile" | "Rakefile" => return Some("ruby"),
+        ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" => return Some("bash"),
+        _ => {}
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     Some(match ext {
         "rs" => "rust",
-        "py" => "python",
+        "py" | "pyi" => "python",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
         "ts" | "mts" | "cts" => "typescript",
         "tsx" => "tsx",
         "go" => "go",
         "c" | "h" => "c",
-        "cc" | "cpp" | "cxx" | "hpp" => "cpp",
+        "cc" | "cpp" | "cxx" | "c++" | "hpp" | "hh" | "hxx" | "h++" => "cpp",
+        "cs" => "csharp",
         "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "scala" | "sc" => "scala",
+        "swift" => "swift",
         "rb" => "ruby",
-        "sh" | "bash" => "bash",
-        "json" => "json",
+        "php" => "php",
+        "lua" => "lua",
+        "zig" => "zig",
+        "ex" | "exs" => "elixir",
+        "sql" => "sql",
+        "graphql" | "gql" => "graphql",
+        "proto" => "proto",
+        "mk" => "make",
+        "cmake" => "cmake",
+        "diff" | "patch" => "diff",
+        "sh" | "bash" | "zsh" => "bash",
+        "json" | "jsonc" => "json",
         "toml" => "toml",
         "yaml" | "yml" => "yaml",
-        "md" => "markdown",
-        "html" => "html",
+        "md" | "markdown" => "markdown",
+        "html" | "htm" => "html",
         "css" => "css",
+        _ => return shebang_language(text),
+    })
+}
+
+/// The language a script's `#!` line names, e.g. `#!/usr/bin/env python3` is Python.
+fn shebang_language(text: &str) -> Option<&'static str> {
+    let line = text.lines().next()?.strip_prefix("#!")?;
+    let mut words = line.split_whitespace();
+    let mut program = words.next()?.rsplit('/').next()?;
+    if program == "env" {
+        program = words.find(|w| !w.starts_with('-') && !w.contains('='))?;
+    }
+    let program = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    Some(match program {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => "bash",
+        "python" => "python",
+        "node" | "deno" | "bun" => "javascript",
+        "ruby" => "ruby",
+        "php" => "php",
+        "lua" => "lua",
+        "elixir" => "elixir",
         _ => return None,
     })
 }
@@ -1196,16 +1240,66 @@ mod tests {
     #[test]
     fn every_file_type_has_a_grammar() {
         let registry = LanguageRegistry::singleton();
-        let extensions = [
-            "rs", "py", "js", "ts", "tsx", "go", "c", "cpp", "java", "rb", "sh", "json", "toml",
-            "yaml", "md", "html", "css",
+        let names = [
+            "a.rs",
+            "a.py",
+            "a.pyi",
+            "a.js",
+            "a.ts",
+            "a.tsx",
+            "a.go",
+            "a.c",
+            "a.cpp",
+            "a.hh",
+            "a.hxx",
+            "a.cs",
+            "a.java",
+            "a.kt",
+            "a.scala",
+            "a.swift",
+            "a.rb",
+            "a.php",
+            "a.lua",
+            "a.zig",
+            "a.ex",
+            "a.sql",
+            "a.graphql",
+            "a.proto",
+            "a.mk",
+            "a.cmake",
+            "a.patch",
+            "a.sh",
+            "a.zsh",
+            "a.json",
+            "a.jsonc",
+            "a.toml",
+            "a.yaml",
+            "a.md",
+            "a.htm",
+            "a.css",
+            "Makefile",
+            "CMakeLists.txt",
+            "Gemfile",
         ];
-        for ext in extensions {
-            let language = language_for(Path::new(&format!("file.{ext}"))).unwrap();
+        for name in names {
+            let language = language_for(Path::new(name), "").unwrap();
             assert!(
                 registry.language(language).is_some(),
-                "no grammar for {language} (.{ext})"
+                "no grammar for {language} ({name})"
             );
         }
+    }
+
+    #[test]
+    fn scripts_are_known_by_their_shebang() {
+        let of = |text| language_for(Path::new("bin/tool"), text);
+        assert_eq!(of("#!/bin/sh\necho"), Some("bash"));
+        assert_eq!(of("#!/usr/bin/env python3\n"), Some("python"));
+        assert_eq!(of("#!/usr/bin/env -S node --harmony\n"), Some("javascript"));
+        assert_eq!(of("#!/usr/bin/ruby2.7 -w\n"), Some("ruby"));
+        assert_eq!(of("#!/usr/bin/env perl\n"), None);
+        assert_eq!(of("echo\n"), None);
+        // The name wins over the line.
+        assert_eq!(language_for(Path::new("a.rs"), "#!/bin/sh"), Some("rust"));
     }
 }

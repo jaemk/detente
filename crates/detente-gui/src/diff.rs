@@ -513,7 +513,7 @@ pub struct Prepared {
 impl Prepared {
     /// Prepares `diff`, of file `path`.
     pub fn new(path: &Path, diff: Diff) -> Self {
-        let language = crate::language_for(path).unwrap_or("text");
+        let language = crate::language_for(path, &diff.text).unwrap_or("text");
         let mut highlighter = SyntaxHighlighter::new(language);
         highlighter.update(None, &ropey::Rope::from_str(&diff.text), None);
         let words = diff.words();
