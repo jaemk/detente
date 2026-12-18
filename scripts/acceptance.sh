@@ -301,12 +301,13 @@ scenario_question() {
 scenario_tour() {
   local r t
   r=$(gui send "$(jq -nc --arg repo "$repo" --arg base "$fork" --arg rev "$head" '{command:"tour", steps:[
-    {note:"First, `f3` now **multiplies**.", repo:$repo, path:"src/lib.rs", rev:$rev, base:$base, diff:true, lines:{start:11, end:13}},
+    {note:"First, `f3` now **multiplies**.", repo:$repo, path:"src/lib.rs", rev:$rev, base:$base, diff:true, lines:{start:11, end:13},
+     highlights:[{lines:{start:12, end:12}, note:"Was `+`."}]},
     {note:"Then the new module.", repo:$repo, path:"src/new.rs", rev:$rev, base:$base, diff:true}
   ]}')")
   check "tour answers with a tour id" "$r" '.outcome == "tour_started"'
   t=$(jq -r .tour <<<"$r")
-  shot step1 "tour panel 'Step 1 of 2' with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3"
+  shot step1 "tour panel 'Step 1 of 2' with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
   focus
   key F9
   r=$(gui send "{\"command\":\"get_tour\",\"tour\":$t}")

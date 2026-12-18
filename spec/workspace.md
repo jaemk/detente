@@ -318,9 +318,10 @@ Keys, in the `Diff` key context:
 | CopyRows | secondary-c |
 | NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
 
-A tour step's highlights color the new line numbers of their lines (AGENT-5).
-`highlight` and `annotate` on a diff view mark lines of the new version of the file it shows,
-coloring their line numbers; they are refused for lines not in it, are listed with the window's
+A tour step's highlights mark the new version's lines in a diff as `highlight` does (AGENT-5).
+`highlight` and `annotate` on a diff view mark lines of the new version of the file it shows:
+their rows are filled in the style's color over their removed or added color, with a bar by the
+new line number labeled on the first (`crates/detente-gui/tests/tours.rs`); they are refused for lines not in it, are listed with the window's
 highlights, and `clear` removes them (`crates/detente-gui/tests/diff.rs`).
 Each of the shown file's annotations is drawn below the row of its last line, with a bar in its
 style and its lines; its row is not folded.

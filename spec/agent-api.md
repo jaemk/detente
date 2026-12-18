@@ -125,8 +125,9 @@ The result is the status (`pending`, `done`, or `cancelled`), the current step, 
 verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).
 A file step may list `highlights` (lines, a style defaulting to `info`, and a Markdown note
 making it an annotation, WORKSP-4) placed while the step is shown and cleared when it is left or
-the tour ends. A diff step's `highlights` are lines of the file's new version: their numbers are
-colored in the diff, and their notes are listed with the step in the panel. A step with `pull`
+the tour ends. A diff step's `highlights` are lines of the file's new version: their rows are
+filled in the diff and their notes drawn under them (WORKSP-8), and the notes are listed with
+the step in the panel. A step with `pull`
 (the number of a pull request the window shows, as `open_pr` opened it) shows its file in that
 pull request's view at the line in the new version, with highlights as for a diff step; it takes
 no `rev` or `base`, and is refused when the window does not show the pull request or the pull
