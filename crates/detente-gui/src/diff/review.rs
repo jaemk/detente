@@ -118,7 +118,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.pull.is_some() && self.full_range.is_some() {
+        if self.pull.is_some() && self.pr.full_range.is_some() {
             return Err("comments are on all the changes: show them first".into());
         }
         if self.diff.rows.is_empty() {
@@ -211,10 +211,10 @@ impl DiffView {
         let new = new_thread(&path, &self.diff.rows[rows.clone()], &body)?;
         let sent_body = body;
         self.sending = true;
-        self.sync_error = None;
+        self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, cx);
         let sent = cx.background_spawn(async move {
             if in_review {
                 send_in_review(connect, &pull, review, |client, review| {
@@ -261,7 +261,7 @@ impl DiffView {
                         this.lay_out();
                         this.refocus(window, cx);
                     }
-                    Err(error) => this.sync_error = Some(format!("could not comment: {error}")),
+                    Err(error) => this.pr.sync_error = Some(format!("could not comment: {error}")),
                 }
                 cx.notify();
             });
@@ -303,10 +303,10 @@ impl DiffView {
     ) -> Result<Task<Vec<bool>>, String> {
         let (pull, review) = self.review_target()?;
         self.sending = true;
-        self.sync_error = None;
+        self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, cx);
         let sent = cx.background_spawn(async move {
             send_in_review(connect, &pull, review, |client, review| {
                 let results: Vec<_> = new.iter().map(|n| client.add_thread(review, n)).collect();
@@ -323,7 +323,7 @@ impl DiffView {
                 let results = match result {
                     Ok(results) => results,
                     Err(error) => {
-                        this.sync_error = Some(format!("could not add to the review: {error}"));
+                        this.pr.sync_error = Some(format!("could not add to the review: {error}"));
                         cx.notify();
                         return Vec::new();
                     }
@@ -340,8 +340,8 @@ impl DiffView {
                                 pull.threads.push(thread);
                             }
                         }
-                        Err(error) if this.sync_error.is_none() => {
-                            this.sync_error = Some(format!(
+                        Err(error) if this.pr.sync_error.is_none() => {
+                            this.pr.sync_error = Some(format!(
                                 "could not add {refused} of the comments to the review: {error}"
                             ));
                         }
@@ -361,26 +361,30 @@ impl DiffView {
 
     /// Opens the box submitting the review, or closes it.
     pub fn open_finish(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if open && !self.finishing {
-            self.summary
+        if open && !self.pr.finishing {
+            self.pr
+                .summary
                 .update(cx, |state, cx| state.set_value("", window, cx));
-            self.summary.update(cx, |state, cx| state.focus(window, cx));
+            self.pr
+                .summary
+                .update(cx, |state, cx| state.focus(window, cx));
         }
         if !open {
             window.focus(&self.focus, cx);
         }
-        self.finishing = open;
+        self.pr.finishing = open;
         cx.notify();
     }
 
     /// The text written in the review's summary box.
     pub fn summary_text(&self, cx: &App) -> String {
-        self.summary.read(cx).value().to_string()
+        self.pr.summary.read(cx).value().to_string()
     }
 
     /// Sets the text of the review's summary box.
     pub fn set_summary_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.summary
+        self.pr
+            .summary
             .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
     }
 
@@ -404,10 +408,10 @@ impl DiffView {
         let (pull, review) = self.review_target()?;
         let body = self.summary_text(cx).trim().to_owned();
         self.sending = true;
-        self.sync_error = None;
+        self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, cx);
         let sent = cx.background_spawn(async move {
             send_in_review(connect, &pull, review, |client, review| {
                 client.submit_review(review, event, &body)
@@ -431,11 +435,11 @@ impl DiffView {
                                 comment.pending = false;
                             }
                         }
-                        this.finishing = false;
+                        this.pr.finishing = false;
                         this.notice = Some(format!("submitted the {}", event_name(event)));
                     }
                     Err(error) => {
-                        this.sync_error = Some(format!("could not submit the review: {error}"))
+                        this.pr.sync_error = Some(format!("could not submit the review: {error}"))
                     }
                 }
                 cx.notify();
@@ -455,10 +459,10 @@ impl DiffView {
         let (_, review) = self.review_target()?;
         let review = review.ok_or("no review is pending")?;
         self.sending = true;
-        self.sync_error = None;
+        self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, cx);
         let sent = cx.background_spawn(async move { connect.0()?.discard_review(&review) });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -481,13 +485,13 @@ impl DiffView {
                             cx.emit(UserDid { path: None, did });
                         }
                         // Thread indexes may have moved.
-                        this.replying = None;
-                        this.finishing = false;
+                        this.pr.replying = None;
+                        this.pr.finishing = false;
                         this.notice = Some("discarded the pending review".into());
                         this.lay_out();
                     }
                     Err(error) => {
-                        this.sync_error = Some(format!("could not discard the review: {error}"))
+                        this.pr.sync_error = Some(format!("could not discard the review: {error}"))
                     }
                 }
                 cx.notify();
@@ -500,7 +504,7 @@ impl DiffView {
     /// Reports `result`'s error in the header.
     pub(super) fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(error) = result {
-            self.sync_error = Some(error);
+            self.pr.sync_error = Some(error);
             cx.notify();
         }
     }
@@ -628,12 +632,12 @@ impl DiffView {
         } else {
             "Review".to_owned()
         };
-        let finishing = self.finishing;
+        let finishing = self.pr.finishing;
         Button::new("review")
             .primary()
             .small()
             .label(label)
-            .selected(self.finishing)
+            .selected(self.pr.finishing)
             .on_click(
                 cx.listener(move |this, _, window, cx| this.open_finish(!finishing, window, cx)),
             )
@@ -641,7 +645,7 @@ impl DiffView {
 
     /// The box submitting the review: its summary, how to submit it, and discarding it.
     pub(super) fn finish_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.finishing {
+        if !self.pr.finishing {
             return None;
         }
         let sending = self.sending;
@@ -699,7 +703,7 @@ impl DiffView {
                 .px_3()
                 .pb_2()
                 .max_w(px(720.))
-                .child(Textarea::new(&self.summary))
+                .child(Textarea::new(&self.pr.summary))
                 .child(
                     h_flex()
                         .gap_2()

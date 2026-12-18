@@ -32,6 +32,7 @@ impl DiffView {
     ) -> Result<(), String> {
         self.pull.as_ref().ok_or("not a pull request")?;
         let full = self
+            .pr
             .full_range
             .clone()
             .unwrap_or((self.base.clone(), self.rev.clone()));
@@ -40,9 +41,9 @@ impl DiffView {
             None => full.clone(),
         };
         let files = changed(&self.repo, &base, rev.as_deref(), self.scope.as_deref())?;
-        self.full_range = ((base.clone(), rev.clone()) != full).then_some(full);
-        if self.full_range.is_none() {
-            self.range_start = None;
+        self.pr.full_range = ((base.clone(), rev.clone()) != full).then_some(full);
+        if self.pr.full_range.is_none() {
+            self.pr.range_start = None;
         }
         self.base = base;
         self.rev = rev;
@@ -62,7 +63,7 @@ impl DiffView {
             |oid: Option<&str>| commits.iter().position(|(c, _)| Some(c.as_str()) == oid);
         let first = position(self.base.strip_suffix('^'));
         match (first, position(self.rev.as_deref())) {
-            (Some(first), Some(last)) if self.full_range.is_some() => {
+            (Some(first), Some(last)) if self.pr.full_range.is_some() => {
                 let shown = first.min(last)..first.max(last) + 1;
                 commits[shown].iter().map(|(c, _)| c.clone()).collect()
             }
@@ -82,7 +83,7 @@ impl DiffView {
         let commits = self.commits();
         let at = |oid: &str| commits.iter().position(|(c, _)| c == oid);
         let to = at(oid).ok_or(format!("{oid} is not a commit of the pull request"))?;
-        let from = match self.range_start.as_deref().filter(|_| extend) {
+        let from = match self.pr.range_start.as_deref().filter(|_| extend) {
             Some(start) => at(start).unwrap_or(to),
             None => to,
         };
@@ -93,7 +94,7 @@ impl DiffView {
             window,
             cx,
         )?;
-        self.range_start = Some(if extend {
+        self.pr.range_start = Some(if extend {
             commits[from].0.clone()
         } else {
             start

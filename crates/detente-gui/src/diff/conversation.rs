@@ -88,8 +88,8 @@ fn label_color(hex: &str, cx: &App) -> Hsla {
 impl DiffView {
     /// Shows the conversation in the workspace's side panel, or hides it.
     pub fn show_conversation(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.conversation = open;
-        self.threads_open &= !open;
+        self.pr.conversation = open;
+        self.pr.threads_open &= !open;
         if !open {
             window.focus(&self.focus, cx);
         }
@@ -99,8 +99,8 @@ impl DiffView {
     /// Shows the list of the pull request's threads in the workspace's side panel, or hides
     /// it. It takes the conversation's place.
     pub fn show_threads(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.threads_open = open;
-        self.conversation &= !open;
+        self.pr.threads_open = open;
+        self.pr.conversation &= !open;
         if !open {
             window.focus(&self.focus, cx);
         }
@@ -109,12 +109,13 @@ impl DiffView {
 
     /// The text written in the top-level comment box.
     pub fn comment_text(&self, cx: &App) -> String {
-        self.comment.read(cx).value().to_string()
+        self.pr.comment.read(cx).value().to_string()
     }
 
     /// Sets the text of the top-level comment box.
     pub fn set_comment_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.comment
+        self.pr
+            .comment
             .update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
     }
 
@@ -141,7 +142,9 @@ impl DiffView {
             "\n\n"
         };
         self.set_comment_text(&format!("{text}{gap}{quoted}\n"), window, cx);
-        self.comment.update(cx, |state, cx| state.focus(window, cx));
+        self.pr
+            .comment
+            .update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 
@@ -159,10 +162,10 @@ impl DiffView {
         }
         let (pull, _) = self.review_target()?;
         self.sending = true;
-        self.sync_error = None;
+        self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, cx);
         let posted = body.clone();
         let sent = cx.background_spawn(async move { connect.0()?.add_comment(&pull, &posted) });
         cx.spawn_in(window, async move |this, cx| {
@@ -184,12 +187,13 @@ impl DiffView {
                         }
                         // Emptied only while it holds what was posted, not what was typed since.
                         if this.comment_text(cx).trim() == body {
-                            this.comment
+                            this.pr
+                                .comment
                                 .update(cx, |state, cx| state.set_value("", window, cx));
                         }
-                        this.timeline_scroll.scroll_to_bottom();
+                        this.pr.timeline_scroll.scroll_to_bottom();
                     }
-                    Err(error) => this.sync_error = Some(format!("could not comment: {error}")),
+                    Err(error) => this.pr.sync_error = Some(format!("could not comment: {error}")),
                 }
                 cx.notify();
             });
@@ -212,12 +216,12 @@ impl DiffView {
             .and_then(|p| p.threads.get(index))
             .ok_or("no such thread")?;
         let (id, path) = (thread.id.clone(), PathBuf::from(&thread.path));
-        if self.full_range.is_some() {
+        if self.pr.full_range.is_some() {
             self.limit(None, window, cx)?;
         }
         self.shown_folded.insert(path.clone());
         self.show_file(&path, None, window, cx)?;
-        if self.expanded.insert(id) {
+        if self.pr.expanded.insert(id) {
             self.lay_out();
         }
         self.show_thread(index, window, cx);
@@ -249,9 +253,9 @@ impl DiffView {
             .ok_or("no such thread")?
             .id
             .clone();
-        if !self.panel_threads.remove(&id) {
-            self.panel_threads.insert(id);
-        } else if self.replying == Some(index) && self.reply_in_panel {
+        if !self.pr.panel_threads.remove(&id) {
+            self.pr.panel_threads.insert(id);
+        } else if self.pr.replying == Some(index) && self.pr.reply_in_panel {
             self.open_panel_reply(None, window, cx)?;
         }
         cx.notify();
@@ -260,7 +264,7 @@ impl DiffView {
 
     /// Whether the conversation panel lists only unresolved threads, or all of them.
     pub fn set_unresolved_only(&mut self, only: bool, cx: &mut Context<Self>) {
-        self.unresolved_only = only;
+        self.pr.unresolved_only = only;
         cx.notify();
     }
 
@@ -268,7 +272,7 @@ impl DiffView {
     /// and while open there, its comments with Go to code, Reply, and Resolve.
     fn panel_thread(&self, i: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.pull.as_ref()?.threads.get(i)?;
-        if self.unresolved_only && thread.resolved {
+        if self.pr.unresolved_only && thread.resolved {
             return None;
         }
         let theme = cx.theme();
@@ -294,7 +298,7 @@ impl DiffView {
             n => format!("{n} comments"),
         };
         let pending = thread.comments.iter().any(|c| c.pending);
-        let open = self.panel_threads.contains(&thread.id);
+        let open = self.pr.panel_threads.contains(&thread.id);
         let first = thread.comments.first();
         let author = first
             .and_then(|c| c.author.clone())
@@ -407,7 +411,7 @@ impl DiffView {
 
     /// The header's Conversation button.
     pub(super) fn conversation_button(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Button {
-        let open = self.conversation;
+        let open = self.pr.conversation;
         Button::new("conversation")
             .ghost()
             .small()
@@ -426,7 +430,7 @@ impl DiffView {
 
     /// The header's Threads button.
     pub(super) fn threads_button(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Button {
-        let open = self.threads_open;
+        let open = self.pr.threads_open;
         let unresolved = pull.threads.iter().filter(|t| !t.resolved).count();
         Button::new("threads")
             .ghost()
@@ -460,10 +464,10 @@ impl DiffView {
     /// The threads panel, when it is open on a pull request. The workspace shows it in its
     /// side panel.
     pub(crate) fn threads_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pull = self.pull.as_ref().filter(|_| self.threads_open)?;
+        let pull = self.pull.as_ref().filter(|_| self.pr.threads_open)?;
         let count = pull.threads.len();
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
-        let only = self.unresolved_only;
+        let only = self.pr.unresolved_only;
         // Each file under its path.
         let order = self.threads_order();
         let mut rows = Vec::new();
@@ -478,7 +482,7 @@ impl DiffView {
                 let shown = pull
                     .threads
                     .iter()
-                    .filter(|t| t.path == path && !(self.unresolved_only && t.resolved))
+                    .filter(|t| t.path == path && !(self.pr.unresolved_only && t.resolved))
                     .count();
                 let theme = cx.theme();
                 rows.push(
@@ -559,7 +563,7 @@ impl DiffView {
     /// The conversation panel, when it is open on a pull request. The workspace shows it in its
     /// side panel.
     pub(crate) fn conversation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pull = self.pull.as_ref().filter(|_| self.conversation)?;
+        let pull = self.pull.as_ref().filter(|_| self.pr.conversation)?;
         let count = pull.threads.len();
         let links: Vec<_> = (0..count)
             .filter_map(|i| self.panel_thread(i, cx))
@@ -679,7 +683,7 @@ impl DiffView {
             )
         });
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
-        let only = self.unresolved_only;
+        let only = self.pr.unresolved_only;
         let threads = (count > 0).then(|| {
             let filter = Button::new("unresolved-only")
                 .ghost()
@@ -814,7 +818,7 @@ impl DiffView {
                 .child(
                     v_flex()
                         .id("timeline")
-                        .track_scroll(&self.timeline_scroll)
+                        .track_scroll(&self.pr.timeline_scroll)
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
@@ -838,7 +842,7 @@ impl DiffView {
                         .p_2()
                         .border_t_1()
                         .border_color(border)
-                        .child(Textarea::new(&self.comment))
+                        .child(Textarea::new(&self.pr.comment))
                         .child(
                             h_flex()
                                 .gap_2()

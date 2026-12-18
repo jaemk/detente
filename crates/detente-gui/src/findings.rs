@@ -244,7 +244,7 @@ impl Workspace {
             pull: shown.number,
             sending: view.sending,
             comments,
-            error: view.sync_error.clone(),
+            error: view.pr.sync_error.clone(),
         })
     }
 
@@ -322,7 +322,7 @@ impl Workspace {
             pull: shown.number,
             sending: view.sending || view.writing(),
             threads: shown.threads.clone(),
-            error: view.sync_error.clone(),
+            error: view.pr.sync_error.clone(),
         })
     }
 
