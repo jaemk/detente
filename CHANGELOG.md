@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- View > Zoom In, Zoom Out, and Actual Size (`secondary-=`, `secondary--`, `secondary-0`) change both font sizes in every window until the app quits.
 - The conflict view shows the merge base as a column left of ours on request: `alt-shift-b`, the toolbar's Base, or Conflicts > Show Base.
 - An open conflict has Ours, Theirs, and Both buttons over its result cell, so a side is taken from its own row.
 - The conflict view fills what each side changed from the base, ours in green and theirs in blue: the words that differ in a replaced line, and added lines whole. `Diff::changed_from` finds them.

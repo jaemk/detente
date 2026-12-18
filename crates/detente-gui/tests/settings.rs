@@ -308,6 +308,39 @@ fn fonts_are_the_settings_or_the_code_font(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn zooming_changes_both_font_sizes_until_reset(cx: &mut TestAppContext) {
+    use gpui::px;
+    cx.update(detente_gui::init);
+    let settings = Settings::parse("[font]\nsize = 12\ncode_size = 14\n").unwrap();
+    cx.update(|cx| settings::set(settings, cx));
+    let sizes = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let theme = Theme::global(cx);
+            (theme.font_size, theme.mono_font_size)
+        })
+    };
+    let zoom = |cx: &mut TestAppContext, by: Option<i32>, times: usize| {
+        for _ in 0..times {
+            cx.update(|cx| settings::zoom(by, cx));
+        }
+    };
+
+    zoom(cx, Some(1), 2);
+    assert_eq!(sizes(cx), (px(14.), px(16.)));
+    // A settings change keeps the zoom.
+    let settings = Settings::parse("[font]\nsize = 10\ncode_size = 14\n").unwrap();
+    cx.update(|cx| settings::set(settings, cx));
+    assert_eq!(sizes(cx), (px(12.), px(16.)));
+    // It stops once the smaller size is the smallest.
+    zoom(cx, Some(-1), 20);
+    assert_eq!(sizes(cx), (px(6.), px(10.)));
+    zoom(cx, Some(1), 100);
+    assert_eq!(sizes(cx), (px(68.), px(72.)));
+    zoom(cx, None, 1);
+    assert_eq!(sizes(cx), (px(10.), px(14.)));
+}
+
+#[gpui::test]
 fn sequences_and_the_leader_bind_keys(cx: &mut TestAppContext) {
     use detente_gui::code::CodeView;
     use detente_gui::instance::Instance;

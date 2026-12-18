@@ -420,7 +420,9 @@ color, `added` the success color, and `removed` the red.
 own), which colors every token kind by a fixed role table; `.syntax` colors lie over it.
 The fonts are the `[font]` settings (`settings::apply_fonts`): `code_family` (the theme's
 monospace family when empty) at `code_size` for code, and `family` (`code_family` when empty)
-at `size` for the rest, both 13px by default; a family that is not installed is logged. The icons
+at `size` for the rest, both 13px by default; a family that is not installed is logged.
+`ZoomIn`, `ZoomOut`, and `ResetZoom` (`settings::zoom`) add a number of points to both sizes for
+the rest of the run, kept between 6 and 72, and 0 again. The icons
 are Lucide's from gpui-kit, with those outside its default set embedded by
 `crates/detente-gui/src/assets.rs`, whose test loads every icon drawn.
 Tabs show an icon of what they hold (`workspace::tab_icon`), mark the shown tab with a line

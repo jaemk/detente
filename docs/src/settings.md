@@ -76,6 +76,8 @@ code_size = 14
 
 Families are names as the system lists them (`fc-list : family` on Linux). A family that is not installed is logged, and the system picks a font in its place. Changes apply when the file is saved.
 
+View > Zoom In (`secondary-=`) and Zoom Out (`secondary--`) add or take a point from both sizes in every window until the app quits, between 6 and 72; Actual Size (`secondary-0`) goes back to the sizes set here.
+
 ## Key bindings
 
 `[keys.CONTEXT]` maps keystrokes, including multi-key sequences such as `g g` and `] a`, to actions. The contexts are `Workspace`, `FileTree`, `Code`, `Conflicts`, `ResultEditor`, `Diff`, `Picker`, `VimNormal`, `VimVisual`, `VimOperator`, `VimInsert`, `VimSearch`, `VimDiff`, `VimTree`, and `VimConflicts`, or `global`. `<leader>` in the keys stands for the `leader` setting (`\` by default, as in vim).

@@ -23,6 +23,8 @@ pub struct AppSettings {
     /// The fonts that are not installed.
     font_error: Option<String>,
     modified: Option<SystemTime>,
+    /// Points added to both font sizes by zooming, until the app quits.
+    zoom: i32,
     /// The colors the themes were last given.
     colors: Option<Colors>,
     /// The theme's monospace family before the settings changed it.
@@ -218,6 +220,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
 /// installed is logged and kept in [`AppSettings::error`]; the text system then picks one.
 fn apply_fonts(cx: &mut App) {
     let font = settings(cx).font;
+    let zoom = cx.default_global::<AppSettings>().zoom;
     let system_mono = {
         let current = Theme::global(cx).mono_font_family.clone();
         cx.default_global::<AppSettings>()
@@ -246,8 +249,38 @@ fn apply_fonts(cx: &mut App) {
         family => family.to_string().into(),
     };
     theme.mono_font_family = code;
-    theme.font_size = gpui::px(f32::from(font.size));
-    theme.mono_font_size = gpui::px(f32::from(font.code_size));
+    theme.font_size = gpui::px(zoomed(font.size, zoom));
+    theme.mono_font_size = gpui::px(zoomed(font.code_size, zoom));
+}
+
+/// The smallest and largest font sizes zooming gives.
+const ZOOMED: (u16, u16) = (6, 72);
+
+/// `size` with `zoom` points added, kept within [`ZOOMED`].
+fn zoomed(size: u16, zoom: i32) -> f32 {
+    let size = (i32::from(size) + zoom).clamp(i32::from(ZOOMED.0), i32::from(ZOOMED.1));
+    f32::from(u16::try_from(size).unwrap_or(ZOOMED.0))
+}
+
+/// Makes the text `by` points larger (smaller when negative) in every window, or the
+/// settings' sizes again when `None`. Stops once either size reaches [`ZOOMED`]'s bounds.
+pub fn zoom(by: Option<i32>, cx: &mut App) {
+    let font = settings(cx).font;
+    let state = cx.default_global::<AppSettings>();
+    state.zoom = match by {
+        None => 0,
+        Some(by) => {
+            let smallest = i32::from(font.size.min(font.code_size));
+            let largest = i32::from(font.size.max(font.code_size));
+            let (low, high) = (
+                i32::from(ZOOMED.0) - smallest,
+                i32::from(ZOOMED.1) - largest,
+            );
+            (state.zoom + by).clamp(low.min(0), high.max(0))
+        }
+    };
+    apply_fonts(cx);
+    cx.refresh_windows();
 }
 
 /// `config` with the colors of `palette` in place of its own.
