@@ -390,10 +390,10 @@ pub struct DiffView {
     /// The comments whose suggestions were committed here (REVIEW-4), by node id, with the
     /// commit; `None` while it is being sent.
     pub committed: HashMap<String, Option<String>>,
-    /// Whether the pull request's conversation shows beside the diff.
+    /// Whether the pull request's conversation shows in the workspace's side panel.
     pub conversation: bool,
-    /// Whether the pull request's list of threads shows beside the diff (instead of the
-    /// conversation).
+    /// Whether the pull request's list of threads shows in the workspace's side panel
+    /// (instead of the conversation).
     pub threads_open: bool,
     comment: Entity<TextareaState>,
     timeline_scroll: ScrollHandle,
@@ -4554,9 +4554,6 @@ impl Render for DiffView {
                     .children(place),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
-        let conversation = self
-            .conversation_panel(cx)
-            .or_else(|| self.threads_panel(cx));
         // Vim's keys only while no box in the view is being typed in (WORKSP-12).
         let vim = crate::settings::settings(cx).vim && self.focus.is_focused(window);
         let context = match vim {
@@ -4570,14 +4567,7 @@ impl Render for DiffView {
             .bg(bg)
             .text_color(fg)
             .children(header)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(diff)
-                    .children(conversation),
-            )
+            .child(h_flex().flex_1().min_h_0().w_full().child(diff))
             .on_action(cx.listener(|this, _: &LineDown, window, cx| this.move_by(1, window, cx)))
             .on_action(cx.listener(|this, _: &LineUp, window, cx| this.move_by(-1, window, cx)))
             .on_action(

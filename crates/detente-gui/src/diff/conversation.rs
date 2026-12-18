@@ -1,5 +1,5 @@
-//! A pull request's conversation beside its diff: checks, reviewers, labels, and the timeline
-//! of events, with a box for a top-level comment (REVIEW-2).
+//! A pull request's conversation in the workspace's side panel: checks, reviewers, labels, and
+//! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
 use detente_core::github::{Event, PullRequest};
 use gpui::assets::IconName;
@@ -86,7 +86,7 @@ fn label_color(hex: &str, cx: &App) -> Hsla {
 }
 
 impl DiffView {
-    /// Shows the conversation beside the diff, or hides it.
+    /// Shows the conversation in the workspace's side panel, or hides it.
     pub fn show_conversation(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.conversation = open;
         self.threads_open &= !open;
@@ -96,8 +96,8 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Shows the list of the pull request's threads beside the diff, or hides it. It takes the
-    /// conversation's place.
+    /// Shows the list of the pull request's threads in the workspace's side panel, or hides
+    /// it. It takes the conversation's place.
     pub fn show_threads(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.threads_open = open;
         self.conversation &= !open;
@@ -457,7 +457,9 @@ impl DiffView {
         order
     }
 
-    pub(super) fn threads_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The threads panel, when it is open on a pull request. The workspace shows it in its
+    /// side panel.
+    pub(crate) fn threads_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.threads_open)?;
         let count = pull.threads.len();
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
@@ -500,26 +502,15 @@ impl DiffView {
         }
         let empty = rows.is_empty();
         let theme = cx.theme();
-        let (muted, border, sidebar, fg) = (
-            theme.muted_foreground,
-            theme.border,
-            theme.sidebar,
-            theme.foreground,
-        );
+        let (muted, border, fg) = (theme.muted_foreground, theme.border, theme.foreground);
         let filter = Button::new("threads-unresolved-only")
             .ghost()
             .xsmall()
             .label(if only { "Show all" } else { "Unresolved only" })
             .on_click(cx.listener(move |this, _, _, cx| this.set_unresolved_only(!only, cx)));
         Some(
-            v_flex()
-                .w(px(400.))
-                .min_w(px(240.))
-                .flex_shrink(1.)
-                .h_full()
-                .bg(sidebar)
-                .border_l_1()
-                .border_color(border)
+            side_section(v_flex().id("threads"))
+                .debug_selector(|| "threads".into())
                 .child(
                     h_flex()
                         .gap_2()
@@ -565,8 +556,9 @@ impl DiffView {
         )
     }
 
-    /// The conversation panel, when it is open on a pull request.
-    pub(super) fn conversation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The conversation panel, when it is open on a pull request. The workspace shows it in its
+    /// side panel.
+    pub(crate) fn conversation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.conversation)?;
         let count = pull.threads.len();
         let links: Vec<_> = (0..count)
@@ -804,14 +796,8 @@ impl DiffView {
                 this.report(result, cx);
             }));
         Some(
-            v_flex()
-                .w(px(400.))
-                .min_w(px(240.))
-                .flex_shrink(1.)
-                .h_full()
-                .bg(sidebar)
-                .border_l_1()
-                .border_color(border)
+            side_section(v_flex().id("conversation"))
+                .debug_selector(|| "conversation".into())
                 .child(
                     v_flex()
                         .id("timeline")
@@ -850,6 +836,17 @@ impl DiffView {
                 .into_any_element(),
         )
     }
+}
+
+/// A section of the workspace's side panel that takes most of its height, leaving a share
+/// for the sections under it.
+fn side_section(section: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    let mut section = section.min_h_0().min_w_0();
+    let style = section.style();
+    style.flex_grow = Some(3.);
+    style.flex_shrink = Some(1.);
+    style.flex_basis = Some(gpui::relative(0.).into());
+    section
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A pull request's conversation and threads panels show at the top of the window's side panel, in place of a column beside the diff. An open one keeps the side panel shown until it is closed.
 - A diff's changed files are listed in the window's left column, in place of a second list beside the rows; Changes and Files over the column switch between them and the repository's tree. The rows get the width back.
 - An action taken in the window that does nothing says why in a bar over the panes: stepping past the last activity entry, a tab that cannot move, a finding, tour step, question option, or patch that cannot be shown or changed, a message that cannot be sent. These were only logged.
 

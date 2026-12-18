@@ -245,34 +245,31 @@ scenario_pull() {
   sleep 0.3
   gui click 1017 168
   sleep 0.5
-  shot conversation "the header's conversation button (now selected, beside refresh and GitHub) opened a panel right of the diff: Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip) and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
+  shot conversation "the header's conversation button (now selected, beside refresh and GitHub) opened the conversation at the top of the side panel on the right (above the activity), with no hide button in the panel's left strip: Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip) and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
   gui click 680 432
   key F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
-  gui click 940 606
+  gui click 1230 421
   sleep 0.5
   shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
-  # Go to code is below the panel's fold.
-  gui scroll 1000 600 3
-  sleep 0.3
-  gui click 960 490
+  gui click 1229 487
   sleep 0.5
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
-  gui click 1080 362
+  gui click 1440 351
   sleep 0.5
   shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads, still '2 open of 3'"
-  gui click 510 311
+  gui click 311 131
   sleep 0.5
-  shot unviewed "with Unviewed checked (beside the 'Filter: path, *.rs, !test' box) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
-  gui click 1000 522
+  shot unviewed "with Unviewed checked (the crossed eye over the 'Filter: path, *.rs, !test' box in the left column) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
+  gui click 1300 505
   sleep 0.5
   shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
   # The header's Threads button, left of Conversation (which is open and takes its place).
   gui click 975 168
   sleep 0.5
-  shot threads "the header's threads button (now selected) replaced the conversation with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Unresolved only, then the three threads (src/lib.rs:12 open, src/lib.rs:80 resolved and still open in a card from the earlier click, src/lib.rs:5 outdated); no checks, reviewers, or timeline"
+  shot threads "the header's threads button (now selected) replaced the conversation at the top of the side panel with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:5 (outdated) and src/lib.rs:12 (open), by line; no checks, reviewers, or timeline"
 }
 
 scenario_question() {

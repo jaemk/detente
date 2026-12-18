@@ -1096,13 +1096,27 @@ fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     let open = vcx.update(|_, cx| diff.read(cx).panel_threads.len());
     assert_eq!(open, 1);
 
-    // The conversation and the threads take turns in the same place.
+    // The conversation and the threads take turns in the same place: the workspace's side
+    // panel, which an open one keeps shown.
+    vcx.update(|_, cx| w.workspace.update(cx, |ws, _| ws.side_hidden = true));
+    let inside = |vcx: &mut VisualTestContext, name: &'static str| {
+        vcx.run_until_parked();
+        let side = vcx.debug_bounds("side").expect("the side panel");
+        let panel = vcx.debug_bounds(name)?;
+        Some(side.contains(&panel.origin) && side.right() >= panel.right())
+    };
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
     assert_eq!(shown(vcx), (true, false));
+    assert_eq!(inside(vcx, "conversation"), Some(true));
+    assert_eq!(inside(vcx, "threads"), None);
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(true, window, cx)));
     assert_eq!(shown(vcx), (false, true));
+    assert_eq!(inside(vcx, "threads"), Some(true));
+    assert_eq!(inside(vcx, "conversation"), None);
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(false, window, cx)));
     assert_eq!(shown(vcx), (false, false));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("threads").is_none());
 }
 
 #[gpui::test]
