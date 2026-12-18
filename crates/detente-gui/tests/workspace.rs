@@ -3548,6 +3548,41 @@ fn closing_an_edited_tab_asks_first(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_tab_behind_another_is_checked_once_shown(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let text = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = ws.read(cx).view(1).unwrap().read(cx);
+            view.editor.read(cx).text().to_string()
+        })
+    };
+
+    // Behind b.rs, a.rs is not polled.
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    vcx.run_until_parked();
+    assert_eq!(text(vcx), "one\ntwo\nthree\nfour\n");
+
+    // Shown again, it is read at once.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let pane = ws.panes()[0].id;
+            ws.activate(pane, 0, window, cx);
+        })
+    });
+    assert_eq!(text(vcx), "changed\n");
+}
+
+#[gpui::test]
 fn unchanged_diff_lines_are_highlighted(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

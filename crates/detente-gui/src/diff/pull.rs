@@ -153,7 +153,7 @@ impl DiffView {
             return;
         };
         let busy = self.pr.asking || self.pr.refreshing || self.sending;
-        if id.is_empty() || busy || !window.is_window_active() {
+        if id.is_empty() || busy || !window.is_window_active() || !self.in_front.get() {
             return;
         }
         self.pr.asking = true;
