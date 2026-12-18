@@ -1282,6 +1282,7 @@ impl Workspace {
     pub fn set_side_width(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) {
         let most = (f32::from(window.viewport_size().width) * 0.7).max(MIN_SIDE_WIDTH);
         self.side_width = width.clamp(MIN_SIDE_WIDTH, most);
+        crate::layout::side_width_changed(self.side_width, window, cx);
         cx.notify();
     }
 

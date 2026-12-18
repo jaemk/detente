@@ -1277,7 +1277,11 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
             "detente",
             cx,
             move |window, cx: &mut gpui::Context<Workspace>| {
-                let workspace = Workspace::new(id);
+                let mut workspace = Workspace::new(id);
+                // The widths the panels were last dragged to.
+                let (side, tree) = crate::layout::widths(cx);
+                workspace.side_width = side.unwrap_or(workspace.side_width);
+                workspace.tree.width = tree.unwrap_or(workspace.tree.width);
                 cx.observe_window_activation(window, |_, window, cx| {
                     if window.is_window_active() {
                         let handle = window.window_handle();

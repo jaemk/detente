@@ -100,6 +100,47 @@ pub fn save_window(path: &Path, id: u64) -> Result<(), String> {
     std::fs::write(path, format!("{id}\n")).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The size and place of the window that changed last, and the widths of its panels, for new
+/// windows to open with (WORKSP-1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Layout {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// The side panel's width, once it was dragged.
+    #[serde(default)]
+    pub side_width: Option<f32>,
+    /// The file tree's width, once it was dragged.
+    #[serde(default)]
+    pub tree_width: Option<f32>,
+}
+
+/// The file the layout is kept in: `layout.json` beside [`path`]'s.
+pub fn layout_path() -> Option<PathBuf> {
+    path().map(|p| p.with_file_name("layout.json"))
+}
+
+/// The layout in the file at `path`; `None` when it is missing or not what [`save_layout`]
+/// writes.
+pub fn load_layout(path: &Path) -> Option<Layout> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Writes `layout` to the file at `path`, making its directory.
+pub fn save_layout(path: &Path, layout: &Layout) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    let text = serde_json::to_string_pretty(layout).map_err(|e| e.to_string())?;
+    // Written beside the file and renamed, so a reader never sees half of it.
+    let partial = path.with_extension("json.partial");
+    std::fs::write(&partial, text).map_err(failed)?;
+    std::fs::rename(&partial, path).map_err(failed)
+}
+
 /// The folders in the file at `path`, most recently opened first; none when it is missing or
 /// not what `record_folder` writes.
 pub fn load_folders(path: &Path) -> Vec<PathBuf> {
@@ -240,6 +281,31 @@ mod tests {
         assert!(load(&path).is_empty(), "a broken file reads as none");
         put(&path, viewed("o/n", 3)).unwrap();
         assert_eq!(numbers("o/n"), [3]);
+    }
+
+    #[test]
+    fn layouts_are_written_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state").join("layout.json");
+        assert_eq!(load_layout(&file), None, "no file yet");
+        let layout = Layout {
+            x: 10.,
+            y: 20.,
+            width: 1200.,
+            height: 800.,
+            side_width: Some(420.),
+            tree_width: None,
+        };
+        save_layout(&file, &layout).unwrap();
+        assert_eq!(load_layout(&file), Some(layout));
+        std::fs::write(&file, r#"{"x": 1, "y": 2, "width": 3, "height": 4}"#).unwrap();
+        assert_eq!(
+            load_layout(&file).map(|l| (l.width, l.side_width)),
+            Some((3., None)),
+            "widths are optional"
+        );
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(load_layout(&file), None);
     }
 
     #[test]

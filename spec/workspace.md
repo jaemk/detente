@@ -23,6 +23,13 @@ macOS shows them in its menu bar; elsewhere each window draws them along its top
 in a conflict window. An item runs where the keyboard focus was when its menu opened, with its
 key shown, and is disabled when nothing there handles it.
 
+A new window opens with the size and place of the window that was last moved or resized, down
+and right by 28 pixels for each window open, and centered when that place is off every display;
+a workspace window's side panel and file tree open at the widths they were last dragged to.
+They are kept in `layout.json` beside `recent.json` (REVIEW-1), written half a second after the
+last change (`detente_gui::layout`, `detente_core::recent::Layout`). Without the file, windows
+open at 1400x860, centered (`crates/detente-gui/tests/workspace.rs`).
+
 ## WORKSP-2 Panes and tabs
 
 A window is a tree of splits, horizontal or vertical, with resizable dividers. Each leaf is a

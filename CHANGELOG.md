@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- New windows open with the size and place of the window last moved or resized (each further one down and right of it), and with the side panel and file tree widths last dragged to, kept in `layout.json` beside `recent.json`.
 - The pull request header's Actions: merge (squash, merge commit, or rebase, confirmed, expecting the head shown), ready for review, close, reopen, and check out the head branch in the work tree (`Repo::check_out`). Checks in the conversation open their runs, and reviewers who reviewed can be asked again. `Client::merge`, `Client::set_open`, `Client::ready_for_review`, and `Client::request_review` send them; `Reviewer` carries `user_id`.
 - Pull request comments show their reactions; clicking one adds or takes away the user's, and `+` picks another. Comments GitHub lets the user change have Edit and Delete. `Client::edit_comment`, `Client::delete_comment`, and `Client::react` send them; `ReviewComment` and `Event::Comment` carry `can_edit`, `can_delete`, and `reactions`.
 - View > Blame shows the date and author of each line's commit beside the text; clicking one shows what that commit changed in the file. View > File History... lists the commits that changed the file, following renames. `Repo::blame` and `Repo::file_log` read them.
