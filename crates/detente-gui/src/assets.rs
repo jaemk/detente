@@ -45,6 +45,7 @@ gpui::assets::icon_assets!(
         GitPullRequestDraft,
         GitCompare,
         GitPullRequest,
+        Space,
         X
     ]
 );
@@ -143,6 +144,8 @@ mod tests {
             IconName::Undo2,
             IconName::WandSparkles,
             IconName::X,
+            IconName::Space,
+            IconName::ArrowUp,
         ];
         for icon in drawn {
             let path = icon.path();
