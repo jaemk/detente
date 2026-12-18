@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use detente_core::git::Repo;
-use detente_core::github::{self, Item, Kind, Open, PullLists, PullSummary, Repository};
+use detente_core::github::{self, Item, Kind, Open, Page, PullLists, PullSummary, Repository};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
@@ -68,6 +68,10 @@ pub struct ItemSearch {
     pub total: u64,
     /// Whether a search is waiting to run or running.
     pub searching: bool,
+    /// Where GitHub's next page of results starts, when it has more.
+    pub next: Option<String>,
+    /// Whether that page is being read.
+    pub more: bool,
     /// Why the search failed.
     pub error: Option<String>,
     id: u64,
@@ -322,6 +326,7 @@ impl Workspace {
             list.cursor = None;
             if let Some(search) = list.search.as_mut() {
                 search.items.clear();
+                search.next = None;
                 // The box goes from the tab with no search; the keys go to the rows.
                 if tab == ListTab::Yours
                     && search.input.read(cx).focus_handle(cx).is_focused(window)
@@ -346,6 +351,8 @@ impl Workspace {
                 items: Vec::new(),
                 total: 0,
                 searching: false,
+                next: None,
+                more: false,
                 error: None,
                 id: 0,
             });
@@ -380,6 +387,8 @@ impl Workspace {
         };
         search.id = next_read();
         search.searching = true;
+        // A page still being read is of the search this one replaces.
+        search.more = false;
         let (id, open) = (search.id, search.open);
         let text = search.input.read(cx).value().to_string();
         let root = list.repo.root().to_path_buf();
@@ -387,23 +396,18 @@ impl Workspace {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SEARCH_DELAY).await;
-            let stale = |this: &mut Workspace| {
-                this.pull_list
-                    .as_ref()
-                    .and_then(|l| l.search.as_ref())
-                    .is_none_or(|s| s.id != id)
-            };
-            if this.update(cx, |this, _| stale(this)).unwrap_or(true) {
+            if this.update(cx, |this, _| stale(this, id)).unwrap_or(true) {
                 return;
             }
             let found = cx
                 .background_executor()
                 .spawn(async move {
-                    github::search(&root, kind, open, &text, ITEM_LIMIT, &mut connect.0()?)
+                    let page = Page::first(ITEM_LIMIT);
+                    github::search(&root, kind, open, &text, page, &mut connect.0()?)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if stale(this) {
+                if stale(this, id) {
                     return;
                 }
                 if let Some(list) = this.pull_list.as_mut()
@@ -413,8 +417,66 @@ impl Workspace {
                     search.searching = false;
                     match found {
                         Ok(found) => {
-                            (search.items, search.total, search.error) =
-                                (found.items, found.total, None)
+                            (search.items, search.total, search.next, search.error) =
+                                (found.items, found.total, found.next, None)
+                        }
+                        Err(error) => search.error = Some(error),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads GitHub's next page of the shown search, off the UI thread, adding its results
+    /// below those listed; dropped when another search replaces it.
+    pub fn load_more_items(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        let kind = match list.tab {
+            ListTab::Pulls => Kind::Pulls,
+            ListTab::Issues => Kind::Issues,
+            ListTab::Yours => return,
+        };
+        let Some(search) = list.search.as_mut().filter(|s| !s.searching && !s.more) else {
+            return;
+        };
+        let Some(after) = search.next.clone() else {
+            return;
+        };
+        search.more = true;
+        let (id, open) = (search.id, search.open);
+        let text = search.input.read(cx).value().to_string();
+        let root = list.repo.root().to_path_buf();
+        let connect = cx.default_global::<GitHub>().clone();
+        cx.notify();
+        let found = cx.background_spawn(async move {
+            let page = Page {
+                limit: ITEM_LIMIT,
+                after: Some(after),
+            };
+            github::search(&root, kind, open, &text, page, &mut connect.0()?)
+        });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                if stale(this, id) {
+                    return;
+                }
+                if let Some(search) = this.pull_list.as_mut().and_then(|l| l.search.as_mut()) {
+                    search.more = false;
+                    match found {
+                        Ok(found) => {
+                            // An item updated since the first page can come again.
+                            let new = found.items.into_iter().filter(|item| {
+                                !search.items.iter().any(|i| i.number == item.number)
+                            });
+                            let new: Vec<Item> = new.collect();
+                            search.items.extend(new);
+                            (search.total, search.next, search.error) =
+                                (found.total, found.next, None);
                         }
                         Err(error) => search.error = Some(error),
                     }
@@ -550,13 +612,19 @@ impl Workspace {
 
     /// Moves the list's cursor `by` rows, stopping at the ends, and gives the rows the keys;
     /// with no cursor yet it goes to the first row. Up from the first row goes to the search
-    /// box, on the tabs that have one.
+    /// box, on the tabs that have one, and down from the last reads more results when GitHub
+    /// has them.
     pub fn list_move(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut().filter(|l| l.issue.is_none()) else {
             return;
         };
         let count = list.rows().len();
         let searched = list.tab != ListTab::Yours;
+        let more = (list.search.as_ref()).is_some_and(|s| searched && s.next.is_some());
+        if more && by > 0 && list.cursor == Some(count.saturating_sub(1)) {
+            self.load_more_items(cx);
+            return;
+        }
         let at = match list.cursor {
             _ if count == 0 => None,
             Some(0) if by < 0 && searched => None,
@@ -804,7 +872,19 @@ impl Workspace {
                             github::results(search.items.len(), search.total)
                         }),
                 )
-                .children(rows);
+                .children(rows)
+                .when(search.next.is_some() && !search.searching, |d| {
+                    d.child(
+                        Button::new("load-more")
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .label("Load more")
+                            .loading(search.more)
+                            .tooltip(format!("The next {ITEM_LIMIT} results"))
+                            .on_click(cx.listener(|this, _, _, cx| this.load_more_items(cx))),
+                    )
+                });
         }
         let mut first = 0;
         for (heading, key, pulls) in sections {
@@ -1035,6 +1115,13 @@ pub fn row_label(pull: &PullSummary) -> String {
         label.push_str(" draft");
     }
     label
+}
+
+/// Whether search `id` was replaced by another, or its list closed.
+fn stale(this: &Workspace, id: u64) -> bool {
+    (this.pull_list.as_ref())
+        .and_then(|l| l.search.as_ref())
+        .is_none_or(|s| s.id != id)
 }
 
 /// A new id for a read of the list panel: ids are not reused by another list, so an answer

@@ -348,6 +348,8 @@ pub enum Open {
 pub struct Items {
     pub items: Vec<Item>,
     pub total: u64,
+    /// Where the next page starts, when GitHub has more (the `after` of [`Client::items`]).
+    pub next: Option<String>,
 }
 
 impl Items {
@@ -424,12 +426,27 @@ pub fn search(
     kind: Kind,
     open: Open,
     text: &str,
-    limit: usize,
+    page: Page,
     client: &mut Client,
 ) -> Result<Items, String> {
     let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
     let (_, repository) = repo.github()?;
-    client.items(&repository, kind, open, text, limit)
+    client.items(&repository, kind, open, text, page)
+}
+
+/// A page of search results: up to `limit` (at most 100), from `after` (an earlier page's
+/// [`Items::next`]) else from the first.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Page {
+    pub limit: usize,
+    pub after: Option<String>,
+}
+
+impl Page {
+    /// The first `limit` results.
+    pub fn first(limit: usize) -> Self {
+        Page { limit, after: None }
+    }
 }
 
 /// Issue `number` of the `github.com` repository of the work tree at `dir`.
@@ -1295,18 +1312,19 @@ impl Client {
     }
 
     /// The pull requests or issues of `repository` that are `open` and match `text`, most
-    /// recently updated first (up to `limit`, at most 100). `text` is GitHub's search syntax, so
-    /// words match titles and bodies and `label:bug` or `author:ann` narrow the list.
+    /// recently updated first, a `page` at a time. `text` is GitHub's search syntax, so words
+    /// match titles and bodies and `label:bug` or `author:ann` narrow the list.
     pub fn items(
         &mut self,
         repository: &Repository,
         kind: Kind,
         open: Open,
         text: &str,
-        limit: usize,
+        page: Page,
     ) -> Result<Items, String> {
-        let query = "query($q: String!, $limit: Int!) { \
-             search(type: ISSUE, query: $q, first: $limit) { issueCount nodes { \
+        let query = "query($q: String!, $limit: Int!, $after: String) { \
+             search(type: ISSUE, query: $q, first: $limit, after: $after) { issueCount \
+             pageInfo { hasNextPage endCursor } nodes { \
              ... on PullRequest { number title url isDraft state updatedAt \
                author { login ... on User { name } } labels(first: 5) { nodes { name } } \
                comments { totalCount } } \
@@ -1348,7 +1366,10 @@ impl Client {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-        let data = self.graphql(query, json!({ "q": q, "limit": limit.clamp(1, 100) }))?;
+        let data = self.graphql(
+            query,
+            json!({ "q": q, "limit": page.limit.clamp(1, 100), "after": page.after }),
+        )?;
         let items = data["search"]["nodes"]
             .as_array()
             .into_iter()
@@ -1379,7 +1400,11 @@ impl Client {
         let total = data["search"]["issueCount"]
             .as_u64()
             .unwrap_or(items.len() as u64);
-        Ok(Items { items, total })
+        let info = &data["search"]["pageInfo"];
+        let next = (info["hasNextPage"].as_bool() == Some(true))
+            .then(|| info["endCursor"].as_str().map(str::to_owned))
+            .flatten();
+        Ok(Items { items, total, next })
     }
 
     /// Closes the issue with node id `issue`, or reopens it.
@@ -2752,7 +2777,9 @@ mod tests {
              "updatedAt": "s", "author": null, "labels": {"nodes": []},
              "comments": {"totalCount": 0}},
         ]}}});
-        let mut client = Client::new(transport(vec![page.clone(), page], sent.clone()));
+        let mut paged = page.clone();
+        paged["data"]["search"]["pageInfo"] = json!({"hasNextPage": true, "endCursor": "c2"});
+        let mut client = Client::new(transport(vec![page, paged], sent.clone()));
         let repository = Repository {
             owner: "o".into(),
             name: "n".into(),
@@ -2763,13 +2790,13 @@ mod tests {
                 Kind::Issues,
                 Open::Open,
                 " label:bug repo:x/y Org:z is:pr crash ",
-                30,
+                Page::first(30),
             )
             .unwrap();
         assert_eq!(
-            (found.items.len(), found.total),
-            (2, 2),
-            "no count: those read"
+            (found.items.len(), found.total, found.next.clone()),
+            (2, 2, None),
+            "no count: those read; no page info: no more"
         );
         assert_eq!(found.count(), "2 results");
         assert_eq!(results(50, 1234), "50 of 1234 results");
@@ -2790,17 +2817,23 @@ mod tests {
             }
         );
         assert_eq!(found[1].state, "merged");
-        client
-            .items(&repository, Kind::Pulls, Open::All, "", 500)
+        let page = Page {
+            limit: 500,
+            after: Some("c1".into()),
+        };
+        let more = client
+            .items(&repository, Kind::Pulls, Open::All, "", page)
             .unwrap();
+        assert_eq!(more.next.as_deref(), Some("c2"), "GitHub has more");
         let sent = sent.lock().unwrap();
         assert_eq!(
             sent[0]["variables"],
-            json!({"q": "repo:o/n is:issue is:open label:bug crash sort:updated-desc", "limit": 30})
+            json!({"q": "repo:o/n is:issue is:open label:bug crash sort:updated-desc",
+                   "limit": 30, "after": null})
         );
         assert_eq!(
             sent[1]["variables"],
-            json!({"q": "repo:o/n is:pr sort:updated-desc", "limit": 100})
+            json!({"q": "repo:o/n is:pr sort:updated-desc", "limit": 100, "after": "c1"})
         );
     }
 

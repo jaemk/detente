@@ -33,8 +33,10 @@ second click on it (a double click) changes nothing, and choosing another says t
 being opened. The base and head commits are fetched in one `git fetch`, and earlier heads in
 another, each falling back to one commit at a time. The
 panel's other tabs, All pull requests and Issues, search every pull request or issue of the
-repository on GitHub (`Client::items`, up to 50, most recently updated first) as the box is
-typed in, once typing pauses for 300 ms, with Open, Closed, and All filters; the box takes
+repository on GitHub (`Client::items`, 50 at a time, most recently updated first) as the box
+is typed in, once typing pauses for 300 ms, with Open, Closed, and All filters; while GitHub
+has more, Load more under the results (or down from the last row) reads the next 50 and adds
+those not listed yet (`Workspace::load_more_items`); the box takes
 GitHub's search syntax (`label:bug`, `author:ann`), less the qualifiers that would leave the
 repository or kind (`repo:`, `org:`, `user:`, `owner:`, `type:`, `is:pr`, `is:issue`), which are
 dropped. Refresh reads the lists and the shown tab's search again. A pull request opens in the

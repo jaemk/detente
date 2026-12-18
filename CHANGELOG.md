@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Load more under pull request and issue search results reads the next 50, as does `down` from the last row.
 - Keys in the pull request and issue list: `secondary-alt-p` and `secondary-alt-o` focus it, `up` and `down` (`j` and `k` in vim mode) move through the rows, `enter` opens one, and `escape` goes back to the view.
 - Ignore whitespace in a diff: `alt-w`, the whitespace button over the diff, or View > Ignore Whitespace leaves out lines that differ only in whitespace.
 - Diff folds name the declaration their rows end in, and a fold of more than 20 rows has arrows that show 20 rows at a time next to the change above or below it.
@@ -32,6 +33,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `Client::items` and `github::search` take a `Page` (a limit and an `after` cursor) in place of a limit, and `Items::next` is where the next page starts.
 - Code and diff views share one status bar: the cursor's place at the right as `Ln 12, Col 5` (a diff's adds `removed`, `added`, or the old line number), then the file's language and line ending.
 - Highlights in a diff view, a tour step's included, fill their rows over the removed or added color, as in a code view, in place of coloring only the line number.
 - A question's options are drawn with radios, or checkboxes for a multiple choice question, in place of `( )` and `[ ]` text.
