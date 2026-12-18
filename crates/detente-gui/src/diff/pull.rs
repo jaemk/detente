@@ -58,6 +58,14 @@ pub struct PullViewState {
     pub full_range: Option<(String, Option<String>)>,
     /// The first commit of the commits the diff is limited to, when it is.
     pub range_start: Option<String>,
+    /// The comment (node id) the edit box is open on, and whether in the conversation panel.
+    pub editing: Option<(String, bool)>,
+    /// The box a comment is edited in.
+    pub(super) edit: Entity<TextareaState>,
+    /// The comment whose Delete button asks to confirm.
+    pub deleting: Option<String>,
+    /// The comment showing the reactions to choose from.
+    pub reacting: Option<String>,
 }
 
 impl PullViewState {
@@ -99,6 +107,10 @@ impl PullViewState {
             unviewed_only: false,
             full_range: None,
             range_start: None,
+            editing: None,
+            edit: cx.new(|cx| TextareaState::new(window, cx).rows(4)),
+            deleting: None,
+            reacting: None,
         }
     }
 }
@@ -1243,14 +1255,30 @@ impl DiffView {
                             v_flex()
                                 .pl(px(26.))
                                 .gap_1()
-                                .child(crate::chrome::web_links(
-                                    TextView::markdown(
-                                        ("thread-comment", i * 1000 + j),
-                                        review::shown_body(&comment.body),
+                                .child(
+                                    self.comment_body(
+                                        &comment.id,
+                                        false,
+                                        crate::chrome::web_links(
+                                            TextView::markdown(
+                                                ("thread-comment", i * 1000 + j),
+                                                review::shown_body(&comment.body),
+                                            ),
+                                            self.pull.as_ref().map(|p| p.url.clone()),
+                                        )
+                                        .into_any_element(),
+                                        cx,
                                     ),
-                                    self.pull.as_ref().map(|p| p.url.clone()),
-                                ))
-                                .children(commit),
+                                )
+                                .children(commit)
+                                .child(self.comment_footer(
+                                    &comment.id,
+                                    comment.can_edit,
+                                    comment.can_delete,
+                                    &comment.reactions,
+                                    false,
+                                    cx,
+                                )),
                         )
                 })
                 .collect();

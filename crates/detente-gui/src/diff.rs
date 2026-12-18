@@ -36,6 +36,7 @@ use crate::{
     NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull, ToggleViewed,
 };
 
+mod comments;
 mod conversation;
 mod find;
 mod pull;
@@ -789,6 +790,13 @@ impl DiffView {
                 }
             },
         )
+        .detach();
+        cx.subscribe_in(&view.pr.edit, window, move |this, _, event, window, cx| {
+            if sent(event) {
+                let result = this.save_edit(window, cx);
+                this.report(result, cx);
+            }
+        })
         .detach();
         if view.rev.is_none() {
             cx.spawn(async move |this, cx| {

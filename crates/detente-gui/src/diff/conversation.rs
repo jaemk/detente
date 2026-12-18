@@ -371,13 +371,34 @@ impl DiffView {
                             d.child(crate::chrome::chip("pending", warning))
                         }),
                 )
-                .child(div().pl(px(26.)).child(crate::chrome::web_links(
-                    TextView::markdown(
-                        ("panel-comment", i * 1000 + j),
-                        super::review::shown_body(&comment.body),
-                    ),
-                    self.pull.as_ref().map(|p| p.url.clone()),
-                )))
+                .child(
+                    v_flex()
+                        .pl(px(26.))
+                        .gap_1()
+                        .child(
+                            self.comment_body(
+                                &comment.id,
+                                true,
+                                crate::chrome::web_links(
+                                    TextView::markdown(
+                                        ("panel-comment", i * 1000 + j),
+                                        super::review::shown_body(&comment.body),
+                                    ),
+                                    self.pull.as_ref().map(|p| p.url.clone()),
+                                )
+                                .into_any_element(),
+                                cx,
+                            ),
+                        )
+                        .child(self.comment_footer(
+                            &comment.id,
+                            comment.can_edit,
+                            comment.can_delete,
+                            &comment.reactions,
+                            true,
+                            cx,
+                        )),
+                )
         });
         let go = Button::new(("go-to-thread", i))
             .ghost()
@@ -723,6 +744,16 @@ impl DiffView {
                 _ => None,
             };
             let limited = commit.as_ref().is_some_and(|c| shown.contains(c));
+            let comment = match &item.event {
+                Event::Comment {
+                    id,
+                    can_edit,
+                    can_delete,
+                    reactions,
+                    ..
+                } => Some((id.clone(), *can_edit, *can_delete, reactions.clone())),
+                _ => None,
+            };
             let pushed = match &item.event {
                 Event::ForcePushed {
                     before: Some(before),
@@ -795,10 +826,21 @@ impl DiffView {
                         ),
                 )
                 .children(item.body().map(|body| {
-                    div().pl(px(26.)).child(crate::chrome::web_links(
+                    let shown = crate::chrome::web_links(
                         TextView::markdown(("timeline", i), body.to_owned()),
                         self.pull.as_ref().map(|p| p.url.clone()),
-                    ))
+                    )
+                    .into_any_element();
+                    let shown = match &comment {
+                        Some((id, ..)) => self.comment_body(id, true, shown, cx),
+                        None => shown,
+                    };
+                    div().pl(px(26.)).child(shown)
+                }))
+                .children(comment.map(|(id, can_edit, can_delete, reactions)| {
+                    div()
+                        .pl(px(26.))
+                        .child(self.comment_footer(&id, can_edit, can_delete, &reactions, true, cx))
                 }))
                 .children(quote.map(|q| h_flex().pl(px(20.)).child(q)))
         });
