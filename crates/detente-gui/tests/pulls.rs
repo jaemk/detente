@@ -1020,6 +1020,10 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
         )
     };
 
+    // The header says who asked for changes, beside the state; no one approved.
+    assert!(vcx.debug_bounds("reviews-changes_requested").is_some());
+    assert!(vcx.debug_bounds("reviews-approved").is_none());
+
     // Only what the state allows.
     assert_eq!(
         act(vcx, PullAction::Ready),
@@ -1078,6 +1082,7 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
         pull.reviewers.into_iter().map(|r| r.state).collect()
     });
     assert_eq!(states, [None, None], "bob shows as requested");
+    assert!(vcx.debug_bounds("reviews-changes_requested").is_none());
     assert_eq!(last(&sent).1, json!({"pull": "PR_12", "user": "U_bob"}));
 
     // Checking out switches the work tree to the head branch.

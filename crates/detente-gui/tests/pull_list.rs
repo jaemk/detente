@@ -5,7 +5,7 @@ use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::{Client, Event, Item, Open, PullSummary};
+use detente_core::github::{Client, Event, Item, Open, PullSummary, Reviews};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
@@ -49,11 +49,14 @@ fn rows_name_the_pull_request() {
         draft: true,
         updated_at: String::new(),
         url: "u".into(),
+        reviews: Reviews::default(),
     };
     assert_eq!(row_label(&pull), "#12 Fix (me) draft");
     pull.author = None;
     pull.draft = false;
     assert_eq!(row_label(&pull), "#12 Fix");
+    pull.reviews.approved = 2;
+    assert_eq!(row_label(&pull), "#12 Fix 2 approved");
 }
 
 #[gpui::test]
@@ -377,8 +380,16 @@ fn search_results_name_labels_comments_and_state() {
         comments: 2,
         updated_at: String::new(),
         url: "u".into(),
+        reviews: Reviews::default(),
     };
     assert_eq!(item_label(&item), "#4 Crash (ann) [bug] [ui] 2 comments");
+    item.reviews.changes_requested = 1;
+    let label = item_label(&item);
+    assert!(
+        label.ends_with("2 comments 1 requesting changes"),
+        "{label}"
+    );
+    item.reviews = Reviews::default();
     item.state = "merged".into();
     item.draft = true;
     item.labels.clear();

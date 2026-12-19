@@ -22,9 +22,10 @@ review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 `DETENTE_RECENT` names) (`detente_core::recent`). In the window, secondary-alt-p lists the same
 three groups in the side panel for the repository of the focused pane's view (else the first
 view's), read off the UI thread, with refresh and close icon buttons, each group headed by its
-count, and each row its state icon and title over its number and author (a search result adds
-its comment count and labels as chips; the recently viewed have a muted icon, their state
-unread); the tabs are one segmented control and the search box has a search icon; choosing one reads it, fetches its
+count, and each row its state icon and title over its number, author, and how many approve (a
+green check) and ask for changes (a red cross) by each reviewer's latest review that does either
+(`detente_core::github::Reviews`; a search result adds its comment count and labels as chips;
+the recently viewed have a muted icon, their state and reviews unread); the tabs are one segmented control and the search box has a search icon; choosing one reads it, fetches its
 commits, records it as viewed, and shows it in the focused pane, and a failure shows in the
 panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`). While it
 opens, its row is selected and a line says what it does and for how long (`opening #N: reading
@@ -90,7 +91,10 @@ labels, reviewers (latest review state, or requested), the head commit's checks,
 of the timeline (commits, force-pushes, submitted reviews, comments, review requests, labels,
 closing, reopening, merging, draft changes, renames, and dismissals) are read with the pull
 request (`detente_core::github::TimelineItem`, with a one-line `summary`). The header shows
-the state as a chip with its icon, the branches as chips, and icon buttons with tooltips:
+the state as a chip with its icon, then a chip for who approved and one for who requested
+changes (an icon and up to 2 reviewers' avatars and logins, the rest counted and named in the
+tooltip; an approval or request for changes stands when its reviewer only comments after it,
+`DiffView::review_chips`), the branches as chips, and icon buttons with tooltips:
 Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Actions
 (REVIEW-1) and Review. A check with a page opens it in the browser when clicked (its run and
 logs). A reviewer who reviewed has a button requesting their review again

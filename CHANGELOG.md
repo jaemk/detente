@@ -11,6 +11,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In a diff, a `+` beside the line numbers of the row under the mouse, and of a selection's last row, opens the new comment box on the selection, or on that row. Clicking or dragging over line numbers selects whole rows, and the numbers of every row a selection touches are filled.
 
 - `f6` and `shift-f6` (`] t` and `[ t` in vim mode, Go > Next Comment), or the arrows by the pull request header's thread count, go to the next and previous unresolved comment, across files.
+- The pull request header says who approved and who requested changes, beside the state, and the pull request lists (`detente review` and `list_pull_requests` too) say how many did. `PullSummary` and `Item` carry `reviews`. An approval stands when its reviewer only comments after it.
 - A diff's heading has arrows to the previous and next change, and says which one the cursor is in.
 
 ### Changed

@@ -514,6 +514,76 @@ impl DiffView {
             .on_click(cx.listener(move |this, _, window, cx| this.show_threads(!open, window, cx)))
     }
 
+    /// Who approved the pull request, and who requested changes, as chips for the header beside
+    /// its state: up to 2 are named, and the tooltip names all. A click shows the conversation,
+    /// which lists the reviewers.
+    pub(super) fn review_chips(
+        &self,
+        pull: &PullRequest,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        [
+            (
+                "approved",
+                "Approved by",
+                IconName::CircleCheck,
+                theme.success,
+            ),
+            (
+                "changes_requested",
+                "Changes requested by",
+                IconName::CircleX,
+                theme.red,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(state, what, icon, color)| {
+            let names: Vec<&str> = (pull.reviewers.iter())
+                .filter(|r| r.state.as_deref() == Some(state))
+                .map(|r| r.name.as_str())
+                .collect();
+            if names.is_empty() {
+                return None;
+            }
+            let more = names.len().saturating_sub(2);
+            let tooltip = SharedString::from(format!("{what} {}", names.join(", ")));
+            let people = names.iter().take(2).map(|name| {
+                // The login alone: the tooltip has the display name.
+                let login = name.split(" (").next().unwrap_or(name).to_owned();
+                h_flex()
+                    .gap_1()
+                    .child(crate::chrome::avatar(name))
+                    .child(login)
+            });
+            Some(
+                h_flex()
+                    .id(state)
+                    .debug_selector(move || format!("reviews-{state}"))
+                    .flex_none()
+                    .gap_1()
+                    .px(px(6.))
+                    .py(px(1.))
+                    .rounded_full()
+                    .bg(color.opacity(0.15))
+                    .text_color(color)
+                    .text_xs()
+                    .cursor_pointer()
+                    .child(Icon::from(icon).xsmall())
+                    .children(people)
+                    .children((more > 0).then(|| format!("+{more}")))
+                    .tooltip(move |window, cx| {
+                        gpui::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                    })
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.show_conversation(true, window, cx)),
+                    )
+                    .into_any_element(),
+            )
+        })
+        .collect()
+    }
+
     /// The header's arrows to the previous and next unresolved comment, when there is one.
     pub(super) fn comment_arrows(
         &self,

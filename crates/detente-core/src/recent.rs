@@ -67,6 +67,7 @@ pub fn record(path: &Path, pull: &PullRequest) -> Result<(), String> {
                 draft: pull.draft,
                 updated_at: String::new(),
                 url: pull.url.clone(),
+                reviews: Default::default(),
             },
         },
     )
@@ -216,6 +217,7 @@ mod tests {
                 draft: false,
                 updated_at: String::new(),
                 url: "u".into(),
+                reviews: Default::default(),
             },
         }
     }

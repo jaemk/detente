@@ -19,8 +19,9 @@ pub struct Label {
 pub struct Reviewer {
     /// A login, or a team's name.
     pub name: String,
-    /// The latest review's state (`approved`, `changes_requested`, `commented`, `dismissed`),
-    /// or `None` while their review is requested.
+    /// The state of their latest review that approves or asks for changes, else of their latest
+    /// (`approved`, `changes_requested`, `commented`, `dismissed`), or `None` while their review
+    /// is requested.
     pub state: Option<String>,
     /// A user's node id, to request their review again; `None` for a team.
     #[serde(default)]
@@ -170,6 +171,7 @@ pub(super) const OVERVIEW_FIELDS: &str = "
       labels(first: 100) { nodes { name color } }
       reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { id login name } ... on Team { name } } } }
       latestReviews(first: 100) { nodes { author { login ... on User { id name } } state } }
+      latestOpinionatedReviews(first: 100) { nodes { author { login } state } }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
         pageInfo { hasNextPage endCursor }
         nodes { __typename
@@ -264,12 +266,19 @@ pub(super) fn labels(node: &Value) -> Vec<Label> {
         .collect()
 }
 
-/// Reviewers with a latest review, then those requested.
+/// Reviewers with a latest review, then those requested. An approval or a request for changes
+/// stands when its reviewer only comments after it.
 pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
+    let standing = |author: &Value| {
+        nodes(&node["latestOpinionatedReviews"])
+            .find(|r| r["author"]["login"] == author["login"])
+            .and_then(|r| lower(&r["state"]))
+            .filter(|state| state == "approved" || state == "changes_requested")
+    };
     let reviewed = nodes(&node["latestReviews"]).filter_map(|r| {
         Some(Reviewer {
             name: handle(&r["author"])?,
-            state: lower(&r["state"]),
+            state: standing(&r["author"]).or(lower(&r["state"])),
             user_id: r["author"]["id"].as_str().map(str::to_owned),
         })
     });
