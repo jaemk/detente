@@ -279,6 +279,8 @@ pub struct Workspace {
     pub issue_drafts: HashMap<(std::path::PathBuf, u64), String>,
     /// The comment being edited and its unsaved text on issues shown before, by the same.
     pub issue_edits: HashMap<(std::path::PathBuf, u64), (String, String)>,
+    /// The pull requests being written and not opened yet, by work tree.
+    pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
     pub(crate) next_proposal: u64,
@@ -382,6 +384,7 @@ impl Workspace {
             notice: None,
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
+            new_pulls: HashMap::new(),
             proposals: Vec::new(),
             next_proposal: 1,
             focus: None,
@@ -744,6 +747,7 @@ impl Workspace {
             .iter()
             .any(|p| p.tabs.iter().any(|t| t.view.modified(cx)))
             || self.has_unposted(cx)
+            || self.new_pulls.values().any(|form| form.written(cx))
     }
 
     /// The panes, depth first.
@@ -3752,6 +3756,16 @@ impl Render for Workspace {
                     Err(error) => this.tell(error, cx),
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::NewPull, window, cx| {
+                if let Err(error) = this.start_new_pull(window, cx) {
+                    this.tell(error, cx);
+                }
+            }))
+            .on_action(cx.listener(
+                |this, chosen: &crate::new_pull::SetNewPullBase, window, cx| {
+                    this.set_new_pull_base(&chosen.name, window, cx)
+                },
+            ))
             .on_action(cx.listener(|this, _: &crate::OpenInGitHub, _, cx| {
                 match this.github_link(cx) {
                     Ok(link) => {

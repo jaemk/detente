@@ -157,7 +157,7 @@ impl Workspace {
     }
 
     /// Highlights the entry in effect, so the keys move from it.
-    fn palette_choose_in_use(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn palette_choose_in_use(&mut self, cx: &mut Context<Self>) {
         if let Some(palette) = self.palette.as_mut()
             && let Some(at) = palette.entries.iter().position(|e| e.keys.is_some())
         {
