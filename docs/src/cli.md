@@ -59,4 +59,4 @@ Works on the [settings file](settings.md). `show` (the default) prints it and ex
 | `DETENTE_CONFIG` | the [settings](settings.md) file to use |
 | `DETENTE_SOCKET` | the socket the app listens on and commands connect to, over the setting [`socket`](settings.md#socket) |
 | `DETENTE_SESSION` | the session name `detente agent` calls as, when there is no `--session` |
-| `DETENTE_RECENT` | the file of recently viewed pull requests (default `$XDG_STATE_HOME/detente/recent.json`); recently shown repositories are kept in `folders.json` beside it, and the last window's size, place, and panel widths in `layout.json` |
+| `DETENTE_RECENT` | the file of recently viewed pull requests (default `$XDG_STATE_HOME/detente/recent.json`); recently shown repositories are kept in `folders.json` beside it, and the last window's size, place, and panel widths in `layout.json`, and copies of the last 100 pull requests read in `pulls/` |

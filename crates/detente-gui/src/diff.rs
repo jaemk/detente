@@ -48,7 +48,8 @@ mod tree;
 
 pub use actions::{PullAction, checkout_branch};
 pub use find::{FIND_CONTEXT, FindState, find_in};
-pub use opening::Opening;
+pub(crate) use opening::keep_copy;
+pub use opening::{Opening, PullCopies};
 pub use pull::PullViewState;
 pub use review::{new_thread, shown_body};
 pub use tree::ListRow;
@@ -768,6 +769,7 @@ impl DiffView {
                     .as_ref()
                     .map_or(&this.base, |(base, _)| base);
                 remember(this.repo.root(), pull, base, cx);
+                keep_copy(pull, base, cx);
             }
         })
         .detach();

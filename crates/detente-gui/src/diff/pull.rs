@@ -331,8 +331,9 @@ impl DiffView {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
+                // Said so that it holds when a copy of it shows next.
                 let what = match self.pr.opening {
-                    Some(_) => "open the pull request",
+                    Some(_) => "read the pull request",
                     None => "refresh",
                 };
                 self.pr.sync_error = Some(format!("could not {what}: {error}"));
@@ -405,6 +406,9 @@ impl DiffView {
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.pr.panel_threads.retain(|id| ids.contains(id));
+        if let Some(pull) = &self.pull {
+            keep_copy(pull, &self.base, cx);
+        }
         match self.pr.opening.take() {
             Some(_) => self.show_read(read, window, cx),
             None => self.reload_with(read.files, window, cx),

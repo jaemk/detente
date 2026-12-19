@@ -29,5 +29,6 @@ pub mod palette;
 pub mod patch;
 pub mod recent;
 pub mod resolution;
+pub mod saved;
 pub mod settings;
 pub mod vim;
