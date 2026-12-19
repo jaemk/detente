@@ -9,7 +9,7 @@ use gpui::{App, AppContext, Context, Task, Window};
 
 use crate::workspace::Workspace;
 
-/// The repositories shown lately, most recent first, for the empty pane, and the file they are
+/// The repositories shown lately, most recent first, for the welcome page, and the file they are
 /// kept in. Only the app loads and keeps them (`init_recent`); in tests there are none unless a
 /// test sets them.
 #[derive(Default, Clone)]
@@ -20,7 +20,7 @@ pub struct RecentFolders {
 
 impl gpui::Global for RecentFolders {}
 
-/// How many recent folders the empty pane lists.
+/// How many recent folders the welcome page lists.
 pub const RECENT_SHOWN: usize = 5;
 
 /// Loads the recent folders from their file (`detente_core::recent::folders_path`).
@@ -165,7 +165,7 @@ impl Workspace {
             crate::Start::Workspace(repo, file) => {
                 self.open_repository(repo, file, window, cx).err()
             }
-            crate::Start::Message(message) => Some(message),
+            crate::Start::Welcome(why) => why,
             crate::Start::Conflicts(session, repo) => {
                 record_recent(repo.root(), cx);
                 self.open_conflicts(session, Some(repo), window, cx).err()

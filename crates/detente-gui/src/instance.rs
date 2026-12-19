@@ -387,7 +387,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             Err("language server questions run only through the app's socket".into())
         }
         Command::Start { path } => {
-            let opening = crate::Start::for_path(&path).open(cx);
+            let opening = crate::Start::new(path.as_deref()).open(cx);
             cx.spawn(async move |cx| match opening.await {
                 Ok(()) => cx.update(|cx| cx.activate(true)),
                 Err(error) => log::error!("could not open a window: {error:#}"),

@@ -47,7 +47,7 @@ use detente_core::git::Repo;
 use detente_core::resolution::Session;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, KeyBinding, Menu, MenuItem, QuitMode, SharedString,
-    Task, TitlebarOptions, Window, WindowOptions, actions, div, prelude::*, px, size,
+    Task, TitlebarOptions, Window, WindowOptions, actions, prelude::*, px, size,
 };
 
 actions!(
@@ -362,7 +362,7 @@ pub struct RevealInFileManager {
     pub path: std::path::PathBuf,
 }
 
-/// Open a file or folder as `detente PATH` does: the empty pane's recent folders.
+/// Open a file or folder as `detente PATH` does: the welcome page's recent folders.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct OpenPath {
@@ -830,22 +830,6 @@ pub const SECONDARY: &str = if cfg!(target_os = "macos") {
     "ctrl"
 };
 
-/// A window showing only a message: no conflicts to resolve, or why none could be read.
-pub struct Home {
-    pub message: SharedString,
-}
-
-impl Render for Home {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .child(self.message.clone())
-    }
-}
-
 /// The app's menus (WORKSP-1): the platform shows them where it has a menu bar (macOS), with
 /// each item's key from [`key_bindings`]. The first is the app's own menu.
 pub fn menus(cx: &App) -> Vec<Menu> {
@@ -1282,10 +1266,16 @@ pub fn serve() -> anyhow::Result<()> {
 pub enum Start {
     Conflicts(Session, Repo),
     Workspace(Repo, Option<std::path::PathBuf>),
-    Message(String),
+    /// The welcome page (WORKSP-14), with why the path asked for could not be opened.
+    Welcome(Option<String>),
 }
 
 impl Start {
+    /// [`Start::for_path`], or the welcome page without a path.
+    pub fn new(path: Option<&Path>) -> Self {
+        path.map_or(Start::Welcome(None), Start::for_path)
+    }
+
     pub fn for_path(path: &Path) -> Self {
         let (dir, file) = match path.parent() {
             Some(parent) if path.is_file() => (parent, Some(path)),
@@ -1298,9 +1288,13 @@ impl Start {
             dir
         };
         match Repo::discover(dir) {
-            Err(error) => Start::Message(error.to_string()),
+            Err(_) if Repo::is_outside(dir) => Start::Welcome(Some(format!(
+                "{} is not in a git repository",
+                start::home_relative(path)
+            ))),
+            Err(error) => Start::Welcome(Some(error.to_string())),
             Ok(repo) => match Session::load(&repo) {
-                Err(error) => Start::Message(error.to_string()),
+                Err(error) => Start::Welcome(Some(error.to_string())),
                 Ok(session) if session.files.is_empty() && session.other.is_empty() => {
                     let file = file.and_then(|file| start::within(&repo, file));
                     Start::Workspace(repo, file)
@@ -1322,20 +1316,24 @@ impl Start {
                 let opening = start::open_window(repo, file, cx);
                 cx.spawn(async move |_| opening.await.map_err(anyhow::Error::msg))
             }
-            Start::Message(message) => {
-                let opening = open_window("detente", cx, |_, _| Home {
-                    message: message.into(),
+            Start::Welcome(notice) => cx.spawn(async move |cx| {
+                let target = (instance::new_window(cx).await).map_err(anyhow::Error::msg)?;
+                cx.update(|cx| {
+                    target.workspace.update(cx, |ws, cx| {
+                        ws.notice = notice;
+                        cx.notify();
+                    })
                 });
-                cx.spawn(async move |_| opening.await.map(drop))
-            }
+                Ok(())
+            }),
         }
     }
 }
 
 /// Runs the app on the repository containing `path` (a directory, or a file to show) until its
-/// window is closed.
-pub fn run(path: &Path) {
-    let start = Start::for_path(path);
+/// window is closed; without a path, on the welcome page.
+pub fn run(path: Option<&Path>) {
+    let start = Start::new(path);
     application().run(move |cx| {
         init(cx);
         watch_settings(cx);

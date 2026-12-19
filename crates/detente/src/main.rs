@@ -1461,10 +1461,14 @@ fn serve() -> ExitCode {
 #[cfg(feature = "gui")]
 fn open_gui(path: Option<PathBuf>) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let dir = path.map_or_else(|| cwd.clone(), |path| cwd.join(path));
+    // Started plainly outside a repository (e.g. from its icon), it opens the welcome page.
+    let path = match path {
+        Some(path) => Some(cwd.join(path)),
+        None => (!detente_core::git::Repo::is_outside(&cwd)).then_some(cwd),
+    };
     // An app already running opens the window, and this returns (CLI-1).
     #[cfg(unix)]
-    if let Some(result) = hand_off(&dir) {
+    if let Some(result) = hand_off(path.clone()) {
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -1473,18 +1477,18 @@ fn open_gui(path: Option<PathBuf>) -> ExitCode {
             }
         };
     }
-    detente_gui::run(&dir);
+    detente_gui::run(path.as_deref());
     ExitCode::SUCCESS
 }
 
-/// Asks the app serving the socket to open `dir`; `None` when no app answers.
+/// Asks the app serving the socket to open `path`, or the welcome page without one; `None` when
+/// no app answers.
 #[cfg(all(unix, feature = "gui"))]
-fn hand_off(dir: &std::path::Path) -> Option<Result<(), String>> {
+fn hand_off(path: Option<PathBuf>) -> Option<Result<(), String>> {
     use detente_core::command::{Command, Target};
     use detente_core::ipc::{self, Client};
 
     let mut client = Client::connect(&ipc::socket_path().ok()?).ok()?;
-    let path = dir.to_path_buf();
     Some(
         match client.call(Target::Focused, Command::Start { path }) {
             Ok(Ok(_)) => Ok(()),

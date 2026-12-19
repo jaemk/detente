@@ -46,6 +46,8 @@ gpui::assets::icon_assets!(
         GitCompare,
         GitPullRequest,
         Space,
+        Settings,
+        BookOpen,
         X
     ]
 );
@@ -146,6 +148,8 @@ mod tests {
             IconName::X,
             IconName::Space,
             IconName::ArrowUp,
+            IconName::Settings,
+            IconName::BookOpen,
         ];
         for icon in drawn {
             let path = icon.path();
