@@ -879,6 +879,7 @@ impl Workspace {
                                 .child(item.comments.to_string()),
                         )
                     })
+                    .children(crate::chrome::checks_mark(item.checks_state.as_deref(), cx))
                     .children(crate::chrome::review_counts(item.reviews, cx))
                     .children(
                         item.labels
@@ -967,6 +968,7 @@ impl Workspace {
                             .clone()
                             .map(|a| div().min_w_0().truncate().child(a)),
                     )
+                    .children(crate::chrome::checks_mark(pull.checks_state.as_deref(), cx))
                     .children(crate::chrome::review_counts(pull.reviews, cx))
                     .when(pull.draft, |d| d.child(crate::chrome::chip("draft", muted)));
                 entry(
@@ -1202,19 +1204,10 @@ pub fn item_label(item: &Item) -> String {
     item.line()
 }
 
-/// A pull request's line in the list: `#N TITLE (AUTHOR)`, with its reviews and `draft` marked.
+/// A pull request's line in the list: `#N TITLE (AUTHOR)`, with its reviews, checks, and
+/// `draft` marked.
 pub fn row_label(pull: &PullSummary) -> String {
-    let mut label = format!("#{} {}", pull.number, pull.title);
-    if let Some(author) = &pull.author {
-        label.push_str(&format!(" ({author})"));
-    }
-    if !pull.reviews.is_none() {
-        label.push_str(&format!(" {}", pull.reviews.text()));
-    }
-    if pull.draft {
-        label.push_str(" draft");
-    }
-    label
+    pull.line()
 }
 
 /// Whether search `id` was replaced by another, or its list closed.

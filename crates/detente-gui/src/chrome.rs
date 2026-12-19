@@ -178,6 +178,33 @@ pub fn review_counts(reviews: Reviews, cx: &App) -> Option<impl IntoElement + us
     })
 }
 
+/// The icon of a listed pull request's combined check state: a check, a cross, or a clock while
+/// they run, saying which in a tooltip. `None` when it has no checks.
+pub fn checks_mark(state: Option<&str>, cx: &App) -> Option<impl IntoElement + use<>> {
+    let theme = cx.theme();
+    let state = state?;
+    let (icon, color) = match state {
+        "success" => (IconName::Check, theme.success),
+        "failure" | "error" => (IconName::X, theme.red),
+        _ => (IconName::Clock, theme.warning),
+    };
+    let text = match detente_core::github::checks_text(state) {
+        "checks pass" => "Checks pass",
+        "checks fail" => "Checks fail",
+        _ => "Checks are running",
+    };
+    Some(
+        div()
+            .id("checks")
+            .debug_selector(|| "checks".into())
+            .flex_none()
+            .child(Icon::from(icon).xsmall().text_color(color))
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(text).build(window, cx)
+            }),
+    )
+}
+
 /// A round badge with the first letter of `name`, in a color that name always gets.
 pub fn avatar(name: &str) -> impl IntoElement + use<> {
     let hue = name.bytes().fold(0u32, |hash, b| {

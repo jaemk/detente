@@ -22,8 +22,10 @@ review` or `open_pr`, open or not, latest first. The latest 50 are kept in
 `DETENTE_RECENT` names) (`detente_core::recent`). In the window, secondary-alt-p lists the same
 three groups in the side panel for the repository of the focused pane's view (else the first
 view's), read off the UI thread, with refresh and close icon buttons, each group headed by its
-count, and each row its state icon and title over its number, author, and how many approve (a
-green check) and ask for changes (a red cross) by each reviewer's latest review that does either
+count, and each row its state icon and title over its number, author, the combined state of its
+checks (a check, a cross, or a clock while they run, `checks_state`; left out when it has none or
+the token may not read them), and how many approve (a green check in a circle) and ask for
+changes (a red cross in one) by each reviewer's latest review that does either
 (`detente_core::github::Reviews`; a search result adds its comment count and labels as chips;
 the recently viewed have a muted icon, their state and reviews unread). How long ago it was last
 updated is at the right of its title (`3d`; the day in the tooltip; not for the recently

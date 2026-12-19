@@ -51,6 +51,7 @@ fn rows_name_the_pull_request() {
         updated_at: String::new(),
         url: "u".into(),
         reviews: Reviews::default(),
+        checks_state: None,
     };
     assert_eq!(row_label(&pull), "#12 Fix (me) draft");
     pull.author = None;
@@ -58,6 +59,8 @@ fn rows_name_the_pull_request() {
     assert_eq!(row_label(&pull), "#12 Fix");
     pull.reviews.approved = 2;
     assert_eq!(row_label(&pull), "#12 Fix 2 approved");
+    pull.checks_state = Some("success".into());
+    assert_eq!(row_label(&pull), "#12 Fix 2 approved, checks pass");
 }
 
 #[gpui::test]
@@ -177,6 +180,8 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
                         "requested": {"nodes": [{}, {
                             "number": 12, "title": "Fix", "url": "u", "isDraft": false,
                             "updatedAt": "t", "author": {"login": "them"},
+                            "commits": {"nodes": [{"commit": {
+                                "statusCheckRollup": {"state": "PENDING"}}}]},
                         }]},
                         "mine": {"nodes": []},
                     }})
@@ -284,6 +289,10 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
             (vec![], None),
             None
         )
+    );
+    assert!(
+        vcx.debug_bounds("checks").is_some(),
+        "its row says how its checks are"
     );
 
     // It shows at once with what the list has of it, its conversation in front.
@@ -745,6 +754,7 @@ fn search_results_name_labels_comments_and_state() {
         updated_at: String::new(),
         url: "u".into(),
         reviews: Reviews::default(),
+        checks_state: None,
     };
     assert_eq!(item_label(&item), "#4 Crash (ann) [bug] [ui] 2 comments");
     item.reviews.changes_requested = 1;

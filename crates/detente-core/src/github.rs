@@ -328,6 +328,33 @@ impl Reviews {
     }
 }
 
+/// The fields [`timeline::checks`] reads a listed pull request's combined check state from.
+const CHECKS_STATE_FIELDS: &str =
+    "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+
+/// What combined check state `state` ([`PullRequest::checks_state`]) says of the checks:
+/// `checks pass`, `checks fail`, or `checks running`.
+pub fn checks_text(state: &str) -> &'static str {
+    match state {
+        "success" => "checks pass",
+        "failure" | "error" => "checks fail",
+        _ => "checks running",
+    }
+}
+
+/// The reviews and checks of a listed pull request as the end of its line, e.g.
+/// ` 2 approved, checks fail`; empty with neither.
+fn standing(reviews: &Reviews, checks: Option<&str>) -> String {
+    let reviews = (!reviews.is_none()).then(|| reviews.text());
+    let parts: Vec<String> = (reviews.into_iter())
+        .chain(checks.map(|state| checks_text(state).to_owned()))
+        .collect();
+    match parts.is_empty() {
+        true => String::new(),
+        false => format!(" {}", parts.join(", ")),
+    }
+}
+
 /// A pull request in a list (REVIEW-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullSummary {
@@ -342,6 +369,25 @@ pub struct PullSummary {
     /// None in the recently viewed.
     #[serde(default, skip_serializing_if = "Reviews::is_none")]
     pub reviews: Reviews,
+    /// As [`PullRequest::checks_state`]; `None` without checks and in the recently viewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_state: Option<String>,
+}
+
+impl PullSummary {
+    /// The pull request as a line: `#N TITLE (AUTHOR)`, then its reviews and checks
+    /// (`2 approved, checks pass`), and `draft` when so.
+    pub fn line(&self) -> String {
+        let mut line = format!("#{} {}", self.number, self.title);
+        if let Some(author) = &self.author {
+            line.push_str(&format!(" ({author})"));
+        }
+        line.push_str(&standing(&self.reviews, self.checks_state.as_deref()));
+        if self.draft {
+            line.push_str(" draft");
+        }
+        line
+    }
 }
 
 /// The open pull requests of a repository the viewer has to do with.
@@ -357,8 +403,8 @@ pub struct PullLists {
 }
 
 impl PullLists {
-    /// The lists as text: a heading for each, then `#N TITLE (AUTHOR)` lines with their reviews
-    /// (`2 approved`) and `draft` marked, or `none`.
+    /// The lists as text: a heading for each, then a [`PullSummary::line`] for each pull
+    /// request, or `none`.
     pub fn text(&self) -> String {
         let mut out = String::new();
         for (heading, pulls) in [
@@ -375,17 +421,7 @@ impl PullLists {
                 out.push_str("  none\n");
             }
             for pull in pulls {
-                out.push_str(&format!("  #{} {}", pull.number, pull.title));
-                if let Some(author) = &pull.author {
-                    out.push_str(&format!(" ({author})"));
-                }
-                if !pull.reviews.is_none() {
-                    out.push_str(&format!(" {}", pull.reviews.text()));
-                }
-                if pull.draft {
-                    out.push_str(" draft");
-                }
-                out.push('\n');
+                out.push_str(&format!("  {}\n", pull.line()));
             }
         }
         out
@@ -451,11 +487,15 @@ pub struct Item {
     /// None on an issue.
     #[serde(default, skip_serializing_if = "Reviews::is_none")]
     pub reviews: Reviews,
+    /// As [`PullRequest::checks_state`]; `None` without checks and on an issue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_state: Option<String>,
 }
 
 impl Item {
     /// The item as a line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment
-    /// count, its reviews (`2 approved`), and `closed`, `merged`, or `draft` when so.
+    /// count, its reviews and checks (`2 approved, checks pass`), and `closed`, `merged`, or
+    /// `draft` when so.
     pub fn line(&self) -> String {
         let mut line = format!("#{} {}", self.number, self.title);
         if let Some(author) = &self.author {
@@ -467,9 +507,7 @@ impl Item {
         if self.comments > 0 {
             line.push_str(&format!(" {} comments", self.comments));
         }
-        if !self.reviews.is_none() {
-            line.push_str(&format!(" {}", self.reviews.text()));
-        }
+        line.push_str(&standing(&self.reviews, self.checks_state.as_deref()));
         if self.state != "open" {
             line.push_str(&format!(" {}", self.state));
         }
@@ -1264,6 +1302,9 @@ fn side(side: Side) -> &'static str {
 /// Fields a pull request is read without when the token may not read them, or a field in them.
 const UNREADABLE: &[&str] = &["requestedReviewer", "checkSuite"];
 
+/// Fields pull requests are listed without when the token may not read them.
+const UNLISTED: &[&str] = &["statusCheckRollup"];
+
 const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state \
      viewerCanUpdate viewerCanDelete \
      reactionGroups { content viewerHasReacted reactors { totalCount } }";
@@ -1557,17 +1598,18 @@ impl Client {
              requested: search(type: ISSUE, query: $requested, first: 50) {{ nodes {{ ...pull }} }} \
              mine: search(type: ISSUE, query: $mine, first: 50) {{ nodes {{ ...pull }} }} }} \
              fragment pull on PullRequest {{ number title url isDraft updatedAt \
-               author {{ login ... on User {{ name }} }} {} }}",
+               author {{ login ... on User {{ name }} }} {} {CHECKS_STATE_FIELDS} }}",
             Reviews::FIELDS
         );
         let search =
             |filter: &str| format!("repo:{repository} is:pr is:open {filter} sort:updated-desc");
-        let data = self.graphql(
+        let data = self.graphql_skipping(
             &query,
             json!({
                 "requested": search("review-requested:@me"),
                 "mine": search("author:@me"),
             }),
+            UNLISTED,
         )?;
         let list = |key: &str| -> Result<Vec<PullSummary>, String> {
             data[key]["nodes"]
@@ -1587,6 +1629,7 @@ impl Client {
                         updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
                         url: node["url"].as_str().unwrap_or_default().to_owned(),
                         reviews: Reviews::read(node),
+                        checks_state: timeline::checks(node).0,
                     })
                 })
                 .collect()
@@ -1615,7 +1658,7 @@ impl Client {
              pageInfo {{ hasNextPage endCursor }} nodes {{ \
              ... on PullRequest {{ number title url isDraft state updatedAt \
                author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
-               comments {{ totalCount }} {} }} \
+               comments {{ totalCount }} {} {CHECKS_STATE_FIELDS} }} \
              ... on Issue {{ number title url state updatedAt \
                author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
                comments {{ totalCount }} }} }} }} }}",
@@ -1656,9 +1699,10 @@ impl Client {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-        let data = self.graphql(
+        let data = self.graphql_skipping(
             &query,
             json!({ "q": q, "limit": page.limit.clamp(1, 100), "after": page.after }),
+            UNLISTED,
         )?;
         let items = data["search"]["nodes"]
             .as_array()
@@ -1685,6 +1729,7 @@ impl Client {
                     updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
                     url: node["url"].as_str().unwrap_or_default().to_owned(),
                     reviews: Reviews::read(node),
+                    checks_state: timeline::checks(node).0,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -3311,12 +3356,26 @@ mod tests {
                 "isDraft": draft, "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"},
                 "latestOpinionatedReviews": {"nodes": [
                     {"state": "APPROVED"}, {"state": "CHANGES_REQUESTED"}, {"state": "APPROVED"},
-                    {"state": "DISMISSED"}]}})
+                    {"state": "DISMISSED"}]},
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}})
         };
+        let mut unchecked = pull(5, true);
+        unchecked["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = json!(null);
+        // A token that may not read the checks lists the pull requests without them.
+        let path = json!([
+            "mine",
+            "nodes",
+            0,
+            "commits",
+            "nodes",
+            0,
+            "commit",
+            "statusCheckRollup"
+        ]);
         let pages = vec![json!({"data": {
             "requested": {"nodes": [pull(3, false), {}]},
-            "mine": {"nodes": [pull(5, true)]},
-        }})];
+            "mine": {"nodes": [unchecked]},
+        }, "errors": [{"message": "Resource not accessible", "path": path}]})];
         let mut client = Client::new(transport(pages, sent.clone()));
         let repository = Repository {
             owner: "o".into(),
@@ -3336,6 +3395,7 @@ mod tests {
                     approved: 2,
                     changes_requested: 1,
                 },
+                checks_state: Some("failure".into()),
             }]
         );
         assert_eq!(lists.mine.len(), 1);
@@ -3350,7 +3410,7 @@ mod tests {
         );
         assert_eq!(
             lists.text(),
-            "Review requested:\n  #3 T3 (a) 2 approved, 1 requesting changes\n\n\
+            "Review requested:\n  #3 T3 (a) 2 approved, 1 requesting changes, checks fail\n\n\
              Mine:\n  #5 T5 (a) 2 approved, 1 requesting changes draft\n\n\
              Recently viewed:\n  none\n"
         );
@@ -3370,7 +3430,8 @@ mod tests {
             {},
             {"number": 6, "title": "Add", "url": "u6", "state": "MERGED", "isDraft": false,
              "updatedAt": "s", "author": null, "labels": {"nodes": []},
-             "comments": {"totalCount": 0}},
+             "comments": {"totalCount": 0},
+             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}},
         ]}}});
         let mut paged = page.clone();
         paged["data"]["search"]["pageInfo"] = json!({"hasNextPage": true, "endCursor": "c2"});
@@ -3410,9 +3471,10 @@ mod tests {
                 updated_at: "t".into(),
                 url: "u7".into(),
                 reviews: Reviews::default(),
+                checks_state: None,
             }
         );
-        assert_eq!(found[1].state, "merged");
+        assert_eq!(found[1].line(), "#6 Add checks running merged");
         let page = Page {
             limit: 500,
             after: Some("c1".into()),
