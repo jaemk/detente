@@ -1961,6 +1961,7 @@ impl DiffView {
             || written(&self.draft)
             || (self.pr.finishing && written(&self.pr.summary))
             || written(&self.pr.comment)
+            || self.unsaved_edit(cx)
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock

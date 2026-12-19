@@ -207,8 +207,11 @@ Edit, which opens a box holding its text in its place, with Save (or secondary-e
 Cancel: the comment shows the new text once GitHub has it, and when GitHub refuses, the box
 keeps the text and the error is shown. One GitHub lets the user delete (`viewerCanDelete`) has
 Delete, which asks again (Delete it, Keep it); the comment goes once GitHub has deleted it,
-with its thread when it was the only comment (`crates/detente-gui/tests/pulls.rs`). Not yet:
-the same in the issue view.
+with its thread when it was the only comment (`crates/detente-gui/tests/pulls.rs`). An issue's
+comments have the same (`crates/detente-gui/src/comments.rs`), an error showing under its
+comment; an edit not saved is kept for the issue while the window is open
+(`Workspace::issue_edits`) and, as one on a pull request, asked about before closing
+(`crates/detente-gui/tests/pull_list.rs`).
 
 ## REVIEW-5 Conversation panel
 

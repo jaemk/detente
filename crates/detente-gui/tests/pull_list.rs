@@ -1120,6 +1120,293 @@ fn more_results_are_read_a_page_at_a_time(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn issue_comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+
+    // Issue #7's comments on GitHub, as (id, body, whether the user may change it, hearts of
+    // theirs), and whether it refuses changes.
+    type Comments = Vec<(String, String, bool, bool)>;
+    let comments: Comments = vec![
+        ("IC_1".into(), "Same here".into(), false, false),
+        ("IC_2".into(), "Mine".into(), true, false),
+    ];
+    let github = Arc::new(Mutex::new((comments, false)));
+    let state = github.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move || {
+            let state = state.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                let vars = &body["variables"];
+                let mut state = state.lock().unwrap();
+                let (comments, refuse) = &mut *state;
+                if query.contains("labels(first: 100, after") {
+                    return Ok(json!({"data": {"repository": {"labels": {"nodes": []}}}}));
+                }
+                if query.contains("issue(number") {
+                    let nodes: Vec<Value> = comments
+                        .iter()
+                        .map(|(id, text, mine, heart)| {
+                            json!({"__typename": "IssueComment", "id": id, "body": text,
+                                "createdAt": "2026-12-02T00:00:00Z", "url": "c",
+                                "author": {"login": "bob"},
+                                "viewerCanUpdate": mine, "viewerCanDelete": mine,
+                                "reactionGroups": [{"content": "HEART",
+                                    "viewerHasReacted": heart,
+                                    "reactors": {"totalCount": 1 + u64::from(*heart)}}]})
+                        })
+                        .collect();
+                    return Ok(json!({"data": {"repository": {"issue": {
+                        "id": "I_7", "number": 7, "title": "Crash", "body": "", "url": "u7",
+                        "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z",
+                        "author": {"login": "ann"}, "labels": {"nodes": []},
+                        "assignees": {"nodes": []},
+                        "comments": {"pageInfo": {"hasNextPage": false}, "nodes": nodes},
+                    }}}}));
+                }
+                if !query.contains("mutation") {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                }
+                if *refuse {
+                    return Err("no".into());
+                }
+                let id = (vars["id"].as_str().or(vars["subject"].as_str())).unwrap();
+                if query.contains("deleteIssueComment(") {
+                    comments.retain(|c| c.0 != id);
+                    return Ok(json!({"data": {}}));
+                }
+                let comment = comments.iter_mut().find(|c| c.0 == id).unwrap();
+                if query.contains("updateIssueComment(") {
+                    comment.1 = vars["body"].as_str().unwrap().to_owned();
+                } else {
+                    assert_eq!(vars["content"], "HEART");
+                    comment.3 = query.contains("addReaction(");
+                }
+                Ok(json!({"data": {}}))
+            })))
+        })))
+    });
+
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+
+    // The comments as shown: body, and the hearts with whether one is the user's.
+    let shown = |vcx: &mut VisualTestContext| -> Vec<(String, u64, bool)> {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let issue = list.issue.as_ref().unwrap().issue.as_ref().unwrap();
+            let comments = issue.comments.iter().filter_map(|c| match &c.event {
+                Event::Comment {
+                    body, reactions, ..
+                } => {
+                    let heart = reactions.iter().find(|r| r.content == "heart");
+                    let (count, viewer) = heart.map_or((0, false), |r| (r.count, r.viewer));
+                    Some((body.clone(), count, viewer))
+                }
+                _ => None,
+            });
+            comments.collect()
+        })
+    };
+    // The comment being edited, the text in its box, and the error shown under a comment.
+    let open = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let issue = list.issue.as_ref().unwrap();
+            (
+                issue.editing.clone(),
+                issue.edit.read(cx).value().to_string(),
+                issue.comment_error.clone(),
+            )
+        })
+    };
+    let edit = |vcx: &mut VisualTestContext, id: Option<&str>| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.edit_issue_comment(id, window, cx));
+        });
+    };
+    let type_edit = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let edit = list.issue.as_ref().unwrap().edit.clone();
+            edit.update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+        });
+    };
+    let save = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.save_issue_edit(window, cx)));
+    };
+    let react = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.react_to_issue_comment("IC_1", "heart", window, cx)
+            });
+        });
+    };
+    let delete = |vcx: &mut VisualTestContext, id: &str| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.delete_issue_comment(id, window, cx));
+        });
+        vcx.run_until_parked();
+    };
+    let reread = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.read_issue(cx)));
+    };
+    let unsaved = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).has_unsaved(cx));
+    let refuse = |on: bool| github.lock().unwrap().1 = on;
+    let same = ("Same here".to_owned(), 1, false);
+    assert_eq!(shown(vcx), [same.clone(), ("Mine".into(), 1, false)]);
+
+    // A reaction shows at once, and goes back when GitHub refuses, saying so under the comment.
+    react(vcx);
+    assert_eq!(shown(vcx)[0], ("Same here".into(), 2, true));
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx)[0], ("Same here".into(), 2, true));
+    refuse(true);
+    react(vcx);
+    assert_eq!(shown(vcx)[0], same);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx)[0], ("Same here".into(), 2, true));
+    let error = |what: &str| Some(("IC_1".to_owned(), format!("could not {what}: no")));
+    assert_eq!(open(vcx).2, error("take the reaction away"));
+    refuse(false);
+    react(vcx);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx)[0], same);
+    assert_eq!(open(vcx).2, None);
+
+    // Only the user's own comments are edited and deleted.
+    edit(vcx, Some("IC_1"));
+    assert_eq!(open(vcx).0, None);
+    delete(vcx, "IC_1");
+    assert_eq!(shown(vcx).len(), 2);
+
+    // An edit refused keeps its box; one taken closes it.
+    edit(vcx, Some("IC_2"));
+    assert_eq!(open(vcx), (Some("IC_2".into()), "Mine".into(), None));
+    assert!(!unsaved(vcx), "nothing typed");
+    type_edit(vcx, " ");
+    save(vcx);
+    vcx.run_until_parked();
+    let empty = "the comment is empty: delete it instead";
+    assert_eq!(open(vcx).2, Some(("IC_2".into(), empty.into())));
+    type_edit(vcx, "Changed");
+    assert!(unsaved(vcx));
+    refuse(true);
+    save(vcx);
+    vcx.run_until_parked();
+    assert_eq!(
+        open(vcx),
+        (
+            Some("IC_2".into()),
+            "Changed".into(),
+            Some(("IC_2".into(), "could not edit the comment: no".into()))
+        )
+    );
+    assert_eq!(shown(vcx)[1].0, "Mine");
+    refuse(false);
+
+    // Left unsaved, it is there again when the issue is.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_issue(window, cx)));
+    assert!(unsaved(vcx));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(open(vcx), (Some("IC_2".into()), "Changed".into(), None));
+    save(vcx);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx)[1].0, "Changed");
+    assert_eq!(open(vcx).0, None);
+    assert!(!unsaved(vcx));
+
+    // A read racing an edit does not bring the old text back.
+    for (read_first, text) in [(true, "Again"), (false, "And again")] {
+        edit(vcx, Some("IC_2"));
+        type_edit(vcx, text);
+        if read_first {
+            reread(vcx);
+        }
+        save(vcx);
+        if !read_first {
+            reread(vcx);
+        }
+        vcx.run_until_parked();
+        assert_eq!(shown(vcx)[1].0, text, "read first: {read_first}");
+    }
+
+    // Saved while the issue is left, it is not kept to be saved again.
+    edit(vcx, Some("IC_2"));
+    type_edit(vcx, "Last");
+    save(vcx);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_issue(window, cx)));
+    assert!(unsaved(vcx));
+    vcx.run_until_parked();
+    assert!(!unsaved(vcx));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx)[1].0, "Last");
+
+    // A deleted comment goes once GitHub has deleted it.
+    refuse(true);
+    delete(vcx, "IC_2");
+    assert_eq!(shown(vcx).len(), 2);
+    let refused = "could not delete the comment: no";
+    assert_eq!(open(vcx).2, Some(("IC_2".into(), refused.into())));
+    refuse(false);
+    delete(vcx, "IC_2");
+    assert_eq!(shown(vcx), [same]);
+
+    // One deleted elsewhere while it is edited says so.
+    github
+        .lock()
+        .unwrap()
+        .0
+        .push(("IC_3".into(), "Other".into(), true, false));
+    reread(vcx);
+    vcx.run_until_parked();
+    edit(vcx, Some("IC_3"));
+    github.lock().unwrap().0.pop();
+    reread(vcx);
+    vcx.run_until_parked();
+    assert_eq!(open(vcx).0, None);
+    let error = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        list.issue.as_ref().unwrap().error.clone()
+    });
+    assert_eq!(
+        error.as_deref(),
+        Some("the comment being edited was deleted")
+    );
+}
+
+#[gpui::test]
 fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

@@ -277,6 +277,8 @@ pub struct Workspace {
     /// Comments written on issues in the list panel and not posted, by work tree and issue
     /// number: an issue shown again has its own back.
     pub issue_drafts: HashMap<(std::path::PathBuf, u64), String>,
+    /// The comment being edited and its unsaved text on issues shown before, by the same.
+    pub issue_edits: HashMap<(std::path::PathBuf, u64), (String, String)>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
     pub(crate) next_proposal: u64,
@@ -379,6 +381,7 @@ impl Workspace {
             pull_list: None,
             notice: None,
             issue_drafts: HashMap::new(),
+            issue_edits: HashMap::new(),
             proposals: Vec::new(),
             next_proposal: 1,
             focus: None,
