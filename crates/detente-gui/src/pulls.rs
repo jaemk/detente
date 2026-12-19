@@ -3,6 +3,7 @@
 //! opened from the list.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -10,14 +11,15 @@ use detente_core::git::Repo;
 use detente_core::github::{
     self, Item, Kind, Open, Page, PullLists, PullRequest, PullState, PullSummary, Repository,
 };
+use detente_core::saved;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::spinner::Spinner;
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, ScrollHandle, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, ScrollHandle, Task, Window,
+    div, prelude::*, px,
 };
 
 use crate::diff::GitHub;
@@ -36,6 +38,16 @@ impl Default for Recent {
     }
 }
 
+/// The pull requests read ahead of the user opening them since the app started, each by its
+/// work tree, number, and when it last changed: one is tried once until it changes, also when
+/// it failed. An app global.
+#[derive(Default)]
+struct ReadAhead(HashSet<(PathBuf, u64, String)>);
+
+impl Global for ReadAhead {}
+
+/// How many of the pull requests asking for review are read ahead, from the first listed.
+const AHEAD: usize = 10;
 /// How many results a search of pull requests or issues lists.
 const ITEM_LIMIT: usize = 50;
 /// How long typing pauses before a search runs.
@@ -100,6 +112,9 @@ pub struct PullList {
     scroll: ScrollHandle,
     /// Set when the cursor moves: its row scrolls into view when next drawn.
     reveal: Rc<Cell<bool>>,
+    /// Reads pull requests ahead ([`Workspace::read_ahead`]), until the list closes or is read
+    /// again.
+    ahead: Option<Task<()>>,
 }
 
 /// What a row of the list opens.
@@ -237,6 +252,7 @@ impl Workspace {
             focus,
             scroll,
             reveal,
+            ahead: None,
         });
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
@@ -265,10 +281,16 @@ impl Workspace {
                     Ok((repository, recent, read)) => {
                         list.repository = Some(repository);
                         match read {
-                            Ok(lists) => list.lists = lists,
-                            Err(error) => list.error = Some(error),
+                            Ok(lists) => {
+                                list.lists = lists;
+                                list.lists.recent = recent;
+                                this.read_ahead(cx);
+                            }
+                            Err(error) => {
+                                list.error = Some(error);
+                                list.lists.recent = recent;
+                            }
                         }
-                        list.lists.recent = recent;
                     }
                     Err(error) => list.error = Some(error),
                 }
@@ -277,6 +299,54 @@ impl Workspace {
         })
         .detach();
         Ok(())
+    }
+
+    /// Reads the first pull requests listed as asking for the user's review, one after the
+    /// other, and keeps copies of them on disk with their commits fetched, so each opens at
+    /// once. Those open in a tab, and those whose copy is as new as the list, are passed over,
+    /// and one that fails ends it, as the next would likely fail too.
+    fn read_ahead(&mut self, cx: &mut Context<Self>) {
+        let dir = cx.default_global::<crate::diff::PullCopies>().0.clone();
+        let wanted = crate::settings::settings(cx).github.read_ahead;
+        let connect = cx.default_global::<GitHub>().clone();
+        let (Some(dir), Some(list), true) = (dir, self.pull_list.as_mut(), wanted) else {
+            return;
+        };
+        let Some(repository) = list.repository.clone() else {
+            return;
+        };
+        let repo = list.repo.clone();
+        let mut pulls = list.lists.review_requested.clone();
+        pulls.truncate(AHEAD);
+        list.ahead = Some(cx.spawn(async move |this, cx| {
+            for listed in pulls {
+                let pull = PullRequest::unread(repository.clone(), listed.number);
+                let root = repo.root().to_path_buf();
+                let key = (root, listed.number, listed.updated_at.clone());
+                let wanted = this.update(cx, |this, cx| {
+                    this.tab_of_pull(&pull, None, cx).is_none()
+                        && cx.default_global::<ReadAhead>().0.insert(key)
+                });
+                match wanted {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return,
+                }
+                let (dir, repo, repository) = (dir.clone(), repo.clone(), repository.clone());
+                let connect = connect.clone();
+                let read = cx.background_spawn(async move {
+                    if saved::current(&dir, &repo, &repository, &listed) {
+                        return Ok(());
+                    }
+                    let mut client = connect.0()?;
+                    saved::read_ahead(&dir, &repo, &repository, listed.number, &mut client)
+                });
+                if let Err(error) = read.await {
+                    log::info!("reading #{} ahead: {error}", pull.number);
+                    return;
+                }
+            }
+        }));
     }
 
     /// Reads the list panel's lists again, and the search of the shown tab.

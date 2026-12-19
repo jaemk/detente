@@ -608,6 +608,123 @@ fn a_copy_kept_on_disk_shows_until_the_pull_request_is_read(cx: &mut TestAppCont
     assert_eq!(copy.pull.title, "Read");
 }
 
+#[gpui::test]
+fn pull_requests_asking_for_review_are_read_ahead(cx: &mut TestAppContext) {
+    use detente_core::github::Repository;
+    use detente_core::saved;
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let base = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "-b", "fix"]);
+    std::fs::write(d.join("a.rs"), "two\n").unwrap();
+    git(d, &["commit", "-qam", "fix"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    let origin = "https://github.com/o/n.git";
+    git(d, &["remote", "add", "origin", origin]);
+
+    // Which were read, when GitHub says they last changed, and the one it fails on.
+    let read = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let updated = Arc::new(Mutex::new("t1"));
+    let fails = Arc::new(Mutex::new(None::<u64>));
+    let (record, at, refused) = (read.clone(), updated.clone(), fails.clone());
+    let copies = tempfile::tempdir().unwrap();
+    let kept = copies.path().to_path_buf();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(detente_gui::diff::PullCopies(Some(kept)));
+        cx.set_global(GitHub(Arc::new(move || {
+            let (base, head) = (base.clone(), head.clone());
+            let (record, at, refused) = (record.clone(), at.clone(), refused.clone());
+            Ok(Client::new(Box::new(move |body: Value| {
+                let at = *at.lock().unwrap();
+                let Some(number) = body["variables"]["number"].as_u64() else {
+                    let listed = |n: u64| {
+                        json!({"number": n, "title": "Listed", "url": "u", "isDraft": false,
+                               "updatedAt": at, "author": {"login": "them"}})
+                    };
+                    let (requested, mine) = ([1, 2, 3].map(listed), [listed(4)]);
+                    return Ok(json!({"data": {
+                        "requested": {"nodes": requested}, "mine": {"nodes": mine},
+                    }}));
+                };
+                record.lock().unwrap().push(number);
+                if *refused.lock().unwrap() == Some(number) {
+                    return Err("no network".into());
+                }
+                Ok(json!({"data": {"repository": {"pullRequest": {
+                    "id": "PR", "number": number, "title": "Read", "body": "Why", "url": "u",
+                    "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+                    "baseRefName": "main", "headRefName": "fix", "updatedAt": at,
+                    "baseRefOid": base, "headRefOid": head, "additions": 1, "deletions": 1,
+                    "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                }}}}))
+            })))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    // Lists them, and says which were read for it.
+    let list = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        std::mem::take(&mut *read.lock().unwrap())
+    };
+    let set = |vcx: &mut VisualTestContext, ahead: bool| {
+        vcx.update(|_, cx| {
+            let mut settings = detente_gui::settings::settings(cx);
+            settings.github.read_ahead = ahead;
+            detente_gui::settings::set(settings, cx);
+        });
+    };
+
+    set(vcx, false);
+    assert_eq!(list(vcx), [0; 0], "turned off");
+    set(vcx, true);
+    assert_eq!(list(vcx), [1, 2, 3], "not the user's own");
+    let repository = Repository {
+        owner: "o".into(),
+        name: "n".into(),
+    };
+    let copy = saved::load(copies.path(), &repository, 2).unwrap();
+    assert_eq!((copy.pull.title.as_str(), copy.base.len()), ("Read", 40));
+    let tabs = vcx.update(|_, cx| ws.read(cx).tabs().count());
+    assert_eq!(tabs, 1, "none opened");
+    assert_eq!(list(vcx), [0; 0], "none changed");
+
+    // One open in a tab is read there; the others again once they change.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(2, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    read.lock().unwrap().clear();
+    *updated.lock().unwrap() = "t2";
+    assert_eq!(list(vcx), [1, 3]);
+
+    // A failure ends it, and is not tried again until the pull request changes.
+    *updated.lock().unwrap() = "t3";
+    *fails.lock().unwrap() = Some(1);
+    assert_eq!(list(vcx), [1]);
+    assert_eq!(list(vcx), [3]);
+}
+
 #[test]
 fn search_results_name_labels_comments_and_state() {
     let mut item = Item {

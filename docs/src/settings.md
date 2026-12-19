@@ -26,6 +26,7 @@ side_by_side = false # true: diffs open with the old and new versions side by si
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"
+read_ahead = true    # false: pull requests asking for your review are read only when opened
 
 [lsp]
 enabled = true       # false: no language servers; definitions are searched for by name

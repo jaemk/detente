@@ -35,7 +35,13 @@ the header and the conversation show when GitHub answers (`detente_core::github:
 then the files and the diff when its commits are fetched (`Unfetched::fetch`), the diff's place
 saying what it waits for and for how long. A failure shows in the header, with Try again in the
 diff's place. One read before, also before the app last quit, shows from its copy (ARCH-5)
-until it is read, its diff too when its commits are still in the repository. Others can be chosen meanwhile, each read in its own tab, and a tab that finishes
+until it is read, its diff too when its commits are still in the repository. Once the lists are
+read, the first 10 pull requests that ask for the viewer's review are read ahead, one after the
+other off the UI thread: each is read, its commits fetched (leaving `FETCH_HEAD`), and its copy
+kept, so it opens as one read before does. Those open in a tab or whose copy is as new as the
+list are passed over, one is tried once until it changes, a failure ends it and is only logged,
+and closing the list stops it. `[github] read_ahead = false` (WORKSP-12) turns it off
+(`Workspace::read_ahead`, `detente_core::saved::read_ahead`). Others can be chosen meanwhile, each read in its own tab, and a tab that finishes
 does not come forward; one whose tab is open comes forward and is read again
 (`Workspace::start_pull`, `crates/detente-gui/src/pulls.rs`,
 `crates/detente-gui/tests/pull_list.rs`). The base and head commits are fetched in one `git

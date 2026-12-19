@@ -210,6 +210,16 @@ impl Repo {
     /// are not here: by commit, else by `refs/pull/N/head` and the base branch. Returns the
     /// merge base the pull request's diff starts from.
     pub fn fetch_pull(&self, source: &str, pull: &PullRequest) -> Result<String, String> {
+        self.fetch_commits(source, pull, &[])
+    }
+
+    /// Fetches as [`Self::fetch_pull`] does, with `options` given to each `git fetch`.
+    fn fetch_commits(
+        &self,
+        source: &str,
+        pull: &PullRequest,
+        options: &[&str],
+    ) -> Result<String, String> {
         // Each fetch is a connection to the remote, so commits are fetched together when they
         // can be, and one by one when that fails (one of them is not served).
         // ssh asks for a passphrase or a host key on the terminal, which may be an agent's:
@@ -224,7 +234,9 @@ impl Repo {
         };
         let fetch = |specs: &[&str]| {
             let mut args = batch.clone();
-            args.extend(["fetch", "--no-tags", "--quiet", "--", source]);
+            args.extend(["fetch", "--no-tags", "--quiet"]);
+            args.extend(options);
+            args.extend(["--", source]);
             args.extend(specs);
             self.git(&args).is_ok()
         };
@@ -542,7 +554,17 @@ pub struct Unfetched {
 impl Unfetched {
     /// Fetches the pull request's commits into the work tree it was read for.
     pub fn fetch(self) -> Result<Loaded, String> {
-        let base = self.repo.fetch_pull(&self.source, &self.pull)?;
+        self.fetch_with(&[])
+    }
+
+    /// Fetches as [`Self::fetch`] does, for a pull request the user has not asked for: their
+    /// `FETCH_HEAD` stays as it was. Fails on git before 2.29, which cannot leave it.
+    pub fn fetch_ahead(self) -> Result<Loaded, String> {
+        self.fetch_with(&["--no-write-fetch-head"])
+    }
+
+    fn fetch_with(self, options: &[&str]) -> Result<Loaded, String> {
+        let base = (self.repo).fetch_commits(&self.source, &self.pull, options)?;
         Ok(Loaded {
             repo: self.repo,
             pull: self.pull,
@@ -2185,6 +2207,7 @@ mod tests {
         let github = |token, env: &str| crate::settings::GitHub {
             token,
             token_env: env.into(),
+            ..Default::default()
         };
         let some = |t: &str| Some(t.to_owned());
         let find = |github: &crate::settings::GitHub,
@@ -3670,6 +3693,17 @@ mod tests {
 
         let repo = Repo::discover(local.path()).unwrap();
         assert!(!repo.has_commit(&base) && !repo.has_commit(&head));
+        // Ahead of the user asking, what they fetched last stays what `FETCH_HEAD` names.
+        let fetched = local.path().join(".git").join("FETCH_HEAD");
+        std::fs::write(&fetched, "theirs\n").unwrap();
+        let ahead = Unfetched {
+            repo: repo.clone(),
+            pull: pull(9, &base, &fork),
+            source: "origin".into(),
+        };
+        assert_eq!(ahead.fetch_ahead().unwrap().base, fork);
+        assert!(repo.has_commit(&base));
+        assert_eq!(std::fs::read_to_string(&fetched).unwrap(), "theirs\n");
         let mut seven = pull(7, &base, &head);
         seven.reviewed_oid = Some(reviewed.clone());
         seven.timeline = vec![TimelineItem {

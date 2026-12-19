@@ -8,7 +8,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::github::{PullRequest, Repository};
+use crate::git::Repo;
+use crate::github::{self, Client, PullRequest, PullSummary, Repository};
 
 /// How many copies are kept, of every repository.
 const KEPT: usize = 100;
@@ -79,6 +80,35 @@ pub fn save(dir: &Path, copy: &SavedPull) -> Result<(), String> {
     }
     drop_oldest(dir, KEPT);
     Ok(())
+}
+
+/// Whether the copy in `dir` of pull request `listed` of `repository` is as new as GitHub lists
+/// it, and its commits are in `repo`.
+pub fn current(dir: &Path, repo: &Repo, repository: &Repository, listed: &PullSummary) -> bool {
+    load(dir, repository, listed.number).is_some_and(|copy| {
+        copy.pull.updated_at.as_ref() == Some(&listed.updated_at)
+            && [&copy.pull.base_oid, &copy.pull.head_oid]
+                .iter()
+                .all(|oid| repo.has_commit(oid))
+    })
+}
+
+/// Reads pull request `number` of `repository` with `client`, fetches its commits into `repo`,
+/// and keeps the copy in `dir`, for when the user opens it.
+pub fn read_ahead(
+    dir: &Path,
+    repo: &Repo,
+    repository: &Repository,
+    number: u64,
+    client: &mut Client,
+) -> Result<(), String> {
+    let read = github::read_pull(repo.root(), &format!("{repository}#{number}"), client)?;
+    let loaded = read.fetch_ahead()?;
+    let copy = SavedPull {
+        pull: loaded.pull,
+        base: loaded.base,
+    };
+    save(dir, &copy)
 }
 
 /// Removes the copies in `dir` but the `keep` written last. Best effort: another process may

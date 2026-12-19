@@ -1903,7 +1903,7 @@ impl Workspace {
 
     /// The tab showing pull request `pull` (in pane `pane`, else in any): its pane, index, id,
     /// and view.
-    fn tab_of_pull(
+    pub(crate) fn tab_of_pull(
         &self,
         pull: &PullRequest,
         pane: Option<u64>,
