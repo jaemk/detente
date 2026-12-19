@@ -188,6 +188,10 @@ actions!(
         NextChange,
         /// Go to the previous change of a diff, across files.
         PreviousChange,
+        /// Go to a pull request's next unresolved thread, across files (REVIEW-5).
+        NextComment,
+        /// Go to a pull request's previous unresolved thread, across files.
+        PreviousComment,
         /// Move a diff's cursor down a line.
         LineDown,
         /// Move a diff's cursor up a line.
@@ -553,6 +557,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("alt-down", NextChange, d),
         KeyBinding::new("shift-f7", PreviousChange, d),
         KeyBinding::new("alt-up", PreviousChange, d),
+        KeyBinding::new("f6", NextComment, d),
+        KeyBinding::new("shift-f6", PreviousComment, d),
         KeyBinding::new("down", LineDown, d),
         KeyBinding::new("up", LineUp, d),
         KeyBinding::new("pagedown", PageDown, d),
@@ -940,6 +946,8 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Previous Change", PreviousChange),
                 MenuItem::action("Next File", NextFile),
                 MenuItem::action("Previous File", PreviousFile),
+                MenuItem::action("Next Comment", NextComment),
+                MenuItem::action("Previous Comment", PreviousComment),
                 MenuItem::separator(),
                 MenuItem::action("Next Activity", NextActivity),
                 MenuItem::action("Previous Activity", PreviousActivity),
