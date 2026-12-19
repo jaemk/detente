@@ -185,7 +185,7 @@ lead with the author's avatar, and other timeline events with an icon for their 
 date on the right. A user shows as `login (Display
 Name)` wherever GitHub gives a name different from the login (`timeline::handle`). The header's
 Threads button (`DiffView::show_threads`) opens a panel of only the threads, grouped by file under
-its path, then by line (`DiffView::threads_order`), with the same rows
+its path, then by line, outdated ones last (`DiffView::threads_order`), with the same rows
 and filter, in the conversation's place; the two take turns
 (`crates/detente-gui/tests/pulls.rs`). Either shows at the top of the workspace's side panel
 (WORKSP-8) while its pull request is the active view, above the pull request list and the
@@ -195,7 +195,10 @@ with its comments as Markdown, Go to code, Reply, and Resolve (or Unresolve), wi
 the diff; the reply box opens in the list, with REVIEW-4's Reply now and Add to review, and
 closes when the thread is closed. Go to code shows its file at its first line, expanding the
 thread and the file when collapsed, and gives the diff the focus
-(`crates/detente-gui/tests/pulls.rs`). The timeline is REVIEW-2's.
+(`crates/detente-gui/tests/pulls.rs`). NextComment and PreviousComment (f6, shift-f6, or the
+arrows by the header's Threads button) go to the unresolved threads in the panel's order, across
+files and around its ends, from the one last gone to or from the cursor once it moved
+(`DiffView::step_comment`). The timeline is REVIEW-2's.
 
 ## REVIEW-6 Pending review
 

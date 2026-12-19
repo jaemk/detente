@@ -317,6 +317,7 @@ Keys, in the `Diff` key context:
 | PageDown / PageUp (20 rows) | pagedown / pageup |
 | NextChange (the next file's first after the last) | f7, alt-down |
 | PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
+| NextComment / PreviousComment (a pull request's unresolved threads, across files and around, REVIEW-5) | f6 / shift-f6 |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
 | RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
@@ -333,6 +334,9 @@ Keys, in the `Diff` key context:
 | NewComment (on a pull request's selected rows, REVIEW-6) | alt-c |
 | FindInDiff (the find bar) | secondary-f |
 | FindNext / FindPrevious (wrapping; enter and shift-enter in the bar) | f3 / shift-f3 |
+
+The diff's heading has arrows to the previous and next change around which one the cursor is in
+(`change 2 of 5`, or how many there are when it is in none, `DiffView::change_place`).
 
 ToggleWhitespace, or the whitespace button in the diff's heading, diffs the view's files again
 with lines that differ only in whitespace taken as the same (`Diff::lines_ignoring_whitespace`),

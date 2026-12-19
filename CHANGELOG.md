@@ -10,6 +10,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - In a diff, a `+` beside the line numbers of the row under the mouse, and of a selection's last row, opens the new comment box on the selection, or on that row. Clicking or dragging over line numbers selects whole rows, and the numbers of every row a selection touches are filled.
 
+- `f6` and `shift-f6` (`] t` and `[ t` in vim mode, Go > Next Comment), or the arrows by the pull request header's thread count, go to the next and previous unresolved comment, across files.
+- A diff's heading has arrows to the previous and next change, and says which one the cursor is in.
+
 ### Changed
 
 - The button that adds a reaction to a comment shows a smiley in place of a `+`.
