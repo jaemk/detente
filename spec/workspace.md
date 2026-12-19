@@ -217,7 +217,8 @@ activity does not; a tab whose section waits on the user and is not shown has a 
 (`Workspace::side_front`, `crates/detente-gui/tests/questions.rs`). Hide (or secondary-alt-b)
 folds it to a strip with a button to show it; it starts so while it holds only the activity.
 It shows regardless while the agent waits on something in it, so a question is not missed,
-and while a conversation is open (`Workspace::set_side_width`, `Workspace::toggle_side_panel`,
+and while a conversation is open, which leaves no Hide button and no strip for it
+(`Workspace::set_side_width`, `Workspace::toggle_side_panel`,
 `crates/detente-gui/tests/workspace.rs`).
 
 ## WORKSP-13 File tree
