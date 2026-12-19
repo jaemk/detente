@@ -24,6 +24,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pull request picked in the list shows at once with what the list has of it, then its description and conversation when GitHub answers, then its diff once its commits are fetched. Others can be picked meanwhile, each read in its own tab, and a tab that finishes does not come forward. A failure shows in the tab, with Try again. `github::read_pull` returns an `Unfetched`, whose `fetch` gives the `Loaded`, in place of `load_reporting` and `Loading`.
 - `open_pr` reads the changed files and the first diff off the UI thread.
 - The button that adds a reaction to a comment shows a smiley in place of a `+`.
+- Rows of the pull request and issue list say how long ago each was updated. With no pull request to list, the Yours tab says so once, with a button to All pull requests.
+- The whitespace button over a diff shows a pilcrow.
 - A pull request's checks leave out those a later run of the same workflow has again, such as the cancelled ones of an earlier push.
 
 - Started outside a repository (e.g. from its icon), detente opens a window on a welcome page, in place of a blank one with git's error. The page has Open Folder and Open File buttons, the recent repositories, Settings, and Documentation, and stays under the notice when something cannot be opened. The `start` command's `path` is optional, `detente_gui::run` takes an optional path, and `Start::Welcome` takes the place of `Start::Message` and `Home`.

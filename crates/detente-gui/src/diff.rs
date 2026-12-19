@@ -3656,7 +3656,7 @@ impl Render for DiffView {
                         Button::new("whitespace")
                             .ghost()
                             .xsmall()
-                            .icon(IconName::Space)
+                            .icon(IconName::Pilcrow)
                             .selected(self.ignore_whitespace)
                             .tooltip_with_action(
                                 "Ignore whitespace",

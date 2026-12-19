@@ -118,8 +118,15 @@ fn opening_another_repository_lists_its_pull_requests(cx: &mut TestAppContext) {
     show(vcx, b.path());
     assert_eq!(listed(vcx).as_deref(), Some("o/b"), "listed, not closed");
 
+    // With nothing to list, a button goes to the repository's every pull request.
+    let all = vcx.debug_bounds("all-pulls").expect("the button");
+    vcx.simulate_click(all.center(), gpui::Modifiers::none());
+    let tab = vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().map(|l| l.tab));
+    assert!(tab == Some(ListTab::Pulls));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("no-pulls").is_none());
+
     // A search of one repository's list that another list replaced is not sent.
-    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
     show(vcx, a.path());
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
     vcx.executor()

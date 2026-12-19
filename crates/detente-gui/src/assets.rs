@@ -45,7 +45,7 @@ gpui::assets::icon_assets!(
         GitPullRequestDraft,
         GitCompare,
         GitPullRequest,
-        Space,
+        Pilcrow,
         Settings,
         BookOpen,
         X
@@ -153,7 +153,7 @@ mod tests {
             IconName::Undo2,
             IconName::WandSparkles,
             IconName::X,
-            IconName::Space,
+            IconName::Pilcrow,
             IconName::ArrowUp,
             IconName::Settings,
             IconName::BookOpen,

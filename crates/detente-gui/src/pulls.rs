@@ -795,7 +795,42 @@ impl Workspace {
             );
         let mut body = v_flex().gap_2();
         let searched = list.tab != ListTab::Yours;
-        let sections = if searched {
+        let lists = &list.lists;
+        let empty =
+            lists.review_requested.is_empty() && lists.mine.is_empty() && lists.recent.is_empty();
+        if !searched && empty && list.error.is_none() {
+            // Said once, in place of under each heading.
+            body = body.child(
+                v_flex()
+                    .debug_selector(|| "no-pulls".into())
+                    .items_center()
+                    .gap_2()
+                    .py_4()
+                    .text_xs()
+                    .text_color(muted)
+                    .map(|d| match list.loading {
+                        true => d.child("reading..."),
+                        false => d
+                            .child(
+                                div()
+                                    .text_center()
+                                    .child("No open pull request is yours or asks for your review"),
+                            )
+                            .child(
+                                Button::new("all-pulls")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::GitPullRequest)
+                                    .label("All pull requests")
+                                    .debug_selector(|| "all-pulls".into())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.set_list_tab(ListTab::Pulls, window, cx)
+                                    })),
+                            ),
+                    }),
+            );
+        }
+        let sections = if searched || empty {
             Vec::new()
         } else {
             vec![
@@ -855,6 +890,7 @@ impl Workspace {
                     icon,
                     color,
                     item.title.clone(),
+                    &item.updated_at,
                     details,
                     !issues && shown == Some(number),
                     !issues && reading.contains(&number),
@@ -938,6 +974,7 @@ impl Workspace {
                     icon,
                     color,
                     pull.title.clone(),
+                    &pull.updated_at,
                     details,
                     shown == Some(number),
                     reading.contains(&number),
@@ -1046,15 +1083,24 @@ fn item_icon(item: &Item, issue: bool, cx: &App) -> (IconName, gpui::Hsla) {
     }
 }
 
-/// A row of the list: an icon, then the title over a muted line of details; filled under the
-/// mouse, and while `selected`; its icon a spinner while it is `reading`; ringed while the keys
-/// are `at_cursor`.
+/// How long before `now` the RFC 3339 time `at` was, e.g. `3d`; none when it is not one (the
+/// recently viewed have none).
+fn since(at: &str, now: jiff::Timestamp) -> Option<String> {
+    let at: jiff::Timestamp = at.parse().ok()?;
+    let elapsed = std::time::Duration::try_from(now.duration_since(at)).unwrap_or_default();
+    Some(crate::activity::age(elapsed))
+}
+
+/// A row of the list: an icon, then the title, with how long ago it was `updated` at the right,
+/// over a muted line of details; filled under the mouse, and while `selected`; its icon a
+/// spinner while it is `reading`; ringed while the keys are `at_cursor`.
 #[allow(clippy::too_many_arguments)]
 fn entry(
     id: impl Into<gpui::ElementId>,
     icon: IconName,
     color: gpui::Hsla,
     title: String,
+    updated: &str,
     details: impl IntoElement,
     selected: bool,
     reading: bool,
@@ -1064,6 +1110,18 @@ fn entry(
     let theme = cx.theme();
     let (hover, active, muted) = (theme.list_hover, theme.list_active, theme.muted_foreground);
     let ring = theme.ring;
+    let age = since(updated, jiff::Timestamp::now()).map(|age| {
+        let day = format!("Updated {}", crate::issue::date(updated));
+        div()
+            .id("updated")
+            .flex_none()
+            .text_xs()
+            .text_color(muted)
+            .child(age)
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(day.clone()).build(window, cx)
+            })
+    });
     h_flex()
         .id(id)
         .relative()
@@ -1092,7 +1150,13 @@ fn entry(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().child(title))
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().truncate().child(title))
+                        .children(age),
+                )
                 .child(
                     h_flex()
                         .min_w_0()
@@ -1165,4 +1229,22 @@ fn stale(this: &Workspace, id: u64) -> bool {
 pub(crate) fn next_read() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_say_how_long_ago_they_were_updated() {
+        let now = "2026-12-19T12:00:00Z".parse().unwrap();
+        let since = |at: &str| since(at, now);
+        assert_eq!(since("2026-12-19T11:57:00Z").as_deref(), Some("3m"));
+        assert_eq!(since("2026-12-16T11:00:00Z").as_deref(), Some("3d"));
+        assert_eq!(since("2026-09-01T00:00:00Z").as_deref(), Some("3mo"));
+        assert_eq!(since("2024-12-01T00:00:00Z").as_deref(), Some("2y"));
+        // GitHub's clock ahead of this one.
+        assert_eq!(since("2026-12-19T12:00:30Z").as_deref(), Some("now"));
+        assert_eq!(since(""), None);
+    }
 }
