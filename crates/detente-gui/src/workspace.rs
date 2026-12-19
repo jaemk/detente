@@ -3466,76 +3466,73 @@ impl Render for Workspace {
             .filter(|(tab, _)| front == Some(*tab))
             .map(|(_, panel)| panel)
             .collect();
-        let side =
-            (!panels.is_empty()).then(|| {
-                let mut column = v_flex()
-                    .id("side")
-                    .debug_selector(|| "side".into())
-                    .relative()
-                    .w(px(if hidden { 28. } else { self.side_width }))
+        let side = (!panels.is_empty()).then(|| {
+            let mut column = v_flex()
+                .id("side")
+                .debug_selector(|| "side".into())
+                .relative()
+                .w(px(if hidden { 28. } else { self.side_width }))
+                .h_full()
+                .flex_none()
+                .bg(sidebar)
+                .border_l_1()
+                .border_color(border);
+            if hidden {
+                return column.pt_2().child(
+                    Button::new("show-side")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::PanelRightOpen)
+                        .tooltip("Show the side panel")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
+                );
+            }
+            column = column.child(
+                div()
+                    .id("side-resize")
+                    .absolute()
+                    .top_0()
+                    .left(px(-3.))
                     .h_full()
+                    .w(px(6.))
+                    .cursor_col_resize()
+                    .hover(|d| d.bg(muted.opacity(0.3)))
+                    .on_drag(DraggedSide, |side, _, _, cx| cx.new(|_| side.clone())),
+            );
+            let stack = v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .children(tabs)
+                .child(v_flex().flex_1().min_h_0().children(panels));
+            // The hide button in a strip down the panel's edge, where the show button is
+            // when it is hidden, so it does not take a line of its own. An open conversation
+            // keeps the panel shown until it is closed in its own header, and has no strip.
+            let strip = (!open).then(|| {
+                v_flex()
+                    .debug_selector(|| "side-strip".into())
                     .flex_none()
-                    .bg(sidebar)
-                    .border_l_1()
-                    .border_color(border);
-                if hidden {
-                    return column.pt_2().child(
-                        Button::new("show-side")
+                    .w(px(27.))
+                    .h_full()
+                    .pt_2()
+                    .child(
+                        Button::new("hide-side")
                             .ghost()
                             .xsmall()
-                            .icon(IconName::PanelRightOpen)
-                            .tooltip("Show the side panel")
+                            .icon(IconName::PanelRightClose)
+                            .tooltip("Hide the side panel")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_side_panel(cx))),
-                    );
-                }
-                column = column.child(
-                    div()
-                        .id("side-resize")
-                        .absolute()
-                        .top_0()
-                        .left(px(-3.))
-                        .h_full()
-                        .w(px(6.))
-                        .cursor_col_resize()
-                        .hover(|d| d.bg(muted.opacity(0.3)))
-                        .on_drag(DraggedSide, |side, _, _, cx| cx.new(|_| side.clone())),
-                );
-                let stack = v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .children(tabs)
-                    .child(v_flex().flex_1().min_h_0().children(panels));
-                // The hide button in a strip down the panel's edge, where the show button is
-                // when it is hidden, so it does not take a line of its own. An open conversation
-                // keeps the panel shown until it is closed in its own header.
-                column.child(
-                    h_flex()
-                        .flex_1()
-                        .min_h_0()
-                        .items_start()
-                        .child(
-                            v_flex()
-                                .flex_none()
-                                .w(px(27.))
-                                .h_full()
-                                .pt_2()
-                                .when(!open, |d| {
-                                    d.child(
-                                        Button::new("hide-side")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::PanelRightClose)
-                                            .tooltip("Hide the side panel")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.toggle_side_panel(cx)
-                                            })),
-                                    )
-                                }),
-                        )
-                        .child(stack),
-                )
+                    )
             });
+            column.child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .children(strip)
+                    .child(stack),
+            )
+        });
         let palette = self.render_palette(window, cx);
         if self.pending_keys.is_none() {
             self.pending_keys = Some(cx.observe_pending_input(window, |this, window, cx| {

@@ -30,6 +30,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The open list of the user's pull requests is read again every 3 minutes while detente is in front.
 - Errors shown in the app leave out the file's path: GitHub refusing a viewed mark, settings that cannot be read, a diff that cannot be shown, and a file that cannot be saved or changed on disk. `Settings::load` no longer puts the path in its error.
 - The whitespace button over a diff shows a pilcrow.
+- An open conversation fills the side panel, with no blank strip on its left.
 - A pull request's checks leave out those a later run of the same workflow has again, such as the cancelled ones of an earlier push.
 - A shown pull request is read again when its checks' combined state changes, not only when it was updated. `Client::pull_status` takes the place of `Client::pull_updated_at`, and also gives the checks' state and whether the pull request can be merged.
 - Started outside a repository (e.g. from its icon), detente opens a window on a welcome page, in place of a blank one with git's error. The page has Open Folder and Open File buttons, the recent repositories, Settings, and Documentation, and stays under the notice when something cannot be opened. The `start` command's `path` is optional, `detente_gui::run` takes an optional path, and `Start::Welcome` takes the place of `Start::Message` and `Home`.

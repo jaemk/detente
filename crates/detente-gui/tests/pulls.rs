@@ -1693,6 +1693,10 @@ fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     assert_eq!(shown(vcx), (true, false));
     assert_eq!(inside(vcx, "conversation"), Some(true));
     assert_eq!(inside(vcx, "threads"), None);
+    assert!(
+        vcx.debug_bounds("side-strip").is_none(),
+        "with no button to hide it, there is no strip"
+    );
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_threads(true, window, cx)));
     assert_eq!(shown(vcx), (false, true));
     assert_eq!(inside(vcx, "threads"), Some(true));
