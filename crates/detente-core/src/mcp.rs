@@ -1562,7 +1562,7 @@ pub fn tools() -> Value {
         {
             "name": "list_pull_requests",
             "title": "List pull requests",
-            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), and in recent those of it opened in detente lately, open or not, latest first. Opens nothing.",
+            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), with checks_state, the combined state of the head commit's checks, when it has any, and in recent those of it opened in detente lately, open or not, latest first. Opens nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2725,7 +2725,8 @@ mod tests {
             .unwrap();
         assert!(out.status.success());
         let pull = json!({"number": 3, "title": "T", "url": "u", "isDraft": false,
-            "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"}});
+            "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}});
         let answer = json!({"data": {"requested": {"nodes": [pull]}, "mine": {"nodes": []}}});
         let sent = RefCell::new(Vec::new());
         // Pull requests of this repository and another were viewed.
@@ -2748,7 +2749,7 @@ mod tests {
             json!({
                 "repository": "o/n",
                 "review_requested": [{"number": 3, "title": "T", "author": "a", "draft": false,
-                    "updated_at": "2026-12-07T00:00:00Z", "url": "u"}],
+                    "updated_at": "2026-12-07T00:00:00Z", "url": "u", "checks_state": "success"}],
                 "mine": [],
                 "recent": [{"number": 9, "title": "Old", "author": null, "draft": false, "url": "u9"}],
             })
