@@ -1408,8 +1408,8 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
         "read again"
     );
 
-    // A pull request read before a write ended, opened again, is not shown over the tab's,
-    // which may show the write: the tab reads it again.
+    // One opened again while a write runs is not shown over the tab's, which shows the write:
+    // the tab reads it again.
     vcx.run_until_parked();
     let mut stale = vcx.update(|_, cx| {
         diff.update(cx, |d, _| {
@@ -1420,21 +1420,19 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     });
     stale.title = "Stale".into();
     let base = vcx.update(|_, cx| diff.read(cx).base.clone());
-    let read_at = vcx.update(|_, cx| detente_gui::diff::writes_counted(cx));
-    vcx.update(|_, cx| {
-        diff.update(cx, |d, cx| {
-            let pull = d.pull.as_ref().unwrap();
-            let file = pull.files.iter().find(|f| f.path == "a.rs").unwrap();
-            let viewed = file.viewed == detente_core::github::Viewed::Viewed;
-            d.set_viewed(Path::new("a.rs"), !viewed, cx).unwrap();
-        })
-    });
-    vcx.run_until_parked();
-    let reopen = |vcx: &mut VisualTestContext, read_at: u64| {
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    let reopen = |vcx: &mut VisualTestContext, writing: bool| {
+        let read = detente_gui::diff::Read::new(&repo, &base, Some(&stale.head_oid), None).unwrap();
         vcx.update(|window, cx| {
             diff.update(cx, |d, cx| {
                 d.pr.sync_error = None;
-                d.reopen(stale.clone(), base.clone(), Some(read_at), window, cx)
+                if writing {
+                    let pull = d.pull.as_ref().unwrap();
+                    let file = pull.files.iter().find(|f| f.path == "a.rs").unwrap();
+                    let viewed = file.viewed == detente_core::github::Viewed::Viewed;
+                    d.set_viewed(Path::new("a.rs"), !viewed, cx).unwrap();
+                }
+                d.reopen(stale.clone(), base.clone(), read, window, cx)
             })
         })
         .unwrap();
@@ -1447,15 +1445,8 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
             )
         })
     };
-    let (title, error) = reopen(vcx, read_at);
-    assert_eq!(title, "Fix");
-    assert!(
-        error.unwrap_or_default().starts_with("could not refresh"),
-        "read again"
-    );
-    // Read after the write: shown.
-    let read_at = vcx.update(|_, cx| detente_gui::diff::writes_counted(cx));
-    assert_eq!(reopen(vcx, read_at), ("Stale".into(), None));
+    assert_eq!(reopen(vcx, true).0, "Fix");
+    assert_eq!(reopen(vcx, false), ("Stale".into(), None), "no write runs");
 }
 
 #[gpui::test]
@@ -1735,8 +1726,9 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     read.threads
         .insert(0, thread("b.rs", Side::Right, Some(1), "newer"));
     read.threads.remove(2);
-    vcx.update(|window, cx| diff.update(cx, |d, cx| d.update_pull(read, fork, window, cx)))
-        .unwrap();
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    let files = detente_gui::diff::Read::listed(&repo, &fork, Some(&read.head_oid), None).unwrap();
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.update_pull(read, fork, files, window, cx)));
     vcx.run_until_parked();
     assert_eq!(
         state(vcx),

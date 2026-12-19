@@ -5,14 +5,15 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use detente_core::git::Repo;
-use detente_core::github::{self, Item, Kind, Open, Page, PullLists, PullSummary, Repository};
+use detente_core::github::{
+    self, Item, Kind, Open, Page, PullLists, PullRequest, PullState, PullSummary, Repository,
+};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::spinner::Spinner;
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, Global, ScrollHandle, Window, div,
@@ -91,11 +92,6 @@ pub struct PullList {
     pub lists: PullLists,
     /// Whether the lists are being read.
     pub loading: bool,
-    /// The number of the pull request being opened.
-    pub opening: Option<u64>,
-    /// What opening it is doing, and since when.
-    pub opening_stage: Arc<Mutex<Option<github::Loading>>>,
-    pub opening_since: Option<Instant>,
     /// Why the lists could not be read, or a pull request not opened.
     pub error: Option<String>,
     /// The row the keys are at, in [`PullList::rows`].
@@ -140,6 +136,36 @@ impl PullList {
     /// The list's focus handle.
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
+    }
+
+    /// Pull request `number` of `repository` as the lists have it, not read yet.
+    fn unread(&self, repository: Repository, number: u64) -> PullRequest {
+        let mut pull = PullRequest::unread(repository, number);
+        let lists = [
+            &self.lists.review_requested,
+            &self.lists.mine,
+            &self.lists.recent,
+        ];
+        if let Some(listed) = (lists.into_iter().flatten()).find(|p| p.number == number) {
+            pull.title = listed.title.clone();
+            pull.author = listed.author.clone();
+            pull.draft = listed.draft;
+            return pull;
+        }
+        let items = (self.search.as_ref())
+            .filter(|_| self.tab == ListTab::Pulls)
+            .map_or(&[][..], |search| &search.items);
+        if let Some(item) = items.iter().find(|i| i.number == number) {
+            pull.title = item.title.clone();
+            pull.author = item.author.clone();
+            pull.draft = item.draft;
+            pull.state = match item.state.as_str() {
+                "merged" => PullState::Merged,
+                "closed" => PullState::Closed,
+                _ => PullState::Open,
+            };
+        }
+        pull
     }
 }
 
@@ -186,8 +212,8 @@ impl Workspace {
             ),
             None => (None, cx.focus_handle(), ScrollHandle::new(), Rc::default()),
         };
-        let (tab, search, issue, repository, lists, opening) = kept.map_or(
-            (ListTab::Yours, None, None, None, PullLists::default(), None),
+        let (tab, search, issue, repository, lists) = kept.map_or(
+            (ListTab::Yours, None, None, None, PullLists::default()),
             |list| {
                 (
                     list.tab,
@@ -195,9 +221,6 @@ impl Workspace {
                     list.issue,
                     list.repository,
                     list.lists,
-                    // A pull request being opened still is.
-                    list.opening
-                        .map(|number| (number, list.opening_stage, list.opening_since)),
                 )
             },
         );
@@ -209,9 +232,6 @@ impl Workspace {
             repository,
             lists,
             loading: true,
-            opening: opening.as_ref().map(|(number, _, _)| *number),
-            opening_stage: (opening.as_ref()).map_or_else(Default::default, |(_, s, _)| s.clone()),
-            opening_since: opening.and_then(|(_, _, since)| since),
             error: None,
             cursor,
             focus,
@@ -487,9 +507,9 @@ impl Workspace {
         .detach();
     }
 
-    /// Reads pull request `number` of the listed repository, fetches its commits, and shows it
-    /// in the focused pane, recording it as viewed. The list says what it is doing meanwhile; a
-    /// second click on it (a double click) changes nothing.
+    /// Shows pull request `number` of the listed repository in the focused pane at once, as it
+    /// was shown last, else with what the list has of it, and reads it there
+    /// ([`Workspace::start_pull`]). Several can be read at a time.
     pub fn open_listed(
         &mut self,
         number: u64,
@@ -500,93 +520,37 @@ impl Workspace {
             .pull_list
             .as_mut()
             .ok_or("no pull requests are listed")?;
-        match list.opening {
-            Some(opening) if opening == number => return Ok(()),
-            Some(opening) => return Err(format!("#{opening} is being opened")),
-            None => {}
-        }
-        list.opening = Some(number);
-        list.opening_since = Some(Instant::now());
         list.error = None;
-        let stage = Arc::new(Mutex::new(None));
-        list.opening_stage = stage.clone();
-        let root = list.repo.root().to_path_buf();
-        let last = (list.repository.as_ref())
-            .and_then(|repository| crate::diff::last_shown(&root, repository, number, cx))
-            .map(|(pull, base)| (list.repo.clone(), pull, base));
-        // Shown at once as it was last shown, when no tab shows it now; the read below brings
-        // it up to date (ARCH-5). One that no longer opens is left to the read.
-        if let Some((repo, pull, base)) = last {
-            let shown = self.find_tab(None, cx, |view, cx| {
-                view.diff().is_some_and(|v| {
-                    let p = v.read(cx).pull.as_ref();
-                    p.is_some_and(|p| p.repository == pull.repository && p.number == number)
-                })
-            });
-            if shown.is_none() {
-                let _ = self.open_pull(repo, pull, base, None, None, window, cx);
-            }
-        }
-        cx.notify();
-        // The elapsed time moves while it opens.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let opening = this.update(cx, |this, cx| {
-                    cx.notify();
-                    this.pull_list.as_ref().and_then(|l| l.opening) == Some(number)
-                });
-                if !opening.unwrap_or(false) {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let connect = cx.default_global::<GitHub>().clone();
-        let recent = cx.default_global::<Recent>().0.clone();
-        // A tab already showing it keeps what it shows of a write that ends during the read.
-        let read_at = crate::diff::writes_counted(cx);
-        let at = root.clone();
-        let loaded = cx.background_spawn(async move {
-            let started = Instant::now();
-            let report = |now| *stage.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
-            let loaded =
-                github::load_reporting(&at, &number.to_string(), &mut connect.0()?, &report);
-            log::info!("#{number}: read and fetched in {:?}", started.elapsed());
-            let loaded = loaded?;
-            if let Some(recent) = recent {
-                // Best effort: the pull request still opens when the file cannot be written.
-                let _ = detente_core::recent::record(&recent, &loaded.pull);
-            }
-            Ok::<_, String>(loaded)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let loaded = loaded.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let opened = loaded.and_then(|loaded| {
-                    this.open_pull(
-                        loaded.repo,
-                        loaded.pull,
-                        loaded.base,
-                        Some(read_at),
-                        None,
-                        window,
-                        cx,
-                    )
-                });
-                // The list it was opened from, not one of another repository listed since.
-                let list = (this.pull_list.as_mut())
-                    .filter(|l| l.repo.root() == root && l.opening == Some(number));
-                if let Some(list) = list {
-                    list.opening = None;
-                    list.opening_since = None;
-                    list.error = opened.err().map(|error| format!("#{number}: {error}"));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let repo = list.repo.clone();
+        let repository = match &list.repository {
+            Some(repository) => repository.clone(),
+            None => repo.github()?.1,
+        };
+        let (pull, base) = match crate::diff::last_shown(repo.root(), &repository, number, cx) {
+            Some((pull, base)) => (pull, Some(base)),
+            None => (list.unread(repository, number), None),
+        };
+        self.start_pull(repo, pull, base, window, cx)?;
         Ok(())
+    }
+
+    /// The numbers of the listed repository's pull requests being read in this window's tabs,
+    /// and of the one shown in the focused pane.
+    pub fn listed_shown(&self, cx: &App) -> (Vec<u64>, Option<u64>) {
+        let Some(list) = &self.pull_list else {
+            return (Vec::new(), None);
+        };
+        // Its number, and whether it is being read.
+        let of = |view: &crate::workspace::View| {
+            let diff = view.diff()?.read(cx);
+            let pull = diff.pull.as_ref()?;
+            let here = (list.repository.as_ref()).is_none_or(|r| r.same(&pull.repository));
+            here.then_some((pull.number, diff.pr.refreshing))
+        };
+        let reading = (self.tabs().filter_map(|tab| of(&tab.view)))
+            .filter_map(|(number, reading)| reading.then_some(number))
+            .collect();
+        (reading, self.active_view().and_then(of).map(|(n, _)| n))
     }
 
     /// Shows why the list could not do what was asked.
@@ -597,8 +561,12 @@ impl Workspace {
         }
     }
 
-    /// Gives the list the keys: its search box on the searched tabs, else its rows.
+    /// Gives the list the keys, in front in the side panel: its search box on the searched
+    /// tabs, else its rows.
     pub fn focus_pull_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pull_list.is_some() {
+            self.show_side_tab(crate::workspace::SideTab::PullRequests, cx);
+        }
         let Some(list) = self.pull_list.as_ref().filter(|l| l.issue.is_none()) else {
             return;
         };
@@ -720,21 +688,7 @@ impl Workspace {
                             ),
                     ),
             );
-        let opening = list.opening;
-        let opening_line = opening.map(|number| {
-            let stage = *list.opening_stage.lock().unwrap_or_else(|e| e.into_inner());
-            let doing = match stage {
-                Some(github::Loading::Fetching) => "fetching its commits",
-                _ => "reading it from GitHub",
-            };
-            let seconds = list
-                .opening_since
-                .map_or(0, |since| since.elapsed().as_secs());
-            div()
-                .text_xs()
-                .text_color(cx.theme().info)
-                .child(format!("opening #{number}: {doing} ({seconds}s)"))
-        });
+        let (reading, shown) = self.listed_shown(cx);
         // A segmented control: the tabs in one rounded track.
         let tabs = h_flex()
             .p(px(2.))
@@ -832,7 +786,8 @@ impl Workspace {
                     color,
                     item.title.clone(),
                     details,
-                    !issues && opening == Some(number),
+                    !issues && shown == Some(number),
+                    !issues && reading.contains(&number),
                     cursor_at(at),
                     cx,
                 )
@@ -914,7 +869,8 @@ impl Workspace {
                     color,
                     pull.title.clone(),
                     details,
-                    opening == Some(number),
+                    shown == Some(number),
+                    reading.contains(&number),
                     cursor_at(at),
                     cx,
                 )
@@ -996,7 +952,6 @@ impl Workspace {
             panel
                 .child(header)
                 .child(tabs)
-                .children(opening_line)
                 .children(
                     list.error
                         .clone()
@@ -1022,7 +977,8 @@ fn item_icon(item: &Item, issue: bool, cx: &App) -> (IconName, gpui::Hsla) {
 }
 
 /// A row of the list: an icon, then the title over a muted line of details; filled under the
-/// mouse, and while `selected`; ringed while the keys are `at_cursor`.
+/// mouse, and while `selected`; its icon a spinner while it is `reading`; ringed while the keys
+/// are `at_cursor`.
 #[allow(clippy::too_many_arguments)]
 fn entry(
     id: impl Into<gpui::ElementId>,
@@ -1031,6 +987,7 @@ fn entry(
     title: String,
     details: impl IntoElement,
     selected: bool,
+    reading: bool,
     at_cursor: bool,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
@@ -1053,9 +1010,13 @@ fn entry(
         .when(selected, |d| d.bg(active))
         .when(at_cursor, |d| d.border_color(ring))
         .child(
-            div()
-                .pt(px(3.))
-                .child(Icon::from(icon).xsmall().text_color(color)),
+            div().pt(px(3.)).child(match reading {
+                true => Spinner::new().xsmall().color(muted).into_any_element(),
+                false => Icon::from(icon)
+                    .xsmall()
+                    .text_color(color)
+                    .into_any_element(),
+            }),
         )
         .child(
             v_flex()

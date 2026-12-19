@@ -23,7 +23,9 @@ pub struct PullViewState {
     /// The thread last gone to, by node id, with the file and the cursor's row it left them at:
     /// while those stay, the next one is counted from it.
     pub(super) at_thread: Option<(String, PathBuf, usize)>,
-    /// Whether the pull request is being read again.
+    /// What the view waits for while its pull request opens, until its diff shows.
+    pub opening: Option<Opening>,
+    /// Whether the pull request is being read, for the first time or again.
     pub refreshing: bool,
     /// Counts each write to GitHub's start and end, and is held by each write in flight: a
     /// refresh that read the pull request while one ran may be missing it.
@@ -87,6 +89,7 @@ impl PullViewState {
             panel_threads: HashSet::new(),
             unresolved_only: false,
             at_thread: None,
+            opening: None,
             refreshing: false,
             writes: Rc::default(),
             updated_seen: None,
@@ -243,8 +246,9 @@ impl DiffView {
         }
     }
 
-    /// Reads the shown pull request from GitHub again, with its commits, off the UI thread,
-    /// then shows it with [`DiffView::update_pull`]. When it cannot be read, the error is shown
+    /// Reads the shown pull request from GitHub, with its commits, off the UI thread, then
+    /// shows it with [`DiffView::update_pull`]. One that is opening shows its conversation once
+    /// that is read, while the commits are fetched. When it cannot be read, the error is shown
     /// and the view stays as it was.
     pub fn refresh_pull(
         &mut self,
@@ -255,7 +259,8 @@ impl DiffView {
         if self.pr.refreshing {
             return Err("the pull request is being read".into());
         }
-        let (root, url) = (self.repo.root().to_path_buf(), pull.url.clone());
+        let root = self.repo.root().to_path_buf();
+        let named = format!("{}#{}", pull.repository, pull.number);
         self.pr.refreshing = true;
         self.pr.held = false;
         let writes = self.pr.writes.get();
@@ -266,52 +271,109 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let connect = cx.default_global::<GitHub>().clone();
-        let loaded =
-            cx.background_spawn(async move { github::load(&root, &url, &mut connect.0()?) });
+        let read = cx.background_spawn(async move {
+            let started = std::time::Instant::now();
+            let read = github::read_pull(&root, &named, &mut connect.0()?);
+            log::info!("{named}: read in {:?}", started.elapsed());
+            read
+        });
+        self.count_opening(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let loaded = loaded.await;
+            let loaded = match read.await {
+                Ok(unfetched) => {
+                    let opening = this.update_in(cx, |this, window, cx| {
+                        this.read_while_opening(&unfetched.pull, writes, window, cx)
+                    });
+                    let Ok(opening) = opening else {
+                        return;
+                    };
+                    let fetched = cx.background_executor().spawn(async move {
+                        let started = std::time::Instant::now();
+                        let loaded = unfetched.fetch()?;
+                        let (repo, base) = (&loaded.repo, &loaded.base);
+                        let head = Some(loaded.pull.head_oid.as_str());
+                        let read = match opening {
+                            true => Read::new(repo, base, head, None)?,
+                            false => Read::listed(repo, base, head, None)?,
+                        };
+                        log::info!(
+                            "#{}: fetched in {:?}",
+                            loaded.pull.number,
+                            started.elapsed()
+                        );
+                        Ok::<_, String>((loaded.pull, loaded.base, read))
+                    });
+                    fetched.await
+                }
+                Err(error) => Err(error),
+            };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.pr.refreshing = false;
-                // A write ran meanwhile: what was read may be from before it, and would undo
-                // what the view shows of it. Read again once no write runs.
-                if loaded.is_ok() && this.pr.writes.get() != writes {
-                    this.pr.updated_seen = this.pr.updated_seen.take().or(seen);
-                    match Rc::strong_count(&this.pr.writes) > 1 {
-                        true => this.pr.held = true,
-                        false => {
-                            let _ = this.refresh_pull(window, cx);
-                        }
-                    }
-                    cx.notify();
-                    return;
-                }
-                let shown = loaded
-                    .and_then(|loaded| this.update_pull(loaded.pull, loaded.base, window, cx));
-                if let Err(error) = shown {
-                    this.pr.updated_seen = this.pr.updated_seen.take().or(seen);
-                    this.pr.sync_error = Some(format!("could not refresh: {error}"));
-                }
-                cx.notify();
+                this.refreshed(loaded, writes, seen, window, cx)
             });
         })
         .detach();
         Ok(())
     }
 
-    /// Shows `pull`, opened again in this view, diffed from `base` to its head. When it was
-    /// read while [`writes_counted`] was another number than `read_at`, or a write of this view
-    /// still runs, it may be missing a write: the pull request is read again instead, or once
-    /// nothing holds that (see [`DiffView::polled`]).
+    /// Takes what [`DiffView::refresh_pull`] read, begun when the view had counted `writes`
+    /// writes and had `seen` the pull request change last.
+    fn refreshed(
+        &mut self,
+        loaded: Result<(PullRequest, String, Read), String>,
+        writes: u64,
+        seen: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pr.refreshing = false;
+        cx.notify();
+        let (pull, base, read) = match loaded {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
+                let what = match self.pr.opening {
+                    Some(_) => "open the pull request",
+                    None => "refresh",
+                };
+                self.pr.sync_error = Some(format!("could not {what}: {error}"));
+                return;
+            }
+        };
+        // A write ran meanwhile: what was read may be from before it, and would undo what the
+        // view shows of it.
+        let wrote = self.pr.writes.get() != writes;
+        if !wrote {
+            self.update_pull(pull, base, read, window, cx);
+            return;
+        }
+        // One that is opening still shows its diff, with the pull request it shows already.
+        if self.pr.opening.is_some() {
+            let shown = (self.pull.clone()).filter(|shown| shown.head_oid == pull.head_oid);
+            self.update_pull(shown.unwrap_or(pull), base, read, window, cx);
+        }
+        // Read again once no write runs.
+        self.pr.updated_seen = self.pr.updated_seen.take().or(seen);
+        match Rc::strong_count(&self.pr.writes) > 1 {
+            true => self.pr.held = true,
+            false => {
+                let _ = self.refresh_pull(window, cx);
+            }
+        }
+    }
+
+    /// Shows `pull`, opened again in this view, diffed from `base` to its head, with what
+    /// `read` read of that diff. When a write of this view still runs, it may be missing it:
+    /// the pull request is read again instead, or once nothing holds that (see
+    /// [`DiffView::polled`]).
     pub fn reopen(
         &mut self,
         pull: PullRequest,
         base: String,
-        read_at: Option<u64>,
+        read: Read,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let missing = read_at.is_some_and(|at| at != writes_counted(cx));
-        if missing || Rc::strong_count(&self.pr.writes) > 1 {
+        if Rc::strong_count(&self.pr.writes) > 1 {
             if self.holds_refresh() {
                 self.pr.held = true;
                 self.notice = Some("the pull request changed on GitHub; Refresh reads it".into());
@@ -321,29 +383,32 @@ impl DiffView {
             }
             return Ok(());
         }
-        self.base = base;
-        self.rev = Some(pull.head_oid.clone());
-        self.set_pull(pull, window, cx);
-        self.reload(window, cx)
+        self.update_pull(pull, base, read, window, cx);
+        Ok(())
     }
 
-    /// Shows `pull`, diffed from `base` to its head, in place of the pull request shown,
-    /// keeping the shown file, the reply box (when its thread is still there), and the threads
-    /// open in the conversation. A diff limited to some commits shows all the changes again.
+    /// Shows `pull`, diffed from `base` to its head as `read` read it, in place of the pull
+    /// request shown, keeping the shown file, the reply box (when its thread is still there),
+    /// and the threads open in the conversation. A diff limited to some commits shows all the
+    /// changes again.
     pub fn update_pull(
         &mut self,
         pull: PullRequest,
         base: String,
+        read: Read,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) {
         self.base = base;
         self.rev = Some(pull.head_oid.clone());
         self.set_pull(pull, window, cx);
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.pr.panel_threads.retain(|id| ids.contains(id));
-        self.reload(window, cx)
+        match self.pr.opening.take() {
+            Some(_) => self.show_read(read, window, cx),
+            None => self.reload_with(read.files, window, cx),
+        }
     }
 
     /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its
@@ -948,32 +1013,35 @@ impl DiffView {
         };
         let author = pull.author.as_deref().unwrap_or("ghost");
         let (success, red, fg) = (theme.success, theme.red, theme.foreground);
-        // `author  head -> base  N files +a -d`
+        // `author  head -> base  N files +a -d`; the author alone until it is read.
+        let unread = self.unread();
         let summary = h_flex()
             .min_w_0()
             .gap_2()
             .overflow_hidden()
             .child(div().flex_none().text_color(fg).child(author.to_owned()))
-            .child(crate::chrome::chip(pull.head_ref.clone(), muted))
-            .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
-            .child(crate::chrome::chip(pull.base_ref.clone(), muted))
-            .child(
-                div()
-                    .flex_none()
-                    .child(format!("{} files", pull.files.len())),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(success)
-                    .child(format!("+{}", pull.additions)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(red)
-                    .child(format!("-{}", pull.deletions)),
-            );
+            .when(!unread, |d| {
+                d.child(crate::chrome::chip(pull.head_ref.clone(), muted))
+                    .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
+                    .child(crate::chrome::chip(pull.base_ref.clone(), muted))
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(format!("{} files", pull.files.len())),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(success)
+                            .child(format!("+{}", pull.additions)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(red)
+                            .child(format!("-{}", pull.deletions)),
+                    )
+            });
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
         let range = if self.pr.full_range.is_some() {
@@ -1096,13 +1164,12 @@ impl DiffView {
                         h_flex()
                             .flex_none()
                             .gap_0p5()
-                            .child(threads_button)
-                            .children(arrows)
-                            .child(conversation)
+                            .when(!unread, |d| {
+                                d.child(threads_button).children(arrows).child(conversation)
+                            })
                             .child(refresh)
                             .child(github)
-                            .child(actions)
-                            .child(review),
+                            .when(!unread, |d| d.child(actions).child(review)),
                     ),
             )
             // Its own line, so it is not cut short.

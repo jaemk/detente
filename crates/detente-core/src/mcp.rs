@@ -755,7 +755,7 @@ impl<'a> Server<'a> {
             _ => return Err("get_checks needs a pull request number or URL".into()),
         };
         let mut client = (self.github)()?;
-        let pull = github::read_pull(&dir, &pull, &mut client)?;
+        let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
         Ok(json!({
             "number": pull.number,
             "head": pull.head_oid,

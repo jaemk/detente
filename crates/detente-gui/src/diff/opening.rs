@@ -1,0 +1,203 @@
+//! Opening a pull request from what is known of it (REVIEW-1): its tab shows at once, then its
+//! conversation when GitHub answers, then its files and diff once its commits are fetched.
+
+use std::time::{Duration, Instant};
+
+use gpui::component::spinner::Spinner;
+
+use super::*;
+
+/// What a view waits for while its pull request opens.
+#[derive(Debug, Clone, Copy)]
+pub struct Opening {
+    /// Whether the pull request is known and its commits are fetched; else it is being read
+    /// from GitHub, and only what the list said of it is known.
+    pub fetching: bool,
+    since: Instant,
+}
+
+impl DiffView {
+    /// A view of `pull`, which it reads. With `base`, `pull` is a copy from when it was shown
+    /// last, diffed from there: it shows as it was, when its commits are still here, until it
+    /// is read. Without, `pull` is only what a list said of it.
+    pub fn for_pull(
+        repo: Repo,
+        pull: PullRequest,
+        base: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let head = pull.head_oid.clone();
+        let from = base.clone().unwrap_or_default();
+        let mut view = Self::new(repo, None, from, Some(head), Vec::new(), window, cx);
+        view.pr.opening = Some(Opening {
+            fetching: base.is_some(),
+            since: Instant::now(),
+        });
+        view.pr.conversation = true;
+        if base.is_some() {
+            record_viewed(&pull, cx);
+        }
+        view.set_pull(pull, window, cx);
+        if let Some(base) = base {
+            view.show_copy(base, window, cx);
+        }
+        let _ = view.refresh_pull(window, cx);
+        view
+    }
+
+    /// Reads the pull request again as it is opened again, unless that would drop something
+    /// the user is in the middle of.
+    pub fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pull) = self.pull.as_ref().filter(|p| !p.id.is_empty()) {
+            record_viewed(pull, cx);
+        }
+        if !self.pr.refreshing && !self.holds_refresh() {
+            let _ = self.refresh_pull(window, cx);
+        }
+    }
+
+    /// Shows the diff of the copy the view opened with, from `base`, when its commits are in
+    /// the work tree; else the read of the pull request fetches them.
+    fn show_copy(&mut self, base: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (repo, head) = (self.repo.clone(), self.rev.clone());
+        let from = base.clone();
+        let wanted = head.clone();
+        let read =
+            cx.background_spawn(async move { Read::new(&repo, &from, head.as_deref(), None).ok() });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(read) = read.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Not once the pull request was read, at this head or another.
+                if this.pr.opening.is_some() && this.rev == wanted {
+                    this.pr.opening = None;
+                    this.base = base;
+                    this.show_read(read, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows the files of `read` and the diff of the first.
+    pub(super) fn show_read(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
+        self.files = read.files;
+        match read.first {
+            Some(first) => self.show(0, first, window, cx),
+            None => self.select_later(0, false, window, cx),
+        }
+    }
+
+    /// Shows `pull`, read while the view had counted `writes` writes, when the view is opening:
+    /// its commits are fetched next. Returns whether it is.
+    pub(super) fn read_while_opening(
+        &mut self,
+        pull: &PullRequest,
+        writes: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(opening) = self.pr.opening.as_mut() else {
+            return false;
+        };
+        opening.fetching = true;
+        record_viewed(pull, cx);
+        // A comment sent on the copy shown is not in what was read.
+        if self.pr.writes.get() == writes {
+            self.rev = Some(pull.head_oid.clone());
+            self.set_pull(pull.clone(), window, cx);
+        }
+        true
+    }
+
+    /// Draws the view each second while it opens, for the time it says.
+    pub(super) fn count_opening(&mut self, cx: &mut Context<Self>) {
+        let Some(opening) = self.pr.opening.as_mut() else {
+            return;
+        };
+        opening.since = Instant::now();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let opening = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.pr.opening.is_some() && this.pr.refreshing
+                });
+                if !opening.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Whether only what a list said of the pull request is known.
+    pub(super) fn unread(&self) -> bool {
+        self.pr.opening.is_some_and(|opening| !opening.fetching)
+    }
+
+    /// Drawn in place of the diff while the pull request opens: what is waited for, or a
+    /// button to try again when it failed (the header says why).
+    pub(super) fn opening_body(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let opening = self.pr.opening?;
+        let muted = cx.theme().muted_foreground;
+        let body = v_flex()
+            .debug_selector(|| "opening".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(muted);
+        if !self.pr.refreshing {
+            return Some(
+                body.child("The pull request did not open.")
+                    .child(
+                        Button::new("open-again")
+                            .small()
+                            .label("Try again")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let result = this.refresh_pull(window, cx);
+                                this.report(result, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let doing = match opening.fetching {
+            true => "Fetching its commits...",
+            false => "Reading it from GitHub...",
+        };
+        let seconds = opening.since.elapsed().as_secs();
+        Some(
+            body.child(Spinner::new().color(muted))
+                .child(doing)
+                // The line is there from the start, so nothing moves when the time shows.
+                .child(
+                    div()
+                        .h(px(18.))
+                        .text_xs()
+                        .when(seconds > 1, |d| d.child(format!("{seconds}s"))),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// Lists `pull` first in the recently viewed, off the UI thread.
+fn record_viewed(pull: &PullRequest, cx: &mut App) {
+    let Some(recent) = cx.default_global::<crate::pulls::Recent>().0.clone() else {
+        return;
+    };
+    let pull = pull.clone();
+    // Best effort: the pull request still opens when the file cannot be written.
+    cx.background_spawn(async move {
+        if let Err(error) = detente_core::recent::record(&recent, &pull) {
+            log::info!("{error}");
+        }
+    })
+    .detach();
+}

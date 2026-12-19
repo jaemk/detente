@@ -40,6 +40,7 @@ mod actions;
 mod comments;
 mod conversation;
 mod find;
+mod opening;
 mod pull;
 mod range;
 mod review;
@@ -47,6 +48,7 @@ mod tree;
 
 pub use actions::{PullAction, checkout_branch};
 pub use find::{FIND_CONTEXT, FindState, find_in};
+pub use opening::Opening;
 pub use pull::PullViewState;
 pub use review::{new_thread, shown_body};
 pub use tree::ListRow;
@@ -140,35 +142,18 @@ impl gpui::EventEmitter<SentToAgent> for DiffView {}
 /// The GitHub client for a write, and what the write holds until it is done: a view's
 /// [`DiffView::writes`].
 pub(crate) fn writer(writes: &Rc<std::cell::Cell<u64>>, cx: &mut App) -> (GitHub, Writing) {
-    let all = cx.default_global::<Writes>().0.clone();
-    for count in [writes, &all] {
-        count.set(count.get() + 1);
-    }
+    writes.set(writes.get() + 1);
     let connect = cx.default_global::<GitHub>().clone();
-    (connect, Writing(writes.clone(), all))
+    (connect, Writing(writes.clone()))
 }
 
 /// Held by a write to GitHub while it runs; counts its end.
-pub(crate) struct Writing(Rc<std::cell::Cell<u64>>, Rc<std::cell::Cell<u64>>);
+pub(crate) struct Writing(Rc<std::cell::Cell<u64>>);
 
 impl Drop for Writing {
     fn drop(&mut self) {
-        for count in [&self.0, &self.1] {
-            count.set(count.get() + 1);
-        }
+        self.0.set(self.0.get() + 1);
     }
-}
-
-/// Counts the start and end of every write to GitHub, from any view.
-#[derive(Default)]
-struct Writes(Rc<std::cell::Cell<u64>>);
-
-impl Global for Writes {}
-
-/// The count of writes to GitHub started and ended, from any view: a pull request read when
-/// it was another number may be missing one (see [`DiffView::reopen`]).
-pub fn writes_counted(cx: &mut App) -> u64 {
-    cx.default_global::<Writes>().0.get()
 }
 
 /// The pull requests shown last, as their views had them, with the work tree each was shown
@@ -600,10 +585,22 @@ fn folds_unseen(file: &Changed, shown: &HashSet<PathBuf>) -> bool {
 /// A diff's changed files and its first file's diff, read before it shows, off the UI thread.
 pub struct Read {
     pub files: Vec<Changed>,
-    first: Result<Option<Prepared>, String>,
+    /// `None` when only the files were listed.
+    first: Option<Result<Option<Prepared>, String>>,
 }
 
 impl Read {
+    /// [`Read::new`], listing the files only: for a view that already shows one of them.
+    pub fn listed(
+        repo: &Repo,
+        base: &str,
+        rev: Option<&str>,
+        scope: Option<&Path>,
+    ) -> Result<Read, String> {
+        let files = changed(repo, base, rev, scope)?;
+        Ok(Read { files, first: None })
+    }
+
     /// Lists the files changed from `base` to `rev` within `scope`, refusing when there are
     /// none, and diffs the first.
     pub fn new(
@@ -623,7 +620,10 @@ impl Read {
             }
             _ => Ok(None),
         };
-        Ok(Read { files, first })
+        Ok(Read {
+            files,
+            first: Some(first),
+        })
     }
 }
 
@@ -672,8 +672,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let first = Some(read.first);
-        Self::build(repo, scope, base, rev, read.files, first, window, cx)
+        Self::build(repo, scope, base, rev, read.files, read.first, window, cx)
     }
 
     /// A view of `files`, showing the first file at its first change: `first`, its diff, when
@@ -760,7 +759,8 @@ impl DiffView {
             if let Some(path) = &this.lsp_opened {
                 crate::lsp::close(this.repo.root(), path, cx);
             }
-            if let Some(pull) = &this.pull {
+            // One closed before its diff showed is not complete.
+            if let Some(pull) = this.pull.as_ref().filter(|_| this.pr.opening.is_none()) {
                 // The whole pull request's base, not that of the commits it was limited to.
                 let base = this
                     .pr
@@ -1383,6 +1383,9 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if self.pr.opening.is_some() {
+            return Err("the pull request's commits are not here yet".into());
+        }
         let index = self
             .files
             .iter()
@@ -3571,6 +3574,10 @@ impl Render for DiffView {
                     )),
             );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
+        let diff = match self.opening_body(cx) {
+            Some(opening) => opening,
+            None => diff.into_any_element(),
+        };
         // Vim's keys only while no box in the view is being typed in (WORKSP-12).
         let vim = crate::settings::settings(cx).vim && self.focus.is_focused(window);
         let context = match vim {
@@ -3688,6 +3695,7 @@ impl DiffView {
         let muted = cx.theme().muted_foreground;
         let progress = self.progress();
         let summary = match &progress {
+            Some(_) if self.pr.opening.is_some() => "no files yet".into(),
             Some(p) => format!("{} / {} viewed", p.viewed_files, p.files),
             None => match self.listed(cx).len() {
                 count if count == self.files.len() => format!("{count} files"),
@@ -3698,7 +3706,8 @@ impl DiffView {
             .as_ref()
             .map(|p| format!("{} of {} lines viewed", p.viewed_lines, p.lines));
         // Lines viewed of the lines changed, as a bar under the header.
-        let fraction = progress.as_ref().map(|p| {
+        let opened = progress.as_ref().filter(|_| self.pr.opening.is_none());
+        let fraction = opened.map(|p| {
             if p.lines == 0 {
                 1.
             } else {

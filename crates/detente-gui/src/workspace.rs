@@ -1893,15 +1893,7 @@ impl Workspace {
                 };
                 let view =
                     cx.new(|cx| DiffView::with_read(repo, scope, base, rev, read, window, cx));
-                cx.observe(&view, |_, _, cx| cx.notify()).detach();
-                cx.subscribe_in(&view, window, Self::open_file_of_diff)
-                    .detach();
-                cx.subscribe_in(&view, window, Self::open_definition)
-                    .detach();
-                cx.subscribe_in(&view, window, Self::record_user_did)
-                    .detach();
-                cx.subscribe_in(&view, window, Self::queue_for_agent)
-                    .detach();
+                self.follow_diff(&view, window, cx);
                 self.add_tab(target, View::Diff(view))?
             }
         };
@@ -1909,60 +1901,108 @@ impl Workspace {
         Ok(id)
     }
 
-    /// Shows pull request `pull`, whose commits are in `repo`, diffed from `base` to its head:
-    /// in the tab showing it (in any pane, unless `pane` is given), updated, else in a new tab
-    /// of pane `pane`. Returns the tab's view id.
+    /// The tab showing pull request `pull` (in pane `pane`, else in any): its pane, index, id,
+    /// and view.
+    fn tab_of_pull(
+        &self,
+        pull: &PullRequest,
+        pane: Option<u64>,
+        cx: &gpui::App,
+    ) -> Option<(u64, usize, u64, View)> {
+        self.find_tab(pane, cx, |view, cx| {
+            let shown = view.diff().and_then(|v| v.read(cx).pull.as_ref());
+            shown.is_some_and(|p| p.repository.same(&pull.repository) && p.number == pull.number)
+        })
+    }
+
+    /// Follows diff view `view`: what it asks for, and what the user does in it.
+    fn follow_diff(&self, view: &Entity<DiffView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe(view, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(view, window, Self::open_file_of_diff)
+            .detach();
+        cx.subscribe_in(view, window, Self::open_definition)
+            .detach();
+        cx.subscribe_in(view, window, Self::record_user_did)
+            .detach();
+        cx.subscribe_in(view, window, Self::queue_for_agent)
+            .detach();
+    }
+
+    /// Shows pull request `pull`, whose commits are in `repo`, diffed from `base` to its head
+    /// as `read` read it: in the tab showing it (in any pane, unless `pane` is given), updated,
+    /// else in a new tab of pane `pane`. Returns the tab's view id.
     #[allow(clippy::too_many_arguments)]
     pub fn open_pull(
         &mut self,
         repo: Repo,
         pull: PullRequest,
         base: String,
-        read_at: Option<u64>,
+        read: crate::diff::Read,
         pane: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let rev = Some(pull.head_oid.clone());
-        let existing = self.find_tab(pane, cx, |view, cx| {
-            view.diff().is_some_and(|v| {
-                v.read(cx)
-                    .pull
-                    .as_ref()
-                    .is_some_and(|p| p.repository == pull.repository && p.number == pull.number)
-            })
-        });
-        let (pane, index, id) = match existing {
+        let (pane, index, id) = match self.tab_of_pull(&pull, pane, cx) {
             Some((pane, index, id, view)) => {
                 if let Some(view) = view.diff() {
-                    view.update(cx, |view, cx| view.reopen(pull, base, read_at, window, cx))?;
+                    view.update(cx, |view, cx| view.reopen(pull, base, read, window, cx))?;
                 }
                 (pane, index, id)
             }
             None => {
                 let target = self.target_pane(pane)?;
-                let files = crate::diff::changed(&repo, &base, rev.as_deref(), None)?;
+                let rev = Some(pull.head_oid.clone());
                 // The conversation opens on the description when there is one.
                 let described = !pull.body.trim().is_empty();
                 let view = cx.new(|cx| {
-                    let mut view = DiffView::new(repo, None, base, rev, files, window, cx);
+                    let mut view = DiffView::with_read(repo, None, base, rev, read, window, cx);
                     view.set_pull(pull, window, cx);
                     view.pr.conversation = described;
                     view
                 });
-                cx.observe(&view, |_, _, cx| cx.notify()).detach();
-                cx.subscribe_in(&view, window, Self::open_file_of_diff)
-                    .detach();
-                cx.subscribe_in(&view, window, Self::open_definition)
-                    .detach();
-                cx.subscribe_in(&view, window, Self::record_user_did)
-                    .detach();
-                cx.subscribe_in(&view, window, Self::queue_for_agent)
-                    .detach();
+                self.follow_diff(&view, window, cx);
                 self.add_tab(target, View::Diff(view))?
             }
         };
         self.activate(pane, index, window, cx);
+        Ok(id)
+    }
+
+    /// Shows pull request `pull` at once, before it is read (see [`DiffView::for_pull`]): in
+    /// the tab showing it, which reads it again, else in a new tab of the focused pane. Its
+    /// conversation, or its threads when the tab has those open, comes forward in the side
+    /// panel. Returns the tab's view id.
+    pub fn start_pull(
+        &mut self,
+        repo: Repo,
+        pull: PullRequest,
+        base: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let mut side = SideTab::Conversation;
+        let (pane, index, id) = match self.tab_of_pull(&pull, None, cx) {
+            Some((pane, index, id, view)) => {
+                if let Some(view) = view.diff() {
+                    view.update(cx, |view, cx| {
+                        match view.pr.threads_open {
+                            true => side = SideTab::Threads,
+                            false => view.pr.conversation = true,
+                        }
+                        view.catch_up(window, cx);
+                    });
+                }
+                (pane, index, id)
+            }
+            None => {
+                let target = self.target_pane(None)?;
+                let view = cx.new(|cx| DiffView::for_pull(repo, pull, base, window, cx));
+                self.follow_diff(&view, window, cx);
+                self.add_tab(target, View::Diff(view))?
+            }
+        };
+        self.activate(pane, index, window, cx);
+        self.show_side_tab(side, cx);
         Ok(id)
     }
 
@@ -2054,6 +2094,9 @@ impl Workspace {
             .ok_or(format!(
                 "pull request #{number} is not shown in the window; open it with open_pr"
             ))?;
+        if (tab.3.diff()).is_some_and(|v| v.read(cx).pr.opening.is_some()) {
+            return Err(format!("pull request #{number} is still being opened"));
+        }
         let changes = tab.3.diff().is_some_and(|v| {
             let path = place.path.display().to_string();
             let view = v.read(cx);
