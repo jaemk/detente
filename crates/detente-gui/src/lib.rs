@@ -19,6 +19,7 @@ pub mod conflicts;
 pub mod diff;
 pub mod findings;
 pub mod follow;
+pub mod fonts;
 pub mod guard;
 pub mod highlights;
 pub mod instance;
@@ -315,6 +316,15 @@ actions!(
         /// Open the settings file in the system's editor, first writing one with every option
         /// commented out when there is none (WORKSP-12).
         OpenSettings,
+        /// Choose the code's font from those installed, and keep it in the settings file
+        /// (WORKSP-11).
+        ChooseCodeFont,
+        /// Choose the code's text size, and keep it in the settings file.
+        ChooseCodeFontSize,
+        /// Choose the window's font from those installed, and keep it in the settings file.
+        ChooseWindowFont,
+        /// Choose the window's text size, and keep it in the settings file.
+        ChooseWindowFontSize,
         /// Choose a file in the system's dialog and show it, in this window (WORKSP-14).
         OpenFile,
         /// Choose a folder in the system's dialog and open its repository as `detente PATH` does,
@@ -932,6 +942,11 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Zoom In", ZoomIn),
                 MenuItem::action("Zoom Out", ZoomOut),
                 MenuItem::action("Actual Size", ResetZoom),
+                MenuItem::separator(),
+                MenuItem::action("Code Font...", ChooseCodeFont),
+                MenuItem::action("Code Font Size...", ChooseCodeFontSize),
+                MenuItem::action("Window Font...", ChooseWindowFont),
+                MenuItem::action("Window Font Size...", ChooseWindowFontSize),
             ],
         ),
         menu(

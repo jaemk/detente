@@ -5,7 +5,7 @@ use std::process::Command as Std;
 use std::time::{Duration, SystemTime};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::settings::{Settings, ThemeChoice};
+use detente_core::settings::{FontChoice, Settings, ThemeChoice};
 use detente_gui::settings;
 use gpui::TestAppContext;
 use gpui::component::theme::{Theme, ThemeMode};
@@ -411,6 +411,85 @@ fn sequences_and_the_leader_bind_keys(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("i j x escape");
     vcx.run_until_parked();
     assert_eq!(state(vcx), (format!("jx{before}"), Some("NORMAL")));
+}
+
+#[gpui::test]
+fn fonts_are_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContext) {
+    use detente_gui::fonts::SetFont;
+    use detente_gui::instance::Instance;
+    use gpui::VisualTestContext;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "# mine\n[font]\ncode_size = 15\n").unwrap();
+    cx.update(|cx| settings::load(path.clone(), cx));
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, Target::Focused, open).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    let highlighted = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let palette = workspace.read(cx).palette.as_ref().unwrap();
+            let entry = &palette.entries[palette.shown[palette.chosen]];
+            (entry.title.clone(), entry.keys.clone())
+        })
+    };
+    let in_use = Some("in use".to_owned());
+
+    // The size in effect is highlighted, and the keys move from it; the zoom ends.
+    vcx.update(|_, cx| settings::zoom(Some(4), cx));
+    vcx.dispatch_action(detente_gui::ChooseCodeFontSize);
+    assert_eq!(highlighted(vcx), ("15".into(), in_use.clone()));
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    let size = vcx.update(|_, cx| gpui::component::theme::Theme::global(cx).mono_font_size);
+    assert_eq!(size, gpui::px(16.));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "# mine\n[font]\ncode_size = 16\n"
+    );
+    vcx.dispatch_action(detente_gui::ChooseWindowFontSize);
+    assert_eq!(highlighted(vcx), ("13 (default)".into(), in_use.clone()));
+    vcx.simulate_keystrokes("escape");
+
+    vcx.dispatch_action(detente_gui::ChooseCodeFont);
+    let default = "Default (the system's monospace font)".to_owned();
+    assert_eq!(highlighted(vcx), (default, in_use.clone()));
+    vcx.simulate_keystrokes("escape");
+    vcx.dispatch_action(detente_gui::ChooseWindowFont);
+    let default = "Default (the code's font)".to_owned();
+    assert_eq!(highlighted(vcx), (default, in_use));
+    vcx.simulate_keystrokes("escape");
+
+    let choice = FontChoice::CodeFamily("Some Mono".into());
+    vcx.dispatch_action(SetFont { choice });
+    vcx.run_until_parked();
+    let read = vcx.update(|_, cx| settings::settings(cx)).font;
+    assert_eq!(
+        (read.code_family.as_str(), read.code_size),
+        ("Some Mono", 16)
+    );
+
+    // A file that cannot be read is left alone, and the window says why.
+    std::fs::write(&path, "theme = \n").unwrap();
+    let choice = FontChoice::Size(20);
+    vcx.dispatch_action(SetFont { choice });
+    vcx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = \n");
+    let notice = vcx
+        .update(|_, cx| workspace.read(cx).notice.clone())
+        .unwrap();
+    assert!(notice.starts_with("could not set the font: "), "{notice}");
 }
 
 #[gpui::test]

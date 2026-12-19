@@ -16,6 +16,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Review threads are marked on the ruler beside a diff, yellow while unresolved; clicking a mark goes to its thread. Each file in the list shows how many unresolved threads it has, or how many resolved when none are.
 - Right-clicking a diff's row offers Comment, Copy, Go to Definition and Find References (on an identifier), Open in Code View, and Open in GitHub, for the selection when the row is in it. `OpenLineInCode` opens the cursor's line in a code view.
 - A Viewed button in a pull request diff's heading marks the file viewed and goes to the next one not viewed, as `alt-shift-v` (Review > Mark File Viewed and Go to Next) does. On a viewed file it takes the mark back.
+- View > Code Font..., Code Font Size..., Window Font..., and Window Font Size... choose the fonts from a list and write them to the settings file. `detente_core::settings::set_font` writes one and keeps the rest of the file as it is.
 - The last 100 pull requests read are kept on disk (`pulls/` beside `recent.json`, readable only by the user), so one opened again shows at once as it was read last, also after a restart, until it is read again. `detente_core::saved` reads and writes them.
 - The first 10 pull requests asking for the user's review are read, and their commits fetched, when the list is read, so they open at once. Setting `[github] read_ahead = false` turns it off.
 

@@ -67,6 +67,8 @@ down = ""            # removes the bindings of this key in this context
 
 ## Fonts
 
+View > Code Font... and Window Font... list the installed fonts (type to filter them, e.g. `mono`), and Code Font Size... and Window Font Size... the sizes. A choice applies at once and is written to the settings file, whose comments and other settings stay as they are. Or set them in the file:
+
 ```toml
 [font]
 family = "Inter"              # the window's font; "" (the default): the code font

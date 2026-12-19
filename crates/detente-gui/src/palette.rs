@@ -51,6 +51,16 @@ pub struct Entry {
     pub keys: Option<String>,
     /// Run lately, so listed first.
     pub recent: bool,
+    /// The font its title is drawn in while it is highlighted: a font's own.
+    pub font: Option<gpui::SharedString>,
+}
+
+impl Palette {
+    /// Highlights the entry shown at `index`, scrolled to.
+    pub(crate) fn highlight(&mut self, index: usize) {
+        self.chosen = index;
+        self.scroll.scroll_to_item(index);
+    }
 }
 
 /// The actions the palette ran, by name, most recent first.
@@ -125,6 +135,7 @@ impl Workspace {
                         .map(|doc| palette::without_refs(&first_sentence(doc))),
                     keys,
                     recent: false,
+                    font: None,
                     action,
                 }
             })
@@ -275,7 +286,15 @@ impl Workspace {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(entry.title.clone())
+                            .child(
+                                div()
+                                    // Only the highlighted one's: each font shown is loaded.
+                                    .when_some(
+                                        entry.font.clone().filter(|_| i == palette.chosen),
+                                        |d, font| d.font_family(font),
+                                    )
+                                    .child(entry.title.clone()),
+                            )
                             .children(entry.doc.clone().map(|doc| {
                                 div().text_xs().text_color(muted).truncate().child(doc)
                             })),
