@@ -59,6 +59,9 @@ pub struct GitHub {
     pub token: TokenSource,
     /// The environment variable the token is read from.
     pub token_env: String,
+    /// Whether the pull requests that ask for the user's review are read, and their commits
+    /// fetched, when they are listed, before the user opens them (REVIEW-1).
+    pub read_ahead: bool,
 }
 
 impl Default for GitHub {
@@ -66,6 +69,7 @@ impl Default for GitHub {
         GitHub {
             token: TokenSource::Auto,
             token_env: "GITHUB_TOKEN".into(),
+            read_ahead: true,
         }
     }
 }
@@ -702,14 +706,13 @@ mod tests {
 
     #[test]
     fn the_token_source_is_read() {
-        let github = Settings::parse("[github]\ntoken = \"env\"\ntoken_env = \"GH_PAT\"")
-            .unwrap()
-            .github;
+        let text = "[github]\ntoken = \"env\"\ntoken_env = \"GH_PAT\"\nread_ahead = false";
         assert_eq!(
-            github,
+            Settings::parse(text).unwrap().github,
             GitHub {
                 token: TokenSource::Env,
-                token_env: "GH_PAT".into()
+                token_env: "GH_PAT".into(),
+                read_ahead: false,
             }
         );
         let keychain = Settings::parse("[github]\ntoken = \"keychain\"")

@@ -25,6 +25,7 @@
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"
+# read_ahead = true    # false: pull requests asking for your review are read only when opened
 
 ## Language servers, started for a work tree when one of its files is shown. Each language
 ## uses its default server when it is installed: rust (rust-analyzer), go (gopls), python
