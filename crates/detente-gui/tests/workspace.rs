@@ -244,7 +244,7 @@ fn start_opens_a_repository_as_detente_path_does(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let repo = repo();
     let file = repo.path().join("b.rs");
-    let started = run(cx, Target::Focused, Command::Start { path: file });
+    let started = run(cx, Target::Focused, Command::Start { path: Some(file) });
     assert_eq!(started, Ok(Outcome::Starting));
     cx.run_until_parked();
     let shown = tabs(cx);
@@ -252,6 +252,48 @@ fn start_opens_a_repository_as_detente_path_does(cx: &mut TestAppContext) {
     let (tabs, active) = &shown[0];
     let tab = tabs.get(*active);
     assert_eq!(tab.map(|t| t.1.clone()), Some(PathBuf::from("b.rs")));
+}
+
+#[gpui::test]
+fn a_plain_start_opens_the_welcome_page(cx: &mut TestAppContext) {
+    use detente_gui::start::RecentFolders;
+    cx.update(detente_gui::init);
+    let repo = repo();
+    cx.update(|cx| {
+        cx.set_global(RecentFolders {
+            file: None,
+            folders: vec![std::fs::canonicalize(repo.path()).unwrap()],
+        })
+    });
+    let start = |cx: &mut TestAppContext, path: Option<PathBuf>| {
+        let started = run(cx, Target::Focused, Command::Start { path });
+        assert_eq!(started, Ok(Outcome::Starting));
+        cx.run_until_parked();
+        cx.update(|cx| cx.global::<Instance>().windows.last().unwrap().clone())
+    };
+    let notice = |cx: &mut TestAppContext, w: &instance::WorkspaceWindow| {
+        cx.update(|cx| w.workspace.read(cx).notice.clone())
+    };
+    let plain = start(cx, None);
+    assert_eq!(notice(cx, &plain), None);
+
+    // A folder outside a repository says so, over the page.
+    let outside = tempfile::tempdir().unwrap();
+    let refused = start(cx, Some(outside.path().to_path_buf()));
+    let why = notice(cx, &refused).expect("why it did not open");
+    assert!(why.ends_with(" is not in a git repository"), "{why}");
+
+    let vcx = VisualTestContext::from_window(refused.handle, cx).into_mut();
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("welcome").is_some(), "the page stays");
+    let recent = vcx.debug_bounds("recent-0").expect("the recent repository");
+    vcx.simulate_click(recent.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let (tabs, notice) = vcx.update(|_, cx| {
+        let ws = refused.workspace.read(cx);
+        (ws.panes()[0].tabs.len(), ws.notice.clone())
+    });
+    assert_eq!((tabs, notice), (1, None), "a click opens it in the window");
 }
 
 #[gpui::test]

@@ -160,6 +160,13 @@ impl Repo {
         })
     }
 
+    /// Whether `dir` is a directory with no repository in it or above it. One that cannot be
+    /// read, or holds a repository git refuses, is not: [`Repo::discover`] says why.
+    pub fn is_outside(dir: &Path) -> bool {
+        std::fs::canonicalize(dir)
+            .is_ok_and(|dir| dir.is_dir() && !dir.ancestors().any(|d| d.join(".git").exists()))
+    }
+
     /// The work tree at `root`, taken as it is: nothing runs git to check it.
     pub fn at(root: impl Into<PathBuf>) -> Repo {
         Repo { root: root.into() }
@@ -748,6 +755,19 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outside_is_a_directory_with_no_repository_above() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::create_dir_all(d.join("repo/src")).unwrap();
+        assert!(Repo::is_outside(&d.join("repo/src")));
+        assert!(!Repo::is_outside(&d.join("none")), "nothing there");
+        // A linked work tree's `.git` is a file.
+        std::fs::write(d.join("repo/.git"), "gitdir: elsewhere\n").unwrap();
+        assert!(!Repo::is_outside(&d.join("repo/src")));
+        assert!(Repo::is_outside(d));
+    }
 
     #[test]
     fn add_takes_paths_as_they_are() {

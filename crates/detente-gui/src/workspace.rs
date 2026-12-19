@@ -12,7 +12,7 @@ use gpui::assets::IconName;
 use gpui::component::Icon;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, Context, DragMoveEvent, Entity, Focusable, MouseButton, NavigationDirection,
     Window, div, prelude::*, px,
@@ -272,7 +272,7 @@ pub struct Workspace {
     pub composing: Option<crate::messages::Composing>,
     /// The pull requests listed in the side panel (REVIEW-1), while they are.
     pub pull_list: Option<crate::pulls::PullList>,
-    /// Why the window shows nothing, said in its empty pane (e.g. a repository without files).
+    /// What is said in the bar over the panes (e.g. why a folder could not be opened).
     pub notice: Option<String>,
     /// Comments written on issues in the list panel and not posted, by work tree and issue
     /// number: an issue shown again has its own back.
@@ -583,12 +583,9 @@ impl Workspace {
     }
 
     /// The window's notice (e.g. why a folder could not be opened) over its panes, with a button
-    /// to dismiss it; an empty window shows it in its pane instead.
+    /// to dismiss it.
     fn notice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let notice = self.notice.clone()?;
-        if self.panes().iter().all(|p| p.tabs.is_empty()) {
-            return None;
-        }
         let theme = cx.theme();
         Some(
             h_flex()
@@ -2868,11 +2865,7 @@ impl Workspace {
                 .justify_center()
                 .px_4()
                 .text_color(muted)
-                .child(match self.notice.clone() {
-                    // Wraps within the pane, rather than spilling under the file tree.
-                    Some(notice) => div().w_full().text_center().child(notice),
-                    None => start_page(window, cx),
-                }),
+                .child(welcome(window, cx)),
         };
         v_flex()
             .id(("pane", id))
@@ -3115,96 +3108,155 @@ fn take_tabs(node: Node, out: &mut HashMap<u64, Tab>) {
     }
 }
 
-/// What an empty pane shows: the ways to open something, each with its key from the keymap,
-/// so a remapped key shows as remapped. Clicking one does it.
-fn start_page(window: &Window, cx: &gpui::App) -> gpui::Div {
+/// The welcome page an empty pane shows (WORKSP-14): buttons to open a folder or a file, the
+/// repositories shown lately, then the settings and the documentation, each with its key from
+/// the keymap, so a remapped key shows as remapped.
+fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
     let theme = cx.theme();
-    let items: [(&str, Box<dyn gpui::Action>); 4] = [
-        ("Open Folder...", Box::new(crate::OpenFolder)),
-        ("Open File...", Box::new(crate::OpenFile)),
-        ("Settings", Box::new(crate::OpenSettings)),
-        ("Documentation", Box::new(crate::OpenDocs)),
-    ];
-    let rows = items.into_iter().enumerate().map(|(i, (name, action))| {
-        let keys = crate::key_text(action.as_ref(), "Workspace", window, cx);
+    let (fg, muted, hover, border) = (
+        theme.foreground,
+        theme.muted_foreground,
+        theme.list_hover,
+        theme.border,
+    );
+    let open =
+        |button: Button, action: Box<dyn gpui::Action>| {
+            let keys = crate::key_text(action.as_ref(), "Workspace", window, cx);
+            v_flex()
+                .flex_1()
+                .gap_1()
+                .child(button.w_full().on_click(move |_, window, cx| {
+                    window.dispatch_action(action.boxed_clone(), cx)
+                }))
+                .child(
+                    div()
+                        .text_center()
+                        .text_xs()
+                        .child(keys.unwrap_or_default()),
+                )
+        };
+    let buttons = h_flex()
+        .w_full()
+        .items_start()
+        .gap_3()
+        .child(open(
+            Button::new("welcome-folder")
+                .primary()
+                .icon(IconName::FolderOpen)
+                .label("Open Folder..."),
+            Box::new(crate::OpenFolder),
+        ))
+        .child(open(
+            Button::new("welcome-file")
+                .outline()
+                .icon(IconName::File)
+                .label("Open File..."),
+            Box::new(crate::OpenFile),
+        ));
+    let row = |id: (&'static str, usize), icon: IconName| {
         h_flex()
-            .id(("start", i))
-            .w(px(320.))
-            .max_w_full()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .justify_between()
-            .cursor_pointer()
-            .hover(|d| d.bg(theme.list_hover))
-            .child(div().text_color(theme.foreground).child(name))
-            .children(keys.map(|keys| div().text_xs().child(keys)))
-            .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-    });
-    // The repositories shown lately, each by its name and where it is.
-    let recent: Vec<std::path::PathBuf> = (cx.try_global::<crate::start::RecentFolders>())
-        .map(|r| {
-            r.folders
-                .iter()
-                .take(crate::start::RECENT_SHOWN)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    let recent_rows = recent.into_iter().enumerate().map(|(i, folder)| {
-        let name = folder.file_name().map_or_else(
-            || folder.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
-        let place = folder
-            .parent()
-            .map(crate::start::home_relative)
-            .unwrap_or_default();
-        h_flex()
-            .id(("recent", i))
-            .w(px(320.))
-            .max_w_full()
+            .id(id)
+            .debug_selector(move || format!("{}-{}", id.0, id.1))
+            .w_full()
             .px_2()
             .py_1()
             .gap_2()
-            .rounded_sm()
+            .rounded_md()
             .cursor_pointer()
-            .hover(|d| d.bg(theme.list_hover))
-            .child(div().flex_none().text_color(theme.foreground).child(name))
-            .child(div().min_w_0().truncate().text_xs().child(place))
-            .on_click(move |_, window, cx| {
-                let open = crate::OpenPath {
-                    path: folder.clone(),
-                };
-                window.dispatch_action(Box::new(open), cx)
-            })
-    });
-    let recent_rows: Vec<_> = recent_rows.collect();
+            .hover(move |d| d.bg(hover))
+            .child(Icon::from(icon).small().text_color(muted))
+    };
+    let recent: Vec<std::path::PathBuf> = (cx.try_global::<crate::start::RecentFolders>())
+        .map(|r| {
+            let shown = r.folders.iter().take(crate::start::RECENT_SHOWN);
+            shown.cloned().collect()
+        })
+        .unwrap_or_default();
+    // Each by its name and where it is.
+    let recent: Vec<_> = (recent.into_iter().enumerate())
+        .map(|(i, folder)| {
+            let name = folder.file_name().map_or_else(
+                || folder.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let place = folder
+                .parent()
+                .map(crate::start::home_relative)
+                .unwrap_or_default();
+            row(("recent", i), IconName::Folder)
+                .child(div().flex_none().text_color(fg).child(name))
+                .child(div().min_w_0().truncate().text_xs().child(place))
+                .on_click(move |_, window, cx| {
+                    let open = crate::OpenPath {
+                        path: folder.clone(),
+                    };
+                    window.dispatch_action(Box::new(open), cx)
+                })
+        })
+        .collect();
+    let more: [(&str, IconName, Box<dyn gpui::Action>); 2] = [
+        (
+            "Settings",
+            IconName::Settings,
+            Box::new(crate::OpenSettings),
+        ),
+        (
+            "Documentation",
+            IconName::BookOpen,
+            Box::new(crate::OpenDocs),
+        ),
+    ];
+    let more = more
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, icon, action))| {
+            let keys = crate::key_text(action.as_ref(), "Workspace", window, cx);
+            row(("welcome", i), icon)
+                .child(div().flex_1().text_color(fg).child(name))
+                .children(keys.map(|keys| div().text_xs().child(keys)))
+                .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+        });
     v_flex()
-        .w_full()
-        .items_center()
-        .gap_1()
-        .child(div().pb_2().child("Nothing open"))
-        .children(rows)
-        .when(!recent_rows.is_empty(), |d| {
+        .debug_selector(|| "welcome".into())
+        .w(px(420.))
+        .max_w_full()
+        .gap_5()
+        .child(
+            v_flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_semibold()
+                        .text_color(fg)
+                        .child("detente"),
+                )
+                .child("Review code, pull requests, and merge conflicts"),
+        )
+        .child(buttons)
+        .when(!recent.is_empty(), |d| {
             d.child(
-                div()
-                    .w(px(320.))
-                    .max_w_full()
-                    .pt_3()
-                    .px_2()
-                    .text_xs()
-                    .child("Recent"),
+                v_flex()
+                    .w_full()
+                    .child(
+                        div()
+                            .px_2()
+                            .pb_1()
+                            .text_xs()
+                            .font_semibold()
+                            .child("Recent repositories"),
+                    )
+                    .children(recent),
             )
-            .children(recent_rows)
         })
         .child(
-            div()
-                .pt_2()
+            v_flex()
                 .w_full()
-                .text_center()
-                .text_xs()
-                .child("or run `detente open PATH`"),
+                .pt_3()
+                .border_t_1()
+                .border_color(border)
+                .children(more),
         )
 }
 

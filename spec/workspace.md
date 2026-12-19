@@ -271,16 +271,17 @@ previous entry, over the box's own keys.
 state: the diff of the work tree from `HEAD` when anything changed, else the top-level README (or
 the first file listed) in a code view; PATH a file shows that file. A repository with a
 `github.com` remote also lists its pull requests (REVIEW-1), on the list's last tab. A
-repository with nothing to show (no files) keeps its window open, saying why in the empty pane.
-Not a repository, or a merge whose state can't be read: a window with the reason.
+repository with nothing to show (no files) keeps its window open, saying why in the notice bar.
+Not a repository, or a merge whose state can't be read: a window on the welcome page with the
+reason in the notice bar. Without PATH, outside a repository: the welcome page.
 
 File > Open File... (secondary-o) and Open Folder... (secondary-k secondary-o) ask for a path in
 the system's dialog and open it the same way, in the window they were chosen in (a repository
-with conflicts in a conflict tab). What stops it shows in a bar over the panes, or in the empty
-pane of an empty window, until the next open or a click on its close button. Otherwise an empty
-pane lists Open Folder..., Open File..., Settings, and Documentation, each with the key the keymap
-binds to it in the `Workspace` context (remapped keys included; `key_text`), and clicking one
-does it.
+with conflicts in a conflict tab). What stops it shows in a bar over the panes until the next
+open or a click on its close button. An empty pane shows the welcome page: buttons for Open
+Folder... and Open File..., the repositories shown lately, and Settings and Documentation, each
+action with the key the keymap binds to it in the `Workspace` context (remapped keys included;
+`key_text`).
 
 Built: `Workspace::open_repository` and `start::open_window` in
 `crates/detente-gui/src/start.rs` (`crates/detente-gui/tests/workspace.rs`). `Workspace::open_path` and `Workspace::choose_and_open` take a path from the dialog.
