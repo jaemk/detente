@@ -11,6 +11,7 @@ use detente_core::github::{
     PullStatus, Reaction, Repository, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side,
     TimelineItem, Viewed,
 };
+use detente_core::resolution::{Choice, State};
 use detente_gui::diff::{GitHub, Item, PullAction, new_thread, shown_body};
 use detente_gui::instance::Instance;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
@@ -1217,6 +1218,127 @@ fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
     vcx.simulate_click(chip.center(), gpui::Modifiers::none());
     assert!(vcx.update(|_, cx| diff.read(cx).pr.actions_open));
     assert!(vcx.debug_bounds("merge-note").is_some());
+}
+
+#[gpui::test]
+fn conflicts_with_the_base_are_resolved_here_and_pushed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    cx.update(|cx| cx.set_global(GitHub(Arc::new(|| Err("offline".into())))));
+    let dir = tempfile::tempdir().unwrap();
+    let (bare, work) = (dir.path().join("o/n.git"), dir.path().join("work"));
+    std::fs::create_dir_all(&work).unwrap();
+    let d = work.as_path();
+    let (fork, head, _) = forked(d);
+    std::fs::write(d.join("a.rs"), "three\n").unwrap();
+    git(d, &["commit", "-qam", "main changes a.rs too"]);
+    let base_tip = git(d, &["rev-parse", "HEAD"]);
+    // `origin` is on GitHub, reached by ssh: a script stands in for it, running git on the
+    // bare repository here.
+    let ssh = dir.path().join("ssh.sh");
+    let script = format!(
+        "cd '{}' && eval \"git ${{2#git-}}\"\n",
+        dir.path().display()
+    );
+    std::fs::write(&ssh, script).unwrap();
+    git(
+        dir.path(),
+        &["init", "-q", "--bare", bare.to_str().unwrap()],
+    );
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("core.sshCommand", &format!("sh '{}'", ssh.display())),
+        ("ssh.variant", "simple"),
+    ] {
+        git(d, &["config", key, value]);
+    }
+    git(d, &["remote", "add", "origin", "git@github.com:o/n.git"]);
+    git(d, &["push", "-q", "origin", "main", "fix"]);
+
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.merge_state = Some(MergeState::Conflicts);
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let diff = vcx.update(|_, cx| ws.read(cx).diff(1).unwrap().clone());
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let error =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    let actions = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+        vcx.run_until_parked();
+    };
+
+    // Changes not committed are not put at risk, and the error says so.
+    actions(vcx);
+    assert!(vcx.debug_bounds("push-pull").is_none());
+    std::fs::write(d.join("c.rs"), "mine\n").unwrap();
+    click(vcx, "resolve-conflicts");
+    assert_eq!(
+        error(vcx).as_deref(),
+        Some("the work tree has changes: commit or stash them first")
+    );
+    git(d, &["checkout", "-q", "c.rs"]);
+
+    // The base is merged into the branch, and the conflicts show in a tab.
+    click(vcx, "resolve-conflicts");
+    assert_eq!(error(vcx), None);
+    assert_eq!(git(d, &["branch", "--show-current"]), "fix");
+    let conflicts = vcx.update(|_, cx| {
+        let view = ws.read(cx).active_view().unwrap().clone();
+        view.conflicts().expect("the conflicts").clone()
+    });
+    vcx.update(|_, cx| {
+        conflicts.update(cx, |view, cx| {
+            assert_eq!(view.session.open_count(), 1);
+            view.set(State::Chosen(Choice::Ours));
+            view.step(detente_gui::conflicts::Step::Continue, cx);
+        })
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        git(d, &["log", "-1", "--format=%s"]),
+        "Merge branch 'main' into fix"
+    );
+    assert_eq!(
+        git(&bare, &["rev-parse", "fix"]),
+        head,
+        "nothing pushed unasked"
+    );
+
+    // Back on the pull request, the actions offer to push it.
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let pull = diff.read(cx).pull.clone().unwrap();
+            let repo = diff.read(cx).repo().clone();
+            ws.start_pull(repo, pull, None, window, cx)
+        })
+    })
+    .unwrap();
+    actions(vcx);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.unpushed), Some(3));
+    click(vcx, "push-pull");
+    assert_eq!(
+        git(&bare, &["rev-parse", "fix"]),
+        git(d, &["rev-parse", "fix"])
+    );
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some("pushed fix"));
 }
 
 #[gpui::test]

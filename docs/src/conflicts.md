@@ -27,7 +27,7 @@ The wand then re-merges each conflict by words (runs of word characters, runs of
 
 ## The conflict view
 
-Run `detente` with no command in a repository with unmerged files to open it, or open the repository from a window (File > Open Folder...). It is a tab of the workspace window, beside the file tree and any code, diff, or pull request tabs, and agent questions and tours show in the side panel next to it.
+Run `detente` with no command in a repository with unmerged files to open it, or open the repository from a window (File > Open Folder...). A pull request that conflicts with its base opens it too, with [Resolve conflicts](review.md#reviewing) in its Actions. It is a tab of the workspace window, beside the file tree and any code, diff, or pull request tabs, and agent questions and tours show in the side panel next to it.
 
 Ours, the result, and theirs side by side in one scroll, ours and theirs headed by their branch (or the commit, e.g. the one a rebase is replaying), with the file list showing each file's count of open conflicts in red, a check when none are open, or a double check once it is staged. Each side's lines are numbered as in its own file (an unresolved conflict counts as ours in the result). What each side changed from the base is filled, ours in green and theirs in blue. An open conflict has Ours, Theirs, and Both buttons over its result. `alt-shift-b` (or the toolbar's Base) shows the merge base as a column left of ours. Unchanged text longer than 8 lines shows its first and last 3.
 

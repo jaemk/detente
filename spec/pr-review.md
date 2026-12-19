@@ -102,7 +102,8 @@ branch has moved (`Client::merge`). Over it a line says what GitHub says of merg
 behind the base; a required review or check missing; checks that are not required failing or
 running; or that it is still being worked out. The first three also show as a chip beside the
 header's state (conflicts, behind, blocked), which opens the row. The row also has Ready for review for a draft (`Client::ready_for_review`); Close
-for an open one and Reopen for a closed one (`Client::set_open`); and Check out (REVIEW-8).
+for an open one and Reopen for a closed one (`Client::set_open`); Check out (REVIEW-8); and
+Resolve conflicts and Push (REVIEW-10).
 Each change is sent off the UI thread, then the pull request is read again and the notice says
 what was done; when GitHub refuses, the error shows and the row stays open
 (`crates/detente-gui/tests/pulls.rs`).
@@ -333,3 +334,19 @@ when the branch has moved since it was read, and a failure shows in the form, wh
 text. Pull requests (a back arrow) and escape go back to the lists; what is written is kept per
 work tree while the window is open (`Workspace::new_pulls`), and the window asks before closing
 or quitting with it (`crates/detente-gui/tests/new_pull.rs`).
+
+## REVIEW-10 Resolving a pull request's conflicts
+
+Merge its base into its branch in the work tree, settle the conflicts (CONFLI-1), and push it.
+
+Built: when the pull request conflicts with its base, the header's Actions (REVIEW-1) has Resolve
+conflicts. Off the UI thread it fetches the base branch, checks the pull request's branch out as
+Check out does (REVIEW-8), or as it is when it has commits over the head, and merges the base
+into it (`Repo::merge_pull_base`, `crates/detente-core/src/github/resolve.rs`). The conflicts show
+in a tab, where Continue commits the merge (GITOPS-6). It is refused with changes not committed
+to tracked files, which Abort could lose, and during another operation; a merge stopped on the
+branch already is shown again. A merge that has no conflicts is committed, and the notice says
+so. Nothing is pushed until asked: Actions has Push N commits while the branch here has commits
+over the pull request's head (`Repo::unpushed`, read when the panel opens), which pushes it to
+the branch the pull request is from, in the fork when it is from one, never forced
+(`Repo::push_pull`), then reads the pull request again (`crates/detente-gui/tests/pulls.rs`).

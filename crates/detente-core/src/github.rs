@@ -11,6 +11,7 @@ use crate::git::Repo;
 use crate::settings::TokenSource;
 
 mod new_pull;
+mod resolve;
 mod timeline;
 
 pub use new_pull::{HeadBranch, PullTarget, suggest};

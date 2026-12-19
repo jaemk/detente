@@ -282,6 +282,13 @@ pub struct OpenFile {
 
 impl gpui::EventEmitter<OpenFile> for DiffView {}
 
+/// Asks the window to show the conflicts of the view's work tree, emitted once the pull
+/// request's base is merged into its branch there (REVIEW-10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShowConflicts;
+
+impl gpui::EventEmitter<ShowConflicts> for DiffView {}
+
 impl gpui::EventEmitter<UserDid> for DiffView {}
 
 /// The lines thread `thread` is on, in the version of its side.
