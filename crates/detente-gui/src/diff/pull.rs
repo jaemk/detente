@@ -935,6 +935,7 @@ impl DiffView {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
         let (actions, actions_panel) = (self.actions_button(cx), self.actions_panel(cx));
         let conversation = self.conversation_button(pull, cx);
+        let reviews = self.review_chips(pull, cx);
         let (threads_button, arrows) =
             (self.threads_button(pull, cx), self.comment_arrows(pull, cx));
         let theme = cx.theme();
@@ -1055,6 +1056,7 @@ impl DiffView {
                             .child(Icon::from(state_icon).xsmall())
                             .child(state),
                     )
+                    .children(reviews)
                     .child(
                         h_flex()
                             .flex_1()

@@ -270,6 +270,52 @@ impl Repo {
     }
 }
 
+/// How many reviewers approve a pull request, and how many ask for changes, by the latest of
+/// each one's reviews that does either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Reviews {
+    pub approved: u64,
+    pub changes_requested: u64,
+}
+
+impl Reviews {
+    /// The fields of a pull request [`Reviews::read`] counts.
+    const FIELDS: &str = "latestOpinionatedReviews(first: 50) { nodes { state } }";
+
+    fn read(node: &Value) -> Self {
+        let count = |state: &str| {
+            (node["latestOpinionatedReviews"]["nodes"].as_array())
+                .into_iter()
+                .flatten()
+                .filter(|review| review["state"] == state)
+                .count() as u64
+        };
+        Reviews {
+            approved: count("APPROVED"),
+            changes_requested: count("CHANGES_REQUESTED"),
+        }
+    }
+
+    /// Whether no one approves or asks for changes.
+    pub fn is_none(&self) -> bool {
+        *self == Reviews::default()
+    }
+
+    /// `N approved`, `N requesting changes`, or both.
+    pub fn text(&self) -> String {
+        let counts = [
+            (self.approved, "approved"),
+            (self.changes_requested, "requesting changes"),
+        ];
+        counts
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, what)| format!("{count} {what}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 /// A pull request in a list (REVIEW-1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullSummary {
@@ -281,6 +327,9 @@ pub struct PullSummary {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub updated_at: String,
     pub url: String,
+    /// None in the recently viewed.
+    #[serde(default, skip_serializing_if = "Reviews::is_none")]
+    pub reviews: Reviews,
 }
 
 /// The open pull requests of a repository the viewer has to do with.
@@ -296,8 +345,8 @@ pub struct PullLists {
 }
 
 impl PullLists {
-    /// The lists as text: a heading for each, then `#N TITLE (AUTHOR)` lines, `draft` marked,
-    /// or `none`.
+    /// The lists as text: a heading for each, then `#N TITLE (AUTHOR)` lines with their reviews
+    /// (`2 approved`) and `draft` marked, or `none`.
     pub fn text(&self) -> String {
         let mut out = String::new();
         for (heading, pulls) in [
@@ -317,6 +366,9 @@ impl PullLists {
                 out.push_str(&format!("  #{} {}", pull.number, pull.title));
                 if let Some(author) = &pull.author {
                     out.push_str(&format!(" ({author})"));
+                }
+                if !pull.reviews.is_none() {
+                    out.push_str(&format!(" {}", pull.reviews.text()));
                 }
                 if pull.draft {
                     out.push_str(" draft");
@@ -384,11 +436,14 @@ pub struct Item {
     /// When it last changed (RFC 3339).
     pub updated_at: String,
     pub url: String,
+    /// None on an issue.
+    #[serde(default, skip_serializing_if = "Reviews::is_none")]
+    pub reviews: Reviews,
 }
 
 impl Item {
     /// The item as a line: `#N TITLE (AUTHOR)`, then its labels in brackets, its comment
-    /// count, and `closed`, `merged`, or `draft` when so.
+    /// count, its reviews (`2 approved`), and `closed`, `merged`, or `draft` when so.
     pub fn line(&self) -> String {
         let mut line = format!("#{} {}", self.number, self.title);
         if let Some(author) = &self.author {
@@ -399,6 +454,9 @@ impl Item {
         }
         if self.comments > 0 {
             line.push_str(&format!(" {} comments", self.comments));
+        }
+        if !self.reviews.is_none() {
+            line.push_str(&format!(" {}", self.reviews.text()));
         }
         if self.state != "open" {
             line.push_str(&format!(" {}", self.state));
@@ -1359,14 +1417,18 @@ impl Client {
     /// The open pull requests of `repository` that ask for the viewer's review, and the
     /// viewer's own, most recently updated first (up to 50 of each).
     pub fn pulls(&mut self, repository: &Repository) -> Result<PullLists, String> {
-        let query = "query($requested: String!, $mine: String!) { \
-             requested: search(type: ISSUE, query: $requested, first: 50) { nodes { ...pull } } \
-             mine: search(type: ISSUE, query: $mine, first: 50) { nodes { ...pull } } } \
-             fragment pull on PullRequest { number title url isDraft updatedAt author { login ... on User { name } } }";
+        let query = format!(
+            "query($requested: String!, $mine: String!) {{ \
+             requested: search(type: ISSUE, query: $requested, first: 50) {{ nodes {{ ...pull }} }} \
+             mine: search(type: ISSUE, query: $mine, first: 50) {{ nodes {{ ...pull }} }} }} \
+             fragment pull on PullRequest {{ number title url isDraft updatedAt \
+               author {{ login ... on User {{ name }} }} {} }}",
+            Reviews::FIELDS
+        );
         let search =
             |filter: &str| format!("repo:{repository} is:pr is:open {filter} sort:updated-desc");
         let data = self.graphql(
-            query,
+            &query,
             json!({
                 "requested": search("review-requested:@me"),
                 "mine": search("author:@me"),
@@ -1389,6 +1451,7 @@ impl Client {
                         draft: node["isDraft"].as_bool().unwrap_or(false),
                         updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
                         url: node["url"].as_str().unwrap_or_default().to_owned(),
+                        reviews: Reviews::read(node),
                     })
                 })
                 .collect()
@@ -1411,15 +1474,18 @@ impl Client {
         text: &str,
         page: Page,
     ) -> Result<Items, String> {
-        let query = "query($q: String!, $limit: Int!, $after: String) { \
-             search(type: ISSUE, query: $q, first: $limit, after: $after) { issueCount \
-             pageInfo { hasNextPage endCursor } nodes { \
-             ... on PullRequest { number title url isDraft state updatedAt \
-               author { login ... on User { name } } labels(first: 5) { nodes { name } } \
-               comments { totalCount } } \
-             ... on Issue { number title url state updatedAt \
-               author { login ... on User { name } } labels(first: 5) { nodes { name } } \
-               comments { totalCount } } } } }";
+        let query = format!(
+            "query($q: String!, $limit: Int!, $after: String) {{ \
+             search(type: ISSUE, query: $q, first: $limit, after: $after) {{ issueCount \
+             pageInfo {{ hasNextPage endCursor }} nodes {{ \
+             ... on PullRequest {{ number title url isDraft state updatedAt \
+               author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
+               comments {{ totalCount }} {} }} \
+             ... on Issue {{ number title url state updatedAt \
+               author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
+               comments {{ totalCount }} }} }} }} }}",
+            Reviews::FIELDS
+        );
         let kind = match kind {
             Kind::Pulls => "is:pr",
             Kind::Issues => "is:issue",
@@ -1456,7 +1522,7 @@ impl Client {
         .collect::<Vec<_>>()
         .join(" ");
         let data = self.graphql(
-            query,
+            &query,
             json!({ "q": q, "limit": page.limit.clamp(1, 100), "after": page.after }),
         )?;
         let items = data["search"]["nodes"]
@@ -1483,6 +1549,7 @@ impl Client {
                     comments: node["comments"]["totalCount"].as_u64().unwrap_or(0),
                     updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
                     url: node["url"].as_str().unwrap_or_default().to_owned(),
+                    reviews: Reviews::read(node),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -2842,7 +2909,7 @@ mod tests {
     fn checks_reviewers_labels_and_the_timeline_are_read() {
         let at = "2026-12-01T00:00:00Z";
         let actor = json!({"login": "ann"});
-        let first = json!({"data": {"repository": {"pullRequest": {
+        let mut first = json!({"data": {"repository": {"pullRequest": {
             "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
             "state": "OPEN", "isDraft": false, "author": {"login": "ann"},
             "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0", "headRefOid": "h0",
@@ -2852,7 +2919,8 @@ mod tests {
             "labels": {"nodes": [{"name": "bug", "color": "d73a4a"}]},
             "latestReviews": {"nodes": [
                 {"author": {"login": "bob", "id": "U_bob"}, "state": "CHANGES_REQUESTED"},
-                {"author": {"login": "cy", "id": "U_cy"}, "state": "APPROVED"}]},
+                {"author": {"login": "cy", "id": "U_cy"}, "state": "COMMENTED"},
+                {"author": {"login": "di", "id": "U_di"}, "state": "COMMENTED"}]},
             "reviewRequests": {"nodes": [
                 {"requestedReviewer": {"login": "bob", "id": "U_bob"}},
                 {"requestedReviewer": {"name": "core", "id": "T_core"}}]},
@@ -2873,6 +2941,10 @@ mod tests {
                 {"__typename": "SomethingNew", "createdAt": at},
                 {"__typename": "LabeledEvent", "createdAt": at, "actor": actor, "label": {"name": "bug"}}]},
         }}}});
+        // Set apart: the macro nests too deep with them in it.
+        first["data"]["repository"]["pullRequest"]["latestOpinionatedReviews"] = json!({"nodes": [
+            {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED"},
+            {"author": {"login": "cy"}, "state": "APPROVED"}]});
         let second = json!({"data": {"repository": {"pullRequest": {"timelineItems": {
             "pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
                 {"__typename": "IssueComment", "id": "IC1", "createdAt": at, "author": actor, "body": "ok", "url": "c"},
@@ -2901,10 +2973,12 @@ mod tests {
             pull.reviewers,
             [
                 reviewer("cy", Some("approved"), Some("U_cy")),
+                reviewer("di", Some("commented"), Some("U_di")),
                 reviewer("bob", None, Some("U_bob")),
                 reviewer("core", None, None)
             ],
-            "a re-requested reviewer shows as requested; a team has no user id"
+            "an approval stands past a comment; a re-requested reviewer shows as requested; a \
+             team has no user id"
         );
         assert_eq!(pull.checks_state.as_deref(), Some("failure"));
         let checks: Vec<(&str, &str)> = pull
@@ -3005,7 +3079,10 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let pull = |n: u64, draft| {
             json!({"number": n, "title": format!("T{n}"), "url": format!("u{n}"),
-                "isDraft": draft, "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"}})
+                "isDraft": draft, "updatedAt": "2026-12-07T00:00:00Z", "author": {"login": "a"},
+                "latestOpinionatedReviews": {"nodes": [
+                    {"state": "APPROVED"}, {"state": "CHANGES_REQUESTED"}, {"state": "APPROVED"},
+                    {"state": "DISMISSED"}]}})
         };
         let pages = vec![json!({"data": {
             "requested": {"nodes": [pull(3, false), {}]},
@@ -3026,6 +3103,10 @@ mod tests {
                 draft: false,
                 updated_at: "2026-12-07T00:00:00Z".into(),
                 url: "u3".into(),
+                reviews: Reviews {
+                    approved: 2,
+                    changes_requested: 1,
+                },
             }]
         );
         assert_eq!(lists.mine.len(), 1);
@@ -3040,7 +3121,9 @@ mod tests {
         );
         assert_eq!(
             lists.text(),
-            "Review requested:\n  #3 T3 (a)\n\nMine:\n  #5 T5 (a) draft\n\nRecently viewed:\n  none\n"
+            "Review requested:\n  #3 T3 (a) 2 approved, 1 requesting changes\n\n\
+             Mine:\n  #5 T5 (a) 2 approved, 1 requesting changes draft\n\n\
+             Recently viewed:\n  none\n"
         );
         assert_eq!(
             PullLists::default().text(),
@@ -3097,6 +3180,7 @@ mod tests {
                 comments: 3,
                 updated_at: "t".into(),
                 url: "u7".into(),
+                reviews: Reviews::default(),
             }
         );
         assert_eq!(found[1].state, "merged");

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use detente_core::github::Reviews;
 use gpui::assets::IconName;
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex};
@@ -151,6 +152,30 @@ pub fn chip(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
         .bg(color.opacity(0.15))
         .text_color(color)
         .child(text.into())
+}
+
+/// How many reviewers approve, with a check, and how many ask for changes, with a cross. `None`
+/// when no one does either.
+pub fn review_counts(reviews: Reviews, cx: &App) -> Option<impl IntoElement + use<>> {
+    let theme = cx.theme();
+    let counts = [
+        (reviews.approved, IconName::CircleCheck, theme.success),
+        (reviews.changes_requested, IconName::CircleX, theme.red),
+    ];
+    (!reviews.is_none()).then(|| {
+        h_flex().flex_none().gap_1().children(
+            counts
+                .into_iter()
+                .filter(|(count, ..)| *count > 0)
+                .map(|(count, icon, color)| {
+                    h_flex()
+                        .gap_0p5()
+                        .text_color(color)
+                        .child(Icon::from(icon).xsmall())
+                        .child(count.to_string())
+                }),
+        )
+    })
 }
 
 /// A round badge with the first letter of `name`, in a color that name always gets.

@@ -205,7 +205,8 @@ scenario_pull() {
         {id: "C4", author: null, body: "Typo.", created_at: "2026-12-01T00:00:00Z", url: "u"}]}
     ],
     labels: [{name: "bug", color: "d73a4a"}, {name: "needs review", color: "0e8a16"}],
-    reviewers: [{name: "reviewer", state: "changes_requested"}, {name: "core", state: null}],
+    reviewers: [{name: "reviewer", state: "changes_requested"}, {name: "ann (Ann Lee)", state: "approved"},
+      {name: "core", state: null}],
     checks_state: "failure",
     checks: [{name: "test", state: "failure", url: null}, {name: "lint", state: "success", url: null}],
     timeline: [
@@ -221,16 +222,16 @@ scenario_pull() {
   r=$(gui send '{"command":"get_layout"}')
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
-  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3', conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) +2 -2 with a green check, new.rs (src) +3 with a dot for changed since viewed; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer' before the number, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) +2 -2 with a green check, new.rs (src) +3 with a dot for changed since viewed; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 775 440
   sleep 0.5
   shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar, bold name, and muted date (2026-11-30, 2026-12-01), a rule between them, and Reply and Resolve with icons"
-  gui click 476 503
+  gui click 476 541
   sleep 0.5
   gui type "Scaling is the point."
   sleep 0.5
   shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Reply now (primary), Add to review, Cancel, and Resolve"
-  gui click 482 591
+  gui click 482 629
   sleep 1
   shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token: ...' in red"
   # The added line 12, which gives the diff the keys.
@@ -251,31 +252,31 @@ scenario_pull() {
   shot review "the header's Review opened a panel under the header: a summary box holding 'Mostly fine.', then Comment (primary), Approve, Request changes, and Cancel (no Discard: nothing is pending)"
   gui click 635 289
   sleep 0.3
-  shot conversation "the conversation, open since the pull request opened, in the side panel (tabs Conversation, selected, and Activity), with no hide button in the panel's left strip: the Description card, then Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip) and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
+  shot conversation "the conversation, open since the pull request opened, in the side panel (tabs Conversation, selected, and Activity), with no hide button in the panel's left strip: the Description card, then Checks with 'failure' in a red chip, then test (a red x icon, 'failure') and lint (a green check icon, 'success'); Reviewers, each with an avatar: reviewer 'changes requested' (red chip), ann 'approved' (green chip), and core 'requested' (gray chip); Labels bug (red) and needs review (green); Threads '2 open of 3' with Unresolved only, then src/lib.rs:12 ('2 comments', 'open' in a green chip; an R avatar then 'Why multiply here?', without the Markdown stars), src/lib.rs:80 ('1 comment', 'resolved', dimmed), src/lib.rs:5 ('1 comment', 'outdated' in a yellow chip; a G avatar then 'Typo.'); the Timeline below them, scrolled, each event led by an icon (commits, review requests) or the author's avatar (comments, reviews) with its date on the right; a comment box with Comment at the bottom"
   # Line 12 in the diff, clear of the conversation panel.
-  gui click 680 321
+  gui click 680 368
   key F7
   sleep 0.5
   shot resolved "F7 moved to the f20 change (old lines 79-80); under it the resolved thread is one dimmed line: 'old lines 79-80', 'resolved', 'reviewer', '1 comment' (cut short with ... when narrow), and a show button on the right"
-  gui click 1230 559
+  gui click 1230 590
   sleep 0.5
   shot thread-link "clicking the resolved src/lib.rs:80 thread in the conversation's Threads opened it there in a card: 'src/lib.rs:80', '1 comment', 'resolved', then 'reviewer 2026-12-01', 'Overflows.', Go to code, Reply, and Unresolve; the diff did not move (the thread under line 80 is still one line with Show)"
-  gui click 1229 635
+  gui click 1229 675
   sleep 0.5
   shot thread-go "Go to code put the cursor on line 79 and expanded the thread under it in full (with a hide button, and Unresolve)"
-  gui click 1440 498
+  gui click 1440 520
   sleep 0.5
   shot thread-filter "Unresolved only (now Show all) left src/lib.rs:12 (open) and src/lib.rs:5 (outdated, 'Typo.' after a G avatar) in Threads, still '2 open of 3'"
   gui click 311 131
   sleep 0.5
   shot unviewed "with Unviewed checked (the crossed eye over the 'Filter: path, *.rs, !test' box in the left column) the file list holds only src/new.rs; src/lib.rs (viewed) is left out but still shown"
-  gui click 1300 652
+  gui click 1300 677
   sleep 0.5
   shot commit "clicking the timeline's commit limited the diff to it: the header shows 'showing <oid>^..<oid>' in amber with All changes, the commit is marked in the timeline, and no review threads show under the lines"
   # The header's Threads button, left of Conversation (which is open and takes its place).
-  gui click 975 168
+  gui click 865 168
   sleep 0.5
-  shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:5 (outdated) and src/lib.rs:12 (open), by line; no checks, reviewers, or timeline"
+  shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
 }
 
 # The pull request list on keys: offline it lists the recently viewed, which gui.sh keeps in
