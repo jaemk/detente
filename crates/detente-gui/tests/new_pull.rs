@@ -1,0 +1,260 @@
+//! Opening a pull request from the branch checked out (REVIEW-9), in gpui's headless test
+//! platform.
+
+use std::path::Path;
+use std::process::Command as Std;
+use std::sync::{Arc, Mutex};
+
+use detente_core::command::{Command, Request, Target};
+use detente_core::github::Client;
+use detente_gui::diff::GitHub;
+use detente_gui::instance::Instance;
+use detente_gui::new_pull::{NewPullForm, SetNewPullBase};
+use detente_gui::pulls::Recent;
+use gpui::{App, Modifiers, TestAppContext, VisualTestContext};
+use serde_json::{Value, json};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Std::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn commit(dir: &Path, message: &str) {
+    git(dir, &["commit", "-q", "--allow-empty", "-m", message]);
+}
+
+/// What the faked GitHub was sent to open pull requests, and why it refuses to, if it does.
+#[derive(Default)]
+struct Fake {
+    created: Vec<Value>,
+    refuse: Option<String>,
+}
+
+#[gpui::test]
+fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let (bare, work) = (dir.path().join("bare"), dir.path().join("work"));
+    std::fs::create_dir_all(&work).unwrap();
+    let d = work.as_path();
+    let url = "https://github.com/o/n.git";
+    git(
+        dir.path(),
+        &["init", "-q", "--bare", bare.to_str().unwrap()],
+    );
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "start"]);
+    git(d, &["remote", "add", "origin", url]);
+    // Pushes go to the bare repository.
+    let to = format!("url.{}.pushInsteadOf", bare.display());
+    git(d, &["config", &to, url]);
+    git(d, &["push", "-q", "origin", "main"]);
+    git(d, &["switch", "-q", "-c", "next"]);
+    commit(d, "on next");
+    git(d, &["push", "-q", "origin", "next"]);
+
+    let github = Arc::new(Mutex::new(Fake::default()));
+    let state = github.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move || {
+            let state = state.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                let mut state = state.lock().unwrap();
+                if query.contains("createPullRequest(") {
+                    if let Some(why) = &state.refuse {
+                        return Err(why.clone());
+                    }
+                    state.created.push(body["variables"].clone());
+                    return Ok(
+                        json!({"data": {"createPullRequest": {"pullRequest": {"number": 12}}}}),
+                    );
+                }
+                if query.contains("pullRequestTemplates") {
+                    return Ok(json!({"data": {"repository": {"id": "R_1",
+                        "defaultBranchRef": {"name": "main"}, "pullRequestTemplates": [],
+                        "pullRequests": {"nodes": []}}}}));
+                }
+                if query.contains("requested") {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                }
+                Err("not faked".into())
+            })))
+        })));
+    });
+
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command: Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    cx.foreground_executor().block_test(running).unwrap();
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+
+    fn form<'a>(
+        ws: &gpui::Entity<detente_gui::workspace::Workspace>,
+        cx: &'a App,
+    ) -> &'a NewPullForm {
+        ws.read(cx).new_pulls.values().next().unwrap()
+    }
+    // The base, the subjects of the commits, the title, the description, and the error shown.
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let form = form(&ws, cx);
+            let subjects = form.commits.iter().map(|c| c.subject().to_owned());
+            (
+                form.base.clone(),
+                subjects.collect::<Vec<_>>(),
+                form.title.read(cx).value().to_string(),
+                form.body.read(cx).value().to_string(),
+                form.error.clone(),
+            )
+        })
+    };
+    let reread = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.read_new_pull(window, cx)));
+    };
+    let set_title = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| {
+            let title = form(&ws, cx).title.clone();
+            title.update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+        });
+    };
+    let create = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.create_pull(window, cx)));
+        vcx.run_until_parked();
+    };
+    let unsaved = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).has_unsaved(cx));
+    let on_github = |branch: &str| git(&bare, &["branch", "--list", branch]);
+    let strings = |all: &[&str]| all.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+
+    // A branch with nothing over the base opens nothing.
+    git(d, &["switch", "-q", "-c", "fix", "main"]);
+    vcx.dispatch_action(detente_gui::NewPull);
+    let (base, commits, title, _, error) = shown(vcx);
+    assert_eq!((base.as_str(), title.as_str(), error), ("main", "", None));
+    assert!(commits.is_empty());
+    set_title(vcx, "Nothing");
+    create(vcx);
+    assert!(github.lock().unwrap().created.is_empty());
+    assert!(on_github("fix").is_empty());
+    set_title(vcx, "");
+
+    // The commits suggest the texts, anew while nothing else is typed.
+    commit(d, "fix it\n\nIt was broken.");
+    reread(vcx);
+    let one = (
+        "main".to_owned(),
+        strings(&["fix it"]),
+        "fix it".to_owned(),
+        "It was broken.".to_owned(),
+        None,
+    );
+    assert_eq!(shown(vcx), one);
+    assert!(!unsaved(vcx), "nothing typed");
+    commit(d, "test it");
+    reread(vcx);
+    assert_eq!(shown(vcx).3, "- fix it\n- test it");
+    set_title(vcx, "Fix the thing");
+    assert!(unsaved(vcx));
+
+    // Another base lists the commits over it, and stays through a read.
+    vcx.dispatch_action(SetNewPullBase {
+        name: "next".into(),
+    });
+    let over_next = shown(vcx);
+    assert_eq!(over_next.0, "next");
+    assert_eq!(over_next.1, ["test it", "fix it"]);
+    assert_eq!(over_next.2, "Fix the thing", "what is typed stays");
+    reread(vcx);
+    assert_eq!(shown(vcx).0, "next");
+
+    // Escape goes back to the list, and what is written is there again.
+    vcx.simulate_keystrokes("escape");
+    let creating = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).pull_list.as_ref().map(|l| l.creating))
+    };
+    assert_eq!(creating(vcx), Some(false));
+    assert!(unsaved(vcx));
+    vcx.dispatch_action(detente_gui::NewPull);
+    assert_eq!(creating(vcx), Some(true));
+    assert_eq!(shown(vcx).2, "Fix the thing");
+
+    // A branch that moved since it was read is not pushed.
+    commit(d, "more");
+    create(vcx);
+    assert_eq!(
+        shown(vcx).4.as_deref(),
+        Some("fix has moved: read it again")
+    );
+    assert!(on_github("fix").is_empty());
+    reread(vcx);
+    assert_eq!(shown(vcx).1, ["more", "test it", "fix it"]);
+
+    // Refused by GitHub, the form stays with its text.
+    github.lock().unwrap().refuse = Some("no".into());
+    create(vcx);
+    let refused = shown(vcx);
+    assert_eq!(
+        (refused.2.as_str(), refused.4.as_deref()),
+        ("Fix the thing", Some("no"))
+    );
+    github.lock().unwrap().refuse = None;
+
+    // Opened: the branch is on GitHub, and the pull request shows in a tab.
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_new_pull_draft(true, cx)));
+    vcx.run_until_parked();
+    let button = vcx.debug_bounds("new-pull-create").expect("the button");
+    vcx.simulate_click(button.center(), Modifiers::none());
+    vcx.run_until_parked();
+    assert!(on_github("fix").contains("fix"));
+    let created = github.lock().unwrap().created.clone();
+    assert_eq!(
+        created,
+        [
+            json!({"repository": "R_1", "base": "next", "head": "fix", "title": "Fix the thing",
+            "body": "- fix it\n- test it\n- more", "draft": true})
+        ]
+    );
+    assert_eq!(creating(vcx), Some(false));
+    assert!(!unsaved(vcx));
+    let pull = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        assert!(ws.new_pulls.is_empty());
+        let diff = ws.active_view().unwrap().diff().unwrap().read(cx);
+        let pull = diff.pull.as_ref().unwrap();
+        (pull.number, pull.title.clone(), pull.draft)
+    });
+    assert_eq!(pull, (12, "Fix the thing".into(), true));
+}

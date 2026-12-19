@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 use crate::git::Repo;
 use crate::settings::TokenSource;
 
+mod new_pull;
 mod timeline;
 
+pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use timeline::{Check, Event, Label, Reviewer, TimelineItem};
 
 /// A repository on GitHub.
@@ -213,6 +215,20 @@ impl Repo {
         self.fetch_commits(source, pull, &[])
     }
 
+    /// The options for a git command that connects to a remote. ssh asks for a passphrase or a
+    /// host key on the terminal, which may be an agent's: unless the user picked a command, it
+    /// runs in batch mode and fails instead.
+    fn ssh_options(&self) -> Vec<&'static str> {
+        let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
+            || self.git(&["config", "core.sshCommand"]).is_ok();
+        match own_ssh {
+            true => Vec::new(),
+            false => vec!["-c", "core.sshCommand=ssh -o BatchMode=yes"],
+        }
+    }
+
     /// Fetches as [`Self::fetch_pull`] does, with `options` given to each `git fetch`.
     fn fetch_commits(
         &self,
@@ -222,16 +238,7 @@ impl Repo {
     ) -> Result<String, String> {
         // Each fetch is a connection to the remote, so commits are fetched together when they
         // can be, and one by one when that fails (one of them is not served).
-        // ssh asks for a passphrase or a host key on the terminal, which may be an agent's:
-        // unless the user picked a command, it runs in batch mode and fails instead.
-        let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some())
-            || self.git(&["config", "core.sshCommand"]).is_ok();
-        let batch = match own_ssh {
-            true => Vec::new(),
-            false => vec!["-c", "core.sshCommand=ssh -o BatchMode=yes"],
-        };
+        let batch = self.ssh_options();
         let fetch = |specs: &[&str]| {
             let mut args = batch.clone();
             args.extend(["fetch", "--no-tags", "--quiet"]);

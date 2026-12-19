@@ -30,6 +30,7 @@ pub mod layout;
 pub mod lsp;
 pub mod menu_bar;
 pub mod messages;
+pub mod new_pull;
 pub mod palette;
 pub mod proposals;
 pub mod pulls;
@@ -280,6 +281,9 @@ actions!(
         ListPulls,
         /// List the shown repository's issues, or close the list (REVIEW-1).
         ListIssues,
+        /// Open a pull request from the branch checked out in the repository the side panel
+        /// lists, with a form there (REVIEW-9).
+        NewPull,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
         MarkReviewed,
         /// Show what changed in the shown repository's work tree since `HEAD` (WORKSP-8).
@@ -988,6 +992,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
             vec![
                 MenuItem::action("Pull Requests", ListPulls),
                 MenuItem::action("Issues", ListIssues),
+                MenuItem::action("New Pull Request...", NewPull),
                 MenuItem::separator(),
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::action("Mark File Viewed", ToggleViewed),

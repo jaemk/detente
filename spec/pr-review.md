@@ -308,3 +308,28 @@ owner when it is from a fork (`checkout_branch`): it makes the branch at the hea
 none, switches to it when it is at the head, and refuses when it is elsewhere, leaving it
 alone; changes in the work tree carry over as `git switch` carries them, and it refuses when
 they would be lost (`Repo::check_out`). No upstream is set.
+
+## REVIEW-9 Opening a new pull request
+
+From the branch checked out, with a title and description, after pushing it.
+
+Built: the plus in the list panel's header, or Review > New Pull Request... (`NewPull`), shows a
+form in place of the lists (`crates/detente-gui/src/new_pull.rs`) for the work tree the panel
+lists. It has the branch (`owner:branch` from a fork), a button choosing the branch it is opened
+into from those fetched (the repository's default until one is chosen), and the first 8 commits
+the base does not have, as last fetched (`Repo::head_branch`, `Repo::commits_over`,
+`Client::pull_target`, read off the UI thread). The title and description start as a single
+commit's message, else the first commit's subject and a list of them; the repository's pull
+request template takes the description's place (`github::suggest`). Reading the branch again, or
+choosing another base, replaces them only while nothing else is typed. It says when changes are
+not committed, when the branch has nothing the base lacks or is the base, and when a pull
+request is open from the branch, with a button showing that one.
+
+Open, Push and open when the remote does not have the branch at its commit, or secondary-enter
+in either box, pushes the branch under its own name (`Repo::push_head`, never forced; to the
+remote `git push` would pick, `origin` when it tracks none) and opens the pull request
+(`Client::create_pull`), a draft when Draft is checked, then shows it in a tab. It is refused
+when the branch has moved since it was read, and a failure shows in the form, which keeps its
+text. Pull requests (a back arrow) and escape go back to the lists; what is written is kept per
+work tree while the window is open (`Workspace::new_pulls`), and the window asks before closing
+or quitting with it (`crates/detente-gui/tests/new_pull.rs`).

@@ -1,0 +1,439 @@
+//! Opening a pull request from the branch checked out (REVIEW-9): what is read of the branch and
+//! of GitHub to write one, pushing the branch, and the mutation.
+
+use serde_json::json;
+
+use super::{Client, Repository, parse_remote};
+use crate::git::{Commit, Repo};
+
+/// How many commits of a branch are read.
+const COMMITS: usize = 250;
+
+/// The branch checked out, as the head of a new pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadBranch {
+    /// The repository the pull request is opened on ([`Repo::github`]).
+    pub repository: Repository,
+    /// The remote of that repository.
+    pub remote: String,
+    pub branch: String,
+    /// The commit it is at.
+    pub oid: String,
+    /// The remote it is pushed to, and that remote's repository: a fork's, or `repository`.
+    pub push_remote: String,
+    pub push_repository: Repository,
+    /// Whether the remote had it at `oid` when last fetched or pushed.
+    pub pushed: bool,
+    /// Whether tracked files have changes that are not committed.
+    pub uncommitted: bool,
+    /// The branches of `repository` fetched here, by name.
+    pub bases: Vec<String>,
+}
+
+impl HeadBranch {
+    /// The branch as GitHub names it from `repository`: `branch`, or `owner:branch` in a fork.
+    pub fn head_ref(&self) -> String {
+        match self.push_repository.same(&self.repository) {
+            true => self.branch.clone(),
+            false => format!("{}:{}", self.push_repository.owner, self.branch),
+        }
+    }
+}
+
+/// What GitHub says of the repository a pull request is opened on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullTarget {
+    /// The repository's node id.
+    pub id: String,
+    pub default_branch: Option<String>,
+    /// The number of the pull request already open from the branch.
+    pub open: Option<u64>,
+    /// The repository's pull request template.
+    pub template: Option<String>,
+}
+
+/// The title and description suggested for a pull request of `commits` (newest first): a
+/// single commit's message, else the first one's subject and the list of them. A `template`
+/// takes the description's place.
+pub fn suggest(commits: &[Commit], template: Option<&str>) -> (String, String) {
+    let title = commits.last().map(|c| c.subject().trim().to_owned());
+    let body = match (template, commits) {
+        (Some(template), _) => template.trim_end().to_owned(),
+        (None, [only]) => {
+            let after = only.message.split_once('\n').map_or("", |(_, body)| body);
+            after.trim().to_owned()
+        }
+        (None, commits) => {
+            let lines: Vec<String> = (commits.iter().rev())
+                .map(|c| format!("- {}", c.subject().trim()))
+                .collect();
+            lines.join("\n")
+        }
+    };
+    (title.unwrap_or_default(), body)
+}
+
+impl Repo {
+    /// The branch checked out, as a new pull request's head.
+    pub fn head_branch(&self) -> Result<HeadBranch, String> {
+        let text = |args: &[&str]| -> Option<String> {
+            let out = self.git(args).ok()?;
+            let text = String::from_utf8_lossy(&out).trim().to_owned();
+            (!text.is_empty()).then_some(text)
+        };
+        let (remote, repository) = self.github()?;
+        let branch = text(&["symbolic-ref", "-q", "--short", "HEAD"])
+            .ok_or("no branch is checked out: switch to one, or make one")?;
+        let oid = text(&["rev-parse", "--verify", "-q", "HEAD^{commit}"])
+            .ok_or_else(|| format!("{branch} has no commits"))?;
+        // As `git push` picks it, except that a branch tracking no remote goes to `origin`, a
+        // fork's when there is an `upstream`.
+        let has_remote = |name: &String| {
+            text(&["remote", "get-url", "--", name]).is_some_and(|url| parse_remote(&url).is_some())
+        };
+        let push_remote = [
+            text(&["config", &format!("branch.{branch}.pushRemote")]),
+            text(&["config", "remote.pushDefault"]),
+            Some("origin".to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(has_remote)
+        .unwrap_or_else(|| remote.clone());
+        let push_repository = text(&["remote", "get-url", "--", &push_remote])
+            .and_then(|url| parse_remote(&url))
+            .unwrap_or_else(|| repository.clone());
+        let tracked = format!("refs/remotes/{push_remote}/{branch}");
+        let pushed = text(&["rev-parse", "--verify", "-q", "--end-of-options", &tracked]);
+        let prefix = format!("refs/remotes/{remote}/");
+        let bases = text(&["for-each-ref", "--format=%(refname)", &prefix])
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|name| name.strip_prefix(&prefix))
+            .filter(|name| *name != "HEAD")
+            .map(str::to_owned)
+            .collect();
+        let uncommitted = text(&["status", "--porcelain", "--untracked-files=no"]).is_some();
+        Ok(HeadBranch {
+            pushed: pushed.as_deref() == Some(&oid),
+            uncommitted,
+            repository,
+            remote,
+            branch,
+            oid,
+            push_remote,
+            push_repository,
+            bases,
+        })
+    }
+
+    /// The commits of `head` that its repository's branch `base` does not have as last
+    /// fetched, newest first, less merges.
+    pub fn commits_over(&self, head: &HeadBranch, base: &str) -> Result<Vec<Commit>, String> {
+        let base_ref = format!("refs/remotes/{}/{base}", head.remote);
+        if !self.has_commit(&base_ref) {
+            return Err(format!("{base} is not fetched from {}", head.remote));
+        }
+        let (count, range) = (format!("-n{COMMITS}"), format!("{base_ref}..{}", head.oid));
+        let out = self
+            .git(&[
+                "log",
+                "-z",
+                &count,
+                "--no-merges",
+                "--no-show-signature",
+                "--format=%h%n%B",
+                "--end-of-options",
+                &range,
+            ])
+            .map_err(|e| e.to_string())?;
+        let commits = String::from_utf8_lossy(&out)
+            .split('\0')
+            .filter_map(|commit| {
+                let (hash, message) = commit.split_once('\n')?;
+                Some(Commit {
+                    hash: hash.to_owned(),
+                    message: message.trim_end().to_owned(),
+                })
+            })
+            .collect();
+        Ok(commits)
+    }
+
+    /// Pushes `head`'s branch to its remote, under its own name, tracking it there when it
+    /// tracks nothing. Refused when the branch has moved from `head`'s commit, and by git when
+    /// the remote's has commits it lacks.
+    pub fn push_head(&self, head: &HeadBranch) -> Result<(), String> {
+        let full = format!("refs/heads/{}", head.branch);
+        let at = self
+            .git(&["rev-parse", "--verify", "-q", "--end-of-options", &full])
+            .map_err(|_| format!("there is no branch {}", head.branch))?;
+        if String::from_utf8_lossy(&at).trim() != head.oid {
+            return Err(format!("{} has moved: read it again", head.branch));
+        }
+        let merge = format!("branch.{}.merge", head.branch);
+        let tracks = self.git(&["config", &merge]).is_ok();
+        let spec = format!("{full}:{full}");
+        let mut args = self.ssh_options();
+        args.extend(["push", "--quiet"]);
+        if !tracks {
+            args.push("--set-upstream");
+        }
+        args.extend(["--", &head.push_remote, &spec]);
+        self.git(&args).map(drop).map_err(|e| {
+            let why = e.message.lines().find(|l| l.contains("[rejected]"));
+            let why = why.map_or(e.message.as_str(), str::trim);
+            format!("could not push {}: {why}", head.branch)
+        })
+    }
+}
+
+impl Client {
+    /// What GitHub says of `head`'s repository: its default branch and template, and the pull
+    /// request open from the branch already.
+    pub fn pull_target(&mut self, head: &HeadBranch) -> Result<PullTarget, String> {
+        let query = "query($owner: String!, $name: String!, $branch: String!) { \
+             repository(owner: $owner, name: $name) { id defaultBranchRef { name } \
+             pullRequestTemplates { body } \
+             pullRequests(headRefName: $branch, states: OPEN, first: 20) { \
+               nodes { number headRepositoryOwner { login } } } } }";
+        let repository = &head.repository;
+        let variables = json!({ "owner": repository.owner, "name": repository.name,
+            "branch": head.branch });
+        let data = self.graphql(query, variables)?;
+        let node = &data["repository"];
+        let nodes = |list: &serde_json::Value| list.as_array().cloned().unwrap_or_default();
+        Ok(PullTarget {
+            id: (node["id"].as_str())
+                .ok_or_else(|| format!("no repository {repository}"))?
+                .to_owned(),
+            default_branch: node["defaultBranchRef"]["name"].as_str().map(str::to_owned),
+            open: (nodes(&node["pullRequests"]["nodes"]).iter())
+                .find(|pull| {
+                    (pull["headRepositoryOwner"]["login"].as_str())
+                        .is_some_and(|o| o.eq_ignore_ascii_case(&head.push_repository.owner))
+                })
+                .and_then(|pull| pull["number"].as_u64()),
+            template: (nodes(&node["pullRequestTemplates"]).iter())
+                .filter_map(|t| t["body"].as_str())
+                .find(|body| !body.trim().is_empty())
+                .map(str::to_owned),
+        })
+    }
+
+    /// Opens a pull request of `head`, pushed already, into the branch `base` of the
+    /// repository `target` describes. Returns its number.
+    pub fn create_pull(
+        &mut self,
+        target: &PullTarget,
+        head: &HeadBranch,
+        base: &str,
+        title: &str,
+        body: &str,
+        draft: bool,
+    ) -> Result<u64, String> {
+        let query = "mutation($repository: ID!, $base: String!, $head: String!, $title: String!, \
+             $body: String!, $draft: Boolean!) { createPullRequest(input: \
+             {repositoryId: $repository, baseRefName: $base, headRefName: $head, title: $title, \
+             body: $body, draft: $draft}) { pullRequest { number } } }";
+        let variables = json!({ "repository": target.id, "base": base, "head": head.head_ref(),
+            "title": title, "body": body, "draft": draft });
+        let data = self.graphql(query, variables)?;
+        data["createPullRequest"]["pullRequest"]["number"]
+            .as_u64()
+            .ok_or_else(|| "GitHub gave no number for the pull request".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::path::Path;
+    use std::process::Command as Std;
+    use std::sync::{Arc, Mutex};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Std::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(dir: &Path, message: &str) -> String {
+        git(dir, &["commit", "-q", "--allow-empty", "-m", message]);
+        git(dir, &["rev-parse", "HEAD"])
+    }
+
+    /// A work tree on `fix`, two commits over `main`, whose remote named `remote` says it is
+    /// on GitHub and pushes to the bare repository beside it.
+    fn work_tree(dir: &Path, remote: &str, url: &str) -> Repo {
+        let (bare, work) = (dir.join("bare"), dir.join("work"));
+        std::fs::create_dir_all(&work).unwrap();
+        git(dir, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        git(&work, &["init", "-q", "-b", "main"]);
+        commit(&work, "start");
+        git(&work, &["remote", "add", remote, url]);
+        let to = format!("url.{}.pushInsteadOf", bare.display());
+        git(&work, &["config", &to, url]);
+        git(&work, &["push", "-q", remote, "main"]);
+        git(&work, &["switch", "-q", "-c", "fix"]);
+        commit(&work, "fix it\n\nIt was broken.");
+        commit(&work, "test it");
+        Repo::discover(&work).unwrap()
+    }
+
+    #[test]
+    fn a_branch_is_read_and_pushed() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = work_tree(dir.path(), "origin", "https://github.com/o/n.git");
+        let work = repo.root().to_path_buf();
+        let head = repo.head_branch().unwrap();
+        assert_eq!(
+            (head.branch.as_str(), head.push_remote.as_str()),
+            ("fix", "origin")
+        );
+        assert_eq!(head.head_ref(), "fix");
+        assert_eq!(head.bases, ["main"]);
+        assert!(!head.pushed && !head.uncommitted);
+        let subjects = |head: &HeadBranch, base: &str| -> Result<Vec<String>, String> {
+            let commits = repo.commits_over(head, base)?;
+            Ok(commits.iter().map(|c| c.subject().to_owned()).collect())
+        };
+        assert_eq!(subjects(&head, "main").unwrap(), ["test it", "fix it"]);
+        assert_eq!(
+            subjects(&head, "next"),
+            Err("next is not fetched from origin".into())
+        );
+
+        repo.push_head(&head).unwrap();
+        let bare = dir.path().join("bare");
+        assert_eq!(git(&bare, &["rev-parse", "fix"]), head.oid);
+        assert!(repo.head_branch().unwrap().pushed);
+        assert_eq!(
+            git(&work, &["config", "branch.fix.merge"]),
+            "refs/heads/fix",
+            "tracked from now on"
+        );
+
+        // A branch that moved since it was read is not pushed.
+        commit(&work, "more");
+        assert_eq!(
+            repo.push_head(&head),
+            Err("fix has moved: read it again".into())
+        );
+        assert_eq!(git(&bare, &["rev-parse", "fix"]), head.oid);
+
+        // Nor is one the remote has other commits on.
+        git(&work, &["reset", "-q", "--hard", "main"]);
+        commit(&work, "other");
+        let other = repo.head_branch().unwrap();
+        let error = repo.push_head(&other).unwrap_err();
+        assert!(
+            error.starts_with("could not push fix: ! [rejected]"),
+            "{error}"
+        );
+
+        git(&work, &["switch", "-q", "--detach"]);
+        assert_eq!(
+            repo.head_branch(),
+            Err("no branch is checked out: switch to one, or make one".into())
+        );
+    }
+
+    #[test]
+    fn a_fork_s_branch_is_named_with_its_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = work_tree(dir.path(), "origin", "https://github.com/me/n.git");
+        let up = "https://github.com/o/n.git";
+        git(repo.root(), &["remote", "add", "upstream", up]);
+        git(
+            repo.root(),
+            &["update-ref", "refs/remotes/upstream/dev", "main"],
+        );
+        let head = repo.head_branch().unwrap();
+        assert_eq!(head.repository.to_string(), "o/n");
+        assert_eq!(head.push_repository.to_string(), "me/n");
+        assert_eq!(head.head_ref(), "me:fix");
+        assert_eq!(head.bases, ["dev"], "the upstream's, not the fork's");
+        assert_eq!(repo.commits_over(&head, "dev").unwrap().len(), 2);
+
+        git(
+            repo.root(),
+            &["config", "branch.fix.pushRemote", "upstream"],
+        );
+        assert_eq!(repo.head_branch().unwrap().head_ref(), "fix");
+    }
+
+    #[test]
+    fn titles_and_descriptions_come_from_the_commits_or_the_template() {
+        let commit = |message: &str| Commit {
+            hash: "h".into(),
+            message: message.into(),
+        };
+        let one = [commit("fix it\n\nIt was\nbroken.")];
+        let text = |title: &str, body: &str| (title.to_owned(), body.to_owned());
+        assert_eq!(suggest(&one, None), text("fix it", "It was\nbroken."));
+        assert_eq!(suggest(&one, Some("## What\n")), text("fix it", "## What"));
+        let two = [commit("test it"), one[0].clone()];
+        assert_eq!(suggest(&two, None), text("fix it", "- fix it\n- test it"));
+        assert_eq!(suggest(&[], None), text("", ""));
+    }
+
+    #[test]
+    fn the_target_is_read_and_the_pull_request_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = work_tree(dir.path(), "origin", "https://github.com/me/n.git");
+        let up = "https://github.com/o/n.git";
+        git(repo.root(), &["remote", "add", "upstream", up]);
+        let head = repo.head_branch().unwrap();
+        let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let record = sent.clone();
+        let mut client = Client::new(Box::new(move |body: Value| {
+            let creating = body["query"].as_str().unwrap().contains("mutation");
+            record.lock().unwrap().push(body["variables"].clone());
+            Ok(match creating {
+                true => json!({"data": {"createPullRequest": {"pullRequest": {"number": 12}}}}),
+                false => json!({"data": {"repository": {"id": "R_1",
+                    "defaultBranchRef": {"name": "dev"},
+                    "pullRequestTemplates": [{"body": ""}, {"body": "## What"}],
+                    "pullRequests": {"nodes": [
+                        {"number": 3, "headRepositoryOwner": {"login": "someone"}},
+                        {"number": 4, "headRepositoryOwner": null},
+                        {"number": 5, "headRepositoryOwner": {"login": "Me"}}]}}}}),
+            })
+        }));
+        let target = client.pull_target(&head).unwrap();
+        assert_eq!(
+            target,
+            PullTarget {
+                id: "R_1".into(),
+                default_branch: Some("dev".into()),
+                open: Some(5),
+                template: Some("## What".into()),
+            },
+            "the one open from the fork's branch"
+        );
+        let number = client.create_pull(&target, &head, "dev", "Fix", "Text", true);
+        assert_eq!(number, Ok(12));
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            *sent,
+            [
+                json!({"owner": "o", "name": "n", "branch": "fix"}),
+                json!({"repository": "R_1", "base": "dev", "head": "me:fix", "title": "Fix",
+                    "body": "Text", "draft": true}),
+            ]
+        );
+    }
+}

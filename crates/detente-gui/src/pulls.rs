@@ -101,6 +101,9 @@ pub struct PullList {
     pub search: Option<ItemSearch>,
     /// The issue read in the panel in place of the lists.
     pub issue: Option<crate::issue::ShownIssue>,
+    /// Whether the form opening a pull request shows in place of the lists
+    /// ([`Workspace::start_new_pull`]).
+    pub creating: bool,
     /// The work tree whose `github.com` repository is listed.
     pub repo: Repo,
     /// That repository, once read.
@@ -131,6 +134,11 @@ pub enum Listed {
 }
 
 impl PullList {
+    /// Whether the lists show, not an issue or a new pull request in their place.
+    fn listing(&self) -> bool {
+        self.issue.is_none() && !self.creating
+    }
+
     /// The rows of the shown tab, in order.
     pub fn rows(&self) -> Vec<Listed> {
         let lists = &self.lists;
@@ -248,13 +256,21 @@ impl Workspace {
             ),
             None => (None, cx.focus_handle(), ScrollHandle::new(), Rc::default()),
         };
-        let (tab, search, issue, repository, lists) = kept.map_or(
-            (ListTab::Yours, None, None, None, PullLists::default()),
+        let (tab, search, issue, creating, repository, lists) = kept.map_or(
+            (
+                ListTab::Yours,
+                None,
+                None,
+                false,
+                None,
+                PullLists::default(),
+            ),
             |list| {
                 (
                     list.tab,
                     list.search,
                     list.issue,
+                    list.creating,
                     list.repository,
                     list.lists,
                 )
@@ -264,6 +280,7 @@ impl Workspace {
             tab,
             search,
             issue,
+            creating,
             repo: repo.clone(),
             repository,
             lists,
@@ -298,7 +315,7 @@ impl Workspace {
 
     /// Reads the lists again without showing that they are being read, nor why they could not
     /// be, unless they are being read already.
-    fn reread_lists(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reread_lists(&mut self, cx: &mut Context<Self>) {
         if let Some(list) = self.pull_list.as_ref().filter(|list| !list.loading) {
             self.read_lists(list.repo.clone(), true, cx);
         }
@@ -448,7 +465,7 @@ impl Workspace {
             self.show_side_tab(crate::workspace::SideTab::PullRequests, cx);
         }
         match &self.pull_list {
-            Some(list) if list.tab == tab && list.issue.is_none() && !behind => {
+            Some(list) if list.tab == tab && list.listing() && !behind => {
                 self.close_pull_list(window, cx);
                 Ok(())
             }
@@ -456,6 +473,7 @@ impl Workspace {
                 self.keep_issue_draft(cx);
                 if let Some(list) = self.pull_list.as_mut() {
                     list.issue = None;
+                    list.creating = false;
                 }
                 self.set_list_tab(tab, window, cx);
                 Ok(())
@@ -700,7 +718,7 @@ impl Workspace {
         if self.pull_list.is_some() {
             self.show_side_tab(crate::workspace::SideTab::PullRequests, cx);
         }
-        let Some(list) = self.pull_list.as_ref().filter(|l| l.issue.is_none()) else {
+        let Some(list) = self.pull_list.as_ref().filter(|l| l.listing()) else {
             return;
         };
         match (list.tab, list.search.as_ref()) {
@@ -716,7 +734,7 @@ impl Workspace {
     /// box, on the tabs that have one, and down from the last reads more results when GitHub
     /// has them.
     pub fn list_move(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(list) = self.pull_list.as_mut().filter(|l| l.issue.is_none()) else {
+        let Some(list) = self.pull_list.as_mut().filter(|l| l.listing()) else {
             return;
         };
         let count = list.rows().len();
@@ -745,7 +763,7 @@ impl Workspace {
     /// Opens the row at the list's cursor: a pull request in the focused pane, an issue in
     /// the panel.
     pub fn list_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(list) = self.pull_list.as_ref().filter(|l| l.issue.is_none()) else {
+        let Some(list) = self.pull_list.as_ref().filter(|l| l.listing()) else {
             return;
         };
         match list.cursor.and_then(|at| list.rows().get(at).copied()) {
@@ -758,9 +776,12 @@ impl Workspace {
         }
     }
 
-    /// Escape in the list: back from an issue to the list, else to the focused pane.
+    /// Escape in the list: back from an issue or a new pull request to the list, else to the
+    /// focused pane.
     pub fn list_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pull_list.as_ref().is_some_and(|l| l.issue.is_some()) {
+        if self.pull_list.as_ref().is_some_and(|l| l.creating) {
+            self.leave_new_pull(window, cx);
+        } else if self.pull_list.as_ref().is_some_and(|l| l.issue.is_some()) {
             self.close_issue(window, cx);
         } else {
             self.focus_pane(0, window, cx);
@@ -797,6 +818,18 @@ impl Workspace {
             .child(
                 h_flex()
                     .gap_1()
+                    .child(
+                        Button::new("new-pull")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Plus)
+                            .tooltip("Open a pull request from the branch checked out")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Err(error) = this.start_new_pull(window, cx) {
+                                    this.tell(error, cx);
+                                }
+                            })),
+                    )
                     .child(
                         Button::new("refresh-pulls")
                             .ghost()
@@ -1117,6 +1150,14 @@ impl Workspace {
             .overflow_y_scroll()
             .gap_2()
             .p_3();
+        if list.creating {
+            let root = list.repo.root().to_path_buf();
+            return Some(
+                panel
+                    .child(self.new_pull_panel(&root, cx))
+                    .into_any_element(),
+            );
+        }
         if let Some(shown) = &list.issue {
             return Some(panel.child(self.issue_panel(shown, cx)).into_any_element());
         }
