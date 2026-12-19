@@ -206,6 +206,9 @@ actions!(
         PreviousFile,
         /// Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3).
         ToggleViewed,
+        /// Mark the shown file of a pull request viewed and show the next one not viewed
+        /// (REVIEW-3).
+        MarkViewedAndNext,
         /// Read the shown pull request from GitHub again (REVIEW-1).
         RefreshPull,
         /// Show the definitions of the identifier at a diff's caret, or without one the line
@@ -566,6 +569,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("f8", NextFile, d),
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
+        KeyBinding::new("alt-shift-v", MarkViewedAndNext, d),
         KeyBinding::new("f5", RefreshPull, d),
         KeyBinding::new(secondary("cmd-r", "ctrl-r"), RefreshPull, d),
         KeyBinding::new("f12", OpenInCode, d),
@@ -962,6 +966,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
+                MenuItem::action("Mark File Viewed and Go to Next", MarkViewedAndNext),
                 MenuItem::action("Comment on Lines", NewComment),
                 MenuItem::separator(),
                 MenuItem::action("Show Changes", ShowChanges),

@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `f6` and `shift-f6` (`] t` and `[ t` in vim mode, Go > Next Comment), or the arrows by the pull request header's thread count, go to the next and previous unresolved comment, across files.
 - The pull request header says who approved and who requested changes, beside the state, and the pull request lists (`detente review` and `list_pull_requests` too) say how many did. `PullSummary` and `Item` carry `reviews`. An approval stands when its reviewer only comments after it.
 - A diff's heading has arrows to the previous and next change, and says which one the cursor is in.
+- Review threads are marked on the ruler beside a diff, yellow while unresolved; clicking a mark goes to its thread. Each file in the list shows how many unresolved threads it has, or how many resolved when none are.
+- A Viewed button in a pull request diff's heading marks the file viewed and goes to the next one not viewed, as `alt-shift-v` (Review > Mark File Viewed and Go to Next) does. On a viewed file it takes the mark back.
 - The last 100 pull requests read are kept on disk (`pulls/` beside `recent.json`, readable only by the user), so one opened again shows at once as it was read last, also after a restart, until it is read again. `detente_core::saved` reads and writes them.
 - The first 10 pull requests asking for the user's review are read, and their commits fetched, when the list is read, so they open at once. Setting `[github] read_ahead = false` turns it off.
 

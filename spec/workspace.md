@@ -320,6 +320,7 @@ Keys, in the `Diff` key context:
 | NextComment / PreviousComment (a pull request's unresolved threads, across files and around, REVIEW-5) | f6 / shift-f6 |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
+| MarkViewedAndNext (then the next file not viewed, REVIEW-3) | alt-shift-v |
 | RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
 | ToggleSidePanel (hide the side panel to a strip, or show it, WORKSP-10) | secondary-alt-b |
 | OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |

@@ -23,6 +23,8 @@ pub struct PullViewState {
     /// The thread last gone to, by node id, with the file and the cursor's row it left them at:
     /// while those stay, the next one is counted from it.
     pub(super) at_thread: Option<(String, PathBuf, usize)>,
+    /// The first row of each thread on the shown file's rows, with its index, as last laid out.
+    pub(super) thread_rows: Vec<(usize, usize)>,
     /// What the view waits for while its pull request opens, until its diff shows.
     pub opening: Option<Opening>,
     /// Whether the pull request is being read, for the first time or again.
@@ -89,6 +91,7 @@ impl PullViewState {
             panel_threads: HashSet::new(),
             unresolved_only: false,
             at_thread: None,
+            thread_rows: Vec::new(),
             opening: None,
             refreshing: false,
             writes: Rc::default(),
@@ -570,6 +573,45 @@ impl DiffView {
             self.pr.sync_error = Some(error);
             cx.notify();
         }
+    }
+
+    /// Marks the shown file viewed and shows the next listed one that is not (REVIEW-3), around
+    /// the list's end.
+    pub fn mark_viewed_and_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.selected;
+        // Listed before it is marked: a list of only unviewed files leaves it out after.
+        let mut listed = self.listed(cx);
+        let after = listed.iter().filter(|&&i| i <= shown).count();
+        listed.rotate_left(after);
+        let next = listed.into_iter().find(|&i| {
+            i != shown
+                && !matches!(
+                    self.viewed(&self.files[i].path),
+                    None | Some(Viewed::Viewed)
+                )
+        });
+        let path = self.path().to_path_buf();
+        if let Err(error) = self.set_viewed(&path, true, cx) {
+            return self.report(Err(error), cx);
+        }
+        match next {
+            Some(next) => self.select_later(next, false, window, cx),
+            None => {
+                self.notice = Some("no other file left to view".into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// How many unresolved and resolved review threads file `path` has; none while the diff is
+    /// limited to part of the pull request, which shows no threads.
+    pub fn file_threads(&self, path: &Path) -> (usize, usize) {
+        let Some(pull) = self.pull.as_ref().filter(|_| self.pr.full_range.is_none()) else {
+            return (0, 0);
+        };
+        let on_file = pull.threads.iter().filter(|t| Path::new(&t.path) == path);
+        let (resolved, open): (Vec<_>, Vec<_>) = on_file.partition(|t| t.resolved);
+        (open.len(), resolved.len())
     }
 
     /// The node id of thread `index` of the pull request.

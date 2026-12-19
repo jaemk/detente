@@ -32,8 +32,9 @@ use gpui::{
 
 use crate::activity::{Did, UserDid};
 use crate::{
-    ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, NewComment, NextChange,
-    NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull, ToggleViewed,
+    ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, MarkViewedAndNext,
+    NewComment, NextChange, NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull,
+    ToggleViewed,
 };
 
 mod actions;
@@ -862,9 +863,13 @@ impl DiffView {
     fn lay_out_from_top(&mut self) {
         let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut outdated = Vec::new();
+        self.pr.thread_rows.clear();
         for (i, rows) in self.threads() {
             match rows {
-                Some(rows) => after.entry(rows.end - 1).or_default().push(i),
+                Some(rows) => {
+                    self.pr.thread_rows.push((rows.start, i));
+                    after.entry(rows.end - 1).or_default().push(i);
+                }
                 None => outdated.push(i),
             }
         }
@@ -2301,10 +2306,21 @@ impl DiffView {
         marks
     }
 
-    /// A strip beside the rows marking where the changes and the cursor are, in proportion
-    /// to the file; clicking a change goes to it.
+    /// The review threads marked beside the shown file's rows, in row order: the first row each
+    /// is on, its index in the pull request's `threads`, and whether it is resolved.
+    pub fn thread_marks(&self) -> Vec<(usize, usize, bool)> {
+        let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads);
+        let marks = self.pr.thread_rows.iter();
+        marks
+            .filter_map(|&(row, i)| Some((row, i, threads.get(i)?.resolved)))
+            .collect()
+    }
+
+    /// A strip beside the rows marking where the changes, the review threads, and the cursor
+    /// are, in proportion to the file; clicking a change or a thread goes to it.
     fn ruler(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let (open, resolved, behind) = (theme.warning, theme.muted_foreground, theme.background);
         let total = self.diff.rows.len().max(1) as f32;
         let (red, green, info) = (theme.red, theme.success, theme.info);
         let mark = |rows: &Range<usize>| {
@@ -2335,6 +2351,29 @@ impl DiffView {
                     .into_any_element()
             })
             .collect();
+        let threads: Vec<AnyElement> = (self.thread_marks().into_iter())
+            .map(|(row, index, done)| {
+                div()
+                    .id(("thread-mark", index))
+                    .debug_selector(move || format!("thread-mark-{index}"))
+                    .absolute()
+                    .left_0()
+                    .top(relative(row as f32 / total))
+                    .size(px(7.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(behind)
+                    .cursor_pointer()
+                    .bg(if done { resolved } else { open })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // Not also the change under it.
+                        cx.stop_propagation();
+                        let result = this.go_to_thread(index, window, cx);
+                        this.report(result, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
         let cursor = self.cursor;
         div()
             .relative()
@@ -2345,6 +2384,7 @@ impl DiffView {
             .border_color(theme.border)
             .children(changes)
             .child(mark(&(cursor..cursor + 1)).h(px(2.)).bg(info))
+            .children(threads)
             .into_any_element()
     }
 
@@ -3205,6 +3245,28 @@ impl DiffView {
                     gpui::component::tooltip::Tooltip::new("Changed since viewed").build(window, cx)
                 })
         });
+        let comments = match self.file_threads(&file.path) {
+            (0, 0) => None,
+            (open, resolved) => Some(
+                h_flex()
+                    .id(("comments", i))
+                    .debug_selector(move || format!("file-comments-{i}"))
+                    .flex_none()
+                    .gap_0p5()
+                    .text_xs()
+                    .text_color(if open > 0 { theme.warning } else { muted })
+                    .child(Icon::from(IconName::MessageSquare).xsmall())
+                    .child((if open > 0 { open } else { resolved }).to_string())
+                    .tooltip(move |window, cx| {
+                        let text = match (open, resolved) {
+                            (open, 0) => format!("{open} unresolved"),
+                            (0, resolved) => format!("{resolved} resolved"),
+                            (open, resolved) => format!("{open} unresolved, {resolved} resolved"),
+                        };
+                        gpui::component::tooltip::Tooltip::new(text).build(window, cx)
+                    }),
+            ),
+        };
         let counts = h_flex()
             .flex_none()
             .gap_1()
@@ -3267,6 +3329,7 @@ impl DiffView {
             .when(file.generated, |d| {
                 d.child(crate::chrome::chip("gen", muted))
             })
+            .children(comments)
             .child(counts)
             .children(check.map(|c| {
                 div()
@@ -3372,6 +3435,29 @@ impl Render for DiffView {
                         .tooltip_with_action("Next change", &NextChange, context)
                         .on_click(cx.listener(|this, _, window, cx| this.next_change(window, cx))),
                 )
+        });
+        let viewed = self.viewed(self.path()).map(|state| {
+            let button = Button::new("file-viewed")
+                .debug_selector(|| "file-viewed".into())
+                .ghost()
+                .xsmall()
+                .label("Viewed");
+            match state {
+                Viewed::Viewed => button
+                    .icon(Icon::from(IconName::CircleCheck).text_color(green))
+                    .tooltip_with_action("Mark not viewed", &ToggleViewed, context)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_viewed(cx))),
+                _ => button
+                    .icon(Icon::from(IconName::Circle).text_color(muted))
+                    .tooltip_with_action(
+                        "Mark viewed and go to the next file not viewed",
+                        &MarkViewedAndNext,
+                        context,
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.mark_viewed_and_next(window, cx)),
+                    ),
+            }
         });
         let error = self
             .error
@@ -3522,7 +3608,8 @@ impl Render for DiffView {
                             .selected(self.split)
                             .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
-                    ),
+                    )
+                    .children(viewed),
             )
             .children(self.find_bar(cx))
             .children(error)
@@ -3632,6 +3719,9 @@ impl Render for DiffView {
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ToggleViewed, _, cx| this.toggle_viewed(cx)))
+            .on_action(cx.listener(|this, _: &MarkViewedAndNext, window, cx| {
+                this.mark_viewed_and_next(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &RefreshPull, window, cx| {
                 let result = this.refresh_pull(window, cx);
                 this.report(result, cx);
