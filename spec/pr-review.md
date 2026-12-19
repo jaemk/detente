@@ -25,7 +25,10 @@ view's), read off the UI thread, with refresh and close icon buttons, each group
 count, and each row its state icon and title over its number, author, and how many approve (a
 green check) and ask for changes (a red cross) by each reviewer's latest review that does either
 (`detente_core::github::Reviews`; a search result adds its comment count and labels as chips;
-the recently viewed have a muted icon, their state and reviews unread); the tabs are one
+the recently viewed have a muted icon, their state and reviews unread). How long ago it was last
+updated is at the right of its title (`3d`; the day in the tooltip; not for the recently
+viewed). When all three groups are empty, one line says so in place of the groups, with a button
+to All pull requests. The tabs are one
 segmented control and the search box has a search icon. The row of the pull request shown in the
 focused pane is filled, and a row's icon is a spinner while a tab reads it. Choosing one shows it
 at once in the focused pane, with the number, title, author, and state the list has, records it

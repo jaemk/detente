@@ -214,7 +214,7 @@ impl Activity {
     }
 }
 
-/// `elapsed` in its largest unit: `now`, `12s`, `3m`, `2h`, `1d`.
+/// `elapsed` in its largest unit: `now`, `12s`, `3m`, `2h`, `1d`, `5mo`, `2y`.
 pub fn age(elapsed: Duration) -> String {
     let s = elapsed.as_secs();
     match s {
@@ -222,7 +222,11 @@ pub fn age(elapsed: Duration) -> String {
         5..60 => format!("{s}s"),
         60..3600 => format!("{}m", s / 60),
         3600..86400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86400),
+        _ => match s / 86400 {
+            days @ 0..30 => format!("{days}d"),
+            days @ 30..365 => format!("{}mo", days / 30),
+            days => format!("{}y", days / 365),
+        },
     }
 }
 
