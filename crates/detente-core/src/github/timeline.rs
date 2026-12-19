@@ -175,12 +175,14 @@ pub(super) const OVERVIEW_FIELDS: &str = "
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
         pageInfo { hasNextPage endCursor }
         nodes { __typename
-          ... on CheckRun { name conclusion status detailsUrl }
+          ... on CheckRun { name conclusion status detailsUrl
+            checkSuite { workflowRun { databaseId event workflow { name } } } }
           ... on StatusContext { context state targetUrl } } } } } } }";
 
 /// The fields of a check, a node of a commit's `statusCheckRollup.contexts`.
 pub(super) const CHECK_FIELDS: &str = "__typename
-          ... on CheckRun { name conclusion status detailsUrl }
+          ... on CheckRun { name conclusion status detailsUrl
+            checkSuite { workflowRun { databaseId event workflow { name } } } }
           ... on StatusContext { context state targetUrl }";
 
 /// A page of timeline items, after cursor `$timelineAfter`.
@@ -303,10 +305,12 @@ pub(super) fn reviewers(node: &Value) -> Vec<Reviewer> {
     all
 }
 
-/// The head commit's combined check state and its first page of checks.
-pub(super) fn checks(node: &Value) -> (Option<String>, Vec<Check>) {
+/// The head commit's combined check state and its first page of checks, as GitHub has them (see
+/// [`latest_checks`]).
+pub(super) fn checks(node: &Value) -> (Option<String>, Vec<Value>) {
     let rollup = &node["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
-    (lower(&rollup["state"]), check_page(&rollup["contexts"]))
+    let contexts = nodes(&rollup["contexts"]).cloned().collect();
+    (lower(&rollup["state"]), contexts)
 }
 
 /// The head commit's oid and the cursor after the first page of its checks, when it has more.
@@ -316,9 +320,26 @@ pub(super) fn more_checks(node: &Value) -> Option<(&Value, &Value)> {
     (info["hasNextPage"].as_bool() == Some(true)).then_some((&commit["oid"], &info["endCursor"]))
 }
 
-/// The checks of a page of a commit's `statusCheckRollup.contexts`.
-pub(super) fn check_page(contexts: &Value) -> Vec<Check> {
-    nodes(contexts)
+/// The checks of a commit's `statusCheckRollup.contexts`, from every page. A check a later run of
+/// the same workflow has again, for the same event, is left out, as on GitHub: a push cancels the
+/// runs of the last one, which stay on the commit when it did not change (a new base, say).
+pub(super) fn latest_checks(contexts: &[Value]) -> Vec<Check> {
+    let run = |c: &Value| {
+        let run = &c["checkSuite"]["workflowRun"];
+        let of = (
+            c["name"].as_str()?.to_owned(),
+            run["workflow"]["name"].as_str()?.to_owned(),
+            run["event"].as_str()?.to_owned(),
+        );
+        Some((of, run["databaseId"].as_u64()?))
+    };
+    let mut latest = std::collections::HashMap::new();
+    for (of, id) in contexts.iter().filter_map(run) {
+        let last = latest.entry(of).or_insert(id);
+        *last = id.max(*last);
+    }
+    (contexts.iter())
+        .filter(|c| run(c).is_none_or(|(of, id)| latest.get(&of) == Some(&id)))
         .filter_map(|c| match c["__typename"].as_str()? {
             "CheckRun" => Some(Check {
                 name: c["name"].as_str()?.to_owned(),
