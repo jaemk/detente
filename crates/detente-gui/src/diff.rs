@@ -2557,7 +2557,7 @@ impl DiffView {
         let selected = self.rows_selected() && self.selected_rows().contains(&row);
         let selection = theme.selection;
         let (text, layout) = self.row_text(row, "row-text", cx);
-        let moved = layout.clone();
+        let (moved, asked) = (layout.clone(), layout.clone());
         let fill = self.mark_fill(row, cx);
         let group = SharedString::from(format!("row-{row}"));
         h_flex()
@@ -2591,6 +2591,12 @@ impl DiffView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, _| {
                     this.press(row, &layout, event)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_menu(row, &asked, event, window, cx)
                 }),
             )
             .on_mouse_move(
@@ -2634,7 +2640,7 @@ impl DiffView {
             let selected = self.rows_selected() && self.selected_rows().contains(&row);
             let id = if old { "left-text" } else { "right-text" };
             let (text, layout) = self.row_text(row, id, cx);
-            let moved = layout.clone();
+            let (moved, asked) = (layout.clone(), layout.clone());
             let here = row == self.cursor;
             let same = matches!(self.diff.rows[row], Row::Same { .. });
             let name = if old { "left" } else { "right" };
@@ -2668,6 +2674,12 @@ impl DiffView {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, _| {
                         this.press(row, &layout, event)
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.open_menu(row, &asked, event, window, cx)
                     }),
                 )
                 .on_mouse_move(
@@ -2747,6 +2759,61 @@ impl DiffView {
             at: self.column_at(row, layout, event.position),
             gutter: event.position.x < layout.bounds().left() - TEXT_INSET,
         });
+    }
+
+    /// Opens row `row`'s right-click menu: for the selection when the row is in it, else for the
+    /// row, which the cursor goes to. The caret goes where it was clicked.
+    fn open_menu(
+        &mut self,
+        row: usize,
+        layout: &TextLayout,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        if self.anchor.is_none() || !self.selected_rows().contains(&row) {
+            self.move_to(row, window, cx);
+        }
+        let gutter = event.position.x < layout.bounds().left() - TEXT_INSET;
+        self.caret =
+            (row == self.cursor && !gutter).then(|| self.column_at(row, layout, event.position));
+        let mut menu = gpui::component::native_menu::NativeMenu::new();
+        for (i, items) in self.menu_items().into_iter().enumerate() {
+            if i > 0 {
+                menu = menu.separator();
+            }
+            for (label, action) in items {
+                menu = menu.menu(label, action);
+            }
+        }
+        menu.show(event.position, window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The items of a row's right-click menu, in groups: what they say and do. Those for an
+    /// identifier are there when the caret is on one.
+    pub fn menu_items(&self) -> Vec<Vec<(&'static str, Box<dyn gpui::Action>)>> {
+        let comment = match self.pull {
+            Some(_) => "Comment",
+            None => "Comment for the Agent",
+        };
+        let mut groups: Vec<Vec<(&'static str, Box<dyn gpui::Action>)>> = vec![vec![
+            (comment, Box::new(NewComment)),
+            ("Copy", Box::new(CopyRows)),
+        ]];
+        if self.caret_word().is_some() {
+            groups.push(vec![
+                ("Go to Definition", Box::new(crate::OpenInCode)),
+                ("Find References", Box::new(crate::FindReferences)),
+            ]);
+        }
+        groups.push(vec![
+            ("Open in Code View", Box::new(crate::OpenLineInCode)),
+            ("Open in GitHub", Box::new(crate::OpenInGitHub)),
+        ]);
+        groups
     }
 
     /// Selects the text, or the rows, from where the mouse button went down to where the mouse
@@ -3727,6 +3794,7 @@ impl Render for DiffView {
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.go_to_definition(cx)))
+            .on_action(cx.listener(|this, _: &crate::OpenLineInCode, _, cx| this.open_in_code(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),
             )

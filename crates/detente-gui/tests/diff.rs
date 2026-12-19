@@ -1864,6 +1864,70 @@ fn the_gutter_selects_rows_and_comments_on_them(cx: &mut TestAppContext) {
     assert_eq!(state(vcx).2, Some(1..2));
 }
 
+// On macOS the menu is the system's, which needs a real window.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    // Rows: one, -two, +TWO, three, +four.
+    let opens = diff(dir.path(), "a.rs", Some("HEAD~1"), None);
+    assert_eq!(run(cx, opens), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let none = gpui::Modifiers::none();
+    // Right-clicks a row `x` from its left: the selected rows and the menu's labels after.
+    let menu = |vcx: &mut VisualTestContext, name: &'static str, x: f32| {
+        let bounds = vcx.debug_bounds(name).unwrap();
+        let at = gpui::point(bounds.left() + gpui::px(x), bounds.center().y);
+        vcx.simulate_mouse_down(at, gpui::MouseButton::Right, none);
+        vcx.simulate_mouse_up(at, gpui::MouseButton::Right, none);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let v = view.read(cx);
+            let labels = v.menu_items().into_iter().flatten().map(|(label, _)| label);
+            (v.selected_rows(), labels.collect::<Vec<_>>())
+        })
+    };
+    let (line, name) = (
+        ["Comment for the Agent", "Copy"],
+        ["Go to Definition", "Find References"],
+    );
+    let open = ["Open in Code View", "Open in GitHub"];
+    let without: Vec<_> = [line, open].concat();
+    let with: Vec<_> = [line, name, open].concat();
+    assert_eq!(menu(vcx, "row-3", 125.), (3..4, with.clone()), "on a name");
+    assert_eq!(
+        menu(vcx, "row-2", 20.),
+        (2..3, without.clone()),
+        "the gutter"
+    );
+
+    // In the selection it stays; outside it goes.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.extend_by(2, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        menu(vcx, "row-3", 125.),
+        (2..5, without),
+        "not the cursor's"
+    );
+    assert_eq!(menu(vcx, "row-1", 125.), (1..2, with.clone()));
+
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+    vcx.run_until_parked();
+    assert_eq!(menu(vcx, "right-2", 80.), (2..3, with));
+    // Picked from the menu, the fifth item opens the line in a code view.
+    vcx.simulate_keystrokes("down down down down down enter");
+    vcx.run_until_parked();
+    let shown = vcx.update(|_, cx| {
+        let code = w.workspace.read(cx).active_view().unwrap().code().cloned();
+        code.map(|code| code.read(cx).title())
+    });
+    assert!(shown.is_some_and(|title| title.contains("a.rs")));
+}
+
 #[gpui::test]
 fn comments_on_a_local_diff_go_to_the_agent(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

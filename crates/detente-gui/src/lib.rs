@@ -214,6 +214,8 @@ actions!(
         /// Show the definitions of the identifier at a diff's caret, or without one the line
         /// its cursor is on in a code view, at its revision (REVIEW-8).
         OpenInCode,
+        /// Show the line a diff's cursor is on in a code view, at its revision (REVIEW-8).
+        OpenLineInCode,
         /// Open the selected lines (the cursor's when nothing is selected) of the focused view's
         /// file on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree.
         OpenInGitHub,
