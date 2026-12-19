@@ -25,14 +25,20 @@ view's), read off the UI thread, with refresh and close icon buttons, each group
 count, and each row its state icon and title over its number, author, and how many approve (a
 green check) and ask for changes (a red cross) by each reviewer's latest review that does either
 (`detente_core::github::Reviews`; a search result adds its comment count and labels as chips;
-the recently viewed have a muted icon, their state and reviews unread); the tabs are one segmented control and the search box has a search icon; choosing one reads it, fetches its
-commits, records it as viewed, and shows it in the focused pane, and a failure shows in the
-panel (`crates/detente-gui/src/pulls.rs`, `crates/detente-gui/tests/pull_list.rs`). While it
-opens, its row is selected and a line says what it does and for how long (`opening #N: reading
-it from GitHub (3s)`, then `fetching its commits`; `detente_core::github::load_reporting`); a
-second click on it (a double click) changes nothing, and choosing another says the first is
-being opened. The base and head commits are fetched in one `git fetch`, and earlier heads in
-another, each falling back to one commit at a time. The
+the recently viewed have a muted icon, their state and reviews unread); the tabs are one
+segmented control and the search box has a search icon. The row of the pull request shown in the
+focused pane is filled, and a row's icon is a spinner while a tab reads it. Choosing one shows it
+at once in the focused pane, with the number, title, author, and state the list has, records it
+as viewed, and brings its conversation forward in the side panel (its threads, when its tab has
+those open). It is read in its tab (`DiffView::for_pull`, `crates/detente-gui/src/diff/opening.rs`):
+the header and the conversation show when GitHub answers (`detente_core::github::read_pull`),
+then the files and the diff when its commits are fetched (`Unfetched::fetch`), the diff's place
+saying what it waits for and for how long. A failure shows in the header, with Try again in the
+diff's place. Others can be chosen meanwhile, each read in its own tab, and a tab that finishes
+does not come forward; one whose tab is open comes forward and is read again
+(`Workspace::start_pull`, `crates/detente-gui/src/pulls.rs`,
+`crates/detente-gui/tests/pull_list.rs`). The base and head commits are fetched in one `git
+fetch`, and earlier heads in another, each falling back to one commit at a time. The
 panel's other tabs, All pull requests and Issues, search every pull request or issue of the
 repository on GitHub (`Client::items`, 50 at a time, most recently updated first) as the box
 is typed in, once typing pauses for 300 ms, with Open, Closed, and All filters; while GitHub

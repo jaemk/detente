@@ -31,6 +31,9 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.pull.as_ref().ok_or("not a pull request")?;
+        if self.pr.opening.is_some() {
+            return Err("the pull request's commits are not here yet".into());
+        }
         let full = self
             .pr
             .full_range

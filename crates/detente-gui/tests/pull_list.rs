@@ -9,6 +9,7 @@ use detente_core::github::{Client, Event, Item, Open, PullSummary, Reviews};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
+use detente_gui::workspace::SideTab;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -219,9 +220,26 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
                 list.repository.as_ref().map(|r| r.to_string()),
                 lists,
                 list.loading,
-                list.opening,
+                ws.read(cx).listed_shown(cx),
                 list.error.clone(),
             )
+        })
+    };
+    // The focused pane's pull request: its title, its files, whether its diff is still to
+    // come, and why it could not be read.
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = ws.read(cx).active_view()?.diff()?.read(cx);
+            let pull = view.pull.as_ref()?;
+            let files: Vec<String> = (view.files.iter())
+                .map(|f| f.path.display().to_string())
+                .collect();
+            Some((
+                format!("#{} {}", pull.number, pull.title),
+                files.join(" "),
+                view.pr.opening.map(|opening| opening.fetching),
+                view.pr.sync_error.clone(),
+            ))
         })
     };
 
@@ -256,65 +274,34 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
             Some("o/n".into()),
             [vec![12], vec![], vec![]],
             false,
-            None,
+            (vec![], None),
             None
         )
     );
 
+    // It shows at once with what the list has of it, its conversation in front.
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
         .unwrap();
-    assert_eq!(listed(vcx).3, Some(12));
-    // A second click on it (a double click) changes nothing; another waits for it.
     assert_eq!(
-        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx))),
-        Ok(())
+        shown(vcx),
+        Some(("#12 Fix".into(), "".into(), Some(false), None))
     );
+    assert_eq!(listed(vcx).3, (vec![12], Some(12)));
     assert_eq!(
-        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx))),
-        Err("#12 is being opened".into())
+        vcx.update(|_, cx| ws.read(cx).side_tab),
+        Some(SideTab::Conversation)
     );
-    assert!(vcx.update(|_, cx| {
-        ws.read(cx)
-            .pull_list
-            .as_ref()
-            .unwrap()
-            .opening_since
-            .is_some()
-    }));
-    // Refreshing the list keeps it being opened.
+    // A second click on it (a double click) changes nothing; nor does reading the list again.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
+        .unwrap();
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
         .unwrap();
-    assert_eq!(listed(vcx).3, Some(12));
-    assert_eq!(
-        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx))),
-        Err("#12 is being opened".into())
-    );
+    assert_eq!(listed(vcx).3, (vec![12], Some(12)));
     vcx.run_until_parked();
-    assert_eq!((listed(vcx).3, listed(vcx).4), (None, None));
-    let stage = vcx.update(|_, cx| {
-        *ws.read(cx)
-            .pull_list
-            .as_ref()
-            .unwrap()
-            .opening_stage
-            .lock()
-            .unwrap()
-    });
+    assert_eq!((listed(vcx).3, listed(vcx).4), ((vec![], Some(12)), None));
     assert_eq!(
-        stage,
-        Some(detente_core::github::Loading::Fetching),
-        "it said what it did"
-    );
-    let shown = vcx.update(|_, cx| {
-        let view = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
-        (
-            view.pull.as_ref().map(|p| p.number),
-            view.path().to_path_buf(),
-        )
-    });
-    assert_eq!(
-        shown,
-        (Some(12), "a.rs".into()),
+        shown(vcx),
+        Some(("#12 Fix".into(), "a.rs".into(), None, None)),
         "the pull request shows in the focused pane"
     );
 
@@ -328,10 +315,15 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx)))
         .unwrap();
     vcx.run_until_parked();
+    let refused = "could not open the pull request: no pull request o/n#13";
     assert_eq!(
-        (listed(vcx).3, listed(vcx).4),
-        (None, Some("#13: no pull request o/n#13".into()))
+        shown(vcx),
+        Some(("#13 ".into(), "".into(), Some(false), Some(refused.into()))),
+        "its tab says why it did not open"
     );
+    assert_eq!(listed(vcx).3, (vec![], Some(13)));
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
     let numbers: Vec<Value> = sent
         .lock()
         .unwrap()
@@ -342,30 +334,174 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     assert_eq!(numbers, [json!(12), json!(13)]);
 
     // Closed and opened again, it shows at once as it was shown, then as read again.
-    let shown_title = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| {
-            let view = ws.read(cx).active_view()?.diff()?.read(cx);
-            view.pull.as_ref().map(|p| p.title.clone())
-        })
-    };
-    assert_eq!(shown_title(vcx).as_deref(), Some("Fix"));
     vcx.dispatch_action(detente_gui::CloseTab);
     vcx.run_until_parked();
-    assert_eq!(shown_title(vcx), None);
+    assert_eq!(shown(vcx), None);
     *title.lock().unwrap() = "Fix it";
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
         .unwrap();
-    assert_eq!(shown_title(vcx).as_deref(), Some("Fix"));
-    assert_eq!(listed(vcx).3, Some(12), "and is being read");
+    assert_eq!(
+        shown(vcx),
+        Some(("#12 Fix".into(), "".into(), Some(true), None))
+    );
+    assert_eq!(listed(vcx).3.0, [12], "and is being read");
     vcx.run_until_parked();
-    assert_eq!(shown_title(vcx).as_deref(), Some("Fix it"));
-    assert_eq!((listed(vcx).3, listed(vcx).4), (None, None));
+    assert_eq!(
+        shown(vcx),
+        Some(("#12 Fix it".into(), "a.rs".into(), None, None))
+    );
+    assert_eq!((listed(vcx).3, listed(vcx).4), ((vec![], Some(12)), None));
     let tabs = vcx.update(|_, cx| {
         let ws = ws.read(cx);
         let diffs = ws.panes().into_iter().flat_map(|p| &p.tabs);
         diffs.filter(|tab| tab.view.diff().is_some()).count()
     });
     assert_eq!(tabs, 1, "in the one tab");
+}
+
+#[gpui::test]
+fn the_conversation_shows_before_the_commits_are_here(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let base = git(d, &["rev-parse", "HEAD"]);
+    // The pull request's commit is only at the remote, reached by a command written later.
+    let remote = tempfile::tempdir().unwrap();
+    let (there, ssh) = (remote.path().join("n"), remote.path().join("ssh.sh"));
+    git(
+        d,
+        &[
+            "clone",
+            "-q",
+            &d.display().to_string(),
+            there.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(there.join("a.rs"), "two\n").unwrap();
+    git(&there, &["commit", "-qam", "fix"]);
+    git(&there, &["update-ref", "refs/pull/7/head", "HEAD"]);
+    let head = git(&there, &["rev-parse", "HEAD"]);
+    git(d, &["remote", "add", "origin", "git@github.com:o/n.git"]);
+    git(
+        d,
+        &[
+            "config",
+            "core.sshCommand",
+            &format!("sh '{}'", ssh.display()),
+        ],
+    );
+    git(d, &["config", "ssh.variant", "simple"]);
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move || {
+            let (base, head) = (base.clone(), head.clone());
+            Ok(Client::new(Box::new(move |body: Value| {
+                let number = body["variables"]["number"].as_u64();
+                let listed = [7, 8].map(|n| {
+                    json!({"number": n, "title": "Listed", "url": "u", "isDraft": false,
+                           "updatedAt": "t", "author": {"login": "them"}})
+                });
+                let head = match number {
+                    Some(7) => head.clone(),
+                    _ => "8".repeat(40),
+                };
+                Ok(match number {
+                    None => json!({"data": {
+                        "requested": {"nodes": listed}, "mine": {"nodes": []},
+                    }}),
+                    // #8 has no commits to fetch.
+                    Some(number) => json!({"data": {"repository": {"pullRequest": {
+                        "id": "PR", "number": number, "title": "Fix", "body": "Why", "url": "u",
+                        "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+                        "baseRefName": "main", "headRefName": "fix", "baseRefOid": base,
+                        "headRefOid": head,
+                        "additions": 1, "deletions": 1,
+                        "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                    }}}}),
+                })
+            })))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
+            let pull = view.pull.as_ref().unwrap();
+            (
+                pull.number,
+                pull.body.clone(),
+                view.files.len(),
+                view.pr.opening.map(|opening| opening.fetching),
+            )
+        })
+    };
+    let drawn = |vcx: &mut VisualTestContext, name: &'static str| vcx.debug_bounds(name).is_some();
+
+    // Two are read at once; the one picked last stays in front.
+    let open = |vcx: &mut VisualTestContext, number: u64| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(number, window, cx)))
+            .unwrap();
+    };
+    open(vcx, 8);
+    open(vcx, 7);
+    let reading = vcx.update(|_, cx| ws.read(cx).listed_shown(cx));
+    assert_eq!(reading, (vec![8, 7], Some(7)));
+    assert_eq!(shown(vcx), (7, "".into(), 0, Some(false)));
+    vcx.run_until_parked();
+    assert_eq!(
+        shown(vcx),
+        (7, "Why".into(), 0, Some(true)),
+        "read, and its commits could not be fetched"
+    );
+    assert!(drawn(vcx, "conversation") && drawn(vcx, "opening"));
+    let refused = vcx.update(|window, cx| {
+        let diff = ws.read(cx).active_view().unwrap().diff().unwrap().clone();
+        diff.update(cx, |d, cx| {
+            let error = d.pr.sync_error.clone().unwrap();
+            assert!(
+                error.starts_with("could not open the pull request: could not fetch"),
+                "{error}"
+            );
+            (
+                d.show_file(Path::new("a.rs"), None, window, cx),
+                d.limit(Some(("a".into(), "b".into())), window, cx),
+            )
+        })
+    });
+    let not_here = Err("the pull request's commits are not here yet".to_string());
+    assert_eq!(refused, (not_here.clone(), not_here));
+
+    // Read again, once the remote answers, its diff shows.
+    let script = format!("exec git upload-pack '{}'\n", there.display());
+    std::fs::write(&ssh, script).unwrap();
+    vcx.dispatch_action(detente_gui::RefreshPull);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), (7, "Why".into(), 1, None));
+    assert!(!drawn(vcx, "opening"));
+    // The other is still there, with its conversation.
+    open(vcx, 8);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), (8, "Why".into(), 0, Some(true)));
 }
 
 #[test]
@@ -517,14 +653,22 @@ fn the_list_takes_keys(cx: &mut TestAppContext) {
     assert_eq!(at(vcx).1, Some(Listed::Pull(3)));
     vcx.simulate_keystrokes("down down down up");
     assert_eq!(at(vcx).1, Some(Listed::Pull(5)), "the end stops it");
-    vcx.simulate_keystrokes("enter");
-    assert_eq!(
-        at(vcx).2.as_deref(),
-        Some("#5: no GitHub token"),
-        "enter opens the row"
-    );
     vcx.simulate_keystrokes("escape");
     assert!(!at(vcx).0, "escape goes back to the view");
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.focus_pull_list(window, cx)));
+    vcx.simulate_keystrokes("enter");
+    assert!(!at(vcx).0, "the pull request has the keys");
+    let opened = vcx.update(|_, cx| {
+        let view = ws.read(cx).active_view()?.diff()?.read(cx);
+        let number = view.pull.as_ref().map(|p| p.number);
+        Some((number, view.pr.sync_error.clone()))
+    });
+    let refused = "could not open the pull request: no GitHub token".into();
+    assert_eq!(
+        opened,
+        Some((Some(5), Some(refused))),
+        "enter opens the row"
+    );
 
     // In vim mode, as the tree has them; a box in it still takes the letters.
     vcx.update(|_, cx| {

@@ -736,6 +736,20 @@ impl DiffView {
     /// side panel.
     pub(crate) fn conversation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.pr.conversation)?;
+        if self.unread() {
+            let text = match self.pr.refreshing {
+                true => "Reading the conversation...",
+                false => "The conversation was not read.",
+            };
+            let muted = cx.theme().muted_foreground;
+            return Some(
+                side_section(v_flex().id("conversation"))
+                    .debug_selector(|| "conversation".into())
+                    .p_3()
+                    .child(div().text_sm().text_color(muted).child(text))
+                    .into_any_element(),
+            );
+        }
         let count = pull.threads.len();
         let links: Vec<_> = (0..count)
             .filter_map(|i| self.panel_thread(i, cx))

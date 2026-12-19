@@ -62,7 +62,7 @@ pub async fn run(
         return crate::lsp::answer(request.command, cx).await;
     }
     let read = match &request.command {
-        Command::Open { .. } | Command::OpenDiff { .. } => {
+        Command::Open { .. } | Command::OpenDiff { .. } | Command::OpenPr { .. } => {
             let command = request.command.clone();
             let reading = cx
                 .background_executor()
@@ -330,6 +330,8 @@ enum Read {
     /// `open_diff`: the repository, the path the diff is limited to, the base, and what the
     /// diff reads.
     Diff(Repo, Option<PathBuf>, String, Box<crate::diff::Read>),
+    /// `open_pr`: the repository and what the pull request's diff reads.
+    Pull(Repo, Box<crate::diff::Read>),
 }
 
 /// Reads what `command` needs from git before it runs.
@@ -361,6 +363,18 @@ fn read(command: &Command) -> Result<Read, String> {
             let base = diff_base(&repo, base.clone(), rev.as_deref())?;
             let read = crate::diff::Read::new(&repo, &base, rev.as_deref(), scope.as_deref())?;
             Ok(Read::Diff(repo, scope, base, Box::new(read)))
+        }
+        Command::OpenPr {
+            repo, pull, base, ..
+        } => {
+            let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
+            for rev in [base, &pull.head_oid] {
+                if !repo.has_commit(rev) {
+                    return Err(format!("no revision {rev}"));
+                }
+            }
+            let read = crate::diff::Read::new(&repo, base, Some(&pull.head_oid), None)?;
+            Ok(Read::Pull(repo, Box::new(read)))
         }
         _ => Ok(Read::Nothing),
     }
@@ -474,17 +488,11 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             })
         }
         Command::OpenPr {
-            repo,
-            pull,
-            base,
-            pane,
+            pull, base, pane, ..
         } => {
-            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
-            for rev in [&base, &pull.head_oid] {
-                if !repo.has_commit(rev) {
-                    return Err(format!("no revision {rev}"));
-                }
-            }
+            let Read::Pull(repo, read) = read else {
+                return Err("the pull request's diff was not read".into());
+            };
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let view = target
@@ -497,7 +505,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                                 number: pull.number,
                                 title: pull.title.clone(),
                             };
-                            let view = ws.open_pull(repo, *pull, base, None, pane, window, cx)?;
+                            let view = ws.open_pull(repo, *pull, base, *read, pane, window, cx)?;
                             ws.record(view, None, did, cx);
                             Ok::<_, String>(view)
                         })

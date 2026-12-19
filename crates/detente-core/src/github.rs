@@ -527,31 +527,28 @@ pub struct Loaded {
 /// into the work tree at `dir`. A pull request of another repository than the work tree's
 /// `github.com` remote is fetched by URL.
 pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loaded, String> {
-    load_reporting(dir, arg, client, &|_| {})
+    read_pull(dir, arg, client)?.fetch()
 }
 
-/// What [`load_reporting`] is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Loading {
-    /// Reading the pull request from GitHub.
-    Reading,
-    /// Fetching its commits into the work tree.
-    Fetching,
+/// A pull request read from GitHub, before its commits are fetched.
+#[derive(Debug, Clone)]
+pub struct Unfetched {
+    pub repo: Repo,
+    pub pull: PullRequest,
+    /// The remote its commits are fetched from.
+    source: String,
 }
 
-/// [`load`], telling `report` what it does as it goes.
-pub fn load_reporting(
-    dir: &std::path::Path,
-    arg: &str,
-    client: &mut Client,
-    report: &dyn Fn(Loading),
-) -> Result<Loaded, String> {
-    let (repo, source, repository, number) = named_pull(dir, arg)?;
-    report(Loading::Reading);
-    let pull = client.pull_request(&repository, number)?;
-    report(Loading::Fetching);
-    let base = repo.fetch_pull(&source, &pull)?;
-    Ok(Loaded { repo, pull, base })
+impl Unfetched {
+    /// Fetches the pull request's commits into the work tree it was read for.
+    pub fn fetch(self) -> Result<Loaded, String> {
+        let base = self.repo.fetch_pull(&self.source, &self.pull)?;
+        Ok(Loaded {
+            repo: self.repo,
+            pull: self.pull,
+            base,
+        })
+    }
 }
 
 /// Reads pull request `arg` (as [`parse_pull`] takes) with `client`, fetching nothing.
@@ -559,9 +556,10 @@ pub fn read_pull(
     dir: &std::path::Path,
     arg: &str,
     client: &mut Client,
-) -> Result<PullRequest, String> {
-    let (_, _, repository, number) = named_pull(dir, arg)?;
-    client.pull_request(&repository, number)
+) -> Result<Unfetched, String> {
+    let (repo, source, repository, number) = named_pull(dir, arg)?;
+    let pull = client.pull_request(&repository, number)?;
+    Ok(Unfetched { repo, pull, source })
 }
 
 /// The work tree at `dir`, and of pull request `arg`: the remote its commits are fetched from,
@@ -963,6 +961,40 @@ pub struct PullRequest {
     /// When it last changed on GitHub, as read with it: what later checks compare against.
     #[serde(default)]
     pub updated_at: Option<String>,
+}
+
+impl PullRequest {
+    /// Pull request `number` of `repository`, not read yet: nothing else of it is known.
+    pub fn unread(repository: Repository, number: u64) -> Self {
+        PullRequest {
+            id: String::new(),
+            url: format!("https://github.com/{repository}/pull/{number}"),
+            repository,
+            number,
+            title: String::new(),
+            body: String::new(),
+            state: PullState::Open,
+            draft: false,
+            author: None,
+            base_ref: String::new(),
+            head_ref: String::new(),
+            base_oid: String::new(),
+            head_oid: String::new(),
+            head_repository: None,
+            additions: 0,
+            deletions: 0,
+            files: Vec::new(),
+            threads: Vec::new(),
+            pending_review: None,
+            reviewed_oid: None,
+            labels: Vec::new(),
+            reviewers: Vec::new(),
+            checks_state: None,
+            checks: Vec::new(),
+            timeline: Vec::new(),
+            updated_at: None,
+        }
+    }
 }
 
 /// The side of a diff a review thread is on.
