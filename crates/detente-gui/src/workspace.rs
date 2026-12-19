@@ -1952,6 +1952,7 @@ impl Workspace {
             None => {
                 let target = self.target_pane(pane)?;
                 let rev = Some(pull.head_oid.clone());
+                crate::diff::keep_copy(&pull, &base, cx);
                 // The conversation opens on the description when there is one.
                 let described = !pull.body.trim().is_empty();
                 let view = cx.new(|cx| {

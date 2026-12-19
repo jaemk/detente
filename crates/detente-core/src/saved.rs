@@ -1,0 +1,215 @@
+//! Copies of the pull requests read lately (ARCH-5), each a JSON file `OWNER/NAME/N.json` under
+//! `pulls/` beside `recent.json`, so one opens at once as it was read last. Only the user can
+//! read them: they hold what a private repository's pull requests say.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+use crate::github::{PullRequest, Repository};
+
+/// How many copies are kept, of every repository.
+const KEPT: usize = 100;
+/// The largest copy written, in bytes.
+const LARGEST: usize = 8 * 1024 * 1024;
+
+/// A pull request as it was read last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPull {
+    pub pull: PullRequest,
+    /// The merge base its diff starts from.
+    pub base: String,
+}
+
+/// The directory the copies are in, when one is known.
+pub fn path() -> Option<PathBuf> {
+    crate::recent::path().map(|p| p.with_file_name("pulls"))
+}
+
+/// The file in `dir` of pull request `number` of `repository`, named in lowercase as GitHub's
+/// names ignore case; `None` for a name GitHub does not give, which could name another file.
+fn file(dir: &Path, repository: &Repository, number: u64) -> Option<PathBuf> {
+    let plain = |name: &str| {
+        !name.starts_with('.')
+            && !name.is_empty()
+            && (name.chars()).all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    (plain(&repository.owner) && plain(&repository.name)).then(|| {
+        dir.join(repository.owner.to_ascii_lowercase())
+            .join(repository.name.to_ascii_lowercase())
+            .join(format!("{number}.json"))
+    })
+}
+
+/// The copy in `dir` of pull request `number` of `repository`; `None` when there is none, or
+/// another version wrote it and it no longer reads.
+pub fn load(dir: &Path, repository: &Repository, number: u64) -> Option<SavedPull> {
+    let bytes = std::fs::read(file(dir, repository, number)?).ok()?;
+    let copy: SavedPull = serde_json::from_slice(&bytes).ok()?;
+    (copy.pull.number == number && copy.pull.repository.same(repository)).then_some(copy)
+}
+
+/// Keeps `copy` in `dir`, in place of the one there, and drops all but the 100 copies written
+/// last. One of more than 8 MiB is not kept.
+pub fn save(dir: &Path, copy: &SavedPull) -> Result<(), String> {
+    let pull = &copy.pull;
+    let path = file(dir, &pull.repository, pull.number)
+        .ok_or(format!("{}: not a repository's name", pull.repository))?;
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    let text = serde_json::to_vec(copy).map_err(|e| e.to_string())?;
+    if text.len() > LARGEST {
+        // The one there is older than what was read: better none.
+        let _ = std::fs::remove_file(&path);
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        create_private(parent).map_err(failed)?;
+    }
+    // Written beside the file and renamed, so a reader never sees half of it; under a name of
+    // its own, as another thread or process may write the same one.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let write = WRITES.fetch_add(1, Ordering::Relaxed);
+    let partial = path.with_extension(format!("{}-{write}.partial", std::process::id()));
+    let written = write_private(&partial, &text).and_then(|()| std::fs::rename(&partial, &path));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&partial);
+        return Err(failed(error));
+    }
+    drop_oldest(dir, KEPT);
+    Ok(())
+}
+
+/// Removes the copies in `dir` but the `keep` written last. Best effort: another process may
+/// remove them too.
+fn drop_oldest(dir: &Path, keep: usize) {
+    let entries = |dir: &Path| {
+        let read = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        read.map(|entry| entry.path()).collect::<Vec<_>>()
+    };
+    let mut copies: Vec<(SystemTime, PathBuf)> = (entries(dir).iter())
+        .flat_map(|owner| entries(owner))
+        .flat_map(|name| entries(&name))
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .collect();
+    if copies.len() <= keep {
+        return;
+    }
+    copies.sort_by(|a, b| b.cmp(a));
+    for (_, path) in &copies[keep..] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Creates directory `dir` and those above it that are missing, for the user alone.
+fn create_private(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
+/// Writes `bytes` to a new file at `path` only the user can read.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(path)?, bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repository(owner: &str, name: &str) -> Repository {
+        Repository {
+            owner: owner.into(),
+            name: name.into(),
+        }
+    }
+
+    fn copy(repository: Repository, number: u64) -> SavedPull {
+        let mut pull = PullRequest::unread(repository, number);
+        pull.title = format!("T{number}");
+        SavedPull {
+            pull,
+            base: "b".into(),
+        }
+    }
+
+    #[test]
+    fn copies_are_read_back_by_repository_and_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().join("pulls");
+        let repo = repository("Ann", "tool.rs");
+        assert_eq!(load(&dir, &repo, 1), None, "none yet");
+        let mut first = copy(repo.clone(), 1);
+        save(&dir, &first).unwrap();
+        assert_eq!(load(&dir, &repo, 1), Some(first.clone()));
+        assert_eq!(load(&dir, &repo, 2), None);
+        assert_eq!(load(&dir, &repository("ann", "other"), 1), None);
+        // GitHub's names ignore case: a remote may spell them otherwise.
+        assert_eq!(
+            load(&dir, &repository("ann", "Tool.rs"), 1),
+            Some(first.clone())
+        );
+        first.pull.title = "Again".into();
+        save(&dir, &first).unwrap();
+        assert_eq!(load(&dir, &repo, 1).unwrap().pull.title, "Again");
+
+        let path = dir.join("ann").join("tool.rs").join("1.json");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!((mode(&path), mode(&dir)), (0o600, 0o700));
+        }
+        std::fs::write(&path, r#"{"pull": {}}"#).unwrap();
+        assert_eq!(load(&dir, &repo, 1), None, "another version's");
+    }
+
+    #[test]
+    fn names_that_lead_elsewhere_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for (owner, name) in [("..", "n"), ("o", ".."), ("o", "a/b"), ("", "n"), ("o", "")] {
+            let repo = repository(owner, name);
+            assert!(save(dir.path(), &copy(repo.clone(), 1)).is_err());
+            assert_eq!(load(dir.path(), &repo, 1), None);
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_copies_written_last_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        for number in 1..=4 {
+            let name = if number % 2 == 0 { "a" } else { "b" };
+            save(dir.path(), &copy(repository("o", name), number)).unwrap();
+            // Set apart, as files written at once can have the same time.
+            let path = file(dir.path(), &repository("o", name), number).unwrap();
+            let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(number);
+            let written = std::fs::File::options().write(true).open(path).unwrap();
+            written.set_modified(at).unwrap();
+        }
+        drop_oldest(dir.path(), 2);
+        let left = |name, number| load(dir.path(), &repository("o", name), number).is_some();
+        assert_eq!(
+            [left("b", 1), left("a", 2), left("b", 3), left("a", 4)],
+            [false, false, true, true]
+        );
+    }
+
+    #[test]
+    fn a_copy_too_large_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut large = copy(repository("o", "n"), 1);
+        save(dir.path(), &large).unwrap();
+        large.pull.body = "x".repeat(LARGEST);
+        save(dir.path(), &large).unwrap();
+        assert_eq!(load(dir.path(), &large.pull.repository, 1), None);
+    }
+}

@@ -7,6 +7,13 @@ use gpui::component::spinner::Spinner;
 
 use super::*;
 
+/// The directory copies of the pull requests read are kept in (`detente_core::saved`), an app
+/// global; none are kept until the app sets it.
+#[derive(Clone, Default)]
+pub struct PullCopies(pub Option<PathBuf>);
+
+impl Global for PullCopies {}
+
 /// What a view waits for while its pull request opens.
 #[derive(Debug, Clone, Copy)]
 pub struct Opening {
@@ -19,7 +26,8 @@ pub struct Opening {
 impl DiffView {
     /// A view of `pull`, which it reads. With `base`, `pull` is a copy from when it was shown
     /// last, diffed from there: it shows as it was, when its commits are still here, until it
-    /// is read. Without, `pull` is only what a list said of it.
+    /// is read. Without, `pull` is only what a list said of it, and a copy kept on disk
+    /// ([`PullCopies`]) shows first when there is one.
     pub fn for_pull(
         repo: Repo,
         pull: PullRequest,
@@ -39,11 +47,39 @@ impl DiffView {
             record_viewed(&pull, cx);
         }
         view.set_pull(pull, window, cx);
-        if let Some(base) = base {
-            view.show_copy(base, window, cx);
+        match base {
+            Some(base) => view.show_copy(base, window, cx),
+            None => view.find_copy(window, cx),
         }
         let _ = view.refresh_pull(window, cx);
         view
+    }
+
+    /// Shows the copy of the pull request kept on disk, when there is one and nothing newer
+    /// was read before it.
+    fn find_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = cx.default_global::<PullCopies>().0.clone();
+        let (Some(dir), Some(pull)) = (dir, &self.pull) else {
+            return;
+        };
+        let (repository, number) = (pull.repository.clone(), pull.number);
+        let copy = cx
+            .background_spawn(async move { detente_core::saved::load(&dir, &repository, number) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(copy) = copy.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(opening) = this.pr.opening.as_mut().filter(|o| !o.fetching) else {
+                    return;
+                };
+                opening.fetching = true;
+                this.rev = Some(copy.pull.head_oid.clone());
+                this.set_pull(copy.pull, window, cx);
+                this.show_copy(copy.base, window, cx);
+            });
+        })
+        .detach();
     }
 
     /// Reads the pull request again as it is opened again, unless that would drop something
@@ -185,6 +221,25 @@ impl DiffView {
                 .into_any_element(),
         )
     }
+}
+
+/// Keeps a copy of `pull`, diffed from `base`, on disk for the next time it is opened, off the
+/// UI thread.
+pub(crate) fn keep_copy(pull: &PullRequest, base: &str, cx: &mut App) {
+    let Some(dir) = cx.default_global::<PullCopies>().0.clone() else {
+        return;
+    };
+    let copy = detente_core::saved::SavedPull {
+        pull: pull.clone(),
+        base: base.to_owned(),
+    };
+    // Best effort: without it the pull request is read from GitHub as the first time.
+    cx.background_spawn(async move {
+        if let Err(error) = detente_core::saved::save(&dir, &copy) {
+            log::info!("{error}");
+        }
+    })
+    .detach();
 }
 
 /// Lists `pull` first in the recently viewed, off the UI thread.

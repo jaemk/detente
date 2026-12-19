@@ -81,7 +81,12 @@ they reach a window (`instance::run`): `open` reads the file once and the view t
 Work Tree Reviewed) builds its snapshot there. GitHub data is read in pages. The app keeps the
 last 16 pull requests closed, as their views had them, by work tree; one opened again from the
 list (REVIEW-1) shows at once from that copy, when no tab shows it, while it is read again,
-then takes the fresh read (`crates/detente-gui/tests/pull_list.rs`).
+then takes the fresh read (`crates/detente-gui/tests/pull_list.rs`). The last 100 pull requests
+read, of every repository, are also kept on disk with their merge bases, so one shows from its
+copy after a restart too: `pulls/OWNER/NAME/N.json` beside `recent.json` (REVIEW-1), in
+directories and files only the user can read, none over 8 MiB, and one another version wrote
+that no longer reads is passed over (`detente_core::saved`, with its tests;
+`crates/detente-gui/src/diff/opening.rs`).
 
 ## ARCH-6 Commands and the app instance
 

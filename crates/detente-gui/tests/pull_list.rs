@@ -315,7 +315,7 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(13, window, cx)))
         .unwrap();
     vcx.run_until_parked();
-    let refused = "could not open the pull request: no pull request o/n#13";
+    let refused = "could not read the pull request: no pull request o/n#13";
     assert_eq!(
         shown(vcx),
         Some(("#13 ".into(), "".into(), Some(false), Some(refused.into()))),
@@ -479,7 +479,7 @@ fn the_conversation_shows_before_the_commits_are_here(cx: &mut TestAppContext) {
         diff.update(cx, |d, cx| {
             let error = d.pr.sync_error.clone().unwrap();
             assert!(
-                error.starts_with("could not open the pull request: could not fetch"),
+                error.starts_with("could not read the pull request: could not fetch"),
                 "{error}"
             );
             (
@@ -502,6 +502,110 @@ fn the_conversation_shows_before_the_commits_are_here(cx: &mut TestAppContext) {
     open(vcx, 8);
     vcx.run_until_parked();
     assert_eq!(shown(vcx), (8, "Why".into(), 0, Some(true)));
+}
+
+#[gpui::test]
+fn a_copy_kept_on_disk_shows_until_the_pull_request_is_read(cx: &mut TestAppContext) {
+    use detente_core::github::{PullRequest, Repository};
+    use detente_core::saved::{self, SavedPull};
+
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let base = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "-b", "fix"]);
+    std::fs::write(d.join("a.rs"), "two\n").unwrap();
+    git(d, &["commit", "-qam", "fix"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let repository = Repository {
+        owner: "o".into(),
+        name: "n".into(),
+    };
+    let copies = tempfile::tempdir().unwrap();
+    let mut copy = SavedPull {
+        pull: PullRequest::unread(repository.clone(), 12),
+        base: base.clone(),
+    };
+    copy.pull.id = "PR".into();
+    copy.pull.title = "Kept".into();
+    copy.pull.body = "Why".into();
+    (copy.pull.base_oid, copy.pull.head_oid) = (base.clone(), head.clone());
+    saved::save(copies.path(), &copy).unwrap();
+
+    // GitHub does not answer until it is back.
+    let back = Arc::new(Mutex::new(false));
+    let answers = back.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(detente_gui::diff::PullCopies(Some(
+            copies.path().to_path_buf(),
+        )));
+        cx.set_global(GitHub(Arc::new(move || {
+            if !*answers.lock().unwrap() {
+                return Err("no network".into());
+            }
+            let (base, head) = (base.clone(), head.clone());
+            Ok(Client::new(Box::new(move |body: Value| {
+                let number = body["variables"]["number"].clone();
+                Ok(json!({"data": {"repository": {"pullRequest": {
+                    "id": "PR", "number": number, "title": "Read", "body": "Why", "url": "u",
+                    "state": "OPEN", "isDraft": false, "author": {"login": "them"},
+                    "baseRefName": "main", "headRefName": "fix",
+                    "baseRefOid": base, "headRefOid": head, "additions": 1, "deletions": 1,
+                    "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                }}}}))
+            })))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(12, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
+            (
+                view.pull.as_ref().unwrap().title.clone(),
+                view.files.len(),
+                view.pr.opening.is_some(),
+                view.pr.sync_error.clone(),
+            )
+        })
+    };
+    let refused = "could not read the pull request: no network".to_string();
+    assert_eq!(shown(vcx), ("Kept".into(), 1, false, Some(refused)));
+
+    // Once it is read, so is the copy.
+    *back.lock().unwrap() = true;
+    vcx.dispatch_action(detente_gui::RefreshPull);
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), ("Read".into(), 1, false, None));
+    let copy = saved::load(copies.path(), &repository, 12).unwrap();
+    assert_eq!(copy.pull.title, "Read");
 }
 
 #[test]
@@ -663,7 +767,7 @@ fn the_list_takes_keys(cx: &mut TestAppContext) {
         let number = view.pull.as_ref().map(|p| p.number);
         Some((number, view.pr.sync_error.clone()))
     });
-    let refused = "could not open the pull request: no GitHub token".into();
+    let refused = "could not read the pull request: no GitHub token".into();
     assert_eq!(
         opened,
         Some((Some(5), Some(refused))),
