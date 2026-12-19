@@ -204,8 +204,12 @@ with a summary. Single comments can also be posted immediately.
 
 Built: the viewer's pending review is read with the pull request
 (`PullRequest::pending_review`, and `ReviewComment::pending` on its comments). Rows are selected
-with shift-up/down or shift-click; alt-c (or the status bar's Comment) opens a box under them
-for a new comment, on the new side unless the last selected row was removed. With no review
+with shift-up/down, shift-click, or a click or drag on the line numbers, which are filled on every
+row a selection touches. alt-c, the status bar's Comment, or the `+` beside the numbers opens a
+box under them for a new comment, on the new side unless the last selected row was removed. The
+`+` shows on the row under the mouse and on a selection's last row, and comments on the selection
+when its row is in it, else on its row (`DiffView::comment_on`,
+`crates/detente-gui/tests/diff.rs`). With no review
 pending, Comment now posts it at once (`Client::comment`: a review of just it, submitted as
 Comment) and Start a review starts one; with one pending (GitHub keeps one per reviewer), Add
 to review adds it. The comment shows as a new thread once GitHub has it. Pending comments are

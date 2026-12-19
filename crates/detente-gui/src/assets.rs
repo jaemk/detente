@@ -52,11 +52,18 @@ gpui::assets::icon_assets!(
     ]
 );
 
-/// The kit's assets, with [`Extra`]'s icons.
+/// The path of the icon for adding a reaction, which the kit has none for.
+pub const SMILE_PLUS: &str = "icons/smile-plus.svg";
+
+/// The kit's assets, with [`Extra`]'s icons and the app's own.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == SMILE_PLUS {
+            let bytes = include_bytes!("../assets/icons/smile-plus.svg");
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if let Some(bytes) = Extra.load(path)? {
             return Ok(Some(bytes));
         }
@@ -155,5 +162,6 @@ mod tests {
             let path = icon.path();
             assert!(Assets.load(&path).unwrap().is_some(), "{path}");
         }
+        assert!(Assets.load(SMILE_PLUS).unwrap().is_some());
     }
 }

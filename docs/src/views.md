@@ -59,7 +59,8 @@ The files changed between two revisions, or a revision and the work tree, listed
 - `alt-s` (or the side-by-side button over the diff) puts the old version beside the new. Diffs opened after open the same way; `[diff] side_by_side = true` in the settings opens them side by side from the start.
 - `alt-w` (or the whitespace button over the diff) leaves out lines that differ only in whitespace, as `git diff -w` does.
 - Unchanged rows more than 3 rows from a change are folded. A fold names the declaration its rows end in; click it to open it, or use its arrows to show 20 rows at a time next to a change.
-- Select rows with `shift-down` and `shift-up` or `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line.
+- Select rows by clicking or dragging over their line numbers, with `shift-down` and `shift-up`, or with `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line. The line numbers of every selected row are filled.
+- The `+` beside a row's line number comments on the selection, or on that row: for the agent in a local diff, on GitHub in a pull request.
 - `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files.
 - `secondary-f` finds text in the shown file, filling each match. `enter` or `f3` goes to the next, `shift-enter` or `shift-f3` to the previous; in vim mode, `/`, `n`, and `N`. The search ignores case unless it has an uppercase letter.
 - `alt-h` highlights the selected lines as yours. Your highlights are marked with a dot in the gutter, and an agent's with its number.

@@ -1770,6 +1770,85 @@ fn compare_with_lists_branches_and_commits_and_diffs_from_the_merge_base(cx: &mu
 }
 
 #[gpui::test]
+fn the_gutter_selects_rows_and_comments_on_them(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    // Rows: one, -two, +TWO, three, +four.
+    let opens = diff(dir.path(), "a.rs", Some("HEAD~1"), None);
+    assert_eq!(run(cx, opens), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let none = gpui::Modifiers::none();
+    let left = gpui::MouseButton::Left;
+    let at = |vcx: &mut VisualTestContext, name: &'static str, x: f32| {
+        let bounds = vcx.debug_bounds(name).unwrap();
+        gpui::point(bounds.left() + gpui::px(x), bounds.center().y)
+    };
+    let drag = |vcx: &mut VisualTestContext, from, to| {
+        vcx.simulate_mouse_down(from, left, none);
+        vcx.simulate_mouse_move(to, Some(left), none);
+        vcx.simulate_mouse_up(to, left, none);
+    };
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let v = view.read(cx);
+            (
+                v.selected_rows(),
+                v.columns().is_some(),
+                v.drafting.clone(),
+                v.selected_text(),
+            )
+        })
+    };
+
+    // A click on a row's number selects the row, and a drag over numbers the rows between.
+    let number = at(vcx, "row-2", 20.);
+    vcx.simulate_click(number, none);
+    assert_eq!(state(vcx), (2..3, false, None, "TWO\n".into()));
+    let (from, to) = (at(vcx, "row-3", 20.), at(vcx, "row-1", 20.));
+    drag(vcx, from, to);
+    assert_eq!(state(vcx), (1..4, false, None, "two\nTWO\nthree\n".into()));
+
+    // The button of a row in the selection comments on all of it, of another row on that one.
+    let click = |vcx: &mut VisualTestContext, name| {
+        let button = vcx.debug_bounds(name).unwrap().center();
+        vcx.simulate_mouse_move(button, None, none);
+        vcx.simulate_click(button, none);
+        vcx.run_until_parked();
+    };
+    click(vcx, "comment-row-3");
+    let (rows, _, drafting, _) = state(vcx);
+    assert_eq!((rows, drafting), (1..4, Some(1..4)));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.close_draft(window, cx)));
+    vcx.run_until_parked();
+    click(vcx, "comment-row-4");
+    let (rows, _, drafting, _) = state(vcx);
+    assert_eq!((rows, drafting), (4..5, Some(4..5)));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.close_draft(window, cx)));
+    vcx.run_until_parked();
+
+    // Over the text, a drag selects text, and the button comments on the rows it touches.
+    let (from, to) = (at(vcx, "row-2", 125.), at(vcx, "row-3", 130.));
+    drag(vcx, from, to);
+    let (rows, text, _, _) = state(vcx);
+    assert_eq!((rows, text), (2..4, true));
+    click(vcx, "comment-row-3");
+    assert_eq!(state(vcx).2, Some(2..4));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.close_draft(window, cx)));
+
+    // Side by side, each side has its own numbers and buttons.
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+    vcx.run_until_parked();
+    let number = at(vcx, "left-1", 40.);
+    vcx.simulate_click(number, none);
+    assert_eq!(state(vcx), (1..2, false, None, "two\n".into()));
+    click(vcx, "comment-left-1");
+    assert_eq!(state(vcx).2, Some(1..2));
+}
+
+#[gpui::test]
 fn comments_on_a_local_diff_go_to_the_agent(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
