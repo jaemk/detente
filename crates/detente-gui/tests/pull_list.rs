@@ -141,6 +141,88 @@ fn opening_another_repository_lists_its_pull_requests(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_lists_are_read_again_while_the_app_is_in_front(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    // The user's own pull requests, and whether GitHub answers.
+    let mine = Arc::new(Mutex::new(Some(vec![12, 11])));
+    let listed = mine.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(GitHub(Arc::new(move || {
+            let mine = listed.lock().unwrap().clone().ok_or("no network")?;
+            let mine: Vec<Value> = (mine.into_iter())
+                .map(|n| json!({"number": n, "title": "Fix", "url": "u", "updatedAt": "t"}))
+                .collect();
+            let answer = json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": mine}}});
+            Ok(Client::new(Box::new(move |_| Ok(answer.clone()))))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|window, cx| {
+        window.activate_window();
+        ws.update(cx, |ws, cx| ws.list_pulls(cx)).unwrap();
+    });
+    vcx.run_until_parked();
+    // The numbers listed after `seconds`, the one the keys are at, and the error shown.
+    let after = |vcx: &mut VisualTestContext, seconds: u64| {
+        for _ in 0..seconds / 15 {
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_secs(15));
+            vcx.run_until_parked();
+        }
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let numbers: Vec<u64> = list.lists.mine.iter().map(|p| p.number).collect();
+            let at = list.cursor.map(|at| list.rows()[at]);
+            (numbers, at, list.error.clone())
+        })
+    };
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.list_move(1, window, cx)));
+    let twelve = Some(Listed::Pull(12));
+    *mine.lock().unwrap() = Some(vec![14, 13, 12]);
+    assert_eq!(after(vcx, 165), (vec![12, 11], twelve, None), "not yet");
+    assert_eq!(
+        after(vcx, 15),
+        (vec![14, 13, 12], twelve, None),
+        "the keys stay on the pull request they were at"
+    );
+
+    // A read that fails changes nothing; so does one while another app is in front.
+    *mine.lock().unwrap() = None;
+    assert_eq!(after(vcx, 180), (vec![14, 13, 12], twelve, None));
+    *mine.lock().unwrap() = Some(vec![14]);
+    vcx.deactivate_window();
+    assert_eq!(after(vcx, 600), (vec![14, 13, 12], twelve, None));
+    vcx.update(|window, _| window.activate_window());
+    assert_eq!(
+        after(vcx, 15),
+        (vec![14], Some(Listed::Pull(14)), None),
+        "read soon after coming back; the keys go to the row left"
+    );
+}
+
+#[gpui::test]
 fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

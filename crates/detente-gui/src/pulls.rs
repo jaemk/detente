@@ -50,6 +50,10 @@ impl Global for ReadAhead {}
 const AHEAD: usize = 10;
 /// How many results a search of pull requests or issues lists.
 const ITEM_LIMIT: usize = 50;
+/// How often the lists are read again while the app is in front, as a number of `LIST_TICK`s:
+/// coming back to the app after longer reads them within one.
+const LIST_TICKS: u32 = 12;
+const LIST_TICK: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long typing pauses before a search runs.
 const SEARCH_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -115,6 +119,8 @@ pub struct PullList {
     /// Reads pull requests ahead ([`Workspace::read_ahead`]), until the list closes or is read
     /// again.
     ahead: Option<Task<()>>,
+    /// Reads the lists again now and then ([`Workspace::reread_lists`]), until the list closes.
+    _poll: Task<()>,
 }
 
 /// What a row of the list opens.
@@ -145,6 +151,21 @@ impl PullList {
                 .map(|i| Listed::Issue(i.number))
                 .collect(),
             (_, None) => Vec::new(),
+        }
+    }
+
+    /// Takes the lists just read, the keys staying at the row they were at.
+    fn take(&mut self, lists: PullLists) {
+        let at = self.cursor.and_then(|at| Some((at, *self.rows().get(at)?)));
+        self.lists = lists;
+        if let (ListTab::Yours, Some((at, row))) = (self.tab, at) {
+            let rows = self.rows();
+            // A pull request can be in two groups: the row nearest to where it was.
+            self.cursor = (rows.iter().enumerate())
+                .filter(|(_, r)| **r == row)
+                .map(|(i, _)| i)
+                .min_by_key(|i| i.abs_diff(at))
+                .or((!rows.is_empty()).then(|| at.min(rows.len() - 1)));
         }
     }
 
@@ -253,8 +274,39 @@ impl Workspace {
             scroll,
             reveal,
             ahead: None,
+            _poll: cx.spawn(async move |this, cx| {
+                let mut ticks = 0;
+                loop {
+                    cx.background_executor().timer(LIST_TICK).await;
+                    ticks += 1;
+                    let alive = this.update(cx, |this, cx| {
+                        if ticks >= LIST_TICKS && cx.active_window().is_some() {
+                            ticks = 0;
+                            this.reread_lists(cx);
+                        }
+                    });
+                    if alive.is_err() {
+                        return;
+                    }
+                }
+            }),
         });
         cx.notify();
+        self.read_lists(repo, false, cx);
+        Ok(())
+    }
+
+    /// Reads the lists again without showing that they are being read, nor why they could not
+    /// be, unless they are being read already.
+    fn reread_lists(&mut self, cx: &mut Context<Self>) {
+        if let Some(list) = self.pull_list.as_ref().filter(|list| !list.loading) {
+            self.read_lists(list.repo.clone(), true, cx);
+        }
+    }
+
+    /// Reads the lists of `repo`'s repository off the UI thread. A `quiet` read that fails
+    /// leaves the list as it was.
+    fn read_lists(&mut self, repo: Repo, quiet: bool, cx: &mut Context<Self>) {
         let connect = cx.default_global::<GitHub>().clone();
         let recent = cx.default_global::<Recent>().0.clone();
         let root = repo.root().to_path_buf();
@@ -276,14 +328,26 @@ impl Workspace {
                 let Some(list) = list else {
                     return;
                 };
+                if quiet {
+                    if let Ok((repository, recent, Ok(lists))) = read {
+                        list.repository = Some(repository);
+                        list.error = None;
+                        list.take(PullLists { recent, ..lists });
+                        // Those still being read ahead go on; the next read takes up the rest.
+                        if list.ahead.as_ref().is_none_or(Task::is_ready) {
+                            this.read_ahead(cx);
+                        }
+                        cx.notify();
+                    }
+                    return;
+                }
                 list.loading = false;
                 match read {
                     Ok((repository, recent, read)) => {
                         list.repository = Some(repository);
                         match read {
                             Ok(lists) => {
-                                list.lists = lists;
-                                list.lists.recent = recent;
+                                list.take(PullLists { recent, ..lists });
                                 this.read_ahead(cx);
                             }
                             Err(error) => {
@@ -298,7 +362,6 @@ impl Workspace {
             });
         })
         .detach();
-        Ok(())
     }
 
     /// Reads the first pull requests listed as asking for the user's review, one after the
