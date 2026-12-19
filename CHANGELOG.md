@@ -6,7 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- In a diff, a `+` beside the line numbers of the row under the mouse, and of a selection's last row, opens the new comment box on the selection, or on that row. Clicking or dragging over line numbers selects whole rows, and the numbers of every row a selection touches are filled.
+
 ### Changed
+
+- The button that adds a reaction to a comment shows a smiley in place of a `+`.
 
 - Started outside a repository (e.g. from its icon), detente opens a window on a welcome page, in place of a blank one with git's error. The page has Open Folder and Open File buttons, the recent repositories, Settings, and Documentation, and stays under the notice when something cannot be opened. The `start` command's `path` is optional, `detente_gui::run` takes an optional path, and `Start::Welcome` takes the place of `Start::Message` and `Home`.
 

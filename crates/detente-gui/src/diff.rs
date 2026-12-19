@@ -376,8 +376,8 @@ pub struct DiffView {
     columns: Option<(usize, usize)>,
     /// The byte of the cursor row's line the caret is at, once a click or a key placed it.
     caret: Option<usize>,
-    /// The row and byte of its line the mouse button went down on, while it is down.
-    press: Option<(usize, usize)>,
+    /// Where the mouse button went down, while it is down.
+    press: Option<Press>,
     /// Whether the mouse moved to other text since its button went down.
     dragged: bool,
     /// Lines highlighted while a tour step shows them (AGENT-5).
@@ -414,6 +414,17 @@ pub struct DiffView {
     declarations: Vec<usize>,
     /// The shown file's language and line ending, for the status bar.
     pub kind: crate::chrome::FileKind,
+}
+
+/// Where the mouse button went down on a diff's rows.
+#[derive(Clone, Copy)]
+struct Press {
+    row: usize,
+    /// The byte of the row's line it was on.
+    at: usize,
+    /// Whether it was left of the line's text, on its numbers: whole rows are selected from
+    /// there, not text.
+    gutter: bool,
 }
 
 /// Where byte `at` of `line` is in the line as shown, with each tab as 4 spaces.
@@ -478,6 +489,9 @@ pub const LARGE_BYTES: usize = 1 << 20;
 /// The narrowest the diff's rows get while the file list and a side panel shrink to make
 /// room.
 const DIFF_MIN_WIDTH: f32 = 360.;
+
+/// The space between a row's gutter and its text.
+const TEXT_INSET: Pixels = px(8.);
 
 /// Changed lines past which a file's diff is folded until asked for.
 pub const LARGE_LINES: usize = 5_000;
@@ -2481,8 +2495,11 @@ impl DiffView {
         let (text, layout) = self.row_text(row, "row-text", cx);
         let moved = layout.clone();
         let fill = self.mark_fill(row, cx);
+        let group = SharedString::from(format!("row-{row}"));
         h_flex()
             .id(("row", row))
+            .debug_selector(move || format!("row-{row}"))
+            .group(group.clone())
             .relative()
             .w_full()
             .items_start()
@@ -2495,9 +2512,9 @@ impl DiffView {
             .when_some(color, |d, c| d.bg(c.opacity(0.15)))
             .when(selected, |d| d.bg(selection.opacity(0.5)))
             .children(fill)
-            .child(self.number(old, cx))
-            .child(Self::badge_cell(marked, cx))
-            .child(self.number(new, cx))
+            .child(self.number(row, old, cx))
+            .child(self.mark_cell(row, marked, true, group, cx))
+            .child(self.number(row, new, cx))
             .child(
                 div()
                     .w(px(3.))
@@ -2505,7 +2522,7 @@ impl DiffView {
                     .self_stretch()
                     .when_some(color, |d, c| d.bg(c)),
             )
-            .child(div().flex_1().min_w_0().pl_2().child(text))
+            .child(div().flex_1().min_w_0().pl(TEXT_INSET).child(text))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, _| {
@@ -2555,7 +2572,12 @@ impl DiffView {
             let (text, layout) = self.row_text(row, id, cx);
             let moved = layout.clone();
             let here = row == self.cursor;
-            side.id((if old { "left" } else { "right" }, row))
+            let same = matches!(self.diff.rows[row], Row::Same { .. });
+            let name = if old { "left" } else { "right" };
+            let group = SharedString::from(format!("{name}-{row}"));
+            side.id((name, row))
+                .debug_selector(move || format!("{name}-{row}"))
+                .group(group.clone())
                 .relative()
                 .flex()
                 .items_start()
@@ -2567,8 +2589,9 @@ impl DiffView {
                 .when_some(color, |d, c| d.bg(c.opacity(0.15)))
                 .when(selected, |d| d.bg(selection.opacity(0.5)))
                 .children(fill)
-                .when(!old, |d| d.child(Self::badge_cell(marked.clone(), cx)))
-                .child(self.number(Some(line), cx))
+                // An unchanged row is on both sides: its button stays on the new one.
+                .child(self.mark_cell(row, marked, !old || !same, group, cx))
+                .child(self.number(row, Some(line), cx))
                 .child(
                     div()
                         .w(px(3.))
@@ -2576,7 +2599,7 @@ impl DiffView {
                         .self_stretch()
                         .when_some(color, |d, c| d.bg(c)),
                 )
-                .child(div().flex_1().min_w_0().pl_2().child(text))
+                .child(div().flex_1().min_w_0().pl(TEXT_INSET).child(text))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, _| {
@@ -2621,9 +2644,15 @@ impl DiffView {
             self.extend_to(row, window, cx)
         } else {
             self.move_to(row, window, cx);
-            // The caret goes where the text was clicked.
-            if let Some((_, at)) = pressed.filter(|pressed| pressed.0 == row) {
-                self.caret = Some(at);
+            match pressed.filter(|pressed| pressed.row == row) {
+                // Clicking a row's numbers selects it whole.
+                Some(Press { gutter: true, .. }) => {
+                    self.caret = None;
+                    self.anchor = Some(row);
+                }
+                // The caret goes where the text was clicked.
+                Some(Press { at, .. }) => self.caret = Some(at),
+                None => {}
             }
         }
     }
@@ -2645,14 +2674,19 @@ impl DiffView {
         source_offset(line.unwrap_or_default(), shown)
     }
 
-    /// Notes where the mouse button went down, for a drag from there to select text.
+    /// Notes where the mouse button went down, for a drag from there to select text, or whole
+    /// rows from a row's numbers.
     fn press(&mut self, row: usize, layout: &TextLayout, event: &MouseDownEvent) {
         self.dragged = false;
-        self.press =
-            (!event.modifiers.shift).then(|| (row, self.column_at(row, layout, event.position)));
+        self.press = (!event.modifiers.shift).then(|| Press {
+            row,
+            at: self.column_at(row, layout, event.position),
+            gutter: event.position.x < layout.bounds().left() - TEXT_INSET,
+        });
     }
 
-    /// Selects the text from where the mouse button went down to where the mouse is.
+    /// Selects the text, or the rows, from where the mouse button went down to where the mouse
+    /// is.
     fn drag(
         &mut self,
         row: usize,
@@ -2668,6 +2702,20 @@ impl DiffView {
         let Some(from) = self.press else {
             return;
         };
+        if from.gutter {
+            if self.rows_selected() && (self.anchor, self.cursor) == (Some(from.row), row)
+                || (row == from.row && !self.dragged)
+            {
+                return;
+            }
+            self.dragged = true;
+            self.anchor = Some(from.row);
+            self.columns = None;
+            self.caret = None;
+            self.place_cursor(row, window, cx);
+            return;
+        }
+        let from = (from.row, from.at);
         let to = (row, self.column_at(row, layout, event.position));
         let selected = (self.anchor, self.cursor, self.columns);
         if (to == from && !self.dragged) || selected == (Some(from.0), to.0, Some((from.1, to.1))) {
@@ -2754,15 +2802,96 @@ impl DiffView {
             })
     }
 
-    /// A line number's cell.
-    fn number(&self, line: Option<usize>, cx: &gpui::App) -> gpui::Div {
+    /// Whether a selection touches row `row`: it is a selected row, or some of its text is
+    /// selected.
+    fn touched(&self, row: usize) -> bool {
+        self.anchor.is_some() && self.selected_rows().contains(&row)
+    }
+
+    /// Row `row`'s line number cell, filled when a selection touches the row.
+    fn number(&self, row: usize, line: Option<usize>, cx: &gpui::App) -> gpui::Div {
+        let theme = cx.theme();
+        let touched = self.touched(row);
         div()
             .w(px(44.))
             .flex_none()
+            .self_stretch()
             .pr_2()
             .text_right()
-            .text_color(cx.theme().muted_foreground)
+            .cursor_pointer()
+            .text_color(theme.muted_foreground)
+            .when(touched, |d| {
+                d.bg(theme.info.opacity(0.25)).text_color(theme.foreground)
+            })
             .child(line.map(|n| n.to_string()).unwrap_or_default())
+    }
+
+    /// The cell beside row `row`'s number with its highlight's strip, and a button that opens
+    /// the new comment box: shown while the mouse is over the row (hover group `group`), and
+    /// when `stays` on a selection's last row.
+    fn mark_cell(
+        &self,
+        row: usize,
+        marked: Option<(gpui::Hsla, Option<String>)>,
+        stays: bool,
+        group: SharedString,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let theme = cx.theme();
+        let last = self.anchor.is_some() && self.selected_rows().end == row + 1;
+        let shown = stays && last && self.drafting.is_none();
+        let tooltip = match (self.touched(row), self.pull.is_some()) {
+            (true, true) => "Comment on the selected lines",
+            (true, false) => "Comment on the selected lines for the agent",
+            (false, true) => "Comment on this line",
+            (false, false) => "Comment on this line for the agent",
+        };
+        let side = group.clone();
+        let button = div()
+            .id(SharedString::from(format!("comment-{group}")))
+            .debug_selector(move || format!("comment-{side}"))
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_sm()
+            .cursor_pointer()
+            .bg(theme.primary)
+            .text_color(theme.primary_foreground)
+            .when(!shown, |d| {
+                d.opacity(0.).group_hover(group, |s| s.opacity(1.))
+            })
+            .child(Icon::from(IconName::Plus).xsmall())
+            .tooltip(move |window, cx| {
+                gpui::component::tooltip::Tooltip::new(tooltip)
+                    .action(&crate::NewComment, Some(crate::DIFF_CONTEXT))
+                    .build(window, cx)
+            })
+            // The row under it takes no press or click from it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.comment_on(row, window, cx);
+            }));
+        let fill = (marked.is_none() && self.touched(row)).then(|| theme.info.opacity(0.25));
+        Self::badge_cell(marked, cx)
+            .relative()
+            .when_some(fill, |d, fill| d.bg(fill))
+            .child(button)
+    }
+
+    /// Opens the new comment box on the selection when row `row` is in it, else on that row.
+    pub fn comment_on(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.touched(row) {
+            self.caret = None;
+            self.move_to(row, window, cx);
+        }
+        let result = self.open_draft(window, cx);
+        self.report(result, cx);
     }
 
     /// Row `row`'s styles, of its text as shown (each tab as 4 spaces): its syntax, the words
