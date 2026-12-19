@@ -1,53 +1,30 @@
 //! The user's comments on a pull request edited and deleted, and reactions to its comments: those
 //! of its review threads and its top-level ones (REVIEW-5).
 
-use detente_core::github::{CommentKind, Event, REACTIONS, Reaction, reaction_emoji};
-use gpui::assets::IconName;
-use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::Textarea;
-use gpui::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, App, ClickEvent, Context, ElementId, Window, prelude::*};
+use detente_core::github::{CommentKind, Event, REACTIONS, Reaction};
+use gpui::{AnyElement, App, Context, Window, prelude::*};
 
 use super::DiffView;
+use crate::comments::{self, Act, Comments, Found, Open, flip};
 
-/// A comment of the pull request, found by node id.
-struct Found<'a> {
-    kind: CommentKind,
-    body: &'a mut String,
-    reactions: &'a mut Vec<Reaction>,
-    can_edit: bool,
-    can_delete: bool,
-}
-
-/// Adds the viewer's reaction `content` to `reactions`, or takes it away, keeping them in
-/// [`REACTIONS`]' order and leaving out kinds no one has.
-pub fn flip(reactions: &mut Vec<Reaction>, content: &str, add: bool) {
-    match reactions.iter().position(|r| r.content == content) {
-        Some(i) => {
-            let reaction = &mut reactions[i];
-            if reaction.viewer == add {
-                return;
+impl Comments for DiffView {
+    fn act(&mut self, act: Act, panel: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let result = match act {
+            Act::Edit(id) => self.edit_comment(Some(&id), panel, window, cx),
+            Act::CancelEdit => self.edit_comment(None, panel, window, cx),
+            Act::SaveEdit => self.save_edit(window, cx),
+            Act::AskDelete(id) => {
+                self.ask_delete(id.as_deref(), cx);
+                Ok(())
             }
-            reaction.viewer = add;
-            if add {
-                reaction.count += 1;
-            } else {
-                reaction.count = reaction.count.saturating_sub(1);
+            Act::Delete(id) => self.delete_comment(&id, cx),
+            Act::Pick(id) => {
+                self.toggle_reactions(&id, cx);
+                Ok(())
             }
-            if reaction.count == 0 {
-                reactions.remove(i);
-            }
-        }
-        None if add => {
-            reactions.push(Reaction {
-                content: content.to_owned(),
-                count: 1,
-                viewer: true,
-            });
-            let order = |r: &Reaction| REACTIONS.iter().position(|(name, _)| *name == r.content);
-            reactions.sort_by_key(order);
-        }
-        None => {}
+            Act::React(id, content) => self.toggle_reaction(&id, &content, cx),
+        };
+        self.report(result, cx);
     }
 }
 
@@ -65,25 +42,7 @@ impl DiffView {
                 });
             }
         }
-        pull.timeline
-            .iter_mut()
-            .find_map(|item| match &mut item.event {
-                Event::Comment {
-                    id: comment,
-                    body,
-                    reactions,
-                    can_edit,
-                    can_delete,
-                    ..
-                } if comment == id => Some(Found {
-                    kind: CommentKind::Issue,
-                    can_edit: *can_edit,
-                    can_delete: *can_delete,
-                    body,
-                    reactions,
-                }),
-                _ => None,
-            })
+        comments::find(&mut pull.timeline, id)
     }
 
     /// Opens the box editing comment `id`, holding its text: in the conversation panel when
@@ -117,6 +76,22 @@ impl DiffView {
         self.lay_out();
         cx.notify();
         Ok(())
+    }
+
+    /// Whether a comment is being edited and its box does not hold the comment's text.
+    pub(super) fn unsaved_edit(&self, cx: &App) -> bool {
+        let (Some((id, _)), Some(pull)) = (&self.pr.editing, &self.pull) else {
+            return false;
+        };
+        let reviews = pull.threads.iter().flat_map(|t| &t.comments);
+        let mut bodies = reviews
+            .map(|c| (&c.id, &c.body))
+            .chain(pull.timeline.iter().filter_map(|item| match &item.event {
+                Event::Comment { id, body, .. } => Some((id, body)),
+                _ => None,
+            }));
+        let text = self.edit_text(cx);
+        !bodies.any(|(c, body)| c == id && body.trim() == text.trim())
     }
 
     /// The text in the box editing a comment.
@@ -321,6 +296,17 @@ impl DiffView {
         Ok(())
     }
 
+    /// What is open on the pull request's comments.
+    fn open_comments(&self) -> Open<'_> {
+        Open {
+            editing: (self.pr.editing.as_ref()).map(|(id, panel)| (id.as_str(), *panel)),
+            edit: &self.pr.edit,
+            saving: self.sending,
+            deleting: self.pr.deleting.as_deref(),
+            reacting: self.pr.reacting.as_deref(),
+        }
+    }
+
     /// Comment `id`'s body: `body`, or the box editing it while that is open here (in the
     /// conversation panel when `panel`).
     pub(super) fn comment_body(
@@ -330,50 +316,10 @@ impl DiffView {
         body: AnyElement,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let editing = self
-            .pr
-            .editing
-            .as_ref()
-            .is_some_and(|(e, p)| e == id && *p == panel);
-        if !editing {
-            return body;
-        }
-        let sending = self.sending;
-        let save = Button::new("save-edit")
-            .primary()
-            .small()
-            .label(if sending { "Saving..." } else { "Save" })
-            .disabled(sending)
-            .on_click(cx.listener(|this, _, window, cx| {
-                cx.stop_propagation();
-                let result = this.save_edit(window, cx);
-                this.report(result, cx);
-            }));
-        let cancel = Button::new("cancel-edit")
-            .ghost()
-            .small()
-            .label("Cancel")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                let result = this.edit_comment(None, panel, window, cx);
-                this.report(result, cx);
-            }));
-        v_flex()
-            .gap_2()
-            .child(Textarea::new(&self.pr.edit))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(save)
-                    .child(cancel)
-                    .child(crate::chrome::send_hint(cx)),
-            )
-            .into_any_element()
+        comments::body(&self.open_comments(), id, panel, body, cx)
     }
 
-    /// Comment `id`'s reactions, each a button adding the user's or taking it away, with
-    /// buttons to react and, as GitHub allows, to edit and delete it.
+    /// Comment `id`'s reactions and the buttons to react, edit, and delete it.
     pub(super) fn comment_footer(
         &self,
         id: &str,
@@ -383,138 +329,7 @@ impl DiffView {
         panel: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let name = |what: &str| ElementId::Name(format!("{what}-{id}").into());
-        let react = |content: &str| {
-            let (id, content) = (id.to_owned(), content.to_owned());
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                cx.stop_propagation();
-                let result = this.toggle_reaction(&id, &content, cx);
-                this.report(result, cx);
-            }
-        };
-        let chips: Vec<_> = reactions
-            .iter()
-            .map(|r| {
-                Button::new(name(&format!("reaction-{}", r.content)))
-                    .ghost()
-                    .xsmall()
-                    .selected(r.viewer)
-                    .label(format!("{} {}", reaction_emoji(&r.content), r.count))
-                    .tooltip(r.content.replace('_', " "))
-                    .on_click(cx.listener(react(&r.content)))
-            })
-            .collect();
-        let owned = id.to_owned();
-        let more = Button::new(name("react"))
-            .ghost()
-            .xsmall()
-            .icon(Icon::empty().path(crate::assets::SMILE_PLUS))
-            .tooltip("Add a reaction")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_reactions(&owned, cx);
-            }));
-        let editing = self.pr.editing.as_ref().is_some_and(|(e, _)| e == id);
-        let owned = id.to_owned();
-        let edit = (can_edit && !editing).then(|| {
-            Button::new(name("edit"))
-                .ghost()
-                .xsmall()
-                .icon(IconName::Pencil)
-                .label("Edit")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    let result = this.edit_comment(Some(&owned), panel, window, cx);
-                    this.report(result, cx);
-                }))
-        });
-        let confirming = self.pr.deleting.as_deref() == Some(id);
-        let owned = id.to_owned();
-        let delete = can_delete.then(|| {
-            let button = Button::new(name("delete"))
-                .ghost()
-                .xsmall()
-                .label(if confirming { "Delete it" } else { "Delete" })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.pr.deleting.as_deref() == Some(owned.as_str()) {
-                        let result = this.delete_comment(&owned, cx);
-                        this.report(result, cx);
-                    } else {
-                        this.ask_delete(Some(&owned), cx);
-                    }
-                }));
-            if confirming { button.danger() } else { button }
-        });
-        let keep = confirming.then(|| {
-            Button::new(name("keep"))
-                .ghost()
-                .xsmall()
-                .label("Keep it")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.ask_delete(None, cx);
-                }))
-        });
-        let picking = self.pr.reacting.as_deref() == Some(id);
-        let picker = picking.then(|| {
-            h_flex()
-                .flex_wrap()
-                .gap_1()
-                .children(REACTIONS.iter().map(|(content, emoji)| {
-                    Button::new(name(&format!("pick-{content}")))
-                        .ghost()
-                        .xsmall()
-                        .label(*emoji)
-                        .tooltip(content.replace('_', " "))
-                        .on_click(cx.listener(react(content)))
-                }))
-        });
-        v_flex()
-            .gap_1()
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .items_center()
-                    .children(chips)
-                    .child(more)
-                    .children(edit)
-                    .children(delete)
-                    .children(keep),
-            )
-            .children(picker)
-            .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn reaction(content: &str, count: u64, viewer: bool) -> Reaction {
-        Reaction {
-            content: content.into(),
-            count,
-            viewer,
-        }
-    }
-
-    #[test]
-    fn reactions_flip_in_order_and_go_at_zero() {
-        let mut reactions = vec![reaction("heart", 1, false)];
-        flip(&mut reactions, "thumbs_up", true);
-        assert_eq!(
-            reactions,
-            [reaction("thumbs_up", 1, true), reaction("heart", 1, false)]
-        );
-        flip(&mut reactions, "heart", true);
-        assert_eq!(reactions[1], reaction("heart", 2, true));
-        flip(&mut reactions, "heart", true);
-        assert_eq!(reactions[1], reaction("heart", 2, true), "already had it");
-        flip(&mut reactions, "thumbs_up", false);
-        assert_eq!(reactions, [reaction("heart", 2, true)]);
-        flip(&mut reactions, "eyes", false);
-        assert_eq!(reactions, [reaction("heart", 2, true)], "never had it");
+        let open = self.open_comments();
+        comments::footer(&open, id, can_edit, can_delete, reactions, panel, cx)
     }
 }

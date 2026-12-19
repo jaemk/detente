@@ -1,0 +1,283 @@
+//! What a comment on GitHub shows and offers wherever it is drawn, in a pull request or an issue
+//! (REVIEW-4): its reactions, and buttons to react, edit, and delete it.
+
+use detente_core::github::{CommentKind, Event, REACTIONS, Reaction, TimelineItem, reaction_emoji};
+use gpui::assets::IconName;
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui::{AnyElement, ClickEvent, Context, ElementId, Entity, Window, prelude::*};
+
+/// A comment found by node id.
+pub(crate) struct Found<'a> {
+    pub kind: CommentKind,
+    pub body: &'a mut String,
+    pub reactions: &'a mut Vec<Reaction>,
+    pub can_edit: bool,
+    pub can_delete: bool,
+}
+
+/// The top-level comment `id` among `items`.
+pub(crate) fn find<'a>(items: &'a mut [TimelineItem], id: &str) -> Option<Found<'a>> {
+    items.iter_mut().find_map(|item| match &mut item.event {
+        Event::Comment {
+            id: comment,
+            body,
+            reactions,
+            can_edit,
+            can_delete,
+            ..
+        } if comment == id => Some(Found {
+            kind: CommentKind::Issue,
+            can_edit: *can_edit,
+            can_delete: *can_delete,
+            body,
+            reactions,
+        }),
+        _ => None,
+    })
+}
+
+/// Adds the viewer's reaction `content` to `reactions`, or takes it away, keeping them in
+/// [`REACTIONS`]' order and leaving out kinds no one has.
+pub(crate) fn flip(reactions: &mut Vec<Reaction>, content: &str, add: bool) {
+    match reactions.iter().position(|r| r.content == content) {
+        Some(i) => {
+            let reaction = &mut reactions[i];
+            if reaction.viewer == add {
+                return;
+            }
+            reaction.viewer = add;
+            if add {
+                reaction.count += 1;
+            } else {
+                reaction.count = reaction.count.saturating_sub(1);
+            }
+            if reaction.count == 0 {
+                reactions.remove(i);
+            }
+        }
+        None if add => {
+            reactions.push(Reaction {
+                content: content.to_owned(),
+                count: 1,
+                viewer: true,
+            });
+            let order = |r: &Reaction| REACTIONS.iter().position(|(name, _)| *name == r.content);
+            reactions.sort_by_key(order);
+        }
+        None => {}
+    }
+}
+
+/// What the buttons on a comment ask for, naming it by node id.
+#[derive(Clone)]
+pub(crate) enum Act {
+    /// Open the box editing it.
+    Edit(String),
+    /// Close the box.
+    CancelEdit,
+    /// Send the box's text.
+    SaveEdit,
+    /// Ask to confirm deleting it, or with `None` stop asking.
+    AskDelete(Option<String>),
+    Delete(String),
+    /// Open the reactions to choose from, or close them.
+    Pick(String),
+    /// Add the user's reaction of this name, or take it away.
+    React(String, String),
+}
+
+/// A view that shows comments and does what their buttons ask.
+pub(crate) trait Comments: Sized + 'static {
+    /// Does `act`, asked in the conversation or issue panel when `panel`, else under a diff's
+    /// lines.
+    fn act(&mut self, act: Act, panel: bool, window: &mut Window, cx: &mut Context<Self>);
+}
+
+/// What is open on a view's comments, each by the comment's node id.
+pub(crate) struct Open<'a> {
+    /// The comment being edited, and whether its box is in the conversation or issue panel.
+    pub editing: Option<(&'a str, bool)>,
+    /// The box it is edited in.
+    pub edit: &'a Entity<TextareaState>,
+    /// Whether the box's text is being sent.
+    pub saving: bool,
+    /// The comment asked about deleting.
+    pub deleting: Option<&'a str>,
+    /// The comment whose reactions to choose from are listed.
+    pub reacting: Option<&'a str>,
+}
+
+/// A click on a comment's button: it does `act`, and goes no further.
+fn on_click<V: Comments>(
+    act: Act,
+    panel: bool,
+    cx: &Context<V>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |this, _: &ClickEvent, window, cx| {
+        cx.stop_propagation();
+        this.act(act.clone(), panel, window, cx);
+    })
+}
+
+/// Comment `id`'s body: `body`, or the box editing it while that is open here.
+pub(crate) fn body<V: Comments>(
+    open: &Open,
+    id: &str,
+    panel: bool,
+    body: AnyElement,
+    cx: &Context<V>,
+) -> AnyElement {
+    if open.editing != Some((id, panel)) {
+        return body;
+    }
+    let save = Button::new("save-edit")
+        .primary()
+        .small()
+        .label(if open.saving { "Saving..." } else { "Save" })
+        .disabled(open.saving)
+        .on_click(on_click(Act::SaveEdit, panel, cx));
+    let cancel = Button::new("cancel-edit")
+        .ghost()
+        .small()
+        .label("Cancel")
+        .on_click(on_click(Act::CancelEdit, panel, cx));
+    v_flex()
+        .gap_2()
+        .child(Textarea::new(open.edit))
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(save)
+                .child(cancel)
+                .child(crate::chrome::send_hint(cx)),
+        )
+        .into_any_element()
+}
+
+/// Comment `id`'s reactions, each a button adding the user's or taking it away, with buttons to
+/// react and, as GitHub allows, to edit and delete it.
+pub(crate) fn footer<V: Comments>(
+    open: &Open,
+    id: &str,
+    can_edit: bool,
+    can_delete: bool,
+    reactions: &[Reaction],
+    panel: bool,
+    cx: &Context<V>,
+) -> AnyElement {
+    let name = |what: &str| ElementId::Name(format!("{what}-{id}").into());
+    let react = |content: &str| {
+        let act = Act::React(id.to_owned(), content.to_owned());
+        on_click(act, panel, cx)
+    };
+    let chips: Vec<_> = reactions
+        .iter()
+        .map(|r| {
+            Button::new(name(&format!("reaction-{}", r.content)))
+                .ghost()
+                .xsmall()
+                .selected(r.viewer)
+                .label(format!("{} {}", reaction_emoji(&r.content), r.count))
+                .tooltip(r.content.replace('_', " "))
+                .on_click(react(&r.content))
+        })
+        .collect();
+    let more = Button::new(name("react"))
+        .ghost()
+        .xsmall()
+        .icon(Icon::empty().path(crate::assets::SMILE_PLUS))
+        .tooltip("Add a reaction")
+        .on_click(on_click(Act::Pick(id.to_owned()), panel, cx));
+    let editing = open.editing.is_some_and(|(e, _)| e == id);
+    let edit = (can_edit && !editing).then(|| {
+        Button::new(name("edit"))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Pencil)
+            .label("Edit")
+            .on_click(on_click(Act::Edit(id.to_owned()), panel, cx))
+    });
+    let confirming = open.deleting == Some(id);
+    let delete = can_delete.then(|| {
+        let act = if confirming {
+            Act::Delete(id.to_owned())
+        } else {
+            Act::AskDelete(Some(id.to_owned()))
+        };
+        let button = Button::new(name("delete"))
+            .ghost()
+            .xsmall()
+            .label(if confirming { "Delete it" } else { "Delete" })
+            .on_click(on_click(act, panel, cx));
+        if confirming { button.danger() } else { button }
+    });
+    let keep = confirming.then(|| {
+        Button::new(name("keep"))
+            .ghost()
+            .xsmall()
+            .label("Keep it")
+            .on_click(on_click(Act::AskDelete(None), panel, cx))
+    });
+    let picker = (open.reacting == Some(id)).then(|| {
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(REACTIONS.iter().map(|(content, emoji)| {
+                Button::new(name(&format!("pick-{content}")))
+                    .ghost()
+                    .xsmall()
+                    .label(*emoji)
+                    .tooltip(content.replace('_', " "))
+                    .on_click(react(content))
+            }))
+    });
+    v_flex()
+        .gap_1()
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_1()
+                .items_center()
+                .children(chips)
+                .child(more)
+                .children(edit)
+                .children(delete)
+                .children(keep),
+        )
+        .children(picker)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reaction(content: &str, count: u64, viewer: bool) -> Reaction {
+        Reaction {
+            content: content.into(),
+            count,
+            viewer,
+        }
+    }
+
+    #[test]
+    fn reactions_flip_in_order_and_go_at_zero() {
+        let mut reactions = vec![reaction("heart", 1, false)];
+        flip(&mut reactions, "thumbs_up", true);
+        assert_eq!(
+            reactions,
+            [reaction("thumbs_up", 1, true), reaction("heart", 1, false)]
+        );
+        flip(&mut reactions, "heart", true);
+        assert_eq!(reactions[1], reaction("heart", 2, true));
+        flip(&mut reactions, "heart", true);
+        assert_eq!(reactions[1], reaction("heart", 2, true), "already had it");
+        flip(&mut reactions, "thumbs_up", false);
+        assert_eq!(reactions, [reaction("heart", 2, true)]);
+        flip(&mut reactions, "eyes", false);
+        assert_eq!(reactions, [reaction("heart", 2, true)], "never had it");
+    }
+}

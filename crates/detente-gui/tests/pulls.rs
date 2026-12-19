@@ -947,6 +947,10 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
         Some(("C_bad".into(), false)),
         "a refused edit stays open"
     );
+    assert!(
+        vcx.update(|_, cx| diff.read(cx).has_unsent(cx)),
+        "and counts as unsent"
+    );
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.edit_comment(None, false, window, cx)))
         .unwrap();
 

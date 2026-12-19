@@ -1,16 +1,17 @@
 //! An issue read in the list panel (REVIEW-1): its description and comments as Markdown, and a
 //! box to comment, so it needs no browser.
 
-use detente_core::github::{self, Event, Issue, TimelineItem};
+use detente_core::github::{self, CommentKind, Event, Issue, Reaction, TimelineItem};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Hsla, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, Hsla, SharedString, Window, div, prelude::*, px};
 
 use std::path::{Path, PathBuf};
 
+use crate::comments::{self, Act, Comments, Found, Open, flip};
 use crate::diff::GitHub;
 use crate::workspace::Workspace;
 
@@ -37,6 +38,48 @@ pub struct ShownIssue {
     pub read_id: u64,
     /// Comments posted while it was read: the read may be from before them.
     posted: Vec<TimelineItem>,
+    /// The node id of the comment being edited.
+    pub editing: Option<String>,
+    /// The box it is edited in.
+    pub edit: Entity<TextareaState>,
+    /// Whether the edit is being sent.
+    pub saving: bool,
+    /// The node id of the comment asked about deleting.
+    pub deleting: Option<String>,
+    /// The node id of the comment whose reactions to choose from are listed.
+    pub reacting: Option<String>,
+    /// A comment's node id and why it was not changed, shown under it.
+    pub comment_error: Option<(String, String)>,
+}
+
+impl ShownIssue {
+    /// What is open on its comments.
+    fn open_comments(&self) -> Open<'_> {
+        Open {
+            editing: self.editing.as_deref().map(|id| (id, true)),
+            edit: &self.edit,
+            saving: self.saving,
+            deleting: self.deleting.as_deref(),
+            reacting: self.reacting.as_deref(),
+        }
+    }
+
+    /// Comment `id`.
+    fn comment(&mut self, id: &str) -> Option<Found<'_>> {
+        comments::find(&mut self.issue.as_mut()?.comments, id)
+    }
+
+    /// The comment being edited and the text in its box, while that is not the comment's.
+    fn unsaved_edit(&self, cx: &App) -> Option<(String, String)> {
+        let id = self.editing.as_ref()?;
+        let text = self.edit.read(cx).value().to_string();
+        let same = (self.issue.iter())
+            .flat_map(|issue| &issue.comments)
+            .any(|c| {
+                comment_id(c) == Some(id) && c.body().is_some_and(|b| b.trim() == text.trim())
+            });
+        (!same).then(|| (id.clone(), text))
+    }
 }
 
 /// The id of `item` when it is a comment.
@@ -53,6 +96,30 @@ fn has_comment(comments: &[TimelineItem], item: &TimelineItem) -> bool {
     id.is_some() && comments.iter().any(|c| comment_id(c) == id)
 }
 
+impl Comments for Workspace {
+    fn act(&mut self, act: Act, _panel: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match act {
+            Act::Edit(id) => self.edit_issue_comment(Some(&id), window, cx),
+            Act::CancelEdit => self.edit_issue_comment(None, window, cx),
+            Act::SaveEdit => self.save_issue_edit(window, cx),
+            Act::Delete(id) => self.delete_issue_comment(&id, window, cx),
+            Act::React(id, content) => self.react_to_issue_comment(&id, &content, window, cx),
+            Act::AskDelete(id) => {
+                if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+                    shown.deleting = id;
+                }
+            }
+            Act::Pick(id) => {
+                if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+                    let open = shown.reacting.as_ref() == Some(&id);
+                    shown.reacting = (!open).then_some(id);
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
 impl Workspace {
     /// Shows issue `number` of the listed repository in the list panel, reading it.
     pub fn open_issue(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -61,19 +128,24 @@ impl Workspace {
             return;
         };
         // The box holds the draft while the issue is shown.
-        let draft = self
-            .issue_drafts
-            .remove(&(list.repo.root().to_path_buf(), number));
-        let reply = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx)
-                .auto_grow(2, 8)
-                .placeholder("Comment");
-            if let Some(draft) = draft {
-                state.set_value(draft, window, cx);
-            }
+        let key = (list.repo.root().to_path_buf(), number);
+        let draft = self.issue_drafts.remove(&key);
+        let (editing, edited) = self.issue_edits.remove(&key).unzip();
+        let mut text_box = |placeholder: &'static str, text: Option<String>| {
+            let state = cx.new(|cx| {
+                let mut state = TextareaState::new(window, cx)
+                    .auto_grow(2, 8)
+                    .placeholder(placeholder);
+                if let Some(text) = text {
+                    state.set_value(text, window, cx);
+                }
+                state
+            });
+            cx.observe(&state, |_, _, cx| cx.notify()).detach();
             state
-        });
-        cx.observe(&reply, |_, _, cx| cx.notify()).detach();
+        };
+        let reply = text_box("Comment", draft);
+        let edit = text_box("", edited);
         // The box takes secondary-enter: it posts the comment.
         cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
             if let InputEvent::PressEnter {
@@ -81,6 +153,15 @@ impl Workspace {
             } = event
             {
                 this.post_issue_comment(window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&edit, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter {
+                secondary: true, ..
+            } = event
+            {
+                this.save_issue_edit(window, cx);
             }
         })
         .detach();
@@ -96,6 +177,12 @@ impl Workspace {
             changing: false,
             read_id: 0,
             posted: Vec::new(),
+            editing,
+            edit,
+            saving: false,
+            deleting: None,
+            reacting: None,
+            comment_error: None,
         });
         self.read_issue(cx);
     }
@@ -151,6 +238,13 @@ impl Workspace {
                                 }
                             }
                             let comments = issue.comments.len() as u64;
+                            let has = |id: &String| {
+                                (issue.comments.iter()).any(|c| comment_id(c) == Some(id))
+                            };
+                            if shown.editing.as_ref().is_some_and(|id| !has(id)) {
+                                shown.editing = None;
+                                shown.error = Some("the comment being edited was deleted".into());
+                            }
                             shown.issue = Some(issue);
                             shown.repo_labels = labels;
                             this.set_row_comments(&root, number, comments);
@@ -371,6 +465,10 @@ impl Workspace {
         };
         let key = (list.repo.root().to_path_buf(), shown.number);
         let text = shown.reply.read(cx).value().to_string();
+        match shown.unsaved_edit(cx) {
+            Some(edit) => self.issue_edits.insert(key.clone(), edit),
+            None => self.issue_edits.remove(&key),
+        };
         if text.trim().is_empty() {
             self.issue_drafts.remove(&key);
         } else {
@@ -378,12 +476,212 @@ impl Workspace {
         }
     }
 
-    /// Whether a comment is written on an issue and not posted: in the shown issue's box, or
-    /// kept from one shown before.
-    pub(crate) fn has_unposted(&self, cx: &gpui::App) -> bool {
+    /// Whether a comment is written on an issue and not posted, or edited and not saved: in the
+    /// shown issue's boxes, or kept from one shown before.
+    pub(crate) fn has_unposted(&self, cx: &App) -> bool {
         let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
         !self.issue_drafts.is_empty()
-            || shown.is_some_and(|s| !s.reply.read(cx).value().trim().is_empty())
+            || !self.issue_edits.is_empty()
+            || shown.is_some_and(|s| {
+                !s.reply.read(cx).value().trim().is_empty() || s.unsaved_edit(cx).is_some()
+            })
+    }
+
+    /// Opens the box editing the shown issue's comment `id`, holding its text; `None` closes
+    /// it.
+    pub fn edit_issue_comment(
+        &mut self,
+        id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        let focus = list.focus_handle().clone();
+        let Some(shown) = list.issue.as_mut() else {
+            return;
+        };
+        shown.comment_error = None;
+        cx.notify();
+        let Some(id) = id else {
+            shown.editing = None;
+            window.focus(&focus, cx);
+            return;
+        };
+        let Some(body) = (shown.comment(id).filter(|c| c.can_edit)).map(|c| c.body.clone()) else {
+            return;
+        };
+        shown.editing = Some(id.to_owned());
+        shown.edit.update(cx, |state, cx| {
+            state.set_value(body, window, cx);
+            state.focus(window, cx);
+        });
+    }
+
+    /// Sends the edit box's text as its comment's. Once GitHub has it the comment shows it and,
+    /// unless more was typed meanwhile, the box closes.
+    pub fn save_issue_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        let Some(id) = shown.editing.clone().filter(|_| !shown.saving) else {
+            return;
+        };
+        let body = shown.edit.read(cx).value().trim().to_owned();
+        if body.is_empty() {
+            let error = "the comment is empty: delete it instead".into();
+            shown.comment_error = Some((id, error));
+            cx.notify();
+            return;
+        }
+        shown.saving = true;
+        let (sent_id, sent) = (id.clone(), body.clone());
+        self.change_comment(
+            &id,
+            "edit the comment",
+            move |client| client.edit_comment(CommentKind::Issue, &sent_id, &sent),
+            move |this, key, id, ok, window, cx| {
+                let Some(shown) = this.shown_issue(&key.0, key.1) else {
+                    // Kept when the issue was left: saved, it is not kept to be saved again.
+                    let kept = this.issue_edits.get(key);
+                    if ok && kept.is_some_and(|(e, text)| e == id && text.trim() == body) {
+                        this.issue_edits.remove(key);
+                    }
+                    return;
+                };
+                shown.saving = false;
+                if !ok {
+                    return;
+                }
+                if let Some(found) = shown.comment(id) {
+                    *found.body = body.clone();
+                }
+                let open = shown.editing.as_deref() == Some(id);
+                if open && shown.edit.read(cx).value().trim() == body {
+                    this.edit_issue_comment(None, window, cx);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Deletes the shown issue's comment `id` on GitHub, then takes it out here.
+    pub fn delete_issue_comment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        shown.deleting = None;
+        if !shown.comment(id).is_some_and(|c| c.can_delete) {
+            return;
+        }
+        let sent = id.to_owned();
+        self.change_comment(
+            id,
+            "delete the comment",
+            move |client| client.delete_comment(CommentKind::Issue, &sent),
+            |this, key, id, ok, _, _| {
+                let Some(shown) = this.shown_issue(&key.0, key.1).filter(|_| ok) else {
+                    return;
+                };
+                if shown.editing.as_deref() == Some(id) {
+                    shown.editing = None;
+                }
+                shown.posted.retain(|c| comment_id(c) != Some(id));
+                if let Some(issue) = shown.issue.as_mut() {
+                    issue.comments.retain(|c| comment_id(c) != Some(id));
+                    let comments = issue.comments.len() as u64;
+                    this.set_row_comments(&key.0, key.1, comments);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Adds the user's reaction `content` to the shown issue's comment `id`, or takes it away
+    /// when they have it, here and then on GitHub; when GitHub refuses, it goes back.
+    pub fn react_to_issue_comment(
+        &mut self,
+        id: &str,
+        content: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        shown.reacting = None;
+        let Some(found) = shown.comment(id) else {
+            return;
+        };
+        let has = |r: &Reaction| r.content == content && r.viewer;
+        let add = !found.reactions.iter().any(has);
+        flip(found.reactions, content, add);
+        let (sent_id, sent) = (id.to_owned(), content.to_owned());
+        let content = content.to_owned();
+        self.change_comment(
+            id,
+            if add {
+                "react"
+            } else {
+                "take the reaction away"
+            },
+            move |client| client.react(&sent_id, &sent, add),
+            move |this, key, id, ok, _, _| {
+                // Also when it went: the issue may have been read meanwhile, from before it.
+                let shown = this.shown_issue(&key.0, key.1);
+                if let Some(found) = shown.and_then(|s| s.comment(id)) {
+                    flip(found.reactions, &content, add == ok);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Runs `change` about the shown issue's comment `id` off the UI thread, then `done` with
+    /// the issue's key, the comment, and whether GitHub took it. A failure shows under the
+    /// comment as `could not {what}`.
+    fn change_comment(
+        &mut self,
+        id: &str,
+        what: &'static str,
+        change: impl FnOnce(&mut github::Client) -> Result<(), String> + Send + 'static,
+        done: impl FnOnce(&mut Self, &(PathBuf, u64), &str, bool, &mut Window, &mut Context<Self>)
+        + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.shown_key() else {
+            return;
+        };
+        if let Some(shown) = self.shown_issue(&key.0, key.1) {
+            shown.comment_error = None;
+        }
+        let id = id.to_owned();
+        let connect = cx.default_global::<GitHub>().clone();
+        let changed = cx.background_spawn(async move { change(&mut connect.0()?) });
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let changed = changed.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                done(this, &key, &id, changed.is_ok(), window, cx);
+                if let Some(shown) = this.shown_issue(&key.0, key.1) {
+                    match changed {
+                        // A read running now may be from before the change.
+                        Ok(()) if shown.loading => this.read_issue(cx),
+                        Ok(()) => {}
+                        Err(error) => {
+                            shown.comment_error = Some((id, format!("could not {what}: {error}")));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The shown issue, while it is issue `number` of the work tree at `root`'s repository.
@@ -462,7 +760,7 @@ impl Workspace {
                     }))
             });
             // Who wrote it and when, over what they wrote.
-            let card = |id: (&'static str, usize), who: String, when: String, text: String| {
+            let card = |who: String, when: String, shown: AnyElement| {
                 v_flex()
                     .gap_1()
                     .p_2()
@@ -485,11 +783,13 @@ impl Workspace {
                             )
                             .child(div().flex_none().text_color(muted).child(when)),
                     )
-                    .child(div().pl(px(26.)).child(crate::chrome::web_links(
-                        TextView::markdown(id, text),
-                        Some(issue.url.clone()),
-                    )))
+                    .child(div().pl(px(26.)).child(shown))
             };
+            let markdown = |id: (&'static str, usize), text: String| {
+                crate::chrome::web_links(TextView::markdown(id, text), Some(issue.url.clone()))
+                    .into_any_element()
+            };
+            let open_comments = shown.open_comments();
             body = body
                 .child(
                     h_flex()
@@ -507,26 +807,48 @@ impl Workspace {
                 .children(about)
                 .child(self.issue_labels(shown, issue, cx))
                 .child(card(
-                    ("issue-body", issue.number as usize),
                     author,
                     format!("opened {}", date(&issue.created_at)),
-                    if issue.body.is_empty() {
-                        "_No description._".into()
-                    } else {
-                        issue.body.clone()
-                    },
+                    markdown(
+                        ("issue-body", issue.number as usize),
+                        if issue.body.is_empty() {
+                            "_No description._".into()
+                        } else {
+                            issue.body.clone()
+                        },
+                    ),
                 ))
                 .children(issue.comments.iter().enumerate().filter_map(|(i, item)| {
-                    let Event::Comment { body, .. } = &item.event else {
+                    let Event::Comment {
+                        id,
+                        body,
+                        can_edit,
+                        can_delete,
+                        reactions,
+                        ..
+                    } = &item.event
+                    else {
                         return None;
                     };
                     let who = item.actor.clone().unwrap_or("someone".into());
-                    Some(card(
-                        ("issue-comment", i),
-                        who,
-                        date(&item.at),
-                        body.clone(),
-                    ))
+                    let text = markdown(("issue-comment", i), body.clone());
+                    let error = (shown.comment_error.as_ref())
+                        .filter(|(at, _)| at == id)
+                        .map(|(_, error)| error.clone());
+                    let shown = v_flex()
+                        .gap_1()
+                        .child(comments::body(&open_comments, id, true, text, cx))
+                        .child(comments::footer(
+                            &open_comments,
+                            id,
+                            *can_edit,
+                            *can_delete,
+                            reactions,
+                            true,
+                            cx,
+                        ))
+                        .children(error.map(|e| div().text_xs().text_color(danger).child(e)));
+                    Some(card(who, date(&item.at), shown.into_any_element()))
                 }))
                 .child(Textarea::new(&shown.reply))
                 .child({
