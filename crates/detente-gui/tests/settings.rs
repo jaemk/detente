@@ -5,7 +5,7 @@ use std::process::Command as Std;
 use std::time::{Duration, SystemTime};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::settings::{FontChoice, Settings, ThemeChoice};
+use detente_core::settings::{Choice, Settings, ThemeChoice};
 use detente_gui::settings;
 use gpui::TestAppContext;
 use gpui::component::theme::{Theme, ThemeMode};
@@ -414,8 +414,8 @@ fn sequences_and_the_leader_bind_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn fonts_are_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContext) {
-    use detente_gui::fonts::SetFont;
+fn the_look_is_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContext) {
+    use detente_gui::appearance::SetSetting;
     use detente_gui::instance::Instance;
     use gpui::VisualTestContext;
     cx.update(detente_gui::init);
@@ -471,8 +471,33 @@ fn fonts_are_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContext)
     assert_eq!(highlighted(vcx), (default, in_use));
     vcx.simulate_keystrokes("escape");
 
-    let choice = FontChoice::CodeFamily("Some Mono".into());
-    vcx.dispatch_action(SetFont { choice });
+    // The theme, then the syntax colors of the theme shown: the dark one's own are listed
+    // first.
+    vcx.dispatch_action(detente_gui::ChooseTheme);
+    let system = ("System (default)".to_owned(), Some("in use".to_owned()));
+    assert_eq!(highlighted(vcx), system);
+    vcx.simulate_keystrokes("down down enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|_, cx| Theme::global(cx).mode),
+        ThemeMode::Dark,
+        "it applies at once"
+    );
+    vcx.dispatch_action(detente_gui::ChooseSyntaxColors);
+    assert_eq!(highlighted(vcx).0, "Default (the theme's own)");
+    vcx.simulate_keystrokes("n o r d enter");
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::ChooseSyntaxColors);
+    assert_eq!(highlighted(vcx), ("nord".into(), Some("in use".to_owned())));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "theme = \"dark\"\n# mine\n[font]\ncode_size = 16\n\n\
+         [colors.dark]\nsyntax_scheme = \"nord\"\n"
+    );
+
+    let choice = Choice::CodeFamily("Some Mono".into());
+    vcx.dispatch_action(SetSetting { choice });
     vcx.run_until_parked();
     let read = vcx.update(|_, cx| settings::settings(cx)).font;
     assert_eq!(
@@ -482,14 +507,17 @@ fn fonts_are_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContext)
 
     // A file that cannot be read is left alone, and the window says why.
     std::fs::write(&path, "theme = \n").unwrap();
-    let choice = FontChoice::Size(20);
-    vcx.dispatch_action(SetFont { choice });
+    let choice = Choice::Size(20);
+    vcx.dispatch_action(SetSetting { choice });
     vcx.run_until_parked();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = \n");
     let notice = vcx
         .update(|_, cx| workspace.read(cx).notice.clone())
         .unwrap();
-    assert!(notice.starts_with("could not set the font: "), "{notice}");
+    assert!(
+        notice.starts_with("could not change the setting: "),
+        "{notice}"
+    );
 }
 
 #[gpui::test]
