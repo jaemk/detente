@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-19
+
 ### Added
 
 - In a diff, a `+` beside the line numbers of the row under the mouse, and of a selection's last row, opens the new comment box on the selection, or on that row. Clicking or dragging over line numbers selects whole rows, and the numbers of every row a selection touches are filled.
