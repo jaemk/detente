@@ -28,6 +28,8 @@ The pull request is read with your [GitHub token](github-token.md), and its comm
 
 Point at a row and click the `+` beside its line number to comment on it. To comment on several, drag over their line numbers (or select their text), then click the `+` or press `alt-c`. With no review pending, Comment now posts it at once and Start a review begins one; with one pending, Add to review adds it. `secondary-enter` in the box does what its leading button does, as it does in a reply and in the conversation's comment box. Suggest adds the lines in a `suggestion` block, and a suggestion in a thread on new lines only has Commit suggestion, which commits it to the head branch while the pull request is open.
 
+`f6` and `shift-f6` (or the arrows by the header's thread count) go to the next and previous unresolved comment, across files.
+
 The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit.
 
 The header's Actions opens a row with Squash and merge, Merge commit, and Rebase and merge (each asks to confirm, and fails if the branch moved since it was read), Ready for review for a draft, Close or Reopen, and Check out, which switches the work tree to the pull request's branch at its head. In the conversation, a check opens its run and logs in the browser, and a reviewer who reviewed has a button to request their review again.

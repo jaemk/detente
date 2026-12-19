@@ -1860,6 +1860,25 @@ impl DiffView {
         cx.notify();
     }
 
+    /// Which of the shown file's changes the cursor is in, or how many there are when it is in
+    /// none. `None` without changes, or when the diff is folded.
+    pub fn change_place(&self) -> Option<String> {
+        let hunks = match self.folded() {
+            Some(_) => Vec::new(),
+            None => self.diff.hunks(),
+        };
+        let in_change = !matches!(self.cursor_row()?, Row::Same { .. });
+        match (hunks.len(), in_change) {
+            (0, _) => None,
+            (count, true) => {
+                let at = hunks.partition_point(|&start| start <= self.cursor);
+                Some(format!("change {at} of {count}"))
+            }
+            (1, false) => Some("1 change".into()),
+            (count, false) => Some(format!("{count} changes")),
+        }
+    }
+
     /// Goes to the next hunk, or the next listed file's first.
     pub fn next_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.cursor;
@@ -3306,9 +3325,9 @@ impl Render for DiffView {
                         .xsmall()
                         .icon(IconName::ChevronUp)
                         .tooltip_with_action("Previous file", &crate::PreviousFile, context)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(crate::PreviousFile), cx)
-                        }),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.step_file(-1, window, cx)),
+                        ),
                 )
                 .child(
                     div()
@@ -3321,9 +3340,32 @@ impl Render for DiffView {
                         .xsmall()
                         .icon(IconName::ChevronDown)
                         .tooltip_with_action("Next file", &crate::NextFile, context)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(crate::NextFile), cx)
-                        }),
+                        .on_click(cx.listener(|this, _, window, cx| this.step_file(1, window, cx))),
+                )
+        });
+        let changes = self.change_place().map(|place| {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .text_xs()
+                .child(
+                    Button::new("previous-change")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ArrowUp)
+                        .tooltip_with_action("Previous change", &PreviousChange, context)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.previous_change(window, cx)),
+                        ),
+                )
+                .child(place)
+                .child(
+                    Button::new("next-change")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ArrowDown)
+                        .tooltip_with_action("Next change", &NextChange, context)
+                        .on_click(cx.listener(|this, _, window, cx| this.next_change(window, cx))),
                 )
         });
         let error = self
@@ -3436,6 +3478,7 @@ impl Render for DiffView {
                             .child(format!("-{removed}")),
                     )
                     .child(div().flex_1())
+                    .children(changes)
                     .child({
                         let message = (self.commit.as_ref())
                             .filter(|_| self.label.is_none())
@@ -3564,6 +3607,17 @@ impl Render for DiffView {
                     this.previous_change(window, cx)
                 }),
             )
+            // Only a pull request has threads to go to: elsewhere the menu's items are off.
+            .when(self.pull.is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::NextComment, window, cx| {
+                    this.step_comment(1, window, cx)
+                }))
+                .on_action(cx.listener(
+                    |this, _: &crate::PreviousComment, window, cx| {
+                        this.step_comment(-1, window, cx)
+                    },
+                ))
+            })
             .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(1, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),

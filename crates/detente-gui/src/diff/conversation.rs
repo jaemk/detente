@@ -233,9 +233,56 @@ impl DiffView {
         if let Some(item) = outdated {
             self.reveal_item_later(item, window);
         }
+        self.pr.at_thread = (self.pull.as_ref())
+            .and_then(|p| p.threads.get(index))
+            .map(|t| (t.id.clone(), path, self.cursor));
         window.focus(&self.focus, cx);
         cx.notify();
         Ok(())
+    }
+
+    /// Goes to the unresolved thread `by` after the one last gone to, or after the cursor once
+    /// it moved, in [`Self::threads_order`] across files and around its ends (REVIEW-5).
+    pub fn step_comment(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pull) = &self.pull else {
+            return;
+        };
+        let mut order = self.threads_order();
+        order.retain(|&i| !pull.threads[i].resolved);
+        if order.is_empty() {
+            self.notice = Some("no unresolved comments".into());
+            cx.notify();
+            return;
+        }
+        let shown = self.path().to_str().unwrap_or_default();
+        let at = (self.pr.at_thread.as_ref())
+            .filter(|(_, path, cursor)| path == self.path() && *cursor == self.cursor)
+            .and_then(|(id, ..)| order.iter().position(|&i| pull.threads[i].id == *id));
+        // With none gone to, the cursor is between those that start above it and the rest.
+        let above = |&&i: &&usize| {
+            let thread = &pull.threads[i];
+            match thread.path.as_str().cmp(shown) {
+                std::cmp::Ordering::Equal => {
+                    (self.thread_rows(thread)).is_some_and(|rows| rows.start < self.cursor)
+                }
+                side => side.is_lt(),
+            }
+        };
+        let first = match at {
+            Some(at) => at as isize + by,
+            None if by > 0 => order.iter().filter(above).count() as isize + by - 1,
+            None => order.iter().filter(above).count() as isize + by,
+        };
+        // A thread whose file the diff has not is passed over.
+        let mut result = Ok(());
+        for tried in 0..order.len() as isize {
+            let next = (first + tried * by.signum()).rem_euclid(order.len() as isize);
+            result = self.go_to_thread(order[next as usize], window, cx);
+            if result.is_ok() {
+                break;
+            }
+        }
+        self.report(result, cx);
     }
 
     /// Opens thread `index` in the conversation panel's list, with its comments and replies,
@@ -467,9 +514,42 @@ impl DiffView {
             .on_click(cx.listener(move |this, _, window, cx| this.show_threads(!open, window, cx)))
     }
 
-    /// The threads panel, when it is open on a pull request: every thread, with the filter.
-    /// The pull request's threads (indexes into `pull.threads`) by file, then by line: the order
-    /// the Threads panel lists them in.
+    /// The header's arrows to the previous and next unresolved comment, when there is one.
+    pub(super) fn comment_arrows(
+        &self,
+        pull: &PullRequest,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let any = pull.threads.iter().any(|t| !t.resolved);
+        let context = Some(crate::DIFF_CONTEXT);
+        any.then(|| {
+            h_flex()
+                .child(
+                    Button::new("previous-comment")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ChevronUp)
+                        .tooltip_with_action("Previous comment", &crate::PreviousComment, context)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.step_comment(-1, window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("next-comment")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ChevronDown)
+                        .tooltip_with_action("Next comment", &crate::NextComment, context)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.step_comment(1, window, cx)),
+                        ),
+                )
+        })
+    }
+
+    /// The pull request's threads (indexes into `pull.threads`) by file, then by line, a
+    /// file's outdated ones last as the diff shows them: the order the Threads panel lists
+    /// them in.
     pub fn threads_order(&self) -> Vec<usize> {
         let Some(pull) = &self.pull else {
             return Vec::new();
@@ -477,7 +557,8 @@ impl DiffView {
         let mut order: Vec<usize> = (0..pull.threads.len()).collect();
         order.sort_by_key(|&i| {
             let thread = &pull.threads[i];
-            (&thread.path, thread.line.or(thread.original_line))
+            let line = thread.line.or(thread.original_line);
+            (&thread.path, thread.line.is_none(), line)
         });
         order
     }

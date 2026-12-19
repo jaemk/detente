@@ -798,6 +798,22 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     assert_eq!(view(vcx).2, Some(Row::Added { new: 4 }));
     vcx.simulate_keystrokes("[ c");
     assert_eq!(view(vcx).2, Some(Row::Removed { old: 1 }));
+    // The heading says which change the cursor is in.
+    let mut place = |keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.update(|_, cx| {
+            w.workspace
+                .read(cx)
+                .diff(1)
+                .unwrap()
+                .read(cx)
+                .change_place()
+        })
+    };
+    assert_eq!(place("j").as_deref(), Some("change 1 of 2"));
+    assert_eq!(place("j").as_deref(), Some("2 changes"));
+    assert_eq!(place("] c").as_deref(), Some("change 2 of 2"));
+    assert_eq!(place("g g").as_deref(), Some("change 1 of 2"));
     let filter = vcx.update(|_, cx| {
         let diff = w.workspace.read(cx).diff(1).unwrap().read(cx);
         diff.filter.clone()

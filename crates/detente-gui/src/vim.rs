@@ -518,6 +518,8 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("[ c", crate::PreviousChange, Some(DIFF_CONTEXT)),
         KeyBinding::new("] f", crate::NextFile, Some(DIFF_CONTEXT)),
         KeyBinding::new("[ f", crate::PreviousFile, Some(DIFF_CONTEXT)),
+        KeyBinding::new("] t", crate::NextComment, Some(DIFF_CONTEXT)),
+        KeyBinding::new("[ t", crate::PreviousComment, Some(DIFF_CONTEXT)),
         KeyBinding::new("] a", crate::NextActivity, Some(DIFF_CONTEXT)),
         KeyBinding::new("[ a", crate::PreviousActivity, Some(DIFF_CONTEXT)),
         KeyBinding::new("g d", crate::OpenInCode, Some(DIFF_CONTEXT)),

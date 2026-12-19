@@ -98,6 +98,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-down` | `NextChange` | Go to the next change of a diff, across files (WORKSP-8). |
 | `shift-f7` | `PreviousChange` | Go to the previous change of a diff, across files. |
 | `alt-up` | `PreviousChange` | Go to the previous change of a diff, across files. |
+| `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
+| `shift-f6` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `down` | `LineDown` | Move a diff's cursor down a line. |
 | `up` | `LineUp` | Move a diff's cursor up a line. |
 | `pagedown` | `PageDown` | Move a diff's cursor down a page. |
@@ -368,6 +370,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `[ c` | `PreviousChange` | Go to the previous change of a diff, across files. |
 | `] f` | `NextFile` | Show the next file of a diff. |
 | `[ f` | `PreviousFile` | Show the previous file of a diff. |
+| `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
+| `[ t` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `] a` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
 | `[ a` | `PreviousActivity` | Go to the previous entry of the activity list. |
 | `g d` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
