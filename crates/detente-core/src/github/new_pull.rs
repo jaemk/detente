@@ -174,17 +174,7 @@ impl Repo {
         let merge = format!("branch.{}.merge", head.branch);
         let tracks = self.git(&["config", &merge]).is_ok();
         let spec = format!("{full}:{full}");
-        let mut args = self.ssh_options();
-        args.extend(["push", "--quiet"]);
-        if !tracks {
-            args.push("--set-upstream");
-        }
-        args.extend(["--", &head.push_remote, &spec]);
-        self.git(&args).map(drop).map_err(|e| {
-            let why = e.message.lines().find(|l| l.contains("[rejected]"));
-            let why = why.map_or(e.message.as_str(), str::trim);
-            format!("could not push {}: {why}", head.branch)
-        })
+        self.push(&head.push_remote, &spec, &head.branch, !tracks)
     }
 }
 

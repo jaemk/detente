@@ -1,6 +1,6 @@
 //! What can be done with a pull request as a whole (REVIEW-1): merging it, closing or reopening
-//! it, marking a draft ready for review, requesting a review again, and checking its branch out
-//! in the work tree (REVIEW-8).
+//! it, marking a draft ready for review, requesting a review again, checking its branch out in
+//! the work tree (REVIEW-8), and resolving its conflicts there (REVIEW-10).
 
 use detente_core::github::{MergeMethod, MergeState, PullRequest, PullState};
 use gpui::assets::IconName;
@@ -102,7 +102,114 @@ impl DiffView {
     pub fn show_actions(&mut self, open: bool, cx: &mut Context<Self>) {
         self.pr.actions_open = open;
         self.pr.merging = None;
+        if open {
+            self.read_unpushed(cx);
+        }
         cx.notify();
+    }
+
+    /// Reads off the UI thread how many commits the pull request's branch here has that
+    /// GitHub's lacks.
+    fn read_unpushed(&mut self, cx: &mut Context<Self>) {
+        let Some(pull) = &self.pull else {
+            return;
+        };
+        let (branch, head) = (checkout_branch(pull), pull.head_oid.clone());
+        let (repo, of) = (self.repo.clone(), head.clone());
+        let read = cx.background_spawn(async move { repo.unpushed(&branch, &of) });
+        cx.spawn(async move |this, cx| {
+            let unpushed = read.await;
+            let _ = this.update(cx, |this, cx| {
+                // Of the head shown since, when it was read again.
+                if this.pull.as_ref().is_some_and(|p| p.head_oid == head) {
+                    this.pr.unpushed = unpushed;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Merges the pull request's base into its branch in the work tree
+    /// (`Repo::merge_pull_base`) off the UI thread, then asks the window to show the conflicts
+    /// it stopped for. Without any, the notice says it is merged and has to be pushed.
+    pub fn resolve_conflicts(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let pull = self.pull.clone().ok_or("not a pull request")?;
+        if pull.state != PullState::Open {
+            return Err("the pull request is not open".into());
+        }
+        if self.pr.acting {
+            return Err("a change to the pull request is being sent".into());
+        }
+        self.pr.acting = true;
+        self.pr.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let branch = checkout_branch(&pull);
+        let base = pull.base_ref.clone();
+        let (repo, into) = (self.repo.clone(), branch.clone());
+        let merged = cx.background_spawn(async move { repo.merge_pull_base(&into, &pull) });
+        cx.spawn(async move |this, cx| {
+            let merged = merged.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pr.acting = false;
+                match merged {
+                    Ok(true) => {
+                        this.pr.actions_open = false;
+                        this.notice = Some(format!(
+                            "merging {base} into {branch}: resolve the conflicts and continue, \
+                             then push it from Actions"
+                        ));
+                        cx.emit(super::ShowConflicts);
+                    }
+                    Ok(false) => {
+                        this.notice = Some(format!(
+                            "{branch} has {base} merged, with no conflicts left"
+                        ));
+                        this.read_unpushed(cx);
+                    }
+                    Err(error) => this.pr.sync_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Pushes the pull request's branch here to GitHub (`Repo::push_pull`) off the UI thread,
+    /// then reads the pull request again.
+    pub fn push_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let pull = self.pull.clone().ok_or("not a pull request")?;
+        if self.pr.acting {
+            return Err("a change to the pull request is being sent".into());
+        }
+        self.pr.acting = true;
+        self.pr.sync_error = None;
+        self.notice = None;
+        cx.notify();
+        let branch = checkout_branch(&pull);
+        let (repo, from) = (self.repo.clone(), branch.clone());
+        let pushed = cx.background_spawn(async move { repo.push_pull(&from, &pull) });
+        cx.spawn_in(window, async move |this, cx| {
+            let pushed = pushed.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.pr.acting = false;
+                match pushed {
+                    Ok(()) => {
+                        this.pr.actions_open = false;
+                        this.pr.unpushed = None;
+                        let _ = this.refresh_pull(window, cx);
+                        // After the refresh, which clears the notice.
+                        this.notice = Some(format!("pushed {branch}"));
+                    }
+                    Err(error) => this.pr.sync_error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
     }
 
     /// Asks to confirm merging by `method` (its button then merges), or stops asking with
@@ -357,7 +464,10 @@ impl DiffView {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.ask_merge(Some(method), cx);
                         }));
-                    if i == 0 { button.primary() } else { button }
+                    match i == 0 && !conflicts {
+                        true => button.primary(),
+                        false => button,
+                    }
                 })),
         });
         let state = match (pull.state, pull.draft) {
@@ -370,6 +480,44 @@ impl DiffView {
         let close = (pull.state == PullState::Open)
             .then(|| act("close-pull", "Close".into(), PullAction::Close, cx).ghost());
         let branch = checkout_branch(pull);
+        // Commits here that GitHub lacks may be the conflicts resolved: pushing them is next.
+        let open = pull.state == PullState::Open;
+        let unpushed = self.pr.unpushed.filter(|_| open);
+        let push = unpushed.map(|count| {
+            let commits = if count == 1 { "commit" } else { "commits" };
+            Button::new("push-pull")
+                .debug_selector(|| "push-pull".into())
+                .small()
+                .primary()
+                .label(format!("Push {count} {commits}"))
+                .tooltip(format!("Push {branch} here to the pull request's branch"))
+                .disabled(acting)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let result = this.push_pull(window, cx);
+                    this.report(result, cx);
+                }))
+        });
+        let resolve = (open && conflicts).then(|| {
+            let button = Button::new("resolve-conflicts")
+                .debug_selector(|| "resolve-conflicts".into())
+                .small()
+                .label("Resolve conflicts")
+                .tooltip(format!(
+                    "Check out {branch}, merge {} into it, and show the conflicts",
+                    pull.base_ref
+                ))
+                .loading(acting)
+                .disabled(acting)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let result = this.resolve_conflicts(cx);
+                    this.report(result, cx);
+                }));
+            if unpushed.is_none() {
+                button.primary()
+            } else {
+                button
+            }
+        });
         let checkout = Button::new("check-out")
             .ghost()
             .small()
@@ -404,6 +552,8 @@ impl DiffView {
                         .flex_wrap()
                         .gap_2()
                         .items_center()
+                        .children(push)
+                        .children(resolve)
                         .children(merge)
                         .children(state)
                         .children(close)

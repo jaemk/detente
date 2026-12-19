@@ -1935,6 +1935,32 @@ impl Workspace {
             .detach();
         cx.subscribe_in(view, window, Self::queue_for_agent)
             .detach();
+        cx.subscribe_in(view, window, Self::show_pull_conflicts)
+            .detach();
+    }
+
+    /// Shows the conflicts a pull request's base has with its branch, once they are merged in
+    /// its work tree.
+    fn show_pull_conflicts(
+        &mut self,
+        diff: &Entity<DiffView>,
+        _: &crate::diff::ShowConflicts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let repo = diff.read(cx).repo().clone();
+        let shown = detente_core::resolution::Session::load(&repo)
+            .map_err(|e| e.to_string())
+            .and_then(|session| self.open_conflicts(session, Some(repo), window, cx));
+        match shown {
+            // One open before the merge reads its files now, not when it next looks.
+            Ok((_, view)) => view.update(cx, |view, cx| {
+                if let Some(reading) = view.check_index(cx) {
+                    reading.detach();
+                }
+            }),
+            Err(error) => self.tell(error, cx),
+        }
     }
 
     /// Shows pull request `pull`, whose commits are in `repo`, diffed from `base` to its head

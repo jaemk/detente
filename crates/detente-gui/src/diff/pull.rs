@@ -79,6 +79,9 @@ pub struct PullViewState {
     pub merging: Option<github::MergeMethod>,
     /// Whether a merge, close, reopen, or ready for review is being sent.
     pub acting: bool,
+    /// How many commits the pull request's branch here has that GitHub's lacks, as read when
+    /// the actions panel opened.
+    pub unpushed: Option<usize>,
 }
 
 impl PullViewState {
@@ -130,6 +133,7 @@ impl PullViewState {
             actions_open: false,
             merging: None,
             acting: false,
+            unpushed: None,
         }
     }
 }
