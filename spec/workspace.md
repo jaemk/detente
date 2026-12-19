@@ -439,6 +439,13 @@ own), which colors every token kind by a fixed role table; `.syntax` colors lie 
 The fonts are the `[font]` settings (`settings::apply_fonts`): `code_family` (the theme's
 monospace family when empty) at `code_size` for code, and `family` (`code_family` when empty)
 at `size` for the rest, both 13px by default; a family that is not installed is logged.
+View > Code Font..., Code Font Size..., Window Font..., and Window Font Size...
+(`ChooseCodeFont`, `ChooseCodeFontSize`, `ChooseWindowFont`, `ChooseWindowFontSize`;
+`crates/detente-gui/src/fonts.rs`) list the installed families, the default first, or the sizes
+8 to 32 in the palette, on the one in use, the highlighted family in its own font. The choice is
+written to the settings file (`detente_core::settings::set_font`), which keeps its comments and
+the rest as they are, and takes effect at once; a size ends the zoom. A file whose settings
+cannot be read is left alone, and the window says why.
 `ZoomIn`, `ZoomOut`, and `ResetZoom` (`settings::zoom`) add a number of points to both sizes for
 the rest of the run, kept between 6 and 72, and 0 again. The icons
 are Lucide's from gpui-kit, with those outside its default set embedded by

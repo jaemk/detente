@@ -1693,6 +1693,7 @@ impl Workspace {
                         doc: Some(doc),
                         keys: None,
                         recent: false,
+                        font: None,
                     };
                     let branches = branches
                         .into_iter()
@@ -1757,6 +1758,7 @@ impl Workspace {
                             }),
                             keys: None,
                             recent: false,
+                            font: None,
                         })
                         .collect();
                     this.palette_show(
@@ -3787,6 +3789,29 @@ impl Render for Workspace {
                     this.compare_with(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::ChooseCodeFont, window, cx| {
+                this.choose_font(true, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::ChooseCodeFontSize, window, cx| {
+                    this.choose_font_size(true, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ChooseWindowFont, window, cx| {
+                    this.choose_font(false, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ChooseWindowFontSize, window, cx| {
+                    this.choose_font_size(false, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, set: &crate::fonts::SetFont, _, cx| {
+                if let Err(error) = crate::settings::set_font(&set.choice, cx) {
+                    this.tell(format!("could not set the font: {error}"), cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::FileHistory, window, cx| {
                     this.file_history(window, cx)

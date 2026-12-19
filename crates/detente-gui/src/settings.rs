@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use detente_core::settings::{Colors, Palette, Settings, ThemeChoice};
+use detente_core::settings::{Colors, FontChoice, Palette, Settings, ThemeChoice};
 use gpui::component::theme::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use gpui::{
     Action, App, Global, KeyBinding, KeyBindingContextPredicate, NoAction, Window, WindowAppearance,
@@ -251,6 +251,20 @@ fn apply_fonts(cx: &mut App) {
     theme.mono_font_family = code;
     theme.font_size = gpui::px(zoomed(font.size, zoom));
     theme.mono_font_size = gpui::px(zoomed(font.code_size, zoom));
+}
+
+/// Writes `choice` to the settings file and puts it in effect. Choosing a size ends the zoom,
+/// so the text has the size chosen.
+pub fn set_font(choice: &FontChoice, cx: &mut App) -> Result<(), String> {
+    let state = cx.default_global::<AppSettings>();
+    let path = (state.path.clone())
+        .ok_or("there is no settings file: neither XDG_CONFIG_HOME nor HOME is set")?;
+    detente_core::settings::set_font(&path, choice)?;
+    if matches!(choice, FontChoice::Size(_) | FontChoice::CodeSize(_)) {
+        state.zoom = 0;
+    }
+    load(path, cx);
+    Ok(())
 }
 
 /// The smallest and largest font sizes zooming gives.

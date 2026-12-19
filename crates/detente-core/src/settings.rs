@@ -493,9 +493,85 @@ pub fn start_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// A font setting chosen in the app (WORKSP-11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontChoice {
+    Family(String),
+    Size(u16),
+    CodeFamily(String),
+    CodeSize(u16),
+}
+
+/// Writes `choice` to the settings file at `path`, starting one when there is none
+/// ([`start_file`]). The rest of the file stays as it is, comments included. A file whose
+/// settings cannot be read is left alone.
+pub fn set_font(path: &Path, choice: &FontChoice) -> Result<(), String> {
+    start_file(path).map_err(|e| e.to_string())?;
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let unread = |e: String| format!("the settings cannot be read: {e}");
+    Settings::parse(&text).map_err(unread)?;
+    let mut file: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| unread(e.to_string()))?;
+    let (key, mut value) = match choice {
+        FontChoice::Family(family) => ("family", toml_edit::Value::from(family)),
+        FontChoice::Size(size) => ("size", i64::from(*size).into()),
+        FontChoice::CodeFamily(family) => ("code_family", family.into()),
+        FontChoice::CodeSize(size) => ("code_size", i64::from(*size).into()),
+    };
+    let font = (file.entry("font").or_insert_with(toml_edit::table))
+        .as_table_like_mut()
+        .ok_or("font is not a table")?;
+    // A comment after the value stays.
+    if let Some(old) = font.get(key).and_then(toml_edit::Item::as_value) {
+        *value.decor_mut() = old.decor().clone();
+    }
+    font.insert(key, toml_edit::Item::Value(value));
+    let text = file.to_string();
+    Settings::parse(&text)?;
+    std::fs::write(path, text).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_font_is_written_and_the_rest_of_the_file_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new").join("config.toml");
+        // No file yet: the sample, with the choice in its table.
+        set_font(&path, &FontChoice::CodeFamily("Fira \"Code\"".into())).unwrap();
+        let font = Settings::load(&path).unwrap().font;
+        assert_eq!(font.code_family, "Fira \"Code\"");
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in SAMPLE.lines() {
+            assert!(text.lines().any(|l| l == line), "{line}");
+        }
+
+        let before = "# mine\nvim = true\n\n[font]\ncode_size = 12 # small\n\n[diff]\n";
+        std::fs::write(&path, before).unwrap();
+        set_font(&path, &FontChoice::CodeSize(15)).unwrap();
+        set_font(&path, &FontChoice::Family("Inter".into())).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# mine\nvim = true\n\n[font]\ncode_size = 15 # small\nfamily = \"Inter\"\n\n[diff]\n"
+        );
+
+        std::fs::write(&path, "vim = true\n").unwrap();
+        set_font(&path, &FontChoice::Size(16)).unwrap();
+        let settings = Settings::load(&path).unwrap();
+        assert!(settings.vim);
+        assert_eq!(settings.font.size, 16);
+
+        // Neither a size out of bounds nor a file that does not parse is written.
+        assert!(set_font(&path, &FontChoice::Size(100)).is_err());
+        assert_eq!(Settings::load(&path).unwrap().font.size, 16);
+        std::fs::write(&path, "vim = \n").unwrap();
+        let error = set_font(&path, &FontChoice::Size(14)).unwrap_err();
+        assert!(error.starts_with("the settings cannot be read"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "vim = \n");
+    }
 
     #[test]
     fn the_socket_setting_is_an_absolute_path_or_one_under_home() {
