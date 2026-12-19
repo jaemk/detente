@@ -380,6 +380,73 @@ fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn unresolved_comments_are_stepped_through_across_files(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![
+        thread("b.rs", Side::Right, Some(1), "b"),
+        thread("a.rs", Side::Right, None, "outdated"),
+        thread("a.rs", Side::Left, Some(1), "resolved"),
+        thread("a.rs", Side::Right, Some(1), "a"),
+        thread("gone.rs", Side::Right, Some(1), "not in the diff"),
+    ];
+    pull.threads[2].resolved = true;
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(2, window, cx)))
+        .unwrap();
+    let mut press = |keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.path().to_str().unwrap().to_owned(), d.cursor_row())
+        })
+    };
+    let (a, b) = (
+        ("a.rs".to_owned(), Some(Row::Added { new: 1 })),
+        ("b.rs".to_owned(), Some(Row::Added { new: 1 })),
+    );
+    // From the resolved one on row 0: the one on row 1, the outdated one (which has no row),
+    // b.rs's, past the one in no file of the diff and around to the first.
+    assert_eq!(press("f6"), a);
+    let first_change = ("a.rs".to_owned(), Some(Row::Removed { old: 1 }));
+    assert_eq!(press("f6"), first_change, "the outdated one has no row");
+    assert_eq!(press("f6"), b);
+    assert_eq!(press("f6"), a);
+    assert_eq!(press("shift-f6"), b);
+    // Once the cursor moves, they are counted from it.
+    assert_eq!(press("up"), ("b.rs".into(), Some(Row::Removed { old: 1 })));
+    assert_eq!(press("f6"), b);
+    assert_eq!(press("up").0, "b.rs");
+    assert_eq!(press("shift-f6").0, "a.rs");
+
+    // With all resolved there is none to go to, and it says so.
+    let notice = vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            for thread in &mut d.pull.as_mut().unwrap().threads {
+                thread.resolved = true;
+            }
+            d.step_comment(1, window, cx);
+            d.notice.clone()
+        })
+    });
+    assert_eq!(notice.as_deref(), Some("no unresolved comments"));
+}
+
+#[gpui::test]
 fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub refuses changes to b.rs.

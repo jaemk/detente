@@ -20,6 +20,9 @@ pub struct PullViewState {
     pub panel_threads: HashSet<String>,
     /// Whether the conversation panel lists only unresolved threads.
     pub unresolved_only: bool,
+    /// The thread last gone to, by node id, with the file and the cursor's row it left them at:
+    /// while those stay, the next one is counted from it.
+    pub(super) at_thread: Option<(String, PathBuf, usize)>,
     /// Whether the pull request is being read again.
     pub refreshing: bool,
     /// Counts each write to GitHub's start and end, and is held by each write in flight: a
@@ -83,6 +86,7 @@ impl PullViewState {
             reply_in_panel: false,
             panel_threads: HashSet::new(),
             unresolved_only: false,
+            at_thread: None,
             refreshing: false,
             writes: Rc::default(),
             updated_seen: None,
@@ -931,7 +935,8 @@ impl DiffView {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
         let (actions, actions_panel) = (self.actions_button(cx), self.actions_panel(cx));
         let conversation = self.conversation_button(pull, cx);
-        let threads_button = self.threads_button(pull, cx);
+        let (threads_button, arrows) =
+            (self.threads_button(pull, cx), self.comment_arrows(pull, cx));
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let (state, color, state_icon) = match (pull.state, pull.draft) {
@@ -1090,6 +1095,7 @@ impl DiffView {
                             .flex_none()
                             .gap_0p5()
                             .child(threads_button)
+                            .children(arrows)
                             .child(conversation)
                             .child(refresh)
                             .child(github)
