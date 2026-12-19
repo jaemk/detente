@@ -5,7 +5,7 @@ use detente_core::github::{CommentKind, Event, REACTIONS, Reaction, reaction_emo
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
-use gpui::component::{Disableable, Selectable, Sizable, h_flex, v_flex};
+use gpui::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, App, ClickEvent, Context, ElementId, Window, prelude::*};
 
 use super::DiffView;
@@ -408,8 +408,8 @@ impl DiffView {
         let more = Button::new(name("react"))
             .ghost()
             .xsmall()
-            .icon(IconName::Plus)
-            .tooltip("React")
+            .icon(Icon::empty().path(crate::assets::SMILE_PLUS))
+            .tooltip("Add a reaction")
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_reactions(&owned, cx);

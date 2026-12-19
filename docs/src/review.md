@@ -26,7 +26,7 @@ The pull request is read with your [GitHub token](github-token.md), and its comm
 
 ## Reviewing
 
-Select rows and press `alt-c` to comment on them. With no review pending, Comment now posts it at once and Start a review begins one; with one pending, Add to review adds it. `secondary-enter` in the box does what its leading button does, as it does in a reply and in the conversation's comment box. Suggest adds the lines in a `suggestion` block, and a suggestion in a thread on new lines only has Commit suggestion, which commits it to the head branch while the pull request is open.
+Point at a row and click the `+` beside its line number to comment on it. To comment on several, drag over their line numbers (or select their text), then click the `+` or press `alt-c`. With no review pending, Comment now posts it at once and Start a review begins one; with one pending, Add to review adds it. `secondary-enter` in the box does what its leading button does, as it does in a reply and in the conversation's comment box. Suggest adds the lines in a `suggestion` block, and a suggestion in a thread on new lines only has Commit suggestion, which commits it to the head branch while the pull request is open.
 
 The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit.
 
