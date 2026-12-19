@@ -173,10 +173,20 @@ impl DiffView {
             })
             .detach();
         }
+        // GitHub works out whether it can be merged once asked: the answer is there soon after.
+        let merge_state = self.pull.as_ref().and_then(|p| p.merge_state);
+        if merge_state == Some(github::MergeState::Unknown) {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(MERGE_POLL).await;
+                let _ = this.update_in(cx, |this, window, cx| this.poll_pull(window, cx));
+            })
+            .detach();
+        }
         cx.notify();
     }
 
-    /// Asks GitHub when the pull request last changed, unless the window is in the
+    /// Asks GitHub when the pull request last changed, with its checks' state and whether it can
+    /// be merged, which change without that, unless the window is in the
     /// background or a comment is being sent (a read then could show it twice), and passes the
     /// answer to [`DiffView::polled`]. Failures are ignored: the next check tries again.
     pub(super) fn poll_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -189,13 +199,13 @@ impl DiffView {
         }
         self.pr.asking = true;
         let connect = cx.default_global::<GitHub>().clone();
-        let asked = cx.background_spawn(async move { connect.0()?.pull_updated_at(&id) });
+        let asked = cx.background_spawn(async move { connect.0()?.pull_status(&id) });
         cx.spawn_in(window, async move |this, cx| {
             let asked = asked.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pr.asking = false;
-                if let Ok(at) = asked {
-                    this.polled(at, window, cx);
+                if let Ok(status) = asked {
+                    this.polled(status, window, cx);
                 }
             });
         })
@@ -203,15 +213,30 @@ impl DiffView {
     }
 
     /// Takes GitHub's answer for when the pull request last changed. The baseline is when it
-    /// changed as read, else the first answer. A later one that differs reads the pull request again, unless that would drop
-    /// something the user is in the middle of (a diff limited to some commits, a reply or new
-    /// comment box open, a comment being sent): then the header says it changed, and it is
-    /// read once that ends, or on Refresh.
-    pub fn polled(&mut self, at: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// changed as read, else the first answer. A later one that differs, or another state of its
+    /// checks, reads the pull request again, unless that would drop something the user is in the
+    /// middle of (a diff limited to some commits, a reply or new comment box open, a comment
+    /// being sent): then the header says it changed, and it is read once that ends, or on
+    /// Refresh. Whether it can be merged shows at once.
+    pub fn polled(
+        &mut self,
+        status: github::PullStatus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = status.updated_at;
+        let mut checks_changed = false;
+        if let Some(pull) = self.pull.as_mut() {
+            checks_changed = pull.checks_state != status.checks_state;
+            if pull.merge_state != status.merge_state {
+                pull.merge_state = status.merge_state;
+                cx.notify();
+            }
+        }
         let Some(seen) = self.pr.updated_seen.replace(at.clone()) else {
             return;
         };
-        if seen == at {
+        if seen == at && !checks_changed {
             return;
         }
         if self.sending {
@@ -1048,6 +1073,7 @@ impl DiffView {
         let (actions, actions_panel) = (self.actions_button(cx), self.actions_panel(cx));
         let conversation = self.conversation_button(pull, cx);
         let reviews = self.review_chips(pull, cx);
+        let merge = self.merge_chip(pull, cx);
         let (threads_button, arrows) =
             (self.threads_button(pull, cx), self.comment_arrows(pull, cx));
         let theme = cx.theme();
@@ -1172,6 +1198,7 @@ impl DiffView {
                             .child(state),
                     )
                     .children(reviews)
+                    .children(merge)
                     .child(
                         h_flex()
                             .flex_1()

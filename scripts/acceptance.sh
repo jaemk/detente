@@ -207,7 +207,7 @@ scenario_pull() {
     labels: [{name: "bug", color: "d73a4a"}, {name: "needs review", color: "0e8a16"}],
     reviewers: [{name: "reviewer", state: "changes_requested"}, {name: "ann (Ann Lee)", state: "approved"},
       {name: "core", state: null}],
-    checks_state: "failure",
+    checks_state: "failure", merge_state: "conflicts", merge_methods: ["rebase", "squash"],
     checks: [{name: "test", state: "failure", url: null}, {name: "lint", state: "success", url: null}],
     timeline: [
       {at: "2026-12-01T00:00:00Z", actor: "someone", kind: "commit", oid: $head, headline: "fix f3 and f20, add new"},
@@ -222,7 +222,7 @@ scenario_pull() {
   r=$(gui send '{"command":"get_layout"}')
   check "the pull request diffs from the merge base" "$r" \
     ".views[0].base == \"$fork\" and .views[0].rev == \"$head\""
-  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer' before the number, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
+  shot overview "header: 'open #7 Fix f3 and f20, add new', with an 'open' chip, a green chip with a check, an avatar, and 'ann', and a red one with a cross, an avatar, and 'reviewer', then a red 'conflicts' chip with a warning sign before the number, then under it 'someone', chips 'fix' -> 'main', '2 files +5 -2', and on the right icon buttons (threads '2/3' with up and down arrows, conversation '5' shown as selected, refresh, GitHub) and a filled Review; the diff starts right under the header; the side panel on the right has tabs Conversation (selected) and Activity, and the conversation leads with a Description card (bold and a list) above Checks; NOTES.md not listed; over the file list '1 / 2 viewed' and a bar a bit over half filled; lib.rs (src) with a yellow comment icon and 2, +2 -2, and a green check, new.rs (src) +3 with a dot for changed since viewed; Viewed with a green check at the right of the diff's heading; on the ruler right of the rows a yellow dot by the first change and a grey one by the second; right under new line 12 ('x * 3'), the 'line 12' thread (reviewer, then someone); the cursor outlines the removed old line 12"
   gui click 775 440
   sleep 0.5
   shot thread "clicking the thread put the cursor on the added line 'x * 3' (status 'line 12 added', the number green; row outlined), and the thread is outlined and filled: a 'line 12' heading, each comment under an avatar, bold name, and muted date (2026-11-30, 2026-12-01), a rule between them, and Reply and Resolve with icons"
@@ -277,6 +277,9 @@ scenario_pull() {
   gui click 865 168
   sleep 0.5
   shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
+  gui click 1045 168
+  sleep 0.5
+  shot actions "the header's Actions opened a row under it: 'It conflicts with main: resolve the conflicts to merge it.' in grey, then Rebase and merge and Squash and merge (both greyed out, no Merge commit), Close, Check out fix, and Cancel"
 }
 
 # The pull request list on keys: offline it lists the recently viewed, which gui.sh keeps in
