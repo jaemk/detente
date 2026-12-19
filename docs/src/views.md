@@ -60,6 +60,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 - `alt-w` (or the whitespace button over the diff) leaves out lines that differ only in whitespace, as `git diff -w` does.
 - Unchanged rows more than 3 rows from a change are folded. A fold names the declaration its rows end in; click it to open it, or use its arrows to show 20 rows at a time next to a change.
 - Select rows by clicking or dragging over their line numbers, with `shift-down` and `shift-up`, or with `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line. The line numbers of every selected row are filled.
+- Right-click a row to comment on it, copy it, or open it in a code view or on GitHub, and an identifier to go to its definition or find its references. In the selection, the menu is for all of it.
 - The `+` beside a row's line number comments on the selection, or on that row: for the agent in a local diff, on GitHub in a pull request.
 - `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files, and in a pull request `f6` and `shift-f6` through unresolved comments. The arrows over the diff step through changes too, around which one the cursor is in.
 - `secondary-f` finds text in the shown file, filling each match. `enter` or `f3` goes to the next, `shift-enter` or `shift-f3` to the previous; in vim mode, `/`, `n`, and `N`. The search ignores case unless it has an uppercase letter.
