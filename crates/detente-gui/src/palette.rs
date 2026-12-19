@@ -324,6 +324,9 @@ impl Workspace {
             .then(|| div().px_2().py_1().text_color(muted).child(palette.empty));
         let panel = v_flex()
             .id("palette")
+            .debug_selector(|| "palette".into())
+            // Clicks and scrolling stay in it, not reaching the view under it.
+            .occlude()
             .key_context(PICKER_CONTEXT)
             .w(width)
             .max_h(px(420.))

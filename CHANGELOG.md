@@ -36,6 +36,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A shown pull request is read again when its checks' combined state changes, not only when it was updated. `Client::pull_status` takes the place of `Client::pull_updated_at`, and also gives the checks' state and whether the pull request can be merged.
 - Started outside a repository (e.g. from its icon), detente opens a window on a welcome page, in place of a blank one with git's error. The page has Open Folder and Open File buttons, the recent repositories, Settings, and Documentation, and stays under the notice when something cannot be opened. The `start` command's `path` is optional, `detente_gui::run` takes an optional path, and `Start::Welcome` takes the place of `Start::Message` and `Home`.
 
+### Fixed
+
+- A click in the command palette, or in the pickers of fonts and colors, no longer also moves the cursor of the view under it.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added

@@ -417,6 +417,7 @@ fn sequences_and_the_leader_bind_keys(cx: &mut TestAppContext) {
 fn the_look_is_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContext) {
     use detente_gui::appearance::SetSetting;
     use detente_gui::instance::Instance;
+    use detente_gui::workspace::View;
     use gpui::VisualTestContext;
     cx.update(detente_gui::init);
     let dir = repo();
@@ -476,8 +477,19 @@ fn the_look_is_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContex
     vcx.dispatch_action(detente_gui::ChooseTheme);
     let system = ("System (default)".to_owned(), Some("in use".to_owned()));
     assert_eq!(highlighted(vcx), system);
-    vcx.simulate_keystrokes("down down enter");
+    // A click on the last row, dark, is the picker's alone: the view under it is as it was.
+    let cursor = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| match workspace.read(cx).active_view() {
+            Some(View::Code(v)) => v.read(cx).editor.read(cx).cursor_position(),
+            _ => panic!("a code view"),
+        })
+    };
+    let before = cursor(vcx);
+    let picker = vcx.debug_bounds("palette").unwrap();
+    let dark = gpui::point(picker.center().x, picker.bottom() - gpui::px(16.));
+    vcx.simulate_click(dark, gpui::Modifiers::none());
     vcx.run_until_parked();
+    assert_eq!(cursor(vcx), before);
     assert_eq!(
         vcx.update(|_, cx| Theme::global(cx).mode),
         ThemeMode::Dark,
