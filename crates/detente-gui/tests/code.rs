@@ -1023,7 +1023,7 @@ fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestA
     assert_eq!(text(&view, cx), "// new\nfn main() {\n    helper();\n}\n");
     view.read_with(cx, |v, cx| {
         assert!(!v.modified(cx));
-        assert_eq!(v.status, "main.rs changed on disk; reloaded");
+        assert_eq!(v.status, "changed on disk; reloaded");
         assert_eq!(
             v.editor.read(cx).cursor_position().line,
             1,
@@ -1047,10 +1047,7 @@ fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestA
     view.update_in(cx, |v, window, cx| assert!(!v.check_disk(window, cx)));
     assert_eq!(text(&view, cx), edited);
     view.update_in(cx, |v, window, cx| {
-        assert_eq!(
-            v.status,
-            "main.rs changed on disk; your unsaved edits are kept"
-        );
+        assert_eq!(v.status, "changed on disk; your unsaved edits are kept");
         v.status.clear();
         assert!(!v.check_disk(window, cx));
         assert_eq!(v.status, "", "not said again");
@@ -1080,10 +1077,7 @@ fn saving_over_a_change_on_disk_takes_a_second_save(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs\n");
     view.read_with(cx, |v, cx| {
         assert!(v.modified(cx));
-        assert_eq!(
-            v.status,
-            "main.rs changed on disk; save again to overwrite it"
-        );
+        assert_eq!(v.status, "changed on disk; save again to overwrite it");
     });
 
     // A further change is asked about again.

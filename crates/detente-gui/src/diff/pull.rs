@@ -557,7 +557,8 @@ impl DiffView {
                 if let Some(file) = file.filter(|f| f.viewed == now) {
                     file.viewed = was;
                 }
-                this.pr.sync_error = Some(format!("{shown}: {error}"));
+                let mark = if viewed { "viewed" } else { "not viewed" };
+                this.pr.sync_error = Some(format!("could not mark the file {mark}: {error}"));
                 cx.notify();
             });
         })

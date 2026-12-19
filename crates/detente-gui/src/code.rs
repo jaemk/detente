@@ -2531,10 +2531,7 @@ impl CodeView {
             && self.overwrite.as_ref() != Some(&disk)
         {
             self.overwrite = Some(disk);
-            self.status = format!(
-                "{} changed on disk; save again to overwrite it",
-                path.display()
-            );
+            self.status = "changed on disk; save again to overwrite it".into();
             return;
         }
         match std::fs::write(&file, &text) {
@@ -2555,7 +2552,7 @@ impl CodeView {
                 self.saved = text;
                 self.status = format!("saved {}", path.display());
             }
-            Err(error) => self.status = format!("could not save {}: {error}", path.display()),
+            Err(error) => self.status = format!("could not save: {error}"),
         }
     }
 
@@ -2584,10 +2581,7 @@ impl CodeView {
         }
         if self.modified(cx) {
             if self.stale.as_ref() != Some(&disk) {
-                self.status = format!(
-                    "{} changed on disk; your unsaved edits are kept",
-                    path.display()
-                );
+                self.status = "changed on disk; your unsaved edits are kept".into();
                 self.stale = Some(disk);
                 cx.notify();
             }
@@ -2605,7 +2599,7 @@ impl CodeView {
         self.vim_text_replaced();
         self.lsp_synced = false;
         self.decorate(cx);
-        self.status = format!("{} changed on disk; reloaded", path.display());
+        self.status = "changed on disk; reloaded".into();
         cx.notify();
         true
     }

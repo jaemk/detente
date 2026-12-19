@@ -410,12 +410,13 @@ impl Settings {
         Ok(settings)
     }
 
-    /// Reads the settings file at `path`; the defaults when there is none.
+    /// Reads the settings file at `path`; the defaults when there is none. An error does not
+    /// name the file.
     pub fn load(path: &Path) -> Result<Settings, String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Settings::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Ok(text) => Settings::parse(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
-            Err(e) => Err(format!("{}: {e}", path.display())),
+            Err(e) => Err(e.to_string()),
         }
     }
 }
@@ -732,6 +733,7 @@ mod tests {
         assert_eq!(Settings::load(&path).unwrap().theme, ThemeChoice::Light);
         std::fs::write(&path, "theme = ").unwrap();
         let error = Settings::load(&path).unwrap_err();
-        assert!(error.starts_with(&path.display().to_string()), "{error}");
+        assert!(error.contains("line 1"), "{error}");
+        assert!(!error.contains("config.toml"), "{error}");
     }
 }

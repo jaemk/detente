@@ -25,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `open_pr` reads the changed files and the first diff off the UI thread.
 - The button that adds a reaction to a comment shows a smiley in place of a `+`.
 - Rows of the pull request and issue list say how long ago each was updated. With no pull request to list, the Yours tab says so once, with a button to All pull requests.
+- Errors shown in the app leave out the file's path: GitHub refusing a viewed mark, settings that cannot be read, a diff that cannot be shown, and a file that cannot be saved or changed on disk. `Settings::load` no longer puts the path in its error.
 - The whitespace button over a diff shows a pilcrow.
 - A pull request's checks leave out those a later run of the same workflow has again, such as the cancelled ones of an earlier push.
 

@@ -137,7 +137,7 @@ pub fn load(path: PathBuf, cx: &mut App) {
     let modified = modified(&path);
     let loaded = Settings::load(&path);
     let state = cx.default_global::<AppSettings>();
-    state.path = Some(path);
+    state.path = Some(path.clone());
     state.modified = modified;
     match loaded {
         Ok(settings) => {
@@ -145,8 +145,8 @@ pub fn load(path: PathBuf, cx: &mut App) {
             set(settings, cx);
         }
         Err(error) => {
-            log::error!("settings not read: {error}");
-            state.file_error = Some(error);
+            log::error!("settings not read: {}: {error}", path.display());
+            state.file_error = Some(format!("the settings cannot be read: {error}"));
         }
     }
 }
