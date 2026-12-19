@@ -55,6 +55,8 @@ down = ""            # removes the bindings of this key in this context
 
 ![A diff in the dark theme](images/dark.png)
 
+View > Theme... chooses the system's theme, light, or dark, and View > Syntax Colors... the syntax colors of the theme shown. A choice applies at once and is written to the settings file, whose comments and other settings stay as they are.
+
 `theme = "system"` follows each window's appearance and switches when it changes. `[colors.light]` and `[colors.dark]` override theme colors and, under `.syntax`, syntax colors by token kind. A value that is not a color, or a token kind that does not exist, is an error like an unknown key.
 
 `syntax_scheme` picks the syntax colors of a built-in scheme for that theme, and `.syntax` colors apply over it:
@@ -67,7 +69,7 @@ down = ""            # removes the bindings of this key in this context
 
 ## Fonts
 
-View > Code Font... and Window Font... list the installed fonts (type to filter them, e.g. `mono`), and Code Font Size... and Window Font Size... the sizes. A choice applies at once and is written to the settings file, whose comments and other settings stay as they are. Or set them in the file:
+View > Code Font... and Window Font... list the installed fonts (type to filter them, e.g. `mono`), and Code Font Size... and Window Font Size... the sizes. A choice is written to the settings file, as a theme is. Or set them in the file:
 
 ```toml
 [font]

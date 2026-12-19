@@ -3789,6 +3789,16 @@ impl Render for Workspace {
                     this.compare_with(window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::ChooseTheme, window, cx| {
+                    this.choose_theme(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ChooseSyntaxColors, window, cx| {
+                    this.choose_syntax_scheme(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::ChooseCodeFont, window, cx| {
                 this.choose_font(true, window, cx)
             }))
@@ -3807,11 +3817,13 @@ impl Render for Workspace {
                     this.choose_font_size(false, window, cx)
                 }),
             )
-            .on_action(cx.listener(|this, set: &crate::fonts::SetFont, _, cx| {
-                if let Err(error) = crate::settings::set_font(&set.choice, cx) {
-                    this.tell(format!("could not set the font: {error}"), cx);
-                }
-            }))
+            .on_action(
+                cx.listener(|this, set: &crate::appearance::SetSetting, _, cx| {
+                    if let Err(error) = crate::settings::choose(&set.choice, cx) {
+                        this.tell(format!("could not change the setting: {error}"), cx);
+                    }
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::FileHistory, window, cx| {
                     this.file_history(window, cx)

@@ -493,40 +493,107 @@ pub fn start_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// A font setting chosen in the app (WORKSP-11).
+/// A setting chosen in the app (WORKSP-11).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FontChoice {
+pub enum Choice {
+    Theme(ThemeChoice),
+    /// [`Palette::syntax_scheme`] of the dark theme, else of the light one.
+    SyntaxScheme {
+        dark: bool,
+        name: String,
+    },
+    /// [`Font::family`].
     Family(String),
+    /// [`Font::size`].
     Size(u16),
+    /// [`Font::code_family`].
     CodeFamily(String),
+    /// [`Font::code_size`].
     CodeSize(u16),
+}
+
+/// `text` with the sample's commented `theme` line in effect, so a theme is written there and
+/// not above the file's first comment. `None` without one, or when the theme is set already.
+fn theme_line(text: &str) -> Option<String> {
+    let line = text.lines().find(|line| line.starts_with("# theme = "))?;
+    let set = text.replacen(line, line.strip_prefix("# ")?, 1);
+    Settings::parse(&set).is_ok().then_some(set)
+}
+
+/// The table of `file` at `path`, e.g. `[colors.dark]`, made when there is none.
+fn table_at<'a>(
+    file: &'a mut toml_edit::DocumentMut,
+    path: &[&str],
+) -> Result<&'a mut dyn toml_edit::TableLike, String> {
+    let mut at = file.as_item_mut();
+    for (i, name) in path.iter().enumerate() {
+        let inline = at.is_inline_table();
+        // Only the last one's header is written.
+        let outer = i + 1 < path.len();
+        at = (at.as_table_like_mut().ok_or("a setting is not a table")?)
+            .entry(name)
+            .or_insert_with(|| {
+                if inline {
+                    return toml_edit::value(toml_edit::InlineTable::new());
+                }
+                let mut table = toml_edit::Table::new();
+                table.set_implicit(outer);
+                toml_edit::Item::Table(table)
+            });
+    }
+    at.as_table_like_mut()
+        .ok_or_else(|| format!("{} is not a table", path.join(".")))
 }
 
 /// Writes `choice` to the settings file at `path`, starting one when there is none
 /// ([`start_file`]). The rest of the file stays as it is, comments included. A file whose
 /// settings cannot be read is left alone.
-pub fn set_font(path: &Path, choice: &FontChoice) -> Result<(), String> {
+pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
     start_file(path).map_err(|e| e.to_string())?;
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let unread = |e: String| format!("the settings cannot be read: {e}");
     Settings::parse(&text).map_err(unread)?;
+    if let (Choice::Theme(_), Some(set)) = (choice, theme_line(&text)) {
+        text = set;
+    }
     let mut file: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e: toml_edit::TomlError| unread(e.to_string()))?;
-    let (key, mut value) = match choice {
-        FontChoice::Family(family) => ("family", toml_edit::Value::from(family)),
-        FontChoice::Size(size) => ("size", i64::from(*size).into()),
-        FontChoice::CodeFamily(family) => ("code_family", family.into()),
-        FontChoice::CodeSize(size) => ("code_size", i64::from(*size).into()),
+    let font: &[&str] = &["font"];
+    let (table, key, mut value): (&[&str], _, toml_edit::Value) = match choice {
+        Choice::Theme(theme) => {
+            let name = match theme {
+                ThemeChoice::System => "system",
+                ThemeChoice::Light => "light",
+                ThemeChoice::Dark => "dark",
+            };
+            (&[], "theme", name.into())
+        }
+        Choice::SyntaxScheme { dark, name } => {
+            let theme: &[&str] = match dark {
+                true => &["colors", "dark"],
+                false => &["colors", "light"],
+            };
+            (theme, "syntax_scheme", name.into())
+        }
+        Choice::Family(family) => (font, "family", family.into()),
+        Choice::Size(size) => (font, "size", i64::from(*size).into()),
+        Choice::CodeFamily(family) => (font, "code_family", family.into()),
+        Choice::CodeSize(size) => (font, "code_size", i64::from(*size).into()),
     };
-    let font = (file.entry("font").or_insert_with(toml_edit::table))
-        .as_table_like_mut()
-        .ok_or("font is not a table")?;
-    // A comment after the value stays.
-    if let Some(old) = font.get(key).and_then(toml_edit::Item::as_value) {
-        *value.decor_mut() = old.decor().clone();
+    let table = table_at(&mut file, table)?;
+    // Changed in place, so the comments over the key and after its value stay.
+    match table.get_mut(key) {
+        Some(item) => {
+            if let Some(old) = item.as_value() {
+                *value.decor_mut() = old.decor().clone();
+            }
+            *item = toml_edit::Item::Value(value);
+        }
+        None => {
+            table.insert(key, toml_edit::Item::Value(value));
+        }
     }
-    font.insert(key, toml_edit::Item::Value(value));
     let text = file.to_string();
     Settings::parse(&text)?;
     std::fs::write(path, text).map_err(|e| e.to_string())
@@ -541,7 +608,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("new").join("config.toml");
         // No file yet: the sample, with the choice in its table.
-        set_font(&path, &FontChoice::CodeFamily("Fira \"Code\"".into())).unwrap();
+        write_choice(&path, &Choice::CodeFamily("Fira \"Code\"".into())).unwrap();
         let font = Settings::load(&path).unwrap().font;
         assert_eq!(font.code_family, "Fira \"Code\"");
         let text = std::fs::read_to_string(&path).unwrap();
@@ -549,28 +616,82 @@ mod tests {
             assert!(text.lines().any(|l| l == line), "{line}");
         }
 
-        let before = "# mine\nvim = true\n\n[font]\ncode_size = 12 # small\n\n[diff]\n";
+        let before =
+            "# mine\nvim = true\n\n[font]\n# for the laptop\ncode_size = 12 # small\n\n[diff]\n";
         std::fs::write(&path, before).unwrap();
-        set_font(&path, &FontChoice::CodeSize(15)).unwrap();
-        set_font(&path, &FontChoice::Family("Inter".into())).unwrap();
+        write_choice(&path, &Choice::CodeSize(15)).unwrap();
+        write_choice(&path, &Choice::Family("Inter".into())).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "# mine\nvim = true\n\n[font]\ncode_size = 15 # small\nfamily = \"Inter\"\n\n[diff]\n"
+            "# mine\nvim = true\n\n[font]\n# for the laptop\ncode_size = 15 # small\n\
+             family = \"Inter\"\n\n[diff]\n"
         );
 
         std::fs::write(&path, "vim = true\n").unwrap();
-        set_font(&path, &FontChoice::Size(16)).unwrap();
+        write_choice(&path, &Choice::Size(16)).unwrap();
         let settings = Settings::load(&path).unwrap();
         assert!(settings.vim);
         assert_eq!(settings.font.size, 16);
 
         // Neither a size out of bounds nor a file that does not parse is written.
-        assert!(set_font(&path, &FontChoice::Size(100)).is_err());
+        assert!(write_choice(&path, &Choice::Size(100)).is_err());
         assert_eq!(Settings::load(&path).unwrap().font.size, 16);
         std::fs::write(&path, "vim = \n").unwrap();
-        let error = set_font(&path, &FontChoice::Size(14)).unwrap_err();
+        let error = write_choice(&path, &Choice::Size(14)).unwrap_err();
         assert!(error.starts_with("the settings cannot be read"), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "vim = \n");
+    }
+
+    #[test]
+    fn a_chosen_theme_and_syntax_scheme_are_written_in_their_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let scheme = |dark, name: &str| Choice::SyntaxScheme {
+            dark,
+            name: name.into(),
+        };
+        let written = |before: &str, choices: &[Choice]| {
+            std::fs::write(&path, before).unwrap();
+            for choice in choices {
+                write_choice(&path, choice).unwrap();
+            }
+            std::fs::read_to_string(&path).unwrap()
+        };
+        let dark = Choice::Theme(ThemeChoice::Dark);
+        assert_eq!(
+            written("vim = true\n", &[dark.clone(), scheme(true, "nord")]),
+            "vim = true\ntheme = \"dark\"\n\n[colors.dark]\nsyntax_scheme = \"nord\"\n"
+        );
+        assert_eq!(
+            written(
+                "theme = \"light\" # day\n[colors]\ndark = { error = \"#f00\" }\n",
+                &[dark, scheme(true, "nord"), scheme(false, "one-light")]
+            ),
+            "theme = \"dark\" # day\n[colors]\ndark = { error = \"#f00\" , syntax_scheme = \"nord\" }\n\n\
+             [colors.light]\nsyntax_scheme = \"one-light\"\n"
+        );
+        // In a file started from the sample, the theme is set where the sample has it.
+        let light = Choice::Theme(ThemeChoice::Light);
+        assert_eq!(
+            written(SAMPLE, &[Choice::Theme(ThemeChoice::Dark), light]),
+            SAMPLE.replace("# theme = \"system\"", "theme = \"light\"")
+        );
+        // Tables given in other ways take it too.
+        for before in [
+            "colors = { light = { error = \"#f00\" } }\n",
+            "colors.light.error = \"#f00\"\n",
+            "[colors.dark.syntax]\nkeyword = \"#f00\"\n",
+            SAMPLE,
+        ] {
+            written(before, &[scheme(true, "nord"), scheme(true, "dracula")]);
+            let colors = Settings::load(&path).unwrap().colors;
+            assert_eq!(
+                colors.dark.syntax_scheme.as_deref(),
+                Some("dracula"),
+                "{before}"
+            );
+        }
+        assert!(write_choice(&path, &scheme(true, "nordd")).is_err());
     }
 
     #[test]

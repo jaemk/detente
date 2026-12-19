@@ -12,6 +12,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod activity;
+pub mod appearance;
 pub mod assets;
 pub mod chrome;
 pub mod code;
@@ -19,7 +20,6 @@ pub mod conflicts;
 pub mod diff;
 pub mod findings;
 pub mod follow;
-pub mod fonts;
 pub mod guard;
 pub mod highlights;
 pub mod instance;
@@ -316,6 +316,11 @@ actions!(
         /// Open the settings file in the system's editor, first writing one with every option
         /// commented out when there is none (WORKSP-12).
         OpenSettings,
+        /// Choose the light or dark theme, or the system's, and keep it in the settings file
+        /// (WORKSP-11).
+        ChooseTheme,
+        /// Choose the syntax colors of the theme shown, and keep them in the settings file.
+        ChooseSyntaxColors,
         /// Choose the code's font from those installed, and keep it in the settings file
         /// (WORKSP-11).
         ChooseCodeFont,
@@ -943,6 +948,8 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Zoom Out", ZoomOut),
                 MenuItem::action("Actual Size", ResetZoom),
                 MenuItem::separator(),
+                MenuItem::action("Theme...", ChooseTheme),
+                MenuItem::action("Syntax Colors...", ChooseSyntaxColors),
                 MenuItem::action("Code Font...", ChooseCodeFont),
                 MenuItem::action("Code Font Size...", ChooseCodeFontSize),
                 MenuItem::action("Window Font...", ChooseWindowFont),
