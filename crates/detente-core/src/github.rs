@@ -1186,8 +1186,8 @@ fn side(side: Side) -> &'static str {
     }
 }
 
-/// Fields a pull request is read without when the token may not read them.
-const UNREADABLE: &[&str] = &["requestedReviewer"];
+/// Fields a pull request is read without when the token may not read them, or a field in them.
+const UNREADABLE: &[&str] = &["requestedReviewer", "checkSuite"];
 
 const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body createdAt url state \
      viewerCanUpdate viewerCanDelete \
@@ -1335,7 +1335,8 @@ impl Client {
     }
 
     /// Pull request `number` of `repository`, with every changed file and review thread.
-    /// Requested reviewers the token cannot read (a team, without `read:org`) are left out.
+    /// Requested reviewers the token cannot read (a team, without `read:org`) are left out, as
+    /// are checks a later run has again (all are kept when the token cannot read runs).
     pub fn pull_request(
         &mut self,
         repository: &Repository,
@@ -1345,7 +1346,7 @@ impl Client {
         let mut pull: Option<PullRequest> = None;
         let mut threads = Value::Null;
         let mut events = Value::Null;
-        let mut more_checks = None;
+        let (mut checks, mut more_checks) = (Vec::new(), None);
         loop {
             let data = self.graphql_skipping(
                 &pull_query(),
@@ -1375,6 +1376,7 @@ impl Client {
                 None => {
                     let mut first = overview(repository, node)?;
                     first.files = page;
+                    (first.checks_state, checks) = timeline::checks(node);
                     more_checks = timeline::more_checks(node)
                         .map(|(oid, after)| (oid.clone(), after.clone()));
                     threads = node["reviewThreads"].clone();
@@ -1398,7 +1400,7 @@ impl Client {
         }
         let mut pull = pull.ok_or_else(|| format!("no pull request {repository}#{number}"))?;
         while let Some((oid, after)) = more_checks.take() {
-            let data = self.graphql(
+            let data = self.graphql_skipping(
                 &checks_query(),
                 json!({
                     "owner": repository.owner,
@@ -1406,14 +1408,16 @@ impl Client {
                     "oid": oid,
                     "after": after,
                 }),
+                UNREADABLE,
             )?;
             let contexts = &data["repository"]["object"]["statusCheckRollup"]["contexts"];
-            pull.checks.extend(timeline::check_page(contexts));
+            checks.extend(contexts["nodes"].as_array().into_iter().flatten().cloned());
             let info = &contexts["pageInfo"];
             if info["hasNextPage"].as_bool() == Some(true) {
                 more_checks = Some((oid, info["endCursor"].clone()));
             }
         }
+        pull.checks = timeline::latest_checks(&checks);
         loop {
             for node in threads["nodes"].as_array().into_iter().flatten() {
                 let mut thread = review_thread(node)?;
@@ -2111,8 +2115,8 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         reviewed_oid: None,
         labels: timeline::labels(node),
         reviewers: timeline::reviewers(node),
-        checks_state: timeline::checks(node).0,
-        checks: timeline::checks(node).1,
+        checks_state: None,
+        checks: Vec::new(),
         timeline: Vec::new(),
         updated_at: node["updatedAt"].as_str().map(str::to_owned),
     })
@@ -2933,10 +2937,21 @@ mod tests {
             json!({"data": {"node": {"comments": {
                 "pageInfo": {"hasNextPage": next.is_some(), "endCursor": next}, "nodes": nodes}}}})
         };
+        // A check on one page that a later run has again on the next, and a run the token may not
+        // read.
+        let of_run = |id: u64| {
+            let mut check = check("c");
+            check["checkSuite"] = json!({"workflowRun": {
+                "databaseId": id, "event": "push", "workflow": {"name": "ci"}}});
+            check
+        };
+        let mut refused = object(vec![of_run(2)], None);
+        refused["errors"] = json!([{"message": "Resource not accessible", "path": ["repository",
+            "object", "statusCheckRollup", "contexts", "nodes", 1, "checkSuite", "workflowRun"]}]);
         let pages = vec![
             first,
-            object(vec![check("b")], Some("k2")),
-            object(vec![check("c")], None),
+            object(vec![check("b"), of_run(1)], Some("k2")),
+            refused,
             comments(vec![comment("C2")], Some("m2")),
             comments(vec![comment("C3")], None),
         ];
@@ -2958,6 +2973,43 @@ mod tests {
         assert_eq!(sent[3]["variables"]["after"], "m1");
         assert_eq!(sent[4]["variables"]["after"], "m2");
         assert_eq!(sent.len(), 5);
+    }
+
+    #[test]
+    fn checks_a_later_run_has_again_are_left_out() {
+        let check = |name: &str, conclusion: &str, run: Value| {
+            json!({"__typename": "CheckRun", "name": name, "conclusion": conclusion,
+                "status": "COMPLETED", "detailsUrl": null, "checkSuite": {"workflowRun": run}})
+        };
+        let run = |id: u64, workflow: &str, event: &str| json!({"databaseId": id, "event": event, "workflow": {"name": workflow}});
+        let contexts = [
+            check("test", "CANCELLED", run(1, "ci", "pull_request")),
+            check("lint", "SUCCESS", run(1, "ci", "pull_request")),
+            check("test", "SUCCESS", run(2, "ci", "pull_request")),
+            // Two of a name in one run, as a matrix can have.
+            check("test", "FAILURE", run(2, "ci", "pull_request")),
+            check("test", "SKIPPED", run(1, "ci", "push")),
+            check("test", "NEUTRAL", run(1, "docs", "pull_request")),
+            // Of another app than Actions, or a run the token cannot read.
+            check("test", "TIMED_OUT", Value::Null),
+            check("test", "STALE", Value::Null),
+        ];
+        let checks = timeline::latest_checks(&contexts);
+        let states: Vec<(&str, &str)> = (checks.iter())
+            .map(|c| (c.name.as_str(), c.state.as_str()))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("lint", "success"),
+                ("test", "success"),
+                ("test", "failure"),
+                ("test", "skipped"),
+                ("test", "neutral"),
+                ("test", "timed_out"),
+                ("test", "stale"),
+            ]
+        );
     }
 
     #[test]
