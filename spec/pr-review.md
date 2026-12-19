@@ -130,14 +130,19 @@ Progress (files and lines viewed) is shown.
 Built: the diff view's file list with each file's added and removed lines (`git diff --numstat`;
 an untracked file's lines), an icon of the file's kind colored by its change (added, modified,
 deleted, renamed), its directory after its name, and a viewed circle (a check once viewed, shown
-under the mouse until then); a dot marks files changed since they were viewed. Over the list of
+under the mouse until then); a dot marks files changed since they were viewed, and a comment icon
+gives the number of the file's unresolved threads, or of its resolved ones, muted, when none are
+(`DiffView::file_threads`). Over the list of
 a pull request's files, the files viewed of the files listed, the lines viewed as a bar, and
 icon toggles for Unviewed and the directory tree. A box over the list filters it, ignoring case, by words that must all match: `*.ext` by
 extension, `!word` excluding, anything else a substring of the path, and for
 a pull request Unviewed leaves out viewed files; F8 and shift-F8, and F7 and shift-F7 past a
 file's ends, step through the files listed (`crates/detente-gui/tests/diff.rs`). Checking a file, or alt-v on the shown one, marks it viewed (or
 unviewed) at once and then on GitHub in the background; when GitHub refuses, the file goes back
-and the header shows why (`crates/detente-gui/tests/pulls.rs`). Files marked `linguist-generated`
+and the header shows why (`crates/detente-gui/tests/pulls.rs`). Viewed in the diff's heading, or
+alt-shift-v (MarkViewedAndNext), marks the shown file and goes to the next listed one not viewed,
+around the list's end; on a viewed file the button takes the mark back
+(`DiffView::mark_viewed_and_next`). Files marked `linguist-generated`
 or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`/`.min.css`, and
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
 placeholder until Show diff; F7 passes over their changes. So do large files: over 5,000 changed
@@ -158,7 +163,8 @@ Built: the review threads are read with the pull request (`detente_core::github:
 side, lines, resolved, outdated, and the first 100 comments of each). The shown file's threads
 show under the last line each is on (outdated ones after the last line), each with its lines,
 its comments as Markdown under each author's avatar, name, and date, and chips for resolved,
-outdated, and pending comments. The thread at the cursor is
+outdated, and pending comments. The ruler beside the rows marks each thread at its first row,
+yellow or, resolved, muted, and clicking a mark goes to it (`DiffView::thread_marks`). The thread at the cursor is
 outlined, and clicking one goes to its first line. Each thread has Resolve (or Unresolve),
 which changes it at once and then on GitHub, going back with the error shown when GitHub
 refuses, and Reply, which opens a box under its comments: Reply now posts the reply right away

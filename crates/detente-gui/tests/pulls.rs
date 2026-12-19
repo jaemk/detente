@@ -343,6 +343,19 @@ fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
         ],
         "each thread is under its last line, outdated ones at the end"
     );
+    // The ruler marks those with a row, and the list counts the file's, outdated ones too.
+    let marks = vcx.update(|_, cx| diff.read(cx).thread_marks());
+    assert_eq!(marks, [(0, 3, true), (1, 0, false)]);
+    let counts = vcx.update(|_, cx| {
+        ["a.rs", "b.rs", "c.rs"].map(|path| diff.read(cx).file_threads(Path::new(path)))
+    });
+    assert_eq!(counts, [(2, 1), (1, 0), (0, 0)]);
+    assert!(vcx.debug_bounds("file-comments-1").is_some());
+    let mark = vcx.debug_bounds("thread-mark-0").unwrap().center();
+    vcx.simulate_click(mark, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let at = vcx.update(|_, cx| diff.read(cx).cursor_row());
+    assert_eq!(at, Some(Row::Added { new: 1 }), "clicking one goes to it");
 
     let row = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).cursor_row());
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_thread(3, window, cx)));
@@ -554,6 +567,61 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
             (false, &json!({"pull": "PR_12", "path": "b.rs"})),
         ]
     );
+}
+
+#[gpui::test]
+fn marking_a_file_viewed_goes_to_the_next_one_not_viewed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            Ok(Client::new(Box::new(|_| Ok(json!({"data": {}})))))
+        })));
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    // a.rs is viewed, b.rs changed since it was.
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull(&base_tip, &head, "Fix")),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let viewed = ["a.rs", "b.rs"].map(|p| d.viewed(Path::new(p)) == Some(Viewed::Viewed));
+            (d.path().display().to_string(), viewed, d.notice.clone())
+        })
+    };
+    let click = |vcx: &mut VisualTestContext| {
+        let button = vcx.debug_bounds("file-viewed").unwrap().center();
+        vcx.simulate_click(button, gpui::Modifiers::none());
+    };
+    // On a viewed file the button takes the mark back, and stays.
+    click(vcx);
+    assert_eq!(state(vcx), ("a.rs".into(), [false, false], None));
+    click(vcx);
+    assert_eq!(state(vcx), ("b.rs".into(), [true, false], None));
+    // From the last file around to the first, also when the list leaves out those viewed.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pr.unviewed_only = true;
+            d.set_viewed(Path::new("a.rs"), false, cx)
+        })
+    })
+    .unwrap();
+    vcx.simulate_keystrokes("alt-shift-v");
+    assert_eq!(state(vcx), ("a.rs".into(), [false, true], None));
+    vcx.simulate_keystrokes("alt-shift-v");
+    let done = Some("no other file left to view".into());
+    assert_eq!(state(vcx), ("a.rs".into(), [true, true], done));
 }
 
 #[gpui::test]
