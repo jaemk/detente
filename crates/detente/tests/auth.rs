@@ -75,7 +75,7 @@ fn a_broken_settings_file_is_said_before_reaching_github() {
         .env("DBUS_SESSION_BUS_ADDRESS", dir.path().join("no-bus"))
         .assert()
         .code(2)
-        .stderr(contains("config.toml"));
+        .stderr(contains("the settings cannot be read"));
 }
 
 #[test]

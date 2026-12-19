@@ -119,7 +119,9 @@ fn the_settings_file_is_read_again_when_it_changes(cx: &mut TestAppContext) {
     write(&path, "theme = \"purple\"\n", 2000);
     assert!(cx.update(settings::reload));
     let error = cx.update(|cx| cx.global::<settings::AppSettings>().error());
-    assert!(error.unwrap().contains("purple"));
+    let error = error.unwrap();
+    assert!(error.contains("purple"), "{error}");
+    assert!(!error.contains("config.toml"), "{error}");
     assert_eq!(
         cx.update(|cx| settings::settings(cx)).theme,
         ThemeChoice::Dark,

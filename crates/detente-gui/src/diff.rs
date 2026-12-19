@@ -516,11 +516,10 @@ pub fn compute(
     };
     match (old, new) {
         // Not an empty side: text git does not find binary can still not be UTF-8.
-        (Err(error), _) | (_, Err(error)) if error.message == NOT_TEXT => Err(format!(
-            "{}: not UTF-8 text, diff not shown",
-            path.display()
-        )),
-        (Err(_), Err(error)) => Err(format!("{}: {error}", path.display())),
+        (Err(error), _) | (_, Err(error)) if error.message == NOT_TEXT => {
+            Err("not UTF-8 text, diff not shown".into())
+        }
+        (Err(_), Err(error)) => Err(error.to_string()),
         (old, new) => {
             let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
             if how.limit && old.len().max(new.len()) > LARGE_BYTES {

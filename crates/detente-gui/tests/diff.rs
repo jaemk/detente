@@ -1117,11 +1117,7 @@ fn binary_and_non_utf8_files_are_not_diffed_as_text(cx: &mut TestAppContext) {
     // Text git diffs but that is not UTF-8 is an error, not an empty side.
     assert_eq!(
         show(vcx, "latin1.txt", None),
-        (
-            None,
-            Some("latin1.txt: not UTF-8 text, diff not shown".into()),
-            0
-        )
+        (None, Some("not UTF-8 text, diff not shown".into()), 0)
     );
 }
 

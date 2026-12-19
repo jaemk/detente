@@ -542,7 +542,7 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
         state(vcx),
         (
             [Viewed::Unviewed, Viewed::Dismissed],
-            Some("b.rs: no".into())
+            Some("could not mark the file viewed: no".into())
         )
     );
     let refused =

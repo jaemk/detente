@@ -597,12 +597,14 @@ fn auth(action: Auth) -> ExitCode {
     use detente_core::github;
     use detente_core::settings::{Settings, TokenSource};
 
-    let settings = match detente_core::settings::path().map(|path| Settings::load(&path)) {
-        Some(Ok(settings)) => settings,
-        Some(Err(error)) => {
-            eprintln!("error: {error}");
-            return ExitCode::from(2);
-        }
+    let settings = match detente_core::settings::path() {
+        Some(path) => match Settings::load(&path) {
+            Ok(settings) => settings,
+            Err(error) => {
+                eprintln!("error: {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        },
         None => Settings::default(),
     };
     let source = |source: TokenSource| match source {

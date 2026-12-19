@@ -605,7 +605,8 @@ fn named_pull(dir: &std::path::Path, arg: &str) -> Result<(Repo, String, Reposit
 /// settings file that can't be read is an error, not the default source: it may name another.
 pub fn token() -> Result<String, String> {
     let settings = match crate::settings::path() {
-        Some(path) => crate::settings::Settings::load(&path)?,
+        Some(path) => crate::settings::Settings::load(&path)
+            .map_err(|e| format!("the settings cannot be read (see `detente config path`): {e}"))?,
         None => crate::settings::Settings::default(),
     };
     find_token(&settings.github, from_gh, env, keychain_token).map(|(token, _)| token)
