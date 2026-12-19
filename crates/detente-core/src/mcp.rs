@@ -761,6 +761,7 @@ impl<'a> Server<'a> {
             "head": pull.head_oid,
             "state": pull.checks_state,
             "checks": pull.checks,
+            "merge_state": pull.merge_state,
         }))
     }
 
@@ -1476,7 +1477,7 @@ pub fn tools() -> Value {
     let get_checks = json!({
         "name": "get_checks",
         "title": "Read a pull request's checks",
-        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details. Opens nothing.",
+        "description": "Read the checks and commit statuses of a pull request's head commit: the combined state (success, failure, pending, ...) and each check's name, state, and URL of its details. Also whether an open one can be merged (`merge_state`): clean, unstable (checks that are not required fail or have not finished), behind (it needs the base branch's commits first), blocked (a required review or check is missing), conflicts, or unknown while GitHub works it out; ask again for that. Opens nothing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2834,7 +2835,7 @@ mod tests {
             "id": "PR_2", "number": 2, "title": "Fix", "body": "", "url": "u", "state": "OPEN",
             "isDraft": false, "author": {"login": "me"}, "baseRefName": "main",
             "headRefName": "fix", "baseRefOid": "b", "headRefOid": "h",
-            "additions": 1, "deletions": 1,
+            "additions": 1, "deletions": 1, "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
             "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
                 "contexts": {"nodes": [{"__typename": "CheckRun", "name": "test",
@@ -2887,7 +2888,7 @@ mod tests {
         let checks = call(&mut server, 4, "get_checks", json!({"pull": "#2"}));
         assert_eq!(
             checks["structuredContent"],
-            json!({"number": 2, "head": "h", "state": "failure",
+            json!({"number": 2, "head": "h", "state": "failure", "merge_state": "blocked",
                    "checks": [{"name": "test", "state": "failure", "url": "d"}]})
         );
         assert!(sent.borrow().is_empty(), "nothing is opened");

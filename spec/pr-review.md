@@ -80,16 +80,23 @@ reads it and fetches its commits again off the UI thread, then shows it in place
 shown file, whether the conversation is open, the reply box when its thread remains, and the
 threads open in the conversation panel; a failure shows in the header and leaves the view as it was
 (`DiffView::refresh_pull`, `DiffView::update_pull`, `crates/detente-gui/tests/pulls.rs`).
-While its window is in use, a shown pull request is asked every minute when it last changed
-(`Client::pull_updated_at`, a small query); when that moves, it is read again as Refresh does,
+While its window is in use, a shown pull request is asked every minute when it last changed, its
+checks' combined state, and whether it can be merged (`Client::pull_status`, a small query; once
+more 4 s after a read when GitHub was still working out the last). Whether it can be merged shows
+at once; when either of the others moves, it is read again as Refresh does,
 unless the diff is limited to some commits, a reply or new comment box is open, or a comment is
 being sent, when the header says it changed and it is read once that ends, or on Refresh
 (`DiffView::polled`).
 
 The header's Actions opens a row under it with what the pull request's state allows: Squash
-and merge, Merge commit, and Rebase and merge for an open one that is not a draft, each asking
-to confirm (`Confirm: ...` or Not yet) and expecting the head shown, so it fails if the branch
-has moved (`Client::merge`); Ready for review for a draft (`Client::ready_for_review`); Close
+and merge, Merge commit, and Rebase and merge for an open one that is not a draft, those its
+repository allows (`PullRequest::merge_methods`), the one the user merged by last first, each
+asking to confirm (`Confirm: ...` or Not yet) and expecting the head shown, so it fails if the
+branch has moved (`Client::merge`). Over it a line says what GitHub says of merging
+(`PullRequest::merge_state`): conflicts with the base, which disable the merge buttons; a branch
+behind the base; a required review or check missing; checks that are not required failing or
+running; or that it is still being worked out. The first three also show as a chip beside the
+header's state (conflicts, behind, blocked), which opens the row. The row also has Ready for review for a draft (`Client::ready_for_review`); Close
 for an open one and Reopen for a closed one (`Client::set_open`); and Check out (REVIEW-8).
 Each change is sent off the UI thread, then the pull request is read again and the notice says
 what was done; when GitHub refuses, the error shows and the row stays open

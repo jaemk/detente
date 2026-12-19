@@ -984,6 +984,13 @@ pub struct PullRequest {
     /// When it last changed on GitHub, as read with it: what later checks compare against.
     #[serde(default)]
     pub updated_at: Option<String>,
+    /// Whether it can be merged; `None` unless it is open.
+    #[serde(default)]
+    pub merge_state: Option<MergeState>,
+    /// The ways its repository allows merging, the one the viewer used last first; empty when
+    /// they were not read.
+    #[serde(default)]
+    pub merge_methods: Vec<MergeMethod>,
 }
 
 impl PullRequest {
@@ -1016,6 +1023,8 @@ impl PullRequest {
             checks: Vec::new(),
             timeline: Vec::new(),
             updated_at: None,
+            merge_state: None,
+            merge_methods: Vec::new(),
         }
     }
 }
@@ -1139,6 +1148,71 @@ impl MergeMethod {
     }
 }
 
+/// Whether an open pull request can be merged, as GitHub last worked it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeState {
+    /// GitHub is still working it out.
+    Unknown,
+    /// Nothing stands in the way.
+    Clean,
+    /// It can be merged, though checks that are not required fail or have not finished.
+    Unstable,
+    /// The base branch has commits the head branch must have first.
+    Behind,
+    /// A required review or check is missing, or another rule forbids it.
+    Blocked,
+    /// It conflicts with the base branch.
+    Conflicts,
+}
+
+/// What can change on a pull request without its being read again, from a small query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullStatus {
+    /// When it last changed (RFC 3339): a new comment, review, push, or label moves it.
+    pub updated_at: String,
+    /// [`PullRequest::checks_state`], which changes without `updated_at`.
+    pub checks_state: Option<String>,
+    /// [`PullRequest::merge_state`], which changes without `updated_at`.
+    pub merge_state: Option<MergeState>,
+}
+
+/// The fields [`merge_state`] reads.
+const MERGE_FIELDS: &str = "state mergeable mergeStateStatus";
+
+/// Whether the pull request of `node` can be merged; `None` unless it is open.
+fn merge_state(node: &Value) -> Option<MergeState> {
+    if node["state"] != "OPEN" {
+        return None;
+    }
+    if node["mergeable"] == "CONFLICTING" {
+        return Some(MergeState::Conflicts);
+    }
+    Some(match node["mergeStateStatus"].as_str()? {
+        "DIRTY" => MergeState::Conflicts,
+        "CLEAN" | "HAS_HOOKS" => MergeState::Clean,
+        "UNSTABLE" => MergeState::Unstable,
+        "BEHIND" => MergeState::Behind,
+        "BLOCKED" => MergeState::Blocked,
+        _ => MergeState::Unknown,
+    })
+}
+
+/// The ways the repository of `node` allows merging, the one the viewer used last first.
+fn merge_methods(node: &Value) -> Vec<MergeMethod> {
+    let mut methods: Vec<MergeMethod> = [
+        ("squashMergeAllowed", MergeMethod::Squash),
+        ("mergeCommitAllowed", MergeMethod::Merge),
+        ("rebaseMergeAllowed", MergeMethod::Rebase),
+    ]
+    .into_iter()
+    .filter(|(allowed, _)| node[allowed] == true)
+    .map(|(_, method)| method)
+    .collect();
+    methods.sort_by_key(|method| node["viewerDefaultMergeMethod"] != method.graphql());
+    methods
+}
+
 /// Which kind of comment an id is, for the mutations that differ by kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentKind {
@@ -1246,8 +1320,9 @@ fn pull_query() -> String {
         "query($owner: String!, $name: String!, $number: Int!, $after: String, $threads: Boolean!,
   $timelineAfter: String) {{
   repository(owner: $owner, name: $name) {{
+    squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
     pullRequest(number: $number) {{
-      id number title body url state isDraft updatedAt
+      id number title body url isDraft updatedAt {MERGE_FIELDS}
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
       headRepository {{ nameWithOwner }}
@@ -1377,6 +1452,7 @@ impl Client {
                 None => {
                     let mut first = overview(repository, node)?;
                     first.files = page;
+                    first.merge_methods = merge_methods(&data["repository"]);
                     (first.checks_state, checks) = timeline::checks(node);
                     more_checks = timeline::more_checks(node)
                         .map(|(oid, after)| (oid.clone(), after.clone()));
@@ -1739,18 +1815,23 @@ impl Client {
         Ok(issue)
     }
 
-    /// When the pull request with node id `pull` last changed (RFC 3339): a new comment,
-    /// review, push, or label moves it. A small query, to tell whether to read the pull
-    /// request again.
-    pub fn pull_updated_at(&mut self, pull: &str) -> Result<String, String> {
-        let data = self.graphql(
-            "query($id: ID!) { node(id: $id) { ... on PullRequest { updatedAt } } }",
-            json!({ "id": pull }),
-        )?;
-        data["node"]["updatedAt"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "no pull request".into())
+    /// When the pull request with node id `pull` last changed, its checks' state, and whether it
+    /// can be merged. A small query, to tell whether to read the pull request again.
+    pub fn pull_status(&mut self, pull: &str) -> Result<PullStatus, String> {
+        let query = format!(
+            "query($id: ID!) {{ node(id: $id) {{ ... on PullRequest {{ updatedAt {MERGE_FIELDS} \
+             commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }} }} }} }}"
+        );
+        let data = self.graphql(&query, json!({ "id": pull }))?;
+        let node = &data["node"];
+        Ok(PullStatus {
+            updated_at: node["updatedAt"]
+                .as_str()
+                .ok_or("no pull request")?
+                .to_owned(),
+            checks_state: timeline::checks(node).0,
+            merge_state: merge_state(node),
+        })
     }
 
     /// Marks file `path` of the pull request with node id `pull` viewed, or not.
@@ -2120,6 +2201,8 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         checks: Vec::new(),
         timeline: Vec::new(),
         updated_at: node["updatedAt"].as_str().map(str::to_owned),
+        merge_state: merge_state(node),
+        merge_methods: Vec::new(),
     })
 }
 
@@ -2605,22 +2688,60 @@ mod tests {
     }
 
     #[test]
-    fn the_time_a_pull_request_changed_is_read() {
+    fn the_status_of_a_pull_request_is_read() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let pages = vec![
-            json!({"data": {"node": {"updatedAt": "2026-12-11T10:00:00Z"}}}),
+            json!({"data": {"node": {"updatedAt": "2026-12-11T10:00:00Z", "state": "OPEN",
+                "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}}}),
             json!({"data": {"node": null}}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         assert_eq!(
-            client.pull_updated_at("PR_1"),
-            Ok("2026-12-11T10:00:00Z".into())
+            client.pull_status("PR_1"),
+            Ok(PullStatus {
+                updated_at: "2026-12-11T10:00:00Z".into(),
+                checks_state: Some("pending".into()),
+                merge_state: Some(MergeState::Blocked),
+            })
         );
-        assert_eq!(
-            client.pull_updated_at("PR_1"),
-            Err("no pull request".into())
-        );
+        assert_eq!(client.pull_status("PR_1"), Err("no pull request".into()));
         assert_eq!(sent.lock().unwrap()[0]["variables"]["id"], "PR_1");
+    }
+
+    #[test]
+    fn whether_and_how_a_pull_request_can_be_merged_is_read() {
+        let state = |state: &str, mergeable: &str, status: &str| {
+            merge_state(
+                &json!({"state": state, "mergeable": mergeable, "mergeStateStatus": status}),
+            )
+        };
+        for (mergeable, status, read) in [
+            ("UNKNOWN", "UNKNOWN", MergeState::Unknown),
+            ("MERGEABLE", "CLEAN", MergeState::Clean),
+            ("MERGEABLE", "HAS_HOOKS", MergeState::Clean),
+            ("MERGEABLE", "UNSTABLE", MergeState::Unstable),
+            ("MERGEABLE", "BEHIND", MergeState::Behind),
+            ("MERGEABLE", "BLOCKED", MergeState::Blocked),
+            ("CONFLICTING", "BLOCKED", MergeState::Conflicts),
+            ("UNKNOWN", "DIRTY", MergeState::Conflicts),
+            ("MERGEABLE", "SOMETHING_NEW", MergeState::Unknown),
+        ] {
+            assert_eq!(state("OPEN", mergeable, status), Some(read), "{status}");
+        }
+        assert_eq!(state("MERGED", "UNKNOWN", "UNKNOWN"), None);
+        assert_eq!(merge_state(&json!({"state": "OPEN"})), None, "not read");
+
+        let methods = |squash: bool, last: &str| {
+            merge_methods(
+                &json!({"squashMergeAllowed": squash, "mergeCommitAllowed": true,
+                "rebaseMergeAllowed": true, "viewerDefaultMergeMethod": last}),
+            )
+        };
+        use MergeMethod::*;
+        assert_eq!(methods(true, "REBASE"), [Rebase, Squash, Merge]);
+        assert_eq!(methods(false, "SQUASH"), [Merge, Rebase]);
+        assert_eq!(merge_methods(&json!({})), [], "not read");
     }
 
     #[test]
@@ -3622,6 +3743,8 @@ mod tests {
             checks: Vec::new(),
             timeline: Vec::new(),
             updated_at: None,
+            merge_state: None,
+            merge_methods: Vec::new(),
         }
     }
 

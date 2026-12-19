@@ -57,6 +57,9 @@ pub use tree::ListRow;
 
 /// How often a pull request in a window in use is checked for a change on GitHub.
 const PULL_POLL: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long after it is read a pull request is checked again when GitHub was still working out
+/// whether it can be merged.
+const MERGE_POLL: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// Rows the page keys move.
 const PAGE: usize = 20;

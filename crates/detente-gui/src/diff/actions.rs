@@ -2,10 +2,10 @@
 //! it, marking a draft ready for review, requesting a review again, and checking its branch out
 //! in the work tree (REVIEW-8).
 
-use detente_core::github::{MergeMethod, PullRequest, PullState};
+use detente_core::github::{MergeMethod, MergeState, PullRequest, PullState};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::{Disableable, Selectable, Sizable, h_flex};
+use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use super::DiffView;
@@ -50,6 +50,38 @@ fn merge_label(method: MergeMethod) -> &'static str {
         MergeMethod::Squash => "Squash and merge",
         MergeMethod::Rebase => "Rebase and merge",
     }
+}
+
+/// What GitHub says of merging `pull` when something stands in the way: a word for the header
+/// (`None` when it can be merged anyway) and why. A draft is blocked by being one, which its state
+/// says.
+fn merge_note(pull: &PullRequest) -> Option<(Option<&'static str>, String)> {
+    let base = &pull.base_ref;
+    Some(match pull.merge_state? {
+        MergeState::Conflicts => (
+            Some("conflicts"),
+            format!("It conflicts with {base}: resolve the conflicts to merge it."),
+        ),
+        MergeState::Behind => (
+            Some("behind"),
+            format!("The branch must have {base}'s latest commits before it can be merged."),
+        ),
+        MergeState::Blocked if pull.draft => return None,
+        MergeState::Blocked => (
+            Some("blocked"),
+            "Merging is blocked: a required review or check is missing, or a rule forbids it."
+                .into(),
+        ),
+        MergeState::Unstable => (
+            None,
+            "Checks that are not required failed or have not finished.".into(),
+        ),
+        MergeState::Unknown => (
+            None,
+            "GitHub is working out whether it can be merged.".into(),
+        ),
+        MergeState::Clean => return None,
+    })
 }
 
 /// The branch `pull` is checked out as: its head branch's name, after the owner of the fork it
@@ -221,6 +253,44 @@ impl DiffView {
         Ok(())
     }
 
+    /// The header's chip saying what stands in the way of merging `pull`, which opens the
+    /// actions panel.
+    pub(super) fn merge_chip(
+        &self,
+        pull: &PullRequest,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (Some(word), why) = merge_note(pull)? else {
+            return None;
+        };
+        let theme = cx.theme();
+        let color = match pull.merge_state {
+            Some(MergeState::Conflicts) => theme.red,
+            _ => theme.warning,
+        };
+        Some(
+            h_flex()
+                .id("merge-state")
+                .debug_selector(move || format!("merge-{word}"))
+                .flex_none()
+                .gap_1()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded_full()
+                .bg(color.opacity(0.15))
+                .text_color(color)
+                .text_xs()
+                .cursor_pointer()
+                .child(Icon::from(IconName::TriangleAlert).xsmall())
+                .child(word)
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(why.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.show_actions(true, cx)))
+                .into_any_element(),
+        )
+    }
+
     /// The header's Actions button, opening the actions panel.
     pub(super) fn actions_button(&self, cx: &mut Context<Self>) -> Button {
         let open = self.pr.actions_open;
@@ -249,7 +319,15 @@ impl DiffView {
                     this.report(result, cx);
                 }))
         };
-        let merge = (pull.state == PullState::Open && !pull.draft).then(|| match self.pr.merging {
+        // GitHub refuses a merge with conflicts from anyone; what else blocks one can be passed
+        // over by some.
+        let conflicts = pull.merge_state == Some(MergeState::Conflicts);
+        let methods = match pull.merge_methods.as_slice() {
+            [] => &[MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase],
+            methods => methods,
+        };
+        let merging = self.pr.merging.filter(|_| !conflicts);
+        let merge = (pull.state == PullState::Open && !pull.draft).then(|| match merging {
             Some(method) => h_flex()
                 .gap_2()
                 .items_center()
@@ -269,21 +347,18 @@ impl DiffView {
                         .label("Not yet")
                         .on_click(cx.listener(|this, _, _, cx| this.ask_merge(None, cx))),
                 ),
-            None => h_flex().gap_2().children(
-                [MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, method)| {
-                        let button = Button::new(("merge", i))
-                            .small()
-                            .label(merge_label(method))
-                            .disabled(acting)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.ask_merge(Some(method), cx);
-                            }));
-                        if i == 0 { button.primary() } else { button }
-                    }),
-            ),
+            None => h_flex()
+                .gap_2()
+                .children(methods.iter().copied().enumerate().map(|(i, method)| {
+                    let button = Button::new(("merge", i))
+                        .small()
+                        .label(merge_label(method))
+                        .disabled(acting || conflicts)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ask_merge(Some(method), cx);
+                        }));
+                    if i == 0 { button.primary() } else { button }
+                })),
         });
         let state = match (pull.state, pull.draft) {
             (PullState::Open, true) => {
@@ -310,19 +385,31 @@ impl DiffView {
             .small()
             .label("Cancel")
             .on_click(cx.listener(|this, _, _, cx| this.show_actions(false, cx)));
+        let note = merge_note(pull).map(|(_, why)| {
+            div()
+                .debug_selector(|| "merge-note".into())
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(why)
+        });
         Some(
-            h_flex()
-                .flex_wrap()
-                .gap_2()
+            v_flex()
+                .gap_1()
                 .px_3()
                 .pb_2()
                 .max_w(px(900.))
-                .items_center()
-                .children(merge)
-                .children(state)
-                .children(close)
-                .child(checkout)
-                .child(div().child(cancel))
+                .children(note)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .children(merge)
+                        .children(state)
+                        .children(close)
+                        .child(checkout)
+                        .child(div().child(cancel)),
+                )
                 .into_any_element(),
         )
     }

@@ -9,7 +9,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - In a diff, a `+` beside the line numbers of the row under the mouse, and of a selection's last row, opens the new comment box on the selection, or on that row. Clicking or dragging over line numbers selects whole rows, and the numbers of every row a selection touches are filled.
-
+- The pull request header says when something stands in the way of merging: conflicts, behind, or blocked; Actions says why, and offers only the ways of merging the repository allows, the one the user merged by last first. `get_checks` returns `merge_state`. `PullRequest` carries `merge_state` and `merge_methods`.
 - `f6` and `shift-f6` (`] t` and `[ t` in vim mode, Go > Next Comment), or the arrows by the pull request header's thread count, go to the next and previous unresolved comment, across files.
 - The pull request header says who approved and who requested changes, beside the state, and the pull request lists (`detente review` and `list_pull_requests` too) say how many did. `PullSummary` and `Item` carry `reviews`. An approval stands when its reviewer only comments after it.
 - A diff's heading has arrows to the previous and next change, and says which one the cursor is in.
@@ -29,7 +29,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Errors shown in the app leave out the file's path: GitHub refusing a viewed mark, settings that cannot be read, a diff that cannot be shown, and a file that cannot be saved or changed on disk. `Settings::load` no longer puts the path in its error.
 - The whitespace button over a diff shows a pilcrow.
 - A pull request's checks leave out those a later run of the same workflow has again, such as the cancelled ones of an earlier push.
-
+- A shown pull request is read again when its checks' combined state changes, not only when it was updated. `Client::pull_status` takes the place of `Client::pull_updated_at`, and also gives the checks' state and whether the pull request can be merged.
 - Started outside a repository (e.g. from its icon), detente opens a window on a welcome page, in place of a blank one with git's error. The page has Open Folder and Open File buttons, the recent repositories, Settings, and Documentation, and stays under the notice when something cannot be opened. The `start` command's `path` is optional, `detente_gui::run` takes an optional path, and `Start::Welcome` takes the place of `Start::Message` and `Home`.
 
 ## [0.10.0] - 2026-12-18

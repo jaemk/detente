@@ -32,7 +32,9 @@ Point at a row and click the `+` beside its line number to comment on it. To com
 
 The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit.
 
-The header's Actions opens a row with Squash and merge, Merge commit, and Rebase and merge (each asks to confirm, and fails if the branch moved since it was read), Ready for review for a draft, Close or Reopen, and Check out, which switches the work tree to the pull request's branch at its head. In the conversation, a check opens its run and logs in the browser, and a reviewer who reviewed has a button to request their review again.
+The header says when something stands in the way of merging: conflicts with the base, behind (the branch needs the base's latest commits first), or blocked (a required review or check is missing). Click it, or Actions, for why.
+
+The header's Actions opens a row with Squash and merge, Merge commit, and Rebase and merge, those the repository allows (each asks to confirm, and fails if the branch moved since it was read), Ready for review for a draft, Close or Reopen, and Check out, which switches the work tree to the pull request's branch at its head. In the conversation, a check opens its run and logs in the browser, and a reviewer who reviewed has a button to request their review again.
 
 ## Incremental review
 

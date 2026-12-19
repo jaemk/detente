@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, Event, MergeMethod, NewThread, PullFile, PullRequest, PullState, Reaction, Repository,
-    ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
+    Client, Event, MergeMethod, MergeState, NewThread, PullFile, PullRequest, PullState,
+    PullStatus, Reaction, Repository, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side,
+    TimelineItem, Viewed,
 };
 use detente_gui::diff::{GitHub, Item, PullAction, new_thread, shown_body};
 use detente_gui::instance::Instance;
@@ -83,6 +84,8 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         checks: Vec::new(),
         timeline: Vec::new(),
         updated_at: None,
+        merge_state: None,
+        merge_methods: Vec::new(),
     }
 }
 
@@ -1163,6 +1166,56 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub has worked out that it conflicts when it is asked again.
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(|| {
+            Ok(Client::new(Box::new(|_: Value| {
+                Ok(json!({"data": {"node": {"updatedAt": "T1", "state": "OPEN",
+                    "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}}}))
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.updated_at = Some("T1".into());
+    pull.merge_state = Some(MergeState::Unknown);
+    pull.merge_methods = vec![MergeMethod::Rebase];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).pull.as_ref().unwrap().merge_state)
+    };
+    assert!(vcx.debug_bounds("merge-conflicts").is_none());
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx), Some(MergeState::Conflicts));
+    let chip = vcx.debug_bounds("merge-conflicts").unwrap();
+
+    // It opens the actions, which say why.
+    vcx.simulate_click(chip.center(), gpui::Modifiers::none());
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.actions_open));
+    assert!(vcx.debug_bounds("merge-note").is_some());
+}
+
+#[gpui::test]
 fn agents_read_reply_to_and_resolve_threads(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub refuses changes to thread T_bad, starts review PRR_1, and answers replies with
@@ -1335,8 +1388,13 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let status = |at: &str| PullStatus {
+        updated_at: at.into(),
+        checks_state: None,
+        merge_state: None,
+    };
     let polled = |vcx: &mut VisualTestContext, at: &str| {
-        vcx.update(|window, cx| diff.update(cx, |d, cx| d.polled(at.into(), window, cx)));
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.polled(status(at), window, cx)));
         vcx.run_until_parked();
         vcx.update(|_, cx| {
             let d = diff.read(cx);
@@ -1347,6 +1405,25 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     // The first answer is the baseline, and an unchanged one does nothing.
     assert_eq!(polled(vcx, "T1"), (None, None));
     assert_eq!(polled(vcx, "T1"), (None, None));
+    // Whether it can be merged shows without reading it again; its checks' state reads it.
+    let mut blocked = status("T1");
+    blocked.merge_state = Some(MergeState::Blocked);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.polled(blocked.clone(), window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("merge-blocked").is_some());
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone()),
+        None
+    );
+    blocked.checks_state = Some("success".into());
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.polled(blocked, window, cx)));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            let error = d.pr.sync_error.take().unwrap();
+            assert!(error.starts_with("could not refresh"), "{error}");
+        })
+    });
     // A change reads the pull request again.
     let (error, notice) = polled(vcx, "T2");
     assert!(error.unwrap().starts_with("could not refresh"));
@@ -1443,7 +1520,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
             let file = pull.files.iter().find(|f| f.path == "a.rs").unwrap();
             let viewed = file.viewed == detente_core::github::Viewed::Viewed;
             d.set_viewed(Path::new("a.rs"), !viewed, cx).unwrap();
-            d.polled("T9".into(), window, cx);
+            d.polled(status("T9"), window, cx);
             assert!(d.pr.held && !d.pr.refreshing, "held while the write runs");
         })
     });
