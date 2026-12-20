@@ -63,6 +63,22 @@ fn main() -> Result<(), String> {
         ("reopen", client.set_open(missing, true)),
         ("ready_for_review", client.ready_for_review(missing)),
         ("request_review", client.request_review(missing, missing)),
+        (
+            "update_branch",
+            client.update_branch(missing, "0000000000000000000000000000000000000000"),
+        ),
+        ("delete_ref", client.delete_ref(missing)),
+        (
+            "enable_auto_merge",
+            client.enable_auto_merge(
+                missing,
+                MergeMethod::Squash,
+                "0000000000000000000000000000000000000000",
+                Some(("probe", "probe")),
+            ),
+        ),
+        ("disable_auto_merge", client.disable_auto_merge(missing)),
+        ("convert_to_draft", client.convert_to_draft(missing)),
     ];
     for (name, result) in results {
         println!("{name}: {result:?}");
