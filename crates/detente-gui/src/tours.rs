@@ -144,6 +144,10 @@ impl Workspace {
         }
         *synced = reaction.clone();
         let reaction = reaction.clone();
+        // Removed from the list since the tour began.
+        if !self.findings.iter().any(|f| f.id == finding) {
+            return;
+        }
         let status = match reaction.verdict {
             Some(Verdict::Agree) => Triage::Accepted,
             Some(Verdict::Dismiss) => Triage::Dismissed,

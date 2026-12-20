@@ -941,6 +941,17 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 findings: vec![finding],
             })
         }
+        Command::RemoveFindings { ids } => {
+            let target = window(request.target, false, cx)?;
+            target
+                .workspace
+                .update(cx, |ws, cx| ws.remove_findings(&ids, cx))?;
+            let ws = target.workspace.read(cx);
+            Ok(Outcome::Findings {
+                window: ws.id,
+                findings: ws.finding_states(cx),
+            })
+        }
         Command::ListFindings => {
             let target = window(request.target, false, cx)?;
             let ws = target.workspace.read(cx);

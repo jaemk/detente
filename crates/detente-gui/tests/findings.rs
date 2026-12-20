@@ -284,6 +284,67 @@ fn findings_are_chosen_and_sent_to_the_agent_to_fix(cx: &mut TestAppContext) {
         "{note}"
     );
     assert!(!note.contains("finding 3"), "{note}");
+
+    // Those sent are unchosen and marked, and All leaves them.
+    let sent =
+        |vcx: &mut VisualTestContext| -> Vec<bool> { listed(vcx).iter().map(|s| s.sent).collect() };
+    vcx.run_until_parked();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.choose_all(true, cx)));
+    assert_eq!(triage(vcx), [Triage::Open, Triage::Open, Triage::Dismissed]);
+    assert_eq!(sent(vcx), [true, true, false]);
+    // Rewriting the selected one's note, or triaging one, takes the mark off.
+    vcx.update(|window, cx| {
+        let comment = ws.read(cx).finding_comment.clone().unwrap();
+        comment.update(cx, |c, cx| c.set_value("both calls", window, cx));
+        comment.update(cx, |_, cx| cx.notify());
+    });
+    vcx.run_until_parked();
+    assert_eq!(sent(vcx), [false, true, false]);
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(2, Triage::Dismissed, cx).unwrap()));
+    assert_eq!(sent(vcx), [false, false, false]);
+
+    // The dismissed are removed once confirmed.
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let ids =
+        |vcx: &mut VisualTestContext| -> Vec<u64> { listed(vcx).iter().map(|s| s.id).collect() };
+    click(vcx, "remove-dismissed-findings");
+    assert_eq!(ids(vcx), [1, 2, 3], "asked first");
+    click(vcx, "confirm-remove-finding");
+    assert_eq!(ids(vcx), [1]);
+    // The selected one has its own button.
+    click(vcx, "remove-finding");
+    click(vcx, "confirm-remove-finding");
+    assert_eq!(ids(vcx), [0u64; 0]);
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).selected_finding), None);
+
+    // An agent removes them too, all or none, and a tour of them goes on without.
+    let findings = vec![
+        finding(d, Severity::High, "b.rs", 1, false),
+        finding(d, Severity::Low, "b.rs", 2, false),
+    ];
+    run(vcx, Command::AddFindings { findings }).unwrap();
+    run(vcx, Command::TourFindings).unwrap();
+    assert_eq!(
+        run(vcx, Command::RemoveFindings { ids: vec![4, 9] }),
+        Err("no finding 9".into())
+    );
+    assert_eq!(ids(vcx), [4, 5]);
+    run(vcx, Command::RemoveFindings { ids: vec![4] }).unwrap();
+    assert_eq!(ids(vcx), [5]);
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.judge(1, detente_core::command::Verdict::Agree, cx)
+                .unwrap();
+            ws.step_tour(1, window, cx);
+            ws.finish_tour(1, cx).unwrap();
+        })
+    });
+    assert_eq!(triage(vcx), [Triage::Open]);
 }
 
 #[gpui::test]

@@ -489,6 +489,7 @@ impl<'a> Server<'a> {
             "cancel_tour" => self.cancel_tour(args),
             "add_findings" => self.add_findings(args),
             "update_finding" => self.update_finding(args),
+            "remove_findings" => self.remove_findings(args),
             "list_findings" => self
                 .own_window()
                 .and_then(|t| self.send(t, Command::ListFindings))
@@ -1075,6 +1076,18 @@ impl<'a> Server<'a> {
         };
         let target = self.own_window()?;
         let outcome = self.send(target, update)?;
+        to_value(outcome)
+    }
+
+    fn remove_findings(&mut self, args: &Value) -> Result<Value, String> {
+        let ids = (args.get("ids").and_then(Value::as_array))
+            .filter(|ids| !ids.is_empty())
+            .ok_or("remove_findings needs ids")?
+            .iter()
+            .map(|id| id.as_u64().ok_or("ids must be finding ids"))
+            .collect::<Result<_, _>>()?;
+        let target = self.own_window()?;
+        let outcome = self.send(target, Command::RemoveFindings { ids })?;
         to_value(outcome)
     }
 
@@ -1833,12 +1846,24 @@ pub fn tools() -> Value {
         {
             "name": "list_findings",
             "title": "Read the findings",
-            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), or dismissed (not an issue), and comment, the user's note to you about it.",
+            "description": "Read this session's findings with the user's triage: status open, accepted (the user ticked it to act on), or dismissed (not an issue), comment, the user's note to you about it, and sent, set on those the user has asked you to fix.",
             "inputSchema": { "type": "object", "properties": {} },
         },
     ]);
     // In a second list: one is past `json!`'s recursion limit.
     let views = json!([
+        {
+            "name": "remove_findings",
+            "title": "Remove findings",
+            "description": "Remove findings from this session's list, e.g. ones fixed or withdrawn. Returns the findings left. Removes none when an id is not there.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ids": { "type": "array", "items": { "type": "integer" } },
+                },
+                "required": ["ids"],
+            },
+        },
         {
             "name": "focus",
             "title": "Focus a view",
@@ -2264,6 +2289,7 @@ mod tests {
                             status: command::Triage::Open,
                             comment: None,
                             in_review: false,
+                            sent: false,
                         })
                         .collect(),
                 }),
@@ -2486,6 +2512,7 @@ mod tests {
                     | Command::SessionWindow { .. }
                     | Command::EndSession { .. }
                     | Command::CountMessages
+                    | Command::RemoveFindings { .. }
                     | Command::Await { .. },
                 ) => Err("unexpected".into()),
             })
@@ -2582,6 +2609,7 @@ mod tests {
                 "resolve_conflict",
                 "mark_resolved",
                 "step_operation",
+                "remove_findings",
                 "focus",
                 "scroll",
                 "get_visible",

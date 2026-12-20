@@ -494,6 +494,10 @@ pub struct FindingState {
     /// Whether it was added to a pull request's review as a comment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_review: bool,
+    /// Whether the user asked the agent to fix it, and has not changed their triage or note
+    /// since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sent: bool,
 }
 
 /// The user's verdict on a tour step.
@@ -805,6 +809,9 @@ pub enum Command {
     },
     /// Reads the window's findings and their triage.
     ListFindings,
+    /// Removes findings from the window's list, all or, when one is not there, none. Answers
+    /// with those left.
+    RemoveFindings { ids: Vec<u64> },
     /// Highlights `lines` of the file view `view` shows; in a diff view, of the new version of
     /// the file it shows.
     Highlight {

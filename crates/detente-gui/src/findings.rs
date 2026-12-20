@@ -10,7 +10,7 @@ use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, h_flex, v_flex};
 use gpui::component::{Disableable, Sizable};
-use gpui::{AnyElement, App, Context, Entity, Task, Window, div, prelude::*};
+use gpui::{AnyElement, App, ClickEvent, Context, Entity, Task, Window, div, prelude::*};
 
 use crate::diff::DiffView;
 use crate::workspace::{View, Workspace};
@@ -25,6 +25,16 @@ pub struct Found {
     pub comment: Option<String>,
     /// Whether it was added to a pull request's review as a comment.
     pub in_review: bool,
+    /// Whether the user asked the agent to fix it, and has not changed their triage or note
+    /// since.
+    pub sent: bool,
+}
+
+/// What the panel is asking to remove.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Removing {
+    One(u64),
+    Dismissed,
 }
 
 /// The review comment an accepted finding becomes: its title, its body, and the user's comment
@@ -404,7 +414,11 @@ impl Workspace {
                     .auto_grow(2, 6)
                     .placeholder("Note for the agent (and the review)")
             });
-            cx.observe(&comment, |_, _, cx| cx.notify()).detach();
+            cx.observe(&comment, |this, _, cx| {
+                this.unsend_edited(cx);
+                cx.notify();
+            })
+            .detach();
             self.finding_comment = Some(comment);
         }
         let mut added = Vec::new();
@@ -417,6 +431,7 @@ impl Workspace {
                 status: Triage::Open,
                 comment: None,
                 in_review: false,
+                sent: false,
             });
             added.push(id);
         }
@@ -441,8 +456,36 @@ impl Workspace {
                     _ => f.comment.clone(),
                 },
                 in_review: f.in_review,
+                sent: f.sent,
             })
             .collect()
+    }
+
+    /// A sent finding whose note is being rewritten is no longer as the agent has it.
+    fn unsend_edited(&mut self, cx: &App) {
+        let (Some(id), Some(comment)) = (self.selected_finding, &self.finding_comment) else {
+            return;
+        };
+        let text = written(comment, cx);
+        if let Ok(found) = self.found(id)
+            && found.comment != text
+        {
+            found.sent = false;
+        }
+    }
+
+    /// Removes the findings `ids`, all of them or, when one is not there, none.
+    pub fn remove_findings(&mut self, ids: &[u64], cx: &mut Context<Self>) -> Result<(), String> {
+        for &id in ids {
+            self.found(id)?;
+        }
+        if self.selected_finding.is_some_and(|id| ids.contains(&id)) {
+            self.selected_finding = None;
+        }
+        self.findings.retain(|f| !ids.contains(&f.id));
+        self.removing_findings = None;
+        cx.notify();
+        Ok(())
     }
 
     fn found(&mut self, id: u64) -> Result<&mut Found, String> {
@@ -487,6 +530,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.found(id)?;
+        self.removing_findings = None;
         let comment = self.finding_comment.clone().ok_or("no findings")?;
         if let Some(left) = self.selected_finding {
             let text = written(&comment, cx);
@@ -524,6 +568,7 @@ impl Workspace {
         } else {
             status
         };
+        found.sent = false;
         cx.notify();
         Ok(())
     }
@@ -540,6 +585,7 @@ impl Workspace {
         let found = self.found(id)?;
         found.status = status;
         found.comment = comment;
+        found.sent = false;
         if self.selected_finding == Some(id) {
             self.selected_finding = None;
         }
@@ -577,7 +623,8 @@ impl Workspace {
     /// Chooses every finding to act on (accepts it), but those dismissed and those already in a
     /// review; or, when `chosen` is false, chooses none (reopens the accepted ones not in one).
     pub fn choose_all(&mut self, chosen: bool, cx: &mut Context<Self>) {
-        for found in self.findings.iter_mut().filter(|f| !f.in_review) {
+        let choosable = |f: &&mut Found| !f.in_review && !f.sent;
+        for found in self.findings.iter_mut().filter(choosable) {
             match (chosen, found.status) {
                 (true, Triage::Open) => found.status = Triage::Accepted,
                 (false, Triage::Accepted) => found.status = Triage::Open,
@@ -620,6 +667,14 @@ impl Workspace {
             note,
             selection: None,
         });
+        for state in &chosen {
+            if let Ok(found) = self.found(state.id) {
+                found.status = Triage::Open;
+                // The note sent, so the box of the selected one does not read as rewritten.
+                found.comment = state.comment.clone();
+                found.sent = true;
+            }
+        }
         cx.notify();
         Ok(chosen.len())
     }
@@ -629,6 +684,61 @@ impl Workspace {
         if let Some(id) = self.selected_finding {
             let _ = self.triage(id, status, cx);
         }
+    }
+
+    /// A button removing `what`, which asks to be confirmed first.
+    fn remove_button(
+        &self,
+        what: Removing,
+        name: &'static str,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ask = move |to: Option<Removing>| {
+            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.removing_findings = to;
+                cx.notify();
+            }
+        };
+        if self.removing_findings != Some(what) {
+            return Button::new(name)
+                .ghost()
+                .xsmall()
+                .label(label)
+                .debug_selector(move || name.into())
+                .on_click(cx.listener(ask(Some(what))))
+                .into_any_element();
+        }
+        let ids: Vec<u64> = match what {
+            Removing::One(id) => vec![id],
+            Removing::Dismissed => (self.findings.iter())
+                .filter(|f| f.status == Triage::Dismissed)
+                .map(|f| f.id)
+                .collect(),
+        };
+        let confirm = format!("Confirm: remove {}", ids.len());
+        h_flex()
+            .gap_1()
+            .child(
+                Button::new("confirm-remove-finding")
+                    .danger()
+                    .xsmall()
+                    .label(confirm)
+                    .debug_selector(|| "confirm-remove-finding".into())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(error) = this.remove_findings(&ids, cx) {
+                            this.tell(error, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("keep-finding")
+                    .ghost()
+                    .xsmall()
+                    .label("Not yet")
+                    .on_click(cx.listener(ask(None))),
+            )
+            .into_any_element()
     }
 
     /// The panel listing the window's findings, if there are any.
@@ -646,6 +756,16 @@ impl Workspace {
         let order = self.listed();
         let open = order.iter().filter(|f| f.status == Triage::Open).count();
         let chosen = self.chosen(cx).len();
+        let dismissed = order.iter().any(|f| f.status == Triage::Dismissed);
+        let remove_dismissed = dismissed.then(|| {
+            let what = Removing::Dismissed;
+            h_flex().justify_end().child(self.remove_button(
+                what,
+                "remove-dismissed-findings",
+                "Remove all dismissed",
+                cx,
+            ))
+        });
         let rows: Vec<_> = order
             .into_iter()
             .map(|f| {
@@ -659,12 +779,12 @@ impl Workspace {
                 let status = match f.status {
                     Triage::Accepted if f.in_review => Some("in review"),
                     Triage::Dismissed => Some("not an issue"),
-                    _ => None,
+                    _ => f.sent.then_some("sent"),
                 };
                 let chosen = f.status == Triage::Accepted;
                 let choose = Checkbox::new(("choose-finding", id))
                     .checked(chosen)
-                    .disabled(f.in_review)
+                    .disabled(f.in_review || f.sent)
                     .tooltip("Act on this finding: fix it, or add it to the review")
                     .on_click(cx.listener(move |this, _: &bool, _, cx| {
                         if let Err(error) = this.triage(id, Triage::Accepted, cx) {
@@ -747,6 +867,7 @@ impl Workspace {
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_all(false, cx))),
                         ),
                 )
+                .children(remove_dismissed)
                 .children(rows)
                 .when(open > 0 && !touring, |d| {
                     d.child(
@@ -829,7 +950,13 @@ impl Workspace {
                     None,
                 ))
             })
-            .child(h_flex().gap_2().child(dismiss))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(dismiss)
+                    .child(self.remove_button(Removing::One(id), "remove-finding", "Remove", cx)),
+            )
             .children(self.finding_comment.as_ref().map(Textarea::new))
             .into_any_element()
     }
