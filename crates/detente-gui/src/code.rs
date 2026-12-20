@@ -38,8 +38,8 @@ mod symbols;
 use crate::lsp::Ask;
 use crate::picture::{self, Picture};
 use crate::{
-    Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, Save, SelectNext,
-    SelectPrevious,
+    Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, GoToImplementation,
+    GoToTypeDefinition, Save, SelectNext, SelectPrevious, ShowCallers,
 };
 
 /// The URI scheme of locations within the view's revision.
@@ -1071,9 +1071,14 @@ impl CodeView {
         (client, path, editor.text().to_string(), editor.cursor())
     }
 
-    /// Lists the references to the identifier at the cursor in the picker (NAVIGA-2). The
-    /// search runs off the UI thread.
+    /// Lists the references to the identifier at the cursor in the picker (NAVIGA-2).
     pub fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find(Ask::References, window, cx);
+    }
+
+    /// Lists what `ask` finds of the identifier at the cursor in the picker: its references,
+    /// else what only a language server knows of it. The search runs off the UI thread.
+    pub fn find(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self.word_at_cursor(cx) else {
             self.status = "no identifier at the cursor".into();
             return;
@@ -1081,9 +1086,12 @@ impl CodeView {
         let (repo, rev, query) = (self.repo.clone(), self.rev.clone(), name.clone());
         let (client, path, text, offset) = self.at_cursor(cx);
         let found = cx.background_spawn(async move {
-            match crate::lsp::ask(client, Ask::References, &path, &text, offset) {
+            if !ask.searched() {
+                return crate::lsp::ask_server(client, ask, &path, &text, offset);
+            }
+            match crate::lsp::ask(client, ask, &path, &text, offset) {
                 Some(found) => Ok(found),
-                None => repo.references(rev.as_deref(), &query),
+                None => (repo.references(rev.as_deref(), &query)).map_err(|e| e.to_string()),
             }
         });
         self.search_id += 1;
@@ -1111,7 +1119,7 @@ impl CodeView {
                 }
                 match found {
                     Ok(found) if found.is_empty() => {
-                        this.status = format!("no references to {name}");
+                        this.status = format!("no {} {name}", ask.of());
                     }
                     Ok(found) => {
                         let n = found.len();
@@ -1121,10 +1129,10 @@ impl CodeView {
                         }
                         this.found_query = name.clone();
                         this.found_word = true;
-                        this.status = format!("{n} references to {name}");
+                        this.status = format!("{n} {} {name}", ask.of());
                         this.choices_title = this.status.clone();
                     }
-                    Err(error) => this.status = error.to_string(),
+                    Err(error) => this.status = error,
                 }
                 cx.notify();
             });
@@ -3732,6 +3740,15 @@ impl CodeView {
                     |_, window, cx| window.dispatch_action(Box::new(GoForward), cx),
                 )
             })
+            .on_action(cx.listener(|this, _: &GoToImplementation, window, cx| {
+                this.find(Ask::Implementations, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToTypeDefinition, window, cx| {
+                this.find(Ask::TypeDefinitions, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowCallers, window, cx| {
+                this.find(Ask::Callers, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| {
                 this.find_references(window, cx);
                 cx.notify();

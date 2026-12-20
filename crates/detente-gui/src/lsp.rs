@@ -521,10 +521,54 @@ pub fn problem_counts(problems: &[Problem]) -> String {
 }
 
 /// What to ask a server about a symbol.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
     Definitions,
     References,
+    Implementations,
+    TypeDefinitions,
+    Callers,
+}
+
+impl Ask {
+    /// What is found of a name, as in "no callers of x".
+    pub fn of(self) -> &'static str {
+        match self {
+            Ask::Definitions => "definitions of",
+            Ask::References => "references to",
+            Ask::Implementations => "implementations of",
+            Ask::TypeDefinitions => "type definitions of",
+            Ask::Callers => "callers of",
+        }
+    }
+
+    /// What is found, as in "3 callers".
+    pub fn noun(self) -> &'static str {
+        self.of().rsplit_once(' ').map_or("", |(noun, _)| noun)
+    }
+
+    /// Whether the revision is searched by name when no server answers.
+    pub fn searched(self) -> bool {
+        matches!(self, Ask::Definitions | Ask::References)
+    }
+}
+
+/// What `client` answers to `ask`: the places in the work tree, and, for one of the go to
+/// questions, those outside it when it named any.
+fn places(
+    client: &Client,
+    ask: Ask,
+    path: &Path,
+    text: &str,
+    offset: usize,
+) -> Result<(Vec<Location>, Option<Vec<Location>>), String> {
+    match ask {
+        Ask::Definitions => client.definitions_and_outside(path, text, offset, WAIT),
+        Ask::Implementations => client.implementations(path, text, offset, WAIT),
+        Ask::TypeDefinitions => client.type_definitions(path, text, offset, WAIT),
+        Ask::References => (client.references(path, text, offset, WAIT)).map(|f| (f, None)),
+        Ask::Callers => (client.callers(path, text, offset, WAIT)).map(|f| (f, None)),
+    }
 }
 
 /// What `client` answers to `ask` about the symbol at byte `offset` of `path` (holding
@@ -540,11 +584,7 @@ pub fn ask(
     offset: usize,
 ) -> Option<Vec<Location>> {
     let client = client?;
-    let found = match ask {
-        Ask::Definitions => client.definitions_and_outside(path, text, offset, WAIT),
-        Ask::References => (client.references(path, text, offset, WAIT)).map(|f| (f, None)),
-    };
-    match found {
+    match places(&client, ask, path, text, offset) {
         Ok((found, _)) if !found.is_empty() => Some(found),
         Ok((_, outside)) => outside,
         Err(error) => {
@@ -552,6 +592,21 @@ pub fn ask(
             None
         }
     }
+}
+
+/// [`ask`] for what no search finds: with no server, or one that cannot answer, why. Blocks.
+pub fn ask_server(
+    client: Option<Arc<Client>>,
+    ask: Ask,
+    path: &Path,
+    text: &str,
+    offset: usize,
+) -> Result<Vec<Location>, String> {
+    let client = client.ok_or("needs a language server")?;
+    Ok(match places(&client, ask, path, text, offset)? {
+        (found, Some(outside)) if found.is_empty() => outside,
+        (found, _) => found,
+    })
 }
 
 /// How long an agent's question waits for the server, which may have just started.
@@ -687,6 +742,27 @@ fn ask_client(
                 .hover(path, text, offset, AGENT_WAIT)?
                 .map(|hover| hover_markdown(hover.contents))
                 .filter(|text| !text.trim().is_empty()),
+        },
+        SymbolAsk::Implementations => Outcome::Places {
+            places: (client
+                .implementations(path, text, offset, AGENT_WAIT)?
+                .0
+                .into_iter())
+            .map(place)
+            .collect(),
+        },
+        SymbolAsk::TypeDefinition => Outcome::Places {
+            places: (client
+                .type_definitions(path, text, offset, AGENT_WAIT)?
+                .0
+                .into_iter())
+            .map(place)
+            .collect(),
+        },
+        SymbolAsk::Callers => Outcome::Places {
+            places: (client.callers(path, text, offset, AGENT_WAIT)?.into_iter())
+                .map(place)
+                .collect(),
         },
     })
 }

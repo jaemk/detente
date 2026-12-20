@@ -23,7 +23,7 @@ sent again on the new one; one it sent is an error, since the app may have run i
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
 the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1),
 `list_issues`, `get_issue`, `get_checks`, and `get_pull_request` (GitHub reads that open nothing), `draft_pull_request` (AGENT-8), `definition`,
-`references`, `hover`, and `diagnostics` (commands `symbol` and `diagnostics`, answered off the
+`references`, `implementations`, `type_definition`, `callers`, `hover`, and `diagnostics` (commands `symbol` and `diagnostics`, answered off the
 UI thread by `detente_gui::lsp::answer` from the language server the app runs for the file,
 started when it is not running, with a code view's text when one shows the file; a file no view
 shows is closed in its server after; `crates/detente-gui/tests/lsp.rs`), `highlight`, `annotate`, `clear`, `list_highlights`, `layout`,

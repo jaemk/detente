@@ -925,6 +925,7 @@ fn agents_ask_the_server_about_the_text_the_user_sees(cx: &mut TestAppContext) {
     let (dir, _repo) = repo();
     let (servers, started) = fakes(|root, method| match method {
         "textDocument/definition" => json!([place(&root.join("lib.rs"), 0, 7)]),
+        "textDocument/implementation" => json!([place(&root.join("lib.rs"), 0, 7)]),
         "textDocument/hover" => json!({"contents": {"kind": "markdown", "value": "fn helper()"}}),
         "textDocument/didOpen" => json!({
             "method": "textDocument/publishDiagnostics",
@@ -959,6 +960,10 @@ fn agents_ask_the_server_about_the_text_the_user_sees(cx: &mut TestAppContext) {
         received.method("textDocument/definition")[0]["params"]["position"],
         json!({"line": 1, "character": 6})
     );
+    let Ok(Outcome::Places { places }) = run(cx, symbol(SymbolAsk::Implementations)) else {
+        panic!("no places");
+    };
+    assert_eq!(places.len(), 1);
     assert_eq!(
         run(cx, symbol(SymbolAsk::Hover)),
         Ok(Outcome::Hover {
@@ -1104,6 +1109,12 @@ fn work_tree_diffs_ask_the_server_first(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(received.method("textDocument/definition").len(), 1);
+
+    // What no search finds is asked of the server only.
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.find(detente_gui::lsp::Ask::Callers, cx)));
+    vcx.run_until_parked();
+    let status = vcx.update(|_, cx| view.read(cx).status.clone().unwrap_or_default());
+    assert_eq!(status, "no callers of helper in the work tree");
 
     // The problems list, from a diff, says when the server published none.
     vcx.update(|window, cx| {
@@ -1314,6 +1325,56 @@ fn a_missing_server_the_user_dismissed_is_not_offered_again(cx: &mut TestAppCont
     servers.forget_failed(&command);
     vcx.update(|_, cx| detente_gui::lsp::start(&root, Path::new("main.rs"), cx));
     assert!(missing(vcx).is_none());
+}
+
+#[gpui::test]
+fn implementations_types_and_callers_are_listed_and_need_a_server(cx: &mut TestAppContext) {
+    use detente_gui::lsp::Ask;
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, _) = fakes(|root, method| {
+        let lib = place(&root.join("lib.rs"), 0, 7);
+        let item = json!({
+            "name": "main", "kind": 12, "uri": file_uri(&root.join("main.rs")),
+            "range": lib["range"], "selectionRange": lib["range"],
+        });
+        match method {
+            "textDocument/implementation" => json!([lib]),
+            "textDocument/prepareCallHierarchy" => json!([item]),
+            "callHierarchy/incomingCalls" => json!([
+                {"from": item, "fromRanges": [place(&root.join("main.rs"), 1, 4)["range"]]},
+            ]),
+            _ => Value::Null,
+        }
+    });
+    let (view, vcx) = open(cx, &servers, repo.clone(), None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+
+    vcx.simulate_keystrokes("ctrl-f12");
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.choices, [at("lib.rs", 0, 7)]);
+        assert_eq!(v.status, "1 implementations of helper");
+    });
+    vcx.dispatch_action(detente_gui::Cancel);
+    vcx.dispatch_action(detente_gui::ShowCallers);
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.choices, [at("main.rs", 1, 4)]);
+        assert_eq!(v.status, "1 callers of helper");
+    });
+    vcx.dispatch_action(detente_gui::Cancel);
+    vcx.dispatch_action(detente_gui::GoToTypeDefinition);
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.status, "no type definitions of helper")
+    });
+
+    // A revision has no server, and no search stands in for one.
+    let (view, vcx) = open(cx, &servers, repo, Some("HEAD"), at("main.rs", 1, 6));
+    view.update_in(vcx, |v, window, cx| v.find(Ask::Callers, window, cx));
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| assert_eq!(v.status, "needs a language server"));
 }
 
 #[gpui::test]

@@ -96,8 +96,9 @@ bar the user can follow. Do not repeat the call.
   # 1 message waiting; read them with get_messages
   detente agent --session S get_messages '{}'
   ```
-- `definition`, `references`, `hover` (`path`, `line`, `column`) and `diagnostics` (`path`
-  optional): the app's language server, with the user's unsaved edits.
+- `definition`, `references`, `hover`, `implementations`, `type_definition`, `callers`
+  (`path`, `line`, `column`) and `diagnostics` (`path` optional): the app's language server,
+  with the user's unsaved edits.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
   GitHub.
 - `get_pull_request` (`number` or `url`): a pull request's description, files, checks, review

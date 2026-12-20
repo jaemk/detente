@@ -48,6 +48,13 @@ in the view's revision (`Repo::references`, `git grep -w -F`), sorted by path an
 each with its line: each file's under its path with their count, beside a pane previewing the
 lines around the chosen one (`crates/detente-gui/tests/code.rs`).
 
+Go to Implementation (`ctrl-f12`), Go to Type Definition, and Show Callers list, in the same
+picker, what only a language server knows: implementations, the definition of the symbol's type,
+and each caller's first call. No search stands in: without a server they say `needs a language
+server`, and a server that does not offer one says `the language server does not support this`
+(`crates/detente-core/src/lsp/tests.rs`, `crates/detente-gui/tests/lsp.rs`). In a diff they
+answer for the work tree's rows.
+
 ## NAVIGA-3 History
 
 Back and forward (secondary-[ and secondary-], or secondary-alt-left/right; mouse buttons 4/5)

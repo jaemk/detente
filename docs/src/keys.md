@@ -55,6 +55,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
 | `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
+| `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented (NAVIGA-2). |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view (NAVIGA-4). |
 | `f7` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
 | `shift-f7` | `PreviousChange` | Go to the previous change. |
@@ -117,6 +118,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
 | `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
+| `ctrl-f12` | `GoToImplementation` | List where the identifier at the cursor is implemented (NAVIGA-2). |
 | `left` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
 | `right` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
 | `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again (WORKSP-8). |
