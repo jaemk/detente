@@ -24,6 +24,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The code view's path bar names the declarations around the cursor, outermost first; clicking one goes to it. `CodeView::declarations_around` is new.
 - Lines of a work tree file changed since `HEAD` are marked beside the line numbers; clicking a mark shows the lines removed, with Show Diff, and `f7` and `shift-f7` step through them in the code view. `detente_core::diff::marks` gives a `Diff`'s `LineMark`s, `CodeView::line_marks`, `step_change`, and `peek_change` are new, `ShowFileChanges` and `Workspace::show_file_diff` show one file's diff, and `Repo::head_log_path` is new.
 - Go to definition on a library's symbol opens the library's file read-only, where the
   language server names it. `CodeView::outside` is that file, and

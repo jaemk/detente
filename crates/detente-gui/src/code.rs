@@ -32,6 +32,7 @@ mod changes;
 pub mod history;
 mod notes;
 pub mod refactor;
+mod symbols;
 
 use crate::lsp::Ask;
 use crate::picture::{self, Picture};
@@ -554,6 +555,7 @@ pub struct CodeView {
     pub drawn: Option<Picture>,
     /// The lines changed since `HEAD`.
     changes: changes::Changes,
+    symbols: symbols::Symbols,
 }
 
 impl CodeView {
@@ -687,6 +689,7 @@ impl CodeView {
                 this.diagnostics_stale = true;
                 this.follow_edits(cx);
                 this.text_edited(cx);
+                this.symbols_edited(cx);
             }
         })
         .detach();
@@ -779,6 +782,7 @@ impl CodeView {
             unreadable: None,
             drawn: None,
             changes: Default::default(),
+            symbols: Default::default(),
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
@@ -2814,6 +2818,7 @@ impl CodeView {
         self.lsp_synced = false;
         self.decorate(cx);
         self.compare_head(std::time::Duration::ZERO, cx);
+        self.read_symbols(std::time::Duration::ZERO, cx);
         if self.drawn.is_some() {
             self.draw_svg(cx);
         }
@@ -2917,6 +2922,8 @@ impl CodeView {
                     }
                     self.refresh_blame(cx);
                     self.read_head(cx);
+                    self.forget_symbols();
+                    self.read_symbols(std::time::Duration::ZERO, cx);
                 }
                 Err(error) => {
                     self.status = error.to_string();
@@ -2981,6 +2988,7 @@ impl CodeView {
             false => error.message.clone(),
         };
         self.shown.replace(to.path.clone());
+        self.forget_symbols();
         self.gone = false;
         self.disk_stamp = match self.rev {
             None => self.disk_stamp_of(&to.path),
@@ -3773,6 +3781,7 @@ impl CodeView {
                     cx,
                 )),
             })
+            .child(self.symbol_path(cx))
             .when(modified, |d| {
                 d.child(
                     div()

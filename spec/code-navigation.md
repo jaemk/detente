@@ -104,6 +104,12 @@ Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. S
 
 A collapsible file tree of the current tree and an outline of the current file's symbols.
 
+The path bar shows, after the file's path, the declarations around the cursor, outermost
+first: the last one of the same outline starting at or before the cursor's line, and those it is
+nested in. Clicking one is a jump to it. The outline is read off the UI thread when the text is
+shown and 300 ms after the last edit; markdown and plain text have none. A narrow bar cuts the
+outermost first (`crates/detente-gui/tests/code.rs`).
+
 Built: the file tree is WORKSP-13. Secondary-shift-o (`Outline`, and View > Outline) opens the
 picker on the shown file's declarations (`detente_core::navigate::outline`: lines starting,
 after modifiers such as `pub` or `export`, with a declaration keyword of NAVIGA-1 other than

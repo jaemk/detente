@@ -105,6 +105,7 @@ Every tab is a view with an id unique within its window, a repository root, and 
   over `LARGE_BYTES`, has none. Clicking a mark shows the removed lines below it, with Show
   Diff (`ShowFileChanges`). `NextChange` and `PreviousChange` (f7, shift-f7) step through the
   marks without adding to the history (`crates/detente-gui/tests/code.rs`).
+  The view's path bar names the declarations around the cursor (NAVIGA-6).
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
 - Conflicts: the conflict view of CONFLI-*, one per repository: opening a repository with

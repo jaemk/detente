@@ -3140,3 +3140,61 @@ fn a_file_not_in_head_has_no_marks(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("f7");
     view.read_with(cx, |v, _| assert_eq!(v.status, "no changes from HEAD"));
 }
+
+#[gpui::test]
+fn the_path_bar_names_the_declarations_around_the_cursor(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let text = "mod shapes {\n    struct Square;\n\n    fn area() {\n        side();\n    }\n}\n";
+    std::fs::write(dir.path().join("shapes.rs"), text).unwrap();
+    std::fs::write(dir.path().join("notes.md"), "type this\nfn that\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("shapes.rs", 4, 8));
+    let around = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            (v.declarations_around(cx).iter())
+                .map(|s| s.name.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(around(&view, cx), ["shapes", "area"]);
+
+    // Clicking one goes to it, and back returns.
+    let outer = cx.debug_bounds("symbol-0").expect("the outer one");
+    cx.simulate_click(outer.center(), Default::default());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.location, at("shapes.rs", 0, 4));
+        assert_eq!(v.back, [at("shapes.rs", 4, 8)]);
+    });
+    assert_eq!(around(&view, cx), ["shapes"]);
+
+    // An edit is read once it settles.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("shapes.rs", 4, 8), window, cx);
+        let editor = gpui::Focusable::focus_handle(v.editor.read(cx), cx);
+        window.focus(&editor, cx);
+    });
+    view.update_in(cx, |v, window, cx| {
+        v.editor.update(cx, |state, cx| {
+            state.set_cursor_position(gpui::component::input::Position::new(3, 7), window, cx)
+        });
+    });
+    cx.simulate_input("x_");
+    cx.run_until_parked();
+    assert_eq!(around(&view, cx), ["shapes", "area"], "not yet");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(around(&view, cx), ["shapes", "x_area"]);
+
+    // Another file has its own, and prose has none.
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("notes.md", 1, 0), window, cx)
+    });
+    cx.run_until_parked();
+    assert!(around(&view, cx).is_empty());
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("lib.rs", 0, 0), window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(around(&view, cx), ["helper"]);
+}
