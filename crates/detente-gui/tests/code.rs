@@ -2643,7 +2643,7 @@ fn vim_ex_commands_write_and_substitute(cx: &mut TestAppContext) {
     ex("s/zzz/q/", cx);
     view.read_with(cx, |v, _| assert_eq!(v.status, "not found: zzz"));
     ex("e other", cx);
-    view.read_with(cx, |v, _| assert_eq!(v.status, "not supported: e other"));
+    view.read_with(cx, |v, _| assert_eq!(v.status, "no file other"));
     // `:q` keeps unsaved edits; `:w` writes them.
     ex("q", cx);
     view.read_with(cx, |v, _| {

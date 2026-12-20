@@ -400,13 +400,16 @@ pub struct RevealPath {
     pub dir: bool,
 }
 
-/// Open file `path` (from the repository root) as the file tree does, in a pane beside the
-/// focused one when `beside`: a tree row's right-click menu.
+/// Open file `path` (from the repository root) as the file tree does, in a new pane when
+/// `beside`, to the right of the focused one or below it when `down`, at line and column `at`
+/// (from 0): a tree row's right-click menu, and vim's `:e`, `:sp`, and `:vs`.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
 pub struct OpenFromTree {
     pub path: std::path::PathBuf,
     pub beside: bool,
+    pub down: bool,
+    pub at: Option<(usize, usize)>,
 }
 
 /// Show what changed in the work tree since the merge base of `rev` and `HEAD`: Compare With's

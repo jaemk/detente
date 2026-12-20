@@ -3976,6 +3976,8 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
     };
     let open_from_tree = |vcx: &mut VisualTestContext, path: &str, beside: bool| {
         vcx.dispatch_action(detente_gui::OpenFromTree {
+            down: false,
+            at: None,
             path: path.into(),
             beside,
         });
@@ -4363,6 +4365,8 @@ fn a_file_that_is_not_text_is_named_and_never_written(cx: &mut TestAppContext) {
     let ws = w.workspace.clone();
     vcx.run_until_parked();
     vcx.dispatch_action(detente_gui::OpenFromTree {
+        down: false,
+        at: None,
         path: "bin.dat".into(),
         beside: false,
     });
@@ -4438,6 +4442,8 @@ fn images_are_drawn_in_place_of_the_editor(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let open_from_tree = |vcx: &mut VisualTestContext, path: &str| {
         vcx.dispatch_action(detente_gui::OpenFromTree {
+            down: false,
+            at: None,
             path: path.into(),
             beside: false,
         });
@@ -4872,4 +4878,113 @@ fn a_changed_line_leads_to_its_file_s_diff(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert_eq!(files, [PathBuf::from("a.rs")], "that file only");
+}
+
+#[gpui::test]
+fn vim_edits_and_splits_files(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::create_dir(d.join("sub")).unwrap();
+    std::fs::write(d.join("sub/c.rs"), "c\n").unwrap();
+    std::fs::write(d.join("sub/d.rs"), "d\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.run_until_parked();
+
+    let ex = |command: &str, vcx: &mut VisualTestContext| {
+        vcx.simulate_keystrokes(":");
+        vcx.simulate_input(command);
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+    };
+    // The focused pane's shown file: its view, path, and revision.
+    let shown = |vcx: &mut VisualTestContext| {
+        let Ok(Outcome::Layout { views, .. }) = run(vcx, Target::Focused, Command::GetLayout)
+        else {
+            panic!("no layout")
+        };
+        let active = vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let pane = ws.panes().into_iter().find(|p| p.id == ws.focused);
+            pane.map(|p| p.tabs[p.active].id)
+        });
+        let view = views.into_iter().find(|v| Some(v.view) == active).unwrap();
+        (view.view, view.path.display().to_string(), view.rev)
+    };
+    let code = |id: u64, vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).view(id).unwrap().clone())
+    };
+    let status = |vcx: &mut VisualTestContext| {
+        let id = shown(vcx).0;
+        code(id, vcx).read_with(vcx, |v, _| v.status.clone())
+    };
+    let text = |vcx: &mut VisualTestContext| {
+        let id = shown(vcx).0;
+        code(id, vcx).read_with(vcx, |v, cx| v.editor.read(cx).value().to_string())
+    };
+
+    ex("e sub/c.rs", vcx);
+    assert_eq!(shown(vcx).1, "sub/c.rs");
+    // Not at the root, so from the shown file's directory.
+    ex("e d.rs", vcx);
+    assert_eq!(shown(vcx).1, "sub/d.rs");
+    ex("e ../b.rs", vcx);
+    assert_eq!(shown(vcx).1, "b.rs");
+    for missing in ["nope.rs", "../../b.rs", "sub"] {
+        ex(&format!("e {missing}"), vcx);
+        assert_eq!(status(vcx), format!("no file {missing}"));
+    }
+
+    // `:e` reads the file again; with unsaved edits only `:e!` does.
+    ex("e a.rs", vcx);
+    std::fs::write(d.join("a.rs"), "changed\non\ndisk\n").unwrap();
+    ex("e", vcx);
+    assert_eq!(text(vcx), "changed\non\ndisk\n");
+    vcx.simulate_keystrokes("i");
+    vcx.simulate_input("X");
+    vcx.simulate_keystrokes("escape");
+    ex("e", vcx);
+    assert_eq!(status(vcx), "unsaved edits; :e! drops them");
+    assert_eq!(text(vcx), "Xchanged\non\ndisk\n");
+    ex("e!", vcx);
+    assert_eq!(text(vcx), "changed\non\ndisk\n");
+
+    // `:vs` shows the file again to the right, on the same line.
+    vcx.simulate_keystrokes("j j");
+    let (first, ..) = shown(vcx);
+    ex("vs", vcx);
+    let (second, path, _) = shown(vcx);
+    assert_eq!(path, "a.rs");
+    assert_ne!(first, second);
+    let at = code(second, vcx).read_with(vcx, |v, cx| v.editor.read(cx).cursor_position().line);
+    assert_eq!(at, 2);
+    let Layout::Split(split) = layout(vcx).0 else {
+        panic!("not split")
+    };
+    assert_eq!(split.split, Direction::Row);
+    // `:sp` with a path opens below.
+    ex("sp b.rs", vcx);
+    assert_eq!(shown(vcx).1, "b.rs");
+    let Layout::Split(split) = layout(vcx).0 else {
+        panic!("not split")
+    };
+    let Layout::Split(right) = &split.children[1] else {
+        panic!("{split:?}")
+    };
+    assert_eq!(right.split, Direction::Column);
+
+    // A revision's view opens files of that revision.
+    run(vcx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    ex("e sub/c.rs", vcx);
+    assert_eq!(status(vcx), "no file sub/c.rs");
+    ex("e b.rs", vcx);
+    let (_, path, rev) = shown(vcx);
+    assert_eq!((path.as_str(), rev.as_deref()), ("b.rs", Some("HEAD")));
 }
