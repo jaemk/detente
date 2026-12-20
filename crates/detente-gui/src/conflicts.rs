@@ -12,7 +12,7 @@ use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui::component::input::Escape;
-use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -30,8 +30,8 @@ pub use agent::view_of;
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
-    GoBack, GoForward, MagicWand, MarkResolved, NextConflict, PreviousConflict, Reopen,
-    SkipOperation, ToggleBase,
+    GoBack, GoForward, MagicWand, MarkResolved, NextAnyConflict, NextConflict, PreviousAnyConflict,
+    PreviousConflict, Reopen, SkipOperation, ToggleBase, UndoChoice,
 };
 
 /// A way to end the step an operation stopped on (GITOPS-6).
@@ -341,6 +341,8 @@ pub struct ConflictView {
     pub rows_built: usize,
     /// The open result editor.
     pub editing: Option<ResultEdit>,
+    /// The states conflicts had before each choice made, the latest last.
+    undo: Vec<Vec<(Cursor, State)>>,
     /// The operation in progress in `repo`.
     pub operation: Option<Operation>,
     /// What ours and theirs are: a branch, or a commit's short id and subject.
@@ -419,6 +421,7 @@ impl ConflictView {
             rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
             rows_built: 0,
             editing: None,
+            undo: Vec::new(),
             index: None,
             index_stamp: None,
         };
@@ -568,9 +571,50 @@ impl ConflictView {
         self.go(to);
     }
 
+    /// Steps to the next conflict, settled ones too.
+    pub fn next_any(&mut self) {
+        let to = self.session.next_any(self.cursor);
+        self.go(to);
+    }
+
+    /// Steps to the previous conflict, settled ones too.
+    pub fn previous_any(&mut self) {
+        let to = self.session.previous_any(self.cursor);
+        self.go(to);
+    }
+
+    /// Gives the conflicts of the last choice, or of the magic wand's run, the states they had
+    /// before it.
+    pub fn undo(&mut self) {
+        let Some(step) = self.undo.pop() else {
+            self.confirming = None;
+            self.status = "nothing to undo".into();
+            return;
+        };
+        for (c, state) in &step {
+            self.session.files[c.file].set(c.region, state.clone());
+            self.staged.remove(&c.file);
+        }
+        self.overwrite = None;
+        self.markers = None;
+        self.rows.remeasure();
+        self.go(step.first().map(|(c, _)| *c));
+        self.status = self.summary();
+    }
+
     pub fn magic_wand(&mut self) {
         self.confirming = None;
+        let open: Vec<Cursor> = (self.session.files.iter().enumerate())
+            .flat_map(|(file, f)| f.open().map(move |region| Cursor { file, region }))
+            .collect();
         let settled = self.session.magic_wand();
+        let step: Vec<_> = (open.into_iter())
+            .filter(|c| !self.session.files[c.file].open().any(|r| r == c.region))
+            .map(|c| (c, State::Open))
+            .collect();
+        if !step.is_empty() {
+            self.undo.push(step);
+        }
         self.rows.remeasure();
         self.status = format!("magic wand settled {settled}; {}", self.summary());
         if !self.current_is_open() {
@@ -595,8 +639,18 @@ impl ConflictView {
     pub fn set(&mut self, state: State) {
         let Some(c) = self.cursor else { return };
         let settles = state != State::Open;
+        let Some(Region::Conflict { state: was, .. }) =
+            self.session.files[c.file].regions.get(c.region)
+        else {
+            return;
+        };
+        let was = was.clone();
+        let changes = was != state;
         if !self.session.files[c.file].set(c.region, state) {
             return;
+        }
+        if changes {
+            self.undo.push(vec![(c, was)]);
         }
         self.confirming = None;
         self.overwrite = None;
@@ -1049,6 +1103,7 @@ impl ConflictView {
         self.markers = None;
         self.written.clear();
         self.editing = None;
+        self.undo.clear();
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;
         self.show(cursor.map_or(0, |c| c.file));
@@ -1173,6 +1228,11 @@ impl ConflictView {
             .child(div().text_xs().text_color(muted).child("Take"))
             .child(take)
             .child(button("reopen", "Reopen the conflict", Box::new(Reopen)).icon(IconName::Undo2))
+            .child(
+                button("undo", "Undo the last choice", Box::new(UndoChoice))
+                    .label("Undo")
+                    .disabled(self.undo.is_empty()),
+            )
             .child(separator())
             .child(button("edit", "Edit the result", Box::new(EditResult)).icon(IconName::Pencil))
             .child(
@@ -1804,6 +1864,18 @@ impl Render for ConflictView {
             }))
             .on_action(cx.listener(move |this, _: &PreviousConflict, _, cx| {
                 this.previous();
+                updated(cx);
+            }))
+            .on_action(cx.listener(move |this, _: &NextAnyConflict, _, cx| {
+                this.next_any();
+                updated(cx);
+            }))
+            .on_action(cx.listener(move |this, _: &PreviousAnyConflict, _, cx| {
+                this.previous_any();
+                updated(cx);
+            }))
+            .on_action(cx.listener(move |this, _: &UndoChoice, _, cx| {
+                this.undo();
                 updated(cx);
             }))
             .on_action(cx.listener(move |this, _: &AcceptOurs, _, cx| {

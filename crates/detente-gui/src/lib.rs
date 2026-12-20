@@ -75,6 +75,12 @@ actions!(
         MagicWand,
         /// Go to the next open conflict, across files.
         NextConflict,
+        /// Go to the next conflict, settled ones too.
+        NextAnyConflict,
+        /// Go to the previous conflict, settled ones too.
+        PreviousAnyConflict,
+        /// Undo the last choice made in the conflict view.
+        UndoChoice,
         /// Go to the previous open conflict, across files.
         PreviousConflict,
         /// Resolve the current conflict with our side.
@@ -492,6 +498,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("alt-down", NextConflict, c),
         KeyBinding::new("shift-f7", PreviousConflict, c),
         KeyBinding::new("alt-up", PreviousConflict, c),
+        KeyBinding::new("shift-n", NextAnyConflict, c),
+        KeyBinding::new("shift-p", PreviousAnyConflict, c),
+        KeyBinding::new(secondary("cmd-z", "ctrl-z"), UndoChoice, c),
         KeyBinding::new("alt-left", AcceptOurs, c),
         KeyBinding::new("alt-right", AcceptTheirs, c),
         KeyBinding::new("alt-shift-left", AcceptOursThenTheirs, c),
@@ -1033,6 +1042,9 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Magic Wand", MagicWand),
                 MenuItem::action("Next Conflict", NextConflict),
                 MenuItem::action("Previous Conflict", PreviousConflict),
+                MenuItem::action("Next Conflict, Settled Too", NextAnyConflict),
+                MenuItem::action("Previous Conflict, Settled Too", PreviousAnyConflict),
+                MenuItem::action("Undo Choice", UndoChoice),
                 MenuItem::action("Show Base", ToggleBase),
                 MenuItem::separator(),
                 MenuItem::action("Take Ours", AcceptOurs),

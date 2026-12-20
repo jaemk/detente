@@ -118,6 +118,7 @@ impl ConflictView {
                 _ => {}
             }
         }
+        self.forget_undo(|file| changed.contains(&file));
         for i in &changed {
             self.staged.remove(i);
             self.written.remove(i);
@@ -164,10 +165,22 @@ impl ConflictView {
         }
     }
 
+    /// Drops what could be undone in the files `gone` names.
+    fn forget_undo(&mut self, gone: impl Fn(usize) -> bool) {
+        for step in &mut self.undo {
+            step.retain(|(c, _)| !gone(c.file));
+        }
+        self.undo.retain(|step| !step.is_empty());
+    }
+
     /// Drops file `i` from the list, and moves what is kept for the files after it down one.
     fn remove_file(&mut self, i: usize) {
         let shift = |j: usize| if j > i { j - 1 } else { j };
         self.session.files.remove(i);
+        self.forget_undo(|file| file == i);
+        for (c, _) in self.undo.iter_mut().flatten() {
+            c.file = shift(c.file);
+        }
         self.staged = (self.staged.iter())
             .filter(|&&j| j != i)
             .map(|&j| shift(j))

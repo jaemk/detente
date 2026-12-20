@@ -24,6 +24,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-down` | `NextConflict` | Go to the next open conflict, across files. |
 | `shift-f7` | `PreviousConflict` | Go to the previous open conflict, across files. |
 | `alt-up` | `PreviousConflict` | Go to the previous open conflict, across files. |
+| `shift-n` | `NextAnyConflict` | Go to the next conflict, settled ones too. |
+| `shift-p` | `PreviousAnyConflict` | Go to the previous conflict, settled ones too. |
+| `secondary-z` | `UndoChoice` | Undo the last choice made in the conflict view. |
 | `alt-left` | `AcceptOurs` | Resolve the current conflict with our side. |
 | `alt-right` | `AcceptTheirs` | Resolve the current conflict with their side. |
 | `alt-shift-left` | `AcceptOursThenTheirs` | Resolve the current conflict with our side, then theirs. |
