@@ -98,6 +98,13 @@ Every tab is a view with an id unique within its window, a repository root, and 
   there instead, fitted to the view and never enlarged, with its size in pixels and bytes; one
   that does not decode says so. It is read off the UI thread (`Repo::read_bytes`). An SVG file
   is text, shown in the editor, with a Show Image button that draws it.
+  A work tree file's lines changed from `HEAD` are marked beside the line numbers: added,
+  changed, and a wedge where lines were removed (`detente_core::diff::marks`). `HEAD`'s text is
+  read off the UI thread when the file is shown and when `HEAD` moves, and compared with the
+  editor's text 300 ms after the last edit, also off the UI thread. A file not in `HEAD`, or
+  over `LARGE_BYTES`, has none. Clicking a mark shows the removed lines below it, with Show
+  Diff (`ShowFileChanges`). `NextChange` and `PreviousChange` (f7, shift-f7) step through the
+  marks without adding to the history (`crates/detente-gui/tests/code.rs`).
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
 - Conflicts: the conflict view of CONFLI-*, one per repository: opening a repository with

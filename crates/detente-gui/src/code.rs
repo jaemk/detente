@@ -28,6 +28,7 @@ use gpui::{
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
+mod changes;
 pub mod history;
 mod notes;
 pub mod refactor;
@@ -551,6 +552,8 @@ pub struct CodeView {
     pub unreadable: Option<Unreadable>,
     /// The shown SVG file drawn in the editor's place, while asked for.
     pub drawn: Option<Picture>,
+    /// The lines changed since `HEAD`.
+    changes: changes::Changes,
 }
 
 impl CodeView {
@@ -683,6 +686,7 @@ impl CodeView {
                 this.lsp_synced = false;
                 this.diagnostics_stale = true;
                 this.follow_edits(cx);
+                this.text_edited(cx);
             }
         })
         .detach();
@@ -774,6 +778,7 @@ impl CodeView {
             kind: Default::default(),
             unreadable: None,
             drawn: None,
+            changes: Default::default(),
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
@@ -796,6 +801,7 @@ impl CodeView {
                         if this.in_front.get() {
                             this.check_disk(window, cx);
                             this.refresh_blame(cx);
+                            this.check_head(cx);
                         }
                     });
                     if alive.is_err() {
@@ -2807,6 +2813,7 @@ impl CodeView {
         self.vim_text_replaced();
         self.lsp_synced = false;
         self.decorate(cx);
+        self.compare_head(std::time::Duration::ZERO, cx);
         if self.drawn.is_some() {
             self.draw_svg(cx);
         }
@@ -2909,6 +2916,7 @@ impl CodeView {
                         crate::lsp::start(self.repo.root(), &to.path, cx);
                     }
                     self.refresh_blame(cx);
+                    self.read_head(cx);
                 }
                 Err(error) => {
                     self.status = error.to_string();
@@ -3556,6 +3564,14 @@ impl Render for CodeView {
                     }
                 }
             });
+        let view = view.when(self.marks_changes(), |d| {
+            d.on_action(cx.listener(|this, _: &crate::NextChange, window, cx| {
+                this.step_change(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::PreviousChange, window, cx| {
+                this.step_change(false, window, cx);
+            }))
+        });
         view.when(!scratch, |d| d.child(self.header(modified, cx)))
             .child(
                 div()
@@ -3574,9 +3590,11 @@ impl Render for CodeView {
                             )
                             .child(self.paint_badges(cx))
                             .child(self.paint_notes(cx))
+                            .child(self.paint_changes(cx))
                             .when(painted, |d| d.child(self.paint_numbers(relative, cx)))
                             .child(self.paint_block_cursor(block, cx))
-                            .children(self.peek_panel(cx)),
+                            .children(self.peek_panel(cx))
+                            .children(self.change_panel(cx)),
                     })
                     .children(picker),
             )

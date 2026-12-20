@@ -56,6 +56,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
 | `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
 | `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view (NAVIGA-4). |
+| `f7` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `shift-f7` | `PreviousChange` | Go to the previous change. |
 | `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file (NAVIGA-10). |
 | `secondary-k secondary-i` | `input::ShowHover` |  |
 | `secondary-shift-f` | `FindEverywhere` | Search the files and lines of the repository as one types, listing the results in a picker. |
@@ -97,10 +99,10 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
-| `f7` | `NextChange` | Go to the next change of a diff, across files (WORKSP-8). |
-| `alt-down` | `NextChange` | Go to the next change of a diff, across files (WORKSP-8). |
-| `shift-f7` | `PreviousChange` | Go to the previous change of a diff, across files. |
-| `alt-up` | `PreviousChange` | Go to the previous change of a diff, across files. |
+| `f7` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `alt-down` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `shift-f7` | `PreviousChange` | Go to the previous change. |
+| `alt-up` | `PreviousChange` | Go to the previous change. |
 | `f6` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |
 | `shift-f6` | `PreviousComment` | Go to a pull request's previous unresolved thread, across files. |
 | `down` | `LineDown` | Move a diff's cursor down a line. |
@@ -380,8 +382,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `ctrl-u` | `PageUp` | Move a diff's cursor up a page. |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
-| `] c` | `NextChange` | Go to the next change of a diff, across files (WORKSP-8). |
-| `[ c` | `PreviousChange` | Go to the previous change of a diff, across files. |
+| `] c` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `[ c` | `PreviousChange` | Go to the previous change. |
 | `] f` | `NextFile` | Show the next file of a diff. |
 | `[ f` | `PreviousFile` | Show the previous file of a diff. |
 | `] t` | `NextComment` | Go to a pull request's next unresolved thread, across files (REVIEW-5). |

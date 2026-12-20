@@ -4846,3 +4846,30 @@ fn pending_patches_are_stepped_through(cx: &mut TestAppContext) {
     click(vcx, "previous-patch");
     assert_eq!(shown(vcx), Some(2));
 }
+
+#[gpui::test]
+fn a_changed_line_leads_to_its_file_s_diff(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "changed too\n").unwrap();
+    assert_eq!(
+        run(cx, Target::Focused, open(d, "a.rs", None, None)),
+        opened(1, 1)
+    );
+    let handle = cx.update(|cx| cx.global::<Instance>().windows[0].handle);
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.dispatch_action(detente_gui::ShowFileChanges {
+        path: "a.rs".into(),
+    });
+    vcx.run_until_parked();
+    let files = vcx.update(|_, cx| {
+        let ws = cx.global::<Instance>().windows[0].workspace.read(cx);
+        let pane = ws.panes()[0];
+        let diff = pane.tabs[pane.active].view.diff().expect("a diff tab");
+        (diff.read(cx).files.iter())
+            .map(|file| file.path.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(files, [PathBuf::from("a.rs")], "that file only");
+}

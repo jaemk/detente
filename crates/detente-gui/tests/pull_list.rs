@@ -694,8 +694,16 @@ fn a_copy_kept_on_disk_shows_until_the_pull_request_is_read(cx: &mut TestAppCont
             )
         })
     };
-    let refused = "could not read the pull request: no network".to_string();
-    assert_eq!(shown(vcx), ("Kept".into(), 1, false, Some(refused)));
+    // The failed read names what it did by whether the copy was showing yet, which is up to
+    // the order the two finish in.
+    let (title, files, opening, refused) = shown(vcx);
+    assert_eq!((title, files, opening), ("Kept".into(), 1, false));
+    let refused = refused.expect("why it was not read");
+    let either = [
+        "could not read the pull request: no network",
+        "could not refresh: no network",
+    ];
+    assert!(either.contains(&refused.as_str()), "{refused}");
 
     // Once it is read, so is the copy.
     *back.lock().unwrap() = true;
