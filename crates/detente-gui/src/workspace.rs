@@ -2115,18 +2115,30 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let repo = diff.read(cx).repo().clone();
-        let shown = detente_core::resolution::Session::load(&repo)
-            .map_err(|e| e.to_string())
-            .and_then(|session| self.open_conflicts(session, Some(repo), window, cx));
-        match shown {
-            // One open before the merge reads its files now, not when it next looks.
-            Ok((_, view)) => view.update(cx, |view, cx| {
-                if let Some(reading) = view.check_index(cx) {
-                    reading.detach();
+        let loading = cx.background_spawn(async move {
+            let session = detente_core::resolution::Session::load(&repo);
+            session
+                .map(|session| (session, repo))
+                .map_err(|e| e.to_string())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = loading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let shown = loaded.and_then(|(session, repo)| {
+                    this.open_conflicts(session, Some(repo), window, cx)
+                });
+                match shown {
+                    // One open before the merge reads its files now, not when it next looks.
+                    Ok((_, view)) => view.update(cx, |view, cx| {
+                        if let Some(reading) = view.check_index(cx) {
+                            reading.detach();
+                        }
+                    }),
+                    Err(error) => this.tell(error, cx),
                 }
-            }),
-            Err(error) => self.tell(error, cx),
-        }
+            });
+        })
+        .detach();
     }
 
     /// Shows pull request `pull`, whose commits are in `repo`, diffed from `base` to its head

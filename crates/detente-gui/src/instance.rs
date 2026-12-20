@@ -62,7 +62,13 @@ pub async fn run(
         return crate::lsp::answer(request.command, cx).await;
     }
     let read = match &request.command {
-        Command::Open { .. } | Command::OpenDiff { .. } | Command::OpenPr { .. } => {
+        Command::Open { .. }
+        | Command::OpenDiff { .. }
+        | Command::OpenPr { .. }
+        | Command::GetConflicts { .. }
+        | Command::ResolveConflict { .. }
+        | Command::MarkResolved { .. }
+        | Command::StepOperation { .. } => {
             let command = request.command.clone();
             let reading = cx
                 .background_executor()
@@ -71,12 +77,8 @@ pub async fn run(
         }
         _ => Read::Nothing,
     };
-    if let Command::GetConflicts { repo }
-    | Command::ResolveConflict { repo, .. }
-    | Command::MarkResolved { repo, .. }
-    | Command::StepOperation { repo, .. } = &request.command
-    {
-        open_conflicts(repo, request.target, cx).await?;
+    if let Read::Conflicts(repo) = &read {
+        open_conflicts(repo.root(), request.target, cx).await?;
     }
     let mut opened = None;
     if cx.update(|cx| opens_window(&request, cx)) {
@@ -131,19 +133,25 @@ async fn settle(
     }
 }
 
-/// Opens a conflict tab for the repository containing `dir` unless one is open (AGENT-8): in
+/// Opens a conflict tab for the repository at `root` unless one is open (AGENT-8): in
 /// the window `target` names, else in a new one. An open one first takes in a change to the
 /// index made since it last checked (CONFLI-1), as the agent's own git commands make.
-async fn open_conflicts(dir: &Path, target: Target, cx: &mut AsyncApp) -> Result<(), String> {
-    let root = Repo::discover(dir).map_err(|e| e.to_string())?;
-    let root = root.root();
+async fn open_conflicts(root: &Path, target: Target, cx: &mut AsyncApp) -> Result<(), String> {
     if let Some(view) = cx.update(|cx| crate::conflicts::view_of(root, cx)) {
         if let Some(reading) = cx.update(|cx| view.update(cx, |view, cx| view.check_index(cx))) {
             reading.await;
         }
         return Ok(());
     }
-    let (session, repo) = crate::load(root)?;
+    let dir = root.to_path_buf();
+    let loading = cx
+        .background_executor()
+        .spawn(async move { crate::load(&dir) });
+    let (session, repo) = loading.await?;
+    // Another command may have opened one while this one's files were read.
+    if cx.update(|cx| crate::conflicts::view_of(root, cx).is_some()) {
+        return Ok(());
+    }
     cx.update(|cx| crate::start::record_recent(repo.root(), cx));
     let shown = match cx.update(|cx| window(target, false, cx).ok()) {
         Some(shown) => shown,
@@ -161,12 +169,14 @@ async fn open_conflicts(dir: &Path, target: Target, cx: &mut AsyncApp) -> Result
     .map(drop)
 }
 
-/// The open conflict view of the repository containing `dir`.
+/// The open conflict view of the repository `read` found for a conflict command.
 fn conflict_view(
-    dir: &Path,
+    read: Read,
     cx: &App,
 ) -> Result<(Repo, Entity<crate::conflicts::ConflictView>), String> {
-    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    let Read::Conflicts(repo) = read else {
+        return Err("the repository was not read".into());
+    };
     let view = crate::conflicts::view_of(repo.root(), cx).ok_or(format!(
         "no conflict view is open for {}",
         repo.root().display()
@@ -333,6 +343,9 @@ enum Read {
     Diff(Repo, Option<PathBuf>, String, Box<crate::diff::Read>),
     /// `open_pr`: the repository and what the pull request's diff reads.
     Pull(Repo, Box<crate::diff::Read>),
+    /// `get_conflicts`, `resolve_conflict`, `mark_resolved`, and `step_operation`: the
+    /// repository.
+    Conflicts(Repo),
 }
 
 /// Reads what `command` needs from git before it runs.
@@ -384,6 +397,12 @@ fn read(command: &Command) -> Result<Read, String> {
             let read = crate::diff::Read::new(&repo, base, Some(&pull.head_oid), None)?;
             Ok(Read::Pull(repo, Box::new(read)))
         }
+        Command::GetConflicts { repo }
+        | Command::ResolveConflict { repo, .. }
+        | Command::MarkResolved { repo, .. }
+        | Command::StepOperation { repo, .. } => Repo::discover(repo)
+            .map(Read::Conflicts)
+            .map_err(|e| e.to_string()),
         _ => Ok(Read::Nothing),
     }
 }
@@ -766,34 +785,34 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             let target = window(request.target, false, cx)?;
             target.workspace.read(cx).review_state(pull, cx)
         }
-        Command::GetConflicts { repo } => {
-            let (_, view) = conflict_view(&repo, cx)?;
+        Command::GetConflicts { .. } => {
+            let (_, view) = conflict_view(read, cx)?;
             Ok(view.read(cx).conflicts_state())
         }
         Command::ResolveConflict {
-            repo,
             path,
             conflict,
             take,
             text,
+            ..
         } => {
-            let (repo, view) = conflict_view(&repo, cx)?;
+            let (repo, view) = conflict_view(read, cx)?;
             let path = within(&repo, &path)?;
             view.update(cx, |view, cx| {
                 view.take(&path, conflict, take, text, cx)?;
                 Ok(view.conflicts_state())
             })
         }
-        Command::MarkResolved { repo, path } => {
-            let (repo, view) = conflict_view(&repo, cx)?;
+        Command::MarkResolved { path, .. } => {
+            let (repo, view) = conflict_view(read, cx)?;
             let path = within(&repo, &path)?;
             view.update(cx, |view, cx| {
                 view.mark_path(&path, cx)?;
                 Ok(view.conflicts_state())
             })
         }
-        Command::StepOperation { repo, step } => {
-            let (_, view) = conflict_view(&repo, cx)?;
+        Command::StepOperation { step, .. } => {
+            let (_, view) = conflict_view(read, cx)?;
             view.update(cx, |view, cx| {
                 view.run_step(step, cx)?;
                 Ok(view.conflicts_state())
