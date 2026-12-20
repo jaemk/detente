@@ -10,6 +10,7 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::appearance::SetSetting;
 use crate::workspace::Workspace;
 use crate::{Cancel, Confirm, PICKER_CONTEXT, SelectNext, SelectPrevious};
 
@@ -36,6 +37,8 @@ pub struct Palette {
     /// Whether it lists commands, which it then remembers as run lately; else it picks
     /// something else, e.g. a revision to compare with.
     commands: bool,
+    /// Whether highlighting an entry shows what choosing it would, as for themes.
+    preview: bool,
     /// What it says when nothing matches.
     empty: &'static str,
     scroll: ScrollHandle,
@@ -182,8 +185,10 @@ impl Workspace {
                 },
             );
         input.update(cx, |input, cx| input.focus(window, cx));
+        crate::settings::preview(None, cx);
         self.palette = Some(Palette {
             input,
+            preview: false,
             shown: (0..entries.len()).collect(),
             entries,
             chosen: 0,
@@ -206,7 +211,28 @@ impl Workspace {
         palette.shown = palette::rank(&query, &titles);
         palette.chosen = 0;
         palette.scroll.scroll_to_item(0);
+        self.palette_preview(cx);
         cx.notify();
+    }
+
+    /// Shows what the highlighted entry would give, in a list that previews.
+    fn palette_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_ref().filter(|p| p.preview) else {
+            return;
+        };
+        let highlighted = palette.shown.get(palette.chosen);
+        let choice = highlighted
+            .and_then(|&at| palette.entries[at].action.as_any().downcast_ref())
+            .map(|set: &SetSetting| set.choice.clone());
+        crate::settings::preview(choice, cx);
+    }
+
+    /// Makes the open list show each entry as it is highlighted, starting with this one.
+    pub(crate) fn palette_previews(&mut self, cx: &mut Context<Self>) {
+        if let Some(palette) = self.palette.as_mut() {
+            palette.preview = true;
+        }
+        self.palette_preview(cx);
     }
 
     /// Highlights the entry `by` after the highlighted one, wrapping.
@@ -219,6 +245,7 @@ impl Workspace {
             palette.chosen = (palette.chosen as isize + by).rem_euclid(len) as usize;
             palette.scroll.scroll_to_item(palette.chosen);
         }
+        self.palette_preview(cx);
         cx.notify();
     }
 
@@ -233,6 +260,8 @@ impl Workspace {
         let Some(palette) = self.palette.take() else {
             return;
         };
+        // The entry run writes its choice, which then shows.
+        crate::settings::preview(None, cx);
         let entry = palette
             .shown
             .get(index.unwrap_or(palette.chosen))
@@ -255,6 +284,7 @@ impl Workspace {
 
     /// Closes the palette, giving the keys back.
     pub fn palette_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::settings::preview(None, cx);
         if let Some(palette) = self.palette.take()
             && let Some(focus) = &palette.restore
         {

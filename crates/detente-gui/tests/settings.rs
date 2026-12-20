@@ -508,6 +508,52 @@ fn the_look_is_chosen_in_the_palette_and_kept_in_the_file(cx: &mut TestAppContex
          [colors.dark]\nsyntax_scheme = \"nord\"\n"
     );
 
+    // Highlighting a theme or colors shows them without writing them, and escape takes them
+    // back. A change of the file meanwhile stays.
+    let written = std::fs::read_to_string(&path).unwrap();
+    let mode = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| Theme::global(cx).mode)
+    };
+    let colors = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| serde_json::to_value(&*Theme::global(cx).dark_theme).unwrap())
+    };
+    vcx.dispatch_action(detente_gui::ChooseTheme);
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("up");
+    assert_eq!(mode(vcx), ThemeMode::Light);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(mode(vcx), ThemeMode::Dark);
+    vcx.dispatch_action(detente_gui::ChooseTheme);
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("l i g h t");
+    assert_eq!(
+        mode(vcx),
+        ThemeMode::Light,
+        "what typing highlights shows too"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+    let changed = written.replace("code_size = 16", "code_size = 18");
+    std::fs::write(&path, &changed).unwrap();
+    vcx.update(|_, cx| settings::load(path.clone(), cx));
+    assert_eq!(mode(vcx), ThemeMode::Light, "still previewed");
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(mode(vcx), ThemeMode::Dark);
+    let size = vcx.update(|_, cx| Theme::global(cx).mono_font_size);
+    assert_eq!(size, gpui::px(18.));
+    std::fs::write(&path, &written).unwrap();
+    vcx.update(|_, cx| settings::load(path.clone(), cx));
+
+    let nord = colors(vcx);
+    vcx.dispatch_action(detente_gui::ChooseSyntaxColors);
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("down");
+    assert_ne!(colors(vcx), nord);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(colors(vcx), nord);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+
     let choice = Choice::CodeFamily("Some Mono".into());
     vcx.dispatch_action(SetSetting { choice });
     vcx.run_until_parked();

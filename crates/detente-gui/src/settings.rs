@@ -25,6 +25,8 @@ pub struct AppSettings {
     modified: Option<SystemTime>,
     /// Points added to both font sizes by zooming, until the app quits.
     zoom: i32,
+    /// The theme or syntax colors shown while they are highlighted in the list of them.
+    preview: Option<Choice>,
     /// The colors the themes were last given.
     colors: Option<Colors>,
     /// The theme's monospace family before the settings changed it.
@@ -181,10 +183,43 @@ fn modified(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// Shows the theme or syntax colors `choice` would give, without writing it, or with `None`
+/// those of the settings again. The settings stay as they are.
+pub(crate) fn preview(choice: Option<Choice>, cx: &mut App) {
+    let state = cx.default_global::<AppSettings>();
+    if state.preview == choice {
+        return;
+    }
+    state.preview = choice;
+    apply_theme(None, cx);
+    cx.refresh_windows();
+}
+
+/// The settings in effect, with what is being previewed over them.
+fn shown(cx: &App) -> Settings {
+    let mut settings = settings(cx);
+    let preview = cx
+        .try_global::<AppSettings>()
+        .and_then(|s| s.preview.as_ref());
+    match preview {
+        Some(Choice::Theme(theme)) => settings.theme = *theme,
+        Some(Choice::SyntaxScheme { dark, name }) => {
+            let colors = match dark {
+                true => &mut settings.colors.dark,
+                false => &mut settings.colors.light,
+            };
+            colors.syntax_scheme = Some(name.clone());
+        }
+        _ => {}
+    }
+    settings
+}
+
 /// Shows the theme the settings choose: for [`ThemeChoice::System`], the appearance of `window`
 /// (or the system's).
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
-    let mode = match settings(cx).theme {
+    let settings = shown(cx);
+    let mode = match settings.theme {
         ThemeChoice::Light => ThemeMode::Light,
         ThemeChoice::Dark => ThemeMode::Dark,
         ThemeChoice::System => {
@@ -198,7 +233,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
             }
         }
     };
-    let colors = settings(cx).colors;
+    let colors = settings.colors;
     let state = cx.default_global::<AppSettings>();
     if state.colors.as_ref() != Some(&colors) {
         state.colors = Some(colors.clone());

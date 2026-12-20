@@ -502,7 +502,10 @@ monospace family when empty) at `code_size` for code, and `family` (`code_family
 at `size` for the rest, both 13px by default; a family that is not installed is logged.
 View > Theme... and Syntax Colors... (`ChooseTheme`, `ChooseSyntaxColors`;
 `crates/detente-gui/src/appearance.rs`) list the themes, and the syntax color schemes for the
-theme shown, those made for its background first, in the palette, on the one in use.
+theme shown, those made for its background first, in the palette, on the one in use. The
+highlighted theme or scheme shows at once, without the file being written
+(`settings::preview`); closing the list without choosing shows the settings' again, as the
+file then has them.
 View > Code Font..., Code Font Size..., Window Font..., and Window Font Size...
 (`ChooseCodeFont`, `ChooseCodeFontSize`, `ChooseWindowFont`, `ChooseWindowFontSize`) list the
 installed families, the default first, or the sizes
