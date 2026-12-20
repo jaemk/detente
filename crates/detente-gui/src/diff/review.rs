@@ -9,7 +9,6 @@ use detente_core::github::{
 };
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
-use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Hsla, Task, Window, div, prelude::*, px};
 
@@ -160,15 +159,14 @@ impl DiffView {
     /// change as the thread's lines removed and the suggested ones added (REVIEW-4). `id` tells
     /// its Markdown apart from others'.
     pub(super) fn drawn_body(&self, id: &str, index: usize, body: &str, cx: &App) -> AnyElement {
-        let base = self.pull.as_ref().map(|p| p.url.clone());
+        let page = self.pull.as_ref().map_or("", |p| &p.url);
         let parts = github::body_parts(body)
             .into_iter()
             .enumerate()
             .map(|(k, part)| match part {
                 BodyPart::Text(text) => {
                     let name = gpui::ElementId::Name(format!("{id}-{k}").into());
-                    let view = TextView::markdown(name, text);
-                    crate::chrome::web_links(view, base.clone()).into_any_element()
+                    crate::chrome::github_markdown(name, &text, page).into_any_element()
                 }
                 BodyPart::Suggestion(lines) => {
                     suggestion_box(self.replaced_lines(index).as_deref(), &lines, cx)

@@ -11,10 +11,12 @@ use crate::git::Repo;
 use crate::settings::TokenSource;
 
 mod new_pull;
+mod references;
 mod resolve;
 mod timeline;
 
 pub use new_pull::{HeadBranch, PullTarget, suggest};
+pub use references::link_references;
 pub use timeline::{Check, Event, Label, Reviewer, TimelineItem};
 
 /// A repository on GitHub.

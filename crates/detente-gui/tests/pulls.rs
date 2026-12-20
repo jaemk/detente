@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Client, Event, MergeMethod, MergeState, NewThread, PullFile, PullRequest, PullState,
+    Check, Client, Event, MergeMethod, MergeState, NewThread, PullFile, PullRequest, PullState,
     PullStatus, Reaction, Repository, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side,
     TimelineItem, Viewed,
 };
@@ -3632,4 +3632,66 @@ fn suggestions_are_drawn_as_changes_and_written_from_the_thread_boxes(cx: &mut T
     .unwrap();
     let edited = vcx.update(|_, cx| diff.read(cx).edit_text(cx));
     assert_eq!(edited, format!("```suggestion\ntwo\n```\n{body}"));
+}
+
+#[gpui::test]
+fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_come_first(
+    cx: &mut TestAppContext,
+) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.head_repository = Some("them/n".into());
+    pull.checks_state = Some("failure".into());
+    pull.checks = ["success", "in_progress", "failure", "skipped"]
+        .map(|state| Check {
+            name: state.into(),
+            state: state.into(),
+            url: None,
+        })
+        .into();
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    assert!(vcx.debug_bounds("head-them/fix").is_some());
+
+    let top = |vcx: &mut VisualTestContext, check| vcx.debug_bounds(check).unwrap().top();
+    let tops = ["check-2", "check-1", "check-0", "check-3"].map(|check| top(vcx, check));
+    assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");
+
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pr.sync_error = Some("could not".into());
+            d.notice = Some("done".into());
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    let dismiss = |vcx: &mut VisualTestContext, id| {
+        let button = vcx.debug_bounds(id).unwrap().center();
+        vcx.simulate_click(button, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.pr.sync_error.clone(), d.notice.clone())
+        })
+    };
+    assert_eq!(
+        dismiss(vcx, "dismiss-pull-error"),
+        (None, Some("done".into()))
+    );
+    assert_eq!(dismiss(vcx, "dismiss-pull-notice"), (None, None));
 }

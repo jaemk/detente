@@ -340,7 +340,8 @@ impl DiffView {
             .is_some_and(|index| self.lines_to_suggest_on(index).is_ok())
     }
 
-    /// Comment `id`'s reactions and the buttons to react, edit, and delete it.
+    /// Comment `id`'s reactions and the buttons to react, edit, and delete it, then `extra`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn comment_footer(
         &self,
         id: &str,
@@ -348,9 +349,10 @@ impl DiffView {
         can_delete: bool,
         reactions: &[Reaction],
         panel: bool,
+        extra: Option<Button>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let open = self.open_comments();
-        comments::footer(&open, id, can_edit, can_delete, reactions, panel, cx)
+        comments::footer(&open, id, can_edit, can_delete, reactions, panel, extra, cx)
     }
 }
