@@ -70,7 +70,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 - `f12` goes to the definition of the identifier at the caret (moved with left and right) in the row's revision; with the caret on none, it shows the cursor's line in a code view at that revision. `shift-f12` lists the references to the identifier at the caret.
 - A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.
 
-Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed, and a file that is not UTF-8 text shows an error in place of its diff.
+Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. A file that is not UTF-8 text shows an error in place of its diff.
 
 ## Highlights and annotations
 

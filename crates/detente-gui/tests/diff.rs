@@ -8,7 +8,7 @@ use std::process::Command as Std;
 
 use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
 use detente_core::diff::{Change, Row, Status};
-use detente_gui::diff::Item;
+use detente_gui::diff::{ImageSide, Item};
 use detente_gui::instance::{Instance, WorkspaceWindow};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -1119,6 +1119,75 @@ fn binary_and_non_utf8_files_are_not_diffed_as_text(cx: &mut TestAppContext) {
         show(vcx, "latin1.txt", None),
         (None, Some("not UTF-8 text, diff not shown".into()), 0)
     );
+}
+
+/// A transparent PNG one pixel wide and high.
+const PNG: [u8; 67] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
+
+#[gpui::test]
+fn an_image_is_diffed_as_its_two_versions(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // Bytes after the end of a PNG do not stop it decoding. The removed and added files differ
+    // enough not to be taken for a rename.
+    let gone = [PNG.as_slice(), &[1; 200]].concat();
+    let new = [PNG.as_slice(), &[2; 400]].concat();
+    std::fs::write(d.join("changed.png"), PNG).unwrap();
+    std::fs::write(d.join("gone.png"), &gone).unwrap();
+    git(d, &["add", "changed.png", "gone.png"]);
+    git(d, &["commit", "-qm", "images"]);
+    let longer = [PNG.as_slice(), b"\0"].concat();
+    std::fs::write(d.join("changed.png"), &longer).unwrap();
+    std::fs::remove_file(d.join("gone.png")).unwrap();
+    std::fs::write(d.join("new.png"), &new).unwrap();
+
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    // Each side's size in bytes and pixels, `None` for a side the file is not on.
+    let show = |vcx: &mut VisualTestContext, path: &str| {
+        vcx.update(|window, cx| {
+            view.update(cx, |d, cx| d.show_file(Path::new(path), None, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let side = |side: &Option<ImageSide>| {
+                side.as_ref().map(|side| match side {
+                    ImageSide::Drawn(picture) => (picture.bytes(), picture.pixels()),
+                    ImageSide::Not(why) => panic!("{why}"),
+                })
+            };
+            view.read(cx)
+                .images()
+                .map(|images| (side(&images.old), side(&images.new)))
+        })
+    };
+    let drawn = |bytes: &[u8]| Some((bytes.len() as u64, Some((1, 1))));
+
+    assert_eq!(
+        show(vcx, "changed.png"),
+        Some((drawn(&PNG), drawn(&longer)))
+    );
+    assert!(vcx.debug_bounds("image-old").is_some());
+    assert!(vcx.debug_bounds("image-new").is_some());
+    assert_eq!(show(vcx, "gone.png"), Some((drawn(&gone), None)));
+    assert_eq!(show(vcx, "new.png"), Some((None, drawn(&new))));
+    assert!(vcx.debug_bounds("image-old").is_none());
+    // A text file has none.
+    assert_eq!(show(vcx, "a.rs"), None);
+    assert!(vcx.debug_bounds("image-new").is_none());
 }
 
 #[gpui::test]
