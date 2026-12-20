@@ -54,7 +54,7 @@ pub use images::{ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies};
 pub use pull::PullViewState;
-pub use review::{new_thread, shown_body};
+pub use review::new_thread;
 pub use tree::ListRow;
 
 /// How often a pull request in a window in use is checked for a change on GitHub.

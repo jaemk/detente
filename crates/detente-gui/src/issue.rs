@@ -837,7 +837,7 @@ impl Workspace {
                         .map(|(_, error)| error.clone());
                     let shown = v_flex()
                         .gap_1()
-                        .child(comments::body(&open_comments, id, true, text, cx))
+                        .child(comments::body(&open_comments, id, true, text, None, cx))
                         .child(comments::footer(
                             &open_comments,
                             id,

@@ -195,13 +195,19 @@ author, and the comment count) with a show button, which expands them, and a hid
 collapses them again;
 a thread resolved here collapses, and one being replied to shows in full. New comments are
 REVIEW-6; the new comment box's Suggest adds the new lines it is on in a `suggestion` block
-(refused when the last line is removed), and comments show such blocks headed "Suggested
-change". A comment with a suggestion on a current, unresolved thread on the new lines has
+(refused when the last line is removed). The block's fence is longer than any run of backticks
+in its lines (`github::suggestion_block`), and a block is read with a fence of three or more,
+closed by one at least as long (`github::body_parts`). Comments draw such a block headed
+"Suggested change", the thread's lines as removed and the suggested ones as added; the lines
+removed are those of the shown file (`DiffView::replaced_lines`), so an outdated thread, or one
+on a file that is not shown, draws the added ones alone. A comment with a suggestion on a current, unresolved thread on the new lines has
 Commit suggestion, under the thread's lines and in the conversation, which replaces the thread's
 lines with it in the file at the head shown and commits that to the head branch on GitHub,
 expecting that head (so it fails if the branch has moved). The pull request is then read again
 (or, while a reply or comment box is open, once it closes) and the notice names the commit.
-Another suggestion can be committed once that read has the new head
+Another suggestion can be committed once that read has the new head. The reply box and the box
+editing a thread's comment have Suggest (REVIEW-5), which puts a block holding the thread's
+lines at the cursor, on a thread a suggestion could be committed on whose lines are shown
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/github.rs`).
 
 Comments of threads and top-level comments show their reactions (an emoji and a count, marked

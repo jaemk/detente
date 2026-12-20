@@ -2,6 +2,8 @@
 //! of its review threads and its top-level ones (REVIEW-5).
 
 use detente_core::github::{CommentKind, Event, REACTIONS, Reaction};
+use gpui::component::Sizable;
+use gpui::component::button::{Button, ButtonVariants};
 use gpui::{AnyElement, App, Context, Window, prelude::*};
 
 use super::DiffView;
@@ -316,7 +318,26 @@ impl DiffView {
         body: AnyElement,
         cx: &Context<Self>,
     ) -> AnyElement {
-        comments::body(&self.open_comments(), id, panel, body, cx)
+        let editing = self.pr.editing.as_ref().is_some_and(|(e, _)| e == id);
+        let suggest = (editing && self.takes_suggestion_in_edit()).then(|| {
+            Button::new("suggest-edit")
+                .ghost()
+                .small()
+                .label("Suggest")
+                .tooltip("Add a suggested change of these lines")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    let result = this.suggest_in_edit(window, cx);
+                    this.report(result, cx);
+                }))
+        });
+        comments::body(&self.open_comments(), id, panel, body, suggest, cx)
+    }
+
+    /// Whether the comment being edited is a thread's that a suggestion could be added to.
+    fn takes_suggestion_in_edit(&self) -> bool {
+        self.edited_thread()
+            .is_some_and(|index| self.lines_to_suggest_on(index).is_ok())
     }
 
     /// Comment `id`'s reactions and the buttons to react, edit, and delete it.

@@ -12,7 +12,7 @@ use detente_core::github::{
     TimelineItem, Viewed,
 };
 use detente_core::resolution::{Choice, State};
-use detente_gui::diff::{GitHub, Item, PullAction, new_thread, shown_body};
+use detente_gui::diff::{GitHub, Item, PullAction, new_thread};
 use detente_gui::instance::Instance;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -2325,12 +2325,6 @@ fn new_comments_are_on_the_side_of_their_last_line() {
 
 #[gpui::test]
 fn suggested_changes_quote_the_new_lines(cx: &mut TestAppContext) {
-    assert_eq!(
-        shown_body("Try:\n```suggestion\nx\n```\nok"),
-        "Try:\nSuggested change:\n\n```\nx\n```\nok"
-    );
-    assert_eq!(shown_body("```rust\nx\n```"), "```rust\nx\n```");
-
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
@@ -3561,4 +3555,81 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
             .starts_with("could not submit the review")
     );
     assert_eq!(refused.1, before, "no activity entry");
+}
+
+#[gpui::test]
+fn suggestions_are_drawn_as_changes_and_written_from_the_thread_boxes(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    // a.rs goes from "one" to "two".
+    let body = "Better:\n```suggestion\nTWO\n```\n";
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), body),
+        thread("a.rs", Side::Right, None, "old"),
+        thread("b.rs", Side::Right, Some(1), "elsewhere"),
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let replaced = vcx.update(|_, cx| [0, 1, 2].map(|i| diff.read(cx).replaced_lines(i)));
+    assert_eq!(replaced, [Some("two\n".into()), None, None]);
+    assert!(vcx.debug_bounds("suggestion-removed").is_some());
+    assert!(vcx.debug_bounds("suggestion-added").is_some());
+
+    let suggest = |vcx: &mut VisualTestContext| {
+        let result =
+            vcx.update(|window, cx| diff.update(cx, |d, cx| d.suggest_in_reply(window, cx)));
+        vcx.run_until_parked();
+        result
+    };
+    let open = |vcx: &mut VisualTestContext, i| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(Some(i), window, cx)))
+            .unwrap();
+        vcx.run_until_parked();
+    };
+    let reply = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).reply_text(cx));
+    assert_eq!(suggest(vcx), Err("no reply is open".into()));
+    open(vcx, 0);
+    vcx.simulate_input("Or:");
+    suggest(vcx).unwrap();
+    assert_eq!(
+        reply(vcx),
+        "Or:\n```suggestion\ntwo\n```\n",
+        "at the cursor"
+    );
+    open(vcx, 1);
+    assert_eq!(
+        suggest(vcx),
+        Err("the thread is not on current new lines".into())
+    );
+    open(vcx, 2);
+    assert_eq!(
+        suggest(vcx),
+        Err("show the changes to b.rs to suggest on them".into())
+    );
+
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let id = format!("C_{body}");
+            d.edit_comment(Some(&id), false, window, cx)?;
+            d.suggest_in_edit(window, cx)
+        })
+    })
+    .unwrap();
+    let edited = vcx.update(|_, cx| diff.read(cx).edit_text(cx));
+    assert_eq!(edited, format!("```suggestion\ntwo\n```\n{body}"));
 }

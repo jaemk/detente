@@ -424,21 +424,17 @@ impl DiffView {
                     v_flex()
                         .pl(px(26.))
                         .gap_1()
-                        .child(
-                            self.comment_body(
-                                &comment.id,
-                                true,
-                                crate::chrome::web_links(
-                                    TextView::markdown(
-                                        ("panel-comment", i * 1000 + j),
-                                        super::review::shown_body(&comment.body),
-                                    ),
-                                    self.pull.as_ref().map(|p| p.url.clone()),
-                                )
-                                .into_any_element(),
+                        .child(self.comment_body(
+                            &comment.id,
+                            true,
+                            self.drawn_body(
+                                &format!("panel-comment-{i}-{j}"),
+                                i,
+                                &comment.body,
                                 cx,
                             ),
-                        )
+                            cx,
+                        ))
                         .children(
                             self.suggestion(i, j)
                                 .map(|_| self.commit_button(i, j, &comment.id, cx)),

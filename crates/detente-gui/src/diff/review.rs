@@ -1,14 +1,17 @@
 //! New comments on a pull request's lines, in a pending review that is submitted as Comment,
 //! Approve, or Request changes, or discarded (REVIEW-6).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use detente_core::diff::Row;
-use detente_core::github::{Client, NewThread, ReviewEvent, Side};
+use detente_core::github::{
+    self, BodyPart, Client, NewThread, PullState, ReviewEvent, ReviewThread, Side,
+};
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::Textarea;
+use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Task, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, Hsla, Task, Window, div, prelude::*, px};
 
 use super::{DiffView, GitHub, Item};
 use crate::activity::{Did, UserDid};
@@ -39,18 +42,74 @@ pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, Str
     })
 }
 
-/// Comment `body` as shown: each `suggestion` block headed "Suggested change" (REVIEW-4).
-pub fn shown_body(body: &str) -> String {
-    let mut shown = String::with_capacity(body.len());
-    for line in body.split_inclusive('\n') {
-        match line.trim_start().strip_prefix("```suggestion") {
-            Some(rest) if rest.trim().is_empty() => {
-                shown.push_str("Suggested change:\n\n```\n");
-            }
-            _ => shown.push_str(line),
-        }
-    }
-    shown
+/// A suggested change: the lines it replaces, when they are at hand, as removed, and the
+/// suggested ones as added.
+fn suggestion_box(replaced: Option<&str>, suggested: &str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (red, green) = (theme.red, theme.success);
+    let line = |text: &str, color: Hsla| {
+        let text = if text.is_empty() { " " } else { text };
+        h_flex()
+            .w_full()
+            .bg(color.opacity(0.15))
+            .child(div().w(px(3.)).flex_none().self_stretch().bg(color))
+            .child(div().flex_1().min_w_0().px_2().child(text.to_owned()))
+    };
+    let removed = replaced.into_iter().flat_map(str::lines);
+    let has_removed = replaced.is_some();
+    v_flex()
+        .w_full()
+        .border_1()
+        .border_color(theme.border)
+        .rounded_md()
+        .overflow_hidden()
+        .child(
+            div()
+                .px_2()
+                .py_0p5()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("Suggested change"),
+        )
+        .child(
+            v_flex()
+                .font_family(theme.mono_font_family.clone())
+                .text_sm()
+                .when(has_removed, |d| {
+                    d.child(
+                        v_flex()
+                            .debug_selector(|| "suggestion-removed".into())
+                            .children(removed.map(|text| line(text, red))),
+                    )
+                })
+                .child(
+                    v_flex()
+                        .debug_selector(|| "suggestion-added".into())
+                        .children(suggested.lines().map(|text| line(text, green))),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Puts a suggestion replacing `lines` in `state` at its cursor, on a line of its own.
+fn insert_suggestion(
+    state: &Entity<TextareaState>,
+    lines: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let block = github::suggestion_block(lines);
+    state.update(cx, |state, cx| {
+        let value = state.value();
+        let before = value.get(..state.cursor()).unwrap_or_default();
+        let gap = if before.is_empty() || before.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        state.insert(format!("{gap}{block}"), window, cx);
+        state.focus(window, cx);
+    });
 }
 
 /// Runs `send` in pending review `review` of pull request `pull`, starting one when `None`,
@@ -76,6 +135,17 @@ pub(super) fn send_in_review<T>(
     (Some(review), result)
 }
 
+/// Whether a suggestion on `thread` could be committed: the pull request is open, and the
+/// thread is on the new lines only (not starting on removed ones), current, and not resolved.
+pub(super) fn takes_suggestion(state: PullState, thread: &ReviewThread) -> bool {
+    let new_only = thread.side == Side::Right && thread.start_side.is_none();
+    state == PullState::Open
+        && new_only
+        && !thread.outdated
+        && !thread.resolved
+        && thread.line.is_some()
+}
+
 /// What a review submitted as `event` is called.
 fn event_name(event: ReviewEvent) -> &'static str {
     match event {
@@ -86,6 +156,109 @@ fn event_name(event: ReviewEvent) -> &'static str {
 }
 
 impl DiffView {
+    /// Comment `body` of thread `index` as drawn: its text as Markdown, and each suggested
+    /// change as the thread's lines removed and the suggested ones added (REVIEW-4). `id` tells
+    /// its Markdown apart from others'.
+    pub(super) fn drawn_body(&self, id: &str, index: usize, body: &str, cx: &App) -> AnyElement {
+        let base = self.pull.as_ref().map(|p| p.url.clone());
+        let parts = github::body_parts(body)
+            .into_iter()
+            .enumerate()
+            .map(|(k, part)| match part {
+                BodyPart::Text(text) => {
+                    let name = gpui::ElementId::Name(format!("{id}-{k}").into());
+                    let view = TextView::markdown(name, text);
+                    crate::chrome::web_links(view, base.clone()).into_any_element()
+                }
+                BodyPart::Suggestion(lines) => {
+                    suggestion_box(self.replaced_lines(index).as_deref(), &lines, cx)
+                }
+            });
+        v_flex().w_full().gap_1().children(parts).into_any_element()
+    }
+
+    /// The lines thread `index` is on, each ending in a line break, as the shown file has them:
+    /// what a suggestion on it replaces. `None` when it is not on new lines only, is outdated,
+    /// or its file's changes are not what is shown.
+    pub fn replaced_lines(&self, index: usize) -> Option<String> {
+        let thread = self.pull.as_ref()?.threads.get(index)?;
+        let new_only = thread.side == Side::Right && thread.start_side.is_none();
+        let shown = self.pr.full_range.is_none() && Path::new(&thread.path) == self.path();
+        if !new_only || thread.outdated || !shown {
+            return None;
+        }
+        let end = thread.line?;
+        let start = thread.start_on_side().unwrap_or(end);
+        let rows: Vec<usize> = (self.diff.rows.iter().enumerate())
+            .filter(|(_, row)| {
+                matches!(row, Row::Same { new, .. } | Row::Added { new }
+                    if (start..=end).contains(&(*new as u64)))
+            })
+            .map(|(row, _)| row)
+            .collect();
+        if rows.len() as u64 != (end + 1).checked_sub(start)? {
+            return None;
+        }
+        Some(
+            rows.into_iter()
+                .map(|row| self.rows_text(row..row + 1))
+                .collect(),
+        )
+    }
+
+    /// The lines a new suggestion on thread `index` starts as, when one could be committed.
+    pub(super) fn lines_to_suggest_on(&self, index: usize) -> Result<String, String> {
+        let pull = self.pull.as_ref().ok_or("not a pull request")?;
+        let thread = pull
+            .threads
+            .get(index)
+            .ok_or_else(|| format!("no review thread {index}"))?;
+        if !takes_suggestion(pull.state, thread) {
+            return Err("the thread is not on current new lines".into());
+        }
+        self.replaced_lines(index)
+            .ok_or_else(|| format!("show the changes to {} to suggest on them", thread.path))
+    }
+
+    /// Adds a suggested change to the reply box at its cursor, holding the lines its thread is
+    /// on (REVIEW-5).
+    pub fn suggest_in_reply(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let index = self.pr.replying.ok_or("no reply is open")?;
+        let lines = self.lines_to_suggest_on(index)?;
+        insert_suggestion(&self.pr.reply, &lines, window, cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// The thread holding the comment being edited.
+    pub(super) fn edited_thread(&self) -> Option<usize> {
+        let (id, _) = self.pr.editing.as_ref()?;
+        let threads = &self.pull.as_ref()?.threads;
+        threads
+            .iter()
+            .position(|t| t.comments.iter().any(|c| c.id == *id))
+    }
+
+    /// Adds a suggested change to the box editing a thread's comment, at its cursor, holding
+    /// the lines the thread is on (REVIEW-5).
+    pub fn suggest_in_edit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let index = self
+            .edited_thread()
+            .ok_or("no thread's comment is being edited")?;
+        let lines = self.lines_to_suggest_on(index)?;
+        insert_suggestion(&self.pr.edit, &lines, window, cx);
+        cx.notify();
+        Ok(())
+    }
+
     /// The pull request's node id and pending review, refusing while something is being sent.
     pub(super) fn review_target(&self) -> Result<(String, Option<String>), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
@@ -176,11 +349,8 @@ impl DiffView {
         } else {
             "\n"
         };
-        self.set_draft_text(
-            &format!("{draft}{gap}```suggestion\n{lines}```\n"),
-            window,
-            cx,
-        );
+        let block = github::suggestion_block(&lines);
+        self.set_draft_text(&format!("{draft}{gap}{block}"), window, cx);
         self.draft.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
         Ok(())
