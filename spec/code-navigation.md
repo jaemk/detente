@@ -216,11 +216,18 @@ A file shows the commit each of its lines last changed in, and the commits that 
 
 Built: View > Blame (`ToggleBlame`, and the editor's context menu) shows a column left of the
 text with the date and author of the commit each line last changed in, at the first line of
-each run of lines from one commit, or "not committed" for lines only in the work tree
+each run of lines from one commit and at the first line in view, or "not committed" for lines
+only in the work tree
 (`detente_core::history::Repo::blame`: `git blame --line-porcelain`, given the shown text with
 `--contents -` in the work tree, so unsaved edits count). It is read off the UI thread, again
-when another file is shown or the text changed (checked every second). Clicking a line's entry
-shows what that commit changed in the file (`ShowCommit`).
+when another file is shown or the text changed (checked every second). Hovering a line of the
+column names its commit's short hash and subject. Clicking a line's entry shows what that commit
+changed in the file (`ShowCommit`).
+
+Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit that
+last changed the cursor's line, with blame on and at the same line, following a rename made by
+that commit. An uncommitted line, and a line from the commit that added the file, say so
+instead.
 
 View > File History... (`FileHistory`, and the context menu) lists in the palette the commits
 of the shown revision that changed the file, newest first and following renames

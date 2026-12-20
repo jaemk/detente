@@ -13,11 +13,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - A code view draws image files (png, jpg, gif, webp, bmp, tiff, ico) with their size in pixels and bytes, and Show Image draws an SVG file. `open` takes them too. `Repo::read_bytes` reads a file as it is.
+- Hovering a line in the blame column names its commit's hash and subject, and Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit of the cursor's line. `history::Blamed` gives that commit and path in `previous`.
 - A diff shows a binary image's old and new versions side by side. `Repo::read_checked_out_bytes` reads a file as a checkout would write it.
 
 ### Fixed
 
 - Language servers are told of files changed on disk (`workspace/didChangeWatchedFiles`), so definitions, references, and diagnostics follow a checkout or an agent's edits. `Client::files_changed` sends them as `FileChange`s, `DiskState` and `changes_since` find them, and `Repo::head_id`, `Repo::changed_files`, `Repo::files_between`, and `Servers::roots` are what they read.
+- The blame column names the commit of the first line in view, instead of staying blank when its run of lines starts above.
 - A file that is not a text conflict counts as one left in the conflict view's tab, list, and status, and in `get_conflicts`, which said all were resolved. `Session::left` gives the count.
 - The file tree's branch is no longer cut short by the heading's hidden buttons.
 - The file tree lists files made or removed since it was listed, as an agent does, without Refresh.

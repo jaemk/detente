@@ -501,6 +501,8 @@ pub struct CodeView {
     /// The shown file's blame, while blaming, once read.
     pub blame: Option<history::Blame>,
     blame_running: bool,
+    /// The line under the mouse in the blame column.
+    blame_hover: Option<usize>,
     /// The box a new name is typed in (`Rename`).
     pub rename_box: Entity<InputState>,
     /// Whether the rename box is open.
@@ -742,6 +744,7 @@ impl CodeView {
             blaming: false,
             blame: None,
             blame_running: false,
+            blame_hover: None,
             rename_box: refactor::rename_box(window, cx),
             renaming: false,
             peek: None,

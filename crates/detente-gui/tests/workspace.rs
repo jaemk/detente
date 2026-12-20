@@ -3690,6 +3690,76 @@ fn a_tab_behind_another_is_checked_once_shown(cx: &mut TestAppContext) {
     assert_eq!(text(vcx), "changed\n");
 }
 
+#[test]
+fn the_blame_column_labels_each_run_and_the_first_line_in_view() {
+    let labels = [("a", true), ("a", false), ("a", false), ("b", true)];
+    let labels: Vec<(String, bool)> = (labels.iter())
+        .map(|(text, first)| (text.to_string(), *first))
+        .collect();
+    let drawn = |top: usize| {
+        (top..labels.len())
+            .map(|row| detente_gui::code::history::label_of(&labels, row, top))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(drawn(0), [Some("a"), None, None, Some("b")]);
+    // The run starting above the view is still named.
+    assert_eq!(drawn(1), [Some("a"), None, Some("b")]);
+}
+
+#[gpui::test]
+fn blame_before_opens_the_file_before_the_line_s_commit(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["commit", "-qam", "add four"]);
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let before = |vcx: &mut VisualTestContext, view: u64, line: u32| {
+        vcx.update(|window, cx| {
+            let code = ws.read(cx).view(view).unwrap().clone();
+            code.update(cx, |code, cx| {
+                code.editor.update(cx, |e, cx| {
+                    let at = gpui::component::input::Position::new(line, 0);
+                    e.set_cursor_position(at, window, cx)
+                });
+            });
+        });
+        vcx.dispatch_action(detente_gui::BlameBefore);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ws.read(cx).notice.clone())
+    };
+
+    // The first commit's lines have nothing before them.
+    let why = before(vcx, 1, 0).expect("why");
+    assert!(why.ends_with("which added the file"), "{why}");
+
+    // The fourth line's commit: the file before it, blamed, at that line.
+    vcx.update(|_, cx| ws.update(cx, |ws, _| ws.notice = None));
+    assert_eq!(before(vcx, 1, 3), None);
+    let (rev, text, blaming) = vcx.update(|_, cx| {
+        let Some(View::Code(code)) = ws.read(cx).active_view().cloned() else {
+            panic!("not a code view");
+        };
+        let code = code.read(cx);
+        let text = code.editor.read(cx).text().to_string();
+        (code.rev.clone(), text, code.blaming)
+    });
+    let parent = Std::new("git")
+        .args(["rev-parse", "HEAD~1"])
+        .current_dir(d)
+        .output()
+        .unwrap();
+    assert_eq!(
+        rev.as_deref(),
+        std::str::from_utf8(&parent.stdout).ok().map(str::trim)
+    );
+    assert_eq!(text, "one\ntwo\nthree\n");
+    assert!(blaming);
+}
+
 #[gpui::test]
 fn blame_and_file_history_show_the_commits_of_a_file(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

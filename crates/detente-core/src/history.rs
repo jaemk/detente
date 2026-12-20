@@ -27,6 +27,8 @@ pub struct Blamed {
     pub summary: String,
     /// The file's path in that commit, relative to the root.
     pub path: PathBuf,
+    /// The commit before that one and the file's path in it; `None` when it added the file.
+    pub previous: Option<(String, PathBuf)>,
 }
 
 impl Blamed {
@@ -174,6 +176,7 @@ fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
                 time: 0,
                 summary: String::new(),
                 path: path.to_owned(),
+                previous: None,
             });
             continue;
         };
@@ -183,6 +186,10 @@ fn parse_blame(out: &str, path: &Path) -> Vec<Blamed> {
             "author-time" => at.time = value.parse().unwrap_or(0),
             "summary" => at.summary = value.to_owned(),
             "filename" => at.path = PathBuf::from(value),
+            "previous" => {
+                let previous = value.split_once(' ');
+                at.previous = previous.map(|(hash, path)| (hash.to_owned(), PathBuf::from(path)));
+            }
             _ => {}
         }
     }
@@ -274,6 +281,12 @@ mod tests {
         );
         assert_eq!(blamed[0].author, "t");
         assert!(blamed.iter().all(Blamed::committed));
+        assert_eq!(blamed[0].previous, None, "the first commit added it");
+        let previous = blamed[1].previous.as_ref().expect("an earlier commit");
+        assert_eq!(
+            (&previous.0, &previous.1),
+            (&blamed[0].hash, &blamed[0].path)
+        );
 
         // Unsaved text: changed and added lines are not committed yet.
         let blamed = repo.blame(None, b, Some("one\nTWO\nthree\n")).unwrap();
