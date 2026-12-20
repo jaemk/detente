@@ -3789,7 +3789,7 @@ fn blame_and_file_history_show_the_commits_of_a_file(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     // The first commit, from nothing.
     let (base, _, _, files) = shown_diff(vcx);
-    assert_eq!(base, detente_core::history::EMPTY_TREE);
+    assert!(detente_core::history::is_empty_tree(&base));
     assert_eq!(files, [PathBuf::from("a.rs")]);
 }
 

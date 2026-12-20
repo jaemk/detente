@@ -1081,17 +1081,18 @@ fn bring_forward(window: &mut Window, cx: &App) -> bool {
     }
 }
 
-/// The tree with no files, which git knows in every repository.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
-/// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`.
-/// Both must name commits.
+/// The revision a diff to `rev` compares from: `base`, else the parent of `rev`, else `HEAD`,
+/// or the empty tree where there is no such commit yet. Any other must name a commit.
 pub(crate) fn diff_base(
     repo: &Repo,
     base: Option<String>,
     rev: Option<&str>,
 ) -> Result<String, String> {
+    let empty = repo.empty_tree();
+    // Before the first commit, the work tree is compared with nothing.
+    let unborn = rev.is_none() && !repo.has_commit("HEAD");
     let base = match base {
+        Some(base) if base == "HEAD" && unborn => empty.clone(),
         // The last review snapshot (WORKSP-9), unless a revision has the name.
         Some(base) if base == "reviewed" && !repo.has_commit("reviewed") => repo
             .last_reviewed()
@@ -1100,13 +1101,14 @@ pub(crate) fn diff_base(
         None => match rev {
             // A root commit is compared with nothing: the empty tree.
             Some(rev) if repo.has_commit(rev) && !repo.has_commit(&format!("{rev}^")) => {
-                EMPTY_TREE.into()
+                empty.clone()
             }
             Some(rev) => format!("{rev}^"),
+            None if unborn => empty.clone(),
             None => "HEAD".into(),
         },
     };
-    let base_checked = (base != EMPTY_TREE).then_some(base.as_str());
+    let base_checked = (base != empty).then_some(base.as_str());
     for rev in base_checked.into_iter().chain(rev) {
         if !repo.has_commit(rev) {
             return Err(format!("no revision {rev}"));

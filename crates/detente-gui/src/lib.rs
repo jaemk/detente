@@ -739,8 +739,11 @@ pub fn truncate(text: &str, chars: usize) -> String {
 }
 
 /// `rev` for display: a full commit id (40 or 64 hex digits) shortened to 7, keeping any
-/// suffix (`^`, `~2`); any other revision as is.
+/// suffix (`^`, `~2`); the tree with no files as `nothing`; any other revision as is.
 pub fn short_rev(rev: &str) -> String {
+    if detente_core::history::is_empty_tree(rev) {
+        return "nothing".into();
+    }
     let hex = rev.bytes().take_while(u8::is_ascii_hexdigit).count();
     if hex == 40 || hex == 64 {
         format!("{}{}", &rev[..7], &rev[hex..])

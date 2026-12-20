@@ -5,8 +5,16 @@ use std::path::{Path, PathBuf};
 
 use crate::git::{Error, Repo};
 
-/// The tree of no files, a diff base for a commit without a parent.
-pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// The ids of the tree with no files, in SHA-1 and SHA-256 repositories.
+const EMPTY_TREES: [&str; 2] = [
+    "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+];
+
+/// Whether `id` is that of the tree with no files, which a root commit is compared with.
+pub fn is_empty_tree(id: &str) -> bool {
+    EMPTY_TREES.contains(&id)
+}
 
 /// The commit a line last changed in (see [`Repo::blame`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,8 +141,17 @@ impl Repo {
         let parent = format!("{rev}^");
         match self.has_commit(&parent) {
             true => parent,
-            false => EMPTY_TREE.to_owned(),
+            false => self.empty_tree(),
         }
+    }
+
+    /// The id of the tree with no files, as this repository's object format names it
+    /// (WORKSP-8). git knows the tree without it being stored.
+    pub fn empty_tree(&self) -> String {
+        self.git(&["hash-object", "-t", "tree", "/dev/null"])
+            .ok()
+            .and_then(|id| String::from_utf8(id).ok())
+            .map_or_else(|| EMPTY_TREES[0].to_owned(), |id| id.trim().to_owned())
     }
 }
 
@@ -215,6 +232,31 @@ mod tests {
     }
 
     #[test]
+    fn a_sha256_repository_compares_its_root_commit_with_its_own_empty_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let init = Command::new("git")
+            .args(["init", "-q", "--object-format=sha256"])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        if !init.status.success() {
+            eprintln!("skipped: this git has no SHA-256 repositories");
+            return;
+        }
+        std::fs::write(d.join("a.txt"), "one\n").unwrap();
+        git(d, &["add", "."], "1000000000 +0000");
+        git(d, &["commit", "-qm", "add a"], "1000000000 +0000");
+        let repo = Repo::discover(d).unwrap();
+
+        let base = repo.parent_or_empty("HEAD");
+        assert_eq!(base.len(), 64);
+        assert!(is_empty_tree(&base));
+        let changed = repo.changed(&base, Some("HEAD"), None).unwrap();
+        assert_eq!(changed.len(), 1);
+    }
+
+    #[test]
     fn blame_names_each_line_s_commit() {
         let (_dir, repo) = repo();
         let b = Path::new("b.txt");
@@ -275,6 +317,7 @@ mod tests {
             repo.parent_or_empty(&log[0].hash),
             format!("{}^", log[0].hash)
         );
-        assert_eq!(repo.parent_or_empty(&log[2].hash), EMPTY_TREE);
+        assert_eq!(repo.parent_or_empty(&log[2].hash), repo.empty_tree());
+        assert!(is_empty_tree(&repo.empty_tree()));
     }
 }
