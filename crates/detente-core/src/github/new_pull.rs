@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::{Client, Repository, parse_remote};
+use super::{Client, Repository, named_repository};
 use crate::git::{Commit, Repo};
 
 /// How many commits of a branch are read.
@@ -89,7 +89,8 @@ impl Repo {
         // As `git push` picks it, except that a branch tracking no remote goes to `origin`, a
         // fork's when there is an `upstream`.
         let has_remote = |name: &String| {
-            text(&["remote", "get-url", "--", name]).is_some_and(|url| parse_remote(&url).is_some())
+            text(&["remote", "get-url", "--", name])
+                .is_some_and(|url| named_repository(&url).is_some())
         };
         let push_remote = [
             text(&["config", &format!("branch.{branch}.pushRemote")]),
@@ -101,7 +102,7 @@ impl Repo {
         .find(has_remote)
         .unwrap_or_else(|| remote.clone());
         let push_repository = text(&["remote", "get-url", "--", &push_remote])
-            .and_then(|url| parse_remote(&url))
+            .and_then(|url| named_repository(&url))
             .unwrap_or_else(|| repository.clone());
         let tracked = format!("refs/remotes/{push_remote}/{branch}");
         let pushed = text(&["rev-parse", "--verify", "-q", "--end-of-options", &tracked]);
