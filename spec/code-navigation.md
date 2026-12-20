@@ -181,7 +181,8 @@ so; saving again overwrites them. Closing a window, or quitting, while a tab has
 asks first (Discard or Cancel; `crates/detente-gui/src/guard.rs`). A work tree file changed on
 disk meanwhile (an agent's edit, a checkout) is checked for every second: without unsaved edits
 it is reloaded with the cursor kept; with them the edits stay, and the status says so once
-(`CodeView::check_disk`).
+(`CodeView::check_disk`). A file that is not shown as text (WORKSP-3) cannot be edited or
+saved.
 
 ## NAVIGA-11 Rename and code actions
 

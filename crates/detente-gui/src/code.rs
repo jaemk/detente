@@ -10,7 +10,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use detente_core::command::{Columns, Lines, Owner, Style};
-use detente_core::git::Repo;
+use detente_core::git::{Error, NOT_TEXT, Repo};
 use detente_core::navigate::{Declared, Location, word_at};
 
 use gpui::base::input::{DiagnosticEntry, DiagnosticSeverity, RopeExt};
@@ -391,6 +391,16 @@ pub fn badge(owner: Owner, id: u64) -> String {
     }
 }
 
+/// A file a view names but does not show as text: it is binary, not UTF-8, or cannot be read.
+pub struct Unreadable {
+    /// Why it is not shown.
+    pub message: String,
+    /// Its size in bytes, once read.
+    pub size: Option<u64>,
+    /// Its GitHub link, once read, when it has one.
+    pub link: Option<String>,
+}
+
 pub struct CodeView {
     repo: Repo,
     /// The revision shown, or the work tree when `None`.
@@ -510,6 +520,8 @@ pub struct CodeView {
     read_ahead: Option<(PathBuf, String)>,
     /// The shown file's language and whether its lines end in CRLF, for the status bar.
     pub kind: crate::chrome::FileKind,
+    /// Why the view's file is not shown, when it is not: a panel takes the editor's place.
+    pub unreadable: Option<Unreadable>,
 }
 
 impl CodeView {
@@ -604,7 +616,7 @@ impl CodeView {
         // The server reads the shown file from disk again once the view is gone. A scratch
         // view never gave the server its file.
         cx.on_release(|this: &mut Self, cx| {
-            if this.rev.is_none() && !this.scratch {
+            if this.rev.is_none() && !this.scratch && this.unreadable.is_none() {
                 crate::lsp::close(this.repo.root(), &this.shown.borrow(), cx);
             }
         })
@@ -728,6 +740,7 @@ impl CodeView {
             first_line: 0,
             read_ahead: read_ahead.map(|text| (location.path.clone(), text)),
             kind: Default::default(),
+            unreadable: None,
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
@@ -740,7 +753,7 @@ impl CodeView {
             *code.shown.borrow_mut() = location.path;
             return code;
         }
-        // A file that cannot be read says so in the status.
+        // A file that cannot be read is named, with why.
         let _ = code.show(location, window, cx);
         if code.rev.is_none() {
             cx.spawn_in(window, async move |this, cx| {
@@ -779,6 +792,9 @@ impl CodeView {
     /// Gives the work tree's language server the shown text when it changed, and shows the
     /// diagnostics it last published for the file when they are new (NAVIGA-10).
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
+        if self.unreadable.is_some() {
+            return;
+        }
         let path = self.shown.borrow().clone();
         let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) else {
             // A server that ran for the file stopped: it starts again, and is given the text
@@ -2507,7 +2523,10 @@ impl CodeView {
     /// Whether the shown file has unsaved edits. Only the work tree is editable.
     pub fn modified(&self, cx: &App) -> bool {
         // The rope is compared in place: this runs on every frame.
-        self.rev.is_none() && !self.scratch && *self.editor.read(cx).text() != self.saved.as_str()
+        self.rev.is_none()
+            && !self.scratch
+            && self.unreadable.is_none()
+            && *self.editor.read(cx).text() != self.saved.as_str()
     }
 
     /// Whether the shown file or one navigated away from has unsaved edits.
@@ -2518,6 +2537,10 @@ impl CodeView {
     /// Writes the shown file to the work tree (NAVIGA-9). A file changed on disk since it was
     /// read is only overwritten by saving a second time.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        if self.unreadable.is_some() {
+            self.status = format!("{} is not shown as text", self.location.path.display());
+            return;
+        }
         if self.rev.is_some() {
             self.status = "only the work tree can be saved".into();
             return;
@@ -2572,6 +2595,11 @@ impl CodeView {
             return false;
         }
         self.disk_stamp = stamp;
+        if self.unreadable.is_some() {
+            // Shown once it reads as text.
+            return self.repo.read(None, &path).is_ok()
+                && self.show(self.location.clone(), window, cx);
+        }
         let Ok(disk) = self.repo.read(None, &path) else {
             return false;
         };
@@ -2615,7 +2643,8 @@ impl CodeView {
     fn show(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // A peek belongs to the place it was opened at.
         self.peek = None;
-        let same_file = *self.shown.borrow() == to.path;
+        // A file not shown is read again when asked for.
+        let same_file = *self.shown.borrow() == to.path && self.unreadable.is_none();
         if !same_file && self.scratch {
             self.status = "the result editor has no other files".into();
             return false;
@@ -2666,11 +2695,15 @@ impl CodeView {
                             state.set_soft_wrap(true, window, cx);
                         }
                     });
+                    let unread = self.unreadable.take().is_some();
                     let was = self.shown.replace(to.path.clone());
                     // The server reads the file left from disk again: its unsaved edits are gone.
-                    if self.rev.is_none() && was != to.path {
+                    if self.rev.is_none() && (was != to.path || unread) {
                         crate::lsp::showing(self.repo.root(), &to.path, cx);
-                        crate::lsp::close(self.repo.root(), &was, cx);
+                        // A file not shown was never given to the server.
+                        if !unread {
+                            crate::lsp::close(self.repo.root(), &was, cx);
+                        }
                     }
                     self.vim_text_replaced();
                     self.lsp_synced = false;
@@ -2683,6 +2716,12 @@ impl CodeView {
                 }
                 Err(error) => {
                     self.status = error.to_string();
+                    // With no other file to keep, the view names this one and says why.
+                    let shown = self.shown.borrow().clone();
+                    let none = shown.as_os_str().is_empty();
+                    if none || (self.unreadable.is_some() && shown == to.path) {
+                        self.show_unreadable(to, &error, window, cx);
+                    }
                     return false;
                 }
             }
@@ -2717,6 +2756,109 @@ impl CodeView {
             window.set_window_title(&self.title());
         }
         true
+    }
+
+    /// Names `to`'s file, which `error` kept from being read as text, and reads its size and
+    /// GitHub link off the UI thread.
+    fn show_unreadable(
+        &mut self,
+        to: Location,
+        error: &Error,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let message = match error.message == NOT_TEXT {
+            true => "This file is binary or not UTF-8, so it is not shown.".into(),
+            false => error.message.clone(),
+        };
+        self.shown.replace(to.path.clone());
+        self.disk_stamp = match self.rev {
+            None => self.disk_stamp_of(&to.path),
+            Some(_) => None,
+        };
+        self.saved.clear();
+        self.kind = Default::default();
+        self.status.clear();
+        self.unreadable = Some(Unreadable {
+            message,
+            size: None,
+            link: None,
+        });
+        self.location = to;
+        window.set_window_title(&self.title());
+        let (repo, rev, path) = (
+            self.repo.clone(),
+            self.rev.clone(),
+            self.location.path.clone(),
+        );
+        let reading = cx.background_spawn({
+            let path = path.clone();
+            async move {
+                let size = repo.size(rev.as_deref(), &path);
+                let link = repo.permalink(rev.as_deref(), &path, None).ok();
+                (size, link.map(|link| link.url))
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let (size, link) = reading.await;
+            let _ = this.update(cx, |this, cx| {
+                if *this.shown.borrow() == path
+                    && let Some(unreadable) = &mut this.unreadable
+                {
+                    unreadable.size = size;
+                    unreadable.link = link;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The panel in the editor's place for a file not shown: why, its size, and where else to
+    /// see it. It holds the editor's focus, so the view's keys work.
+    fn unreadable_panel(
+        &self,
+        unreadable: &Unreadable,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        let path = self.location.path.clone();
+        v_flex()
+            .debug_selector(|| "unreadable".into())
+            .track_focus(&self.editor.focus_handle(cx))
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .px_4()
+            .child(unreadable.message.clone())
+            .children(
+                unreadable
+                    .size
+                    .map(|size| div().text_color(muted).child(size_text(size))),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .children(unreadable.link.clone().map(|url| {
+                        Button::new("unreadable-github")
+                            .small()
+                            .label("Open in GitHub")
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    }))
+                    .child(
+                        Button::new("unreadable-reveal")
+                            .small()
+                            .label("Show in Tree")
+                            .on_click(move |_, window, cx| {
+                                let reveal = crate::RevealPath {
+                                    path: path.clone(),
+                                    dir: false,
+                                };
+                                window.dispatch_action(Box::new(reveal), cx);
+                            }),
+                    ),
+            )
     }
 
     /// What the picker fills in `line`: the search everywhere's text, or the identifier whose
@@ -3069,6 +3211,11 @@ impl Render for CodeView {
         };
         let picker =
             (!self.choices.is_empty() || self.finding).then(|| self.picker(cx).into_any_element());
+        let unreadable = self
+            .unreadable
+            .as_ref()
+            .map(|unreadable| self.unreadable_panel(unreadable, cx).into_any_element());
+        let shown = unreadable.is_none();
         let blame = self.blame_column(cx);
         let editor = Editor::new(&self.editor)
             // Painted numbers go over the editor's own, made clear.
@@ -3114,17 +3261,21 @@ impl Render for CodeView {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        h_flex()
-                            .size_full()
-                            .children(blame)
-                            .child(div().flex_1().min_w_0().h_full().child(editor)),
-                    )
-                    .child(self.paint_badges(cx))
-                    .child(self.paint_notes(cx))
-                    .when(painted, |d| d.child(self.paint_numbers(relative, cx)))
-                    .child(self.paint_block_cursor(block, cx))
-                    .children(self.peek_panel(cx))
+                    .map(|body| match unreadable {
+                        Some(panel) => body.child(panel),
+                        None => body
+                            .child(
+                                h_flex()
+                                    .size_full()
+                                    .children(blame)
+                                    .child(div().flex_1().min_w_0().h_full().child(editor)),
+                            )
+                            .child(self.paint_badges(cx))
+                            .child(self.paint_notes(cx))
+                            .when(painted, |d| d.child(self.paint_numbers(relative, cx)))
+                            .child(self.paint_block_cursor(block, cx))
+                            .children(self.peek_panel(cx)),
+                    })
                     .children(picker),
             )
             .children(
@@ -3189,21 +3340,23 @@ impl Render for CodeView {
                                     div().text_color(warning).child(plural(warnings, "warning")),
                                 )
                             })
-                            .child(
-                                div()
-                                    .id("cursor-position")
-                                    .text_color(muted)
-                                    .cursor_pointer()
-                                    .hover(|d| d.text_color(fg))
-                                    .child(self.position_text(cx))
-                                    .tooltip(|window, cx| {
-                                        gpui::component::tooltip::Tooltip::new("Go to Line")
-                                            .build(window, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.go_to_line_start(window, cx)
-                                    })),
-                            );
+                            .when(shown, |d| {
+                                d.child(
+                                    div()
+                                        .id("cursor-position")
+                                        .text_color(muted)
+                                        .cursor_pointer()
+                                        .hover(|d| d.text_color(fg))
+                                        .child(self.position_text(cx))
+                                        .tooltip(|window, cx| {
+                                            gpui::component::tooltip::Tooltip::new("Go to Line")
+                                                .build(window, cx)
+                                        })
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.go_to_line_start(window, cx)
+                                        })),
+                                )
+                            });
                         crate::chrome::status_end(place, self.kind, cx)
                     }),
             )
@@ -3311,6 +3464,16 @@ impl CodeView {
                     .map_or("work tree".into(), crate::short_rev),
                 muted,
             ))
+    }
+}
+
+/// `bytes` as a size is written: `12 bytes`, `1.5 KB`, `3.0 MB`.
+fn size_text(bytes: u64) -> String {
+    let units = [(1u64 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")];
+    match units.iter().find(|(size, _)| bytes >= *size) {
+        Some((size, unit)) => format!("{:.1} {unit}", bytes as f64 / *size as f64),
+        None if bytes == 1 => "1 byte".into(),
+        None => format!("{bytes} bytes"),
     }
 }
 

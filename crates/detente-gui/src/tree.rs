@@ -618,7 +618,7 @@ impl Workspace {
     /// deleted file shows as its diff from `HEAD`, all removed.
     pub fn open_from_tree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(error) = self.open_from_tree_in(path, None, window, cx) {
-            log::warn!("{error}");
+            self.tell(error, cx);
         }
     }
 

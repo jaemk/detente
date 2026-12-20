@@ -3825,3 +3825,64 @@ fn unchanged_diff_lines_are_highlighted(cx: &mut TestAppContext) {
         "{link:?}"
     );
 }
+
+#[gpui::test]
+fn a_file_that_is_not_text_is_named_and_never_written(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let bytes = [0xffu8, 0xfe, 0];
+    std::fs::write(d.join("bin.dat"), bytes).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::OpenFromTree {
+        path: "bin.dat".into(),
+        beside: false,
+    });
+    vcx.run_until_parked();
+
+    let labels = vcx.update(|_, cx| {
+        ws.read(cx)
+            .tabs()
+            .map(|t| t.view.label(cx))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(labels, ["a.rs", "bin.dat"]);
+    let view = vcx.update(|_, cx| ws.read(cx).view(2).unwrap().clone());
+    let why = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let unreadable = view.read(cx).unreadable.as_ref();
+            unreadable.map(|u| (u.message.clone(), u.size))
+        })
+    };
+    assert_eq!(
+        why(vcx),
+        Some((
+            "This file is binary or not UTF-8, so it is not shown.".into(),
+            Some(3)
+        ))
+    );
+    assert!(vcx.debug_bounds("unreadable").is_some());
+
+    vcx.simulate_input("typed");
+    vcx.dispatch_action(detente_gui::Save);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(!view.modified(cx));
+        assert_eq!(view.status, "bin.dat is not shown as text");
+    });
+    assert_eq!(std::fs::read(d.join("bin.dat")).unwrap(), bytes);
+
+    // Readable again, it is shown.
+    std::fs::write(d.join("bin.dat"), "now text\n").unwrap();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    vcx.run_until_parked();
+    assert_eq!(why(vcx), None);
+    let text = vcx.update(|_, cx| view.read(cx).editor.read(cx).text().to_string());
+    assert_eq!(text, "now text\n");
+}
