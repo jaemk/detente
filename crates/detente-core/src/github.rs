@@ -1938,11 +1938,13 @@ impl Client {
             .split_whitespace()
             .filter(|word| {
                 let word = word.to_ascii_lowercase();
-                ![
-                    "repo:", "org:", "user:", "owner:", "type:", "is:pr", "is:issue",
-                ]
-                .iter()
-                .any(|q| word.starts_with(q))
+                // `author:` alone is one still being typed.
+                word != "author:"
+                    && ![
+                        "repo:", "org:", "user:", "owner:", "type:", "is:pr", "is:issue",
+                    ]
+                    .iter()
+                    .any(|q| word.starts_with(q))
             })
             .collect::<Vec<_>>()
             .join(" ");
@@ -4148,7 +4150,7 @@ mod tests {
                 &repository,
                 Kind::Issues,
                 Open::Open,
-                " label:bug repo:x/y Org:z is:pr crash ",
+                " label:bug repo:x/y Org:z is:pr crash author: ",
                 Page::first(30),
             )
             .unwrap();

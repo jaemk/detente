@@ -49,7 +49,13 @@ archived repositories (`Client::review_requests`, the 50 updated last, with how 
 each row naming its repository. It is read again with the lists and stays when another work tree
 is listed. Opening one shows it from the listed work tree, else from a folder shown lately, whose
 remote is its repository (`Workspace::open_request`); with neither, the tab says so and offers
-its page in the browser. Nothing is cloned (`crates/detente-gui/tests/pull_list.rs`). Once the lists are
+its page in the browser. Nothing is cloned (`crates/detente-gui/tests/pull_list.rs`). A row of a
+pull request that changed since it was viewed has a dot: the recently viewed are kept with when
+(`Viewed::viewed_at`), a pull request showing in front counts as viewed each time it is read,
+and one never viewed has no dot. Above a search's results, Author puts `author:` at the end of
+the box for a login, Label lists the repository's labels, each adding or taking out its
+`label:"NAME"`, and Draft (pull requests) does the same with `draft:true`: what the box says is
+the whole filter. Once the lists are
 read, the first 10 pull requests that ask for the viewer's review are read ahead, one after the
 other off the UI thread: each is read, its commits fetched (leaving `FETCH_HEAD`), and its copy
 kept, so it opens as one read before does. Those open in a tab or whose copy is as new as the

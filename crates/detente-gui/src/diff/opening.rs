@@ -243,7 +243,8 @@ pub(crate) fn keep_copy(pull: &PullRequest, base: &str, cx: &mut App) {
 }
 
 /// Lists `pull` first in the recently viewed, off the UI thread.
-fn record_viewed(pull: &PullRequest, cx: &mut App) {
+pub(super) fn record_viewed(pull: &PullRequest, cx: &mut App) {
+    crate::pulls::note_viewed(&pull.repository, pull.number, cx);
     let Some(recent) = cx.default_global::<crate::pulls::Recent>().0.clone() else {
         return;
     };

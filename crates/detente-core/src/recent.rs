@@ -19,6 +19,9 @@ pub struct Viewed {
     pub repository: String,
     #[serde(flatten)]
     pub pull: PullSummary,
+    /// When it was, in seconds since 1970; 0 when the file does not say.
+    #[serde(default)]
+    pub viewed_at: u64,
 }
 
 /// Where the file is, when a directory for it is known.
@@ -70,8 +73,16 @@ pub fn record(path: &Path, pull: &PullRequest) -> Result<(), String> {
                 reviews: Default::default(),
                 checks_state: None,
             },
+            viewed_at: now(),
         },
     )
+}
+
+/// The seconds since 1970; 0 with a clock set before then.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// How many folders are kept.
@@ -221,6 +232,7 @@ mod tests {
                 reviews: Default::default(),
                 checks_state: None,
             },
+            viewed_at: 0,
         }
     }
 
@@ -280,6 +292,24 @@ mod tests {
         let all = load(&path);
         assert_eq!(all.len(), 50);
         assert_eq!(all[0].pull.number, 69);
+
+        std::fs::write(
+            &path,
+            r#"[{"repository": "o/n", "number": 4, "title": "T",
+            "author": null, "draft": false, "url": "u"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load(&path)[0].viewed_at,
+            0,
+            "written before the time was kept"
+        );
+        let repository = Repository {
+            owner: "o".into(),
+            name: "n".into(),
+        };
+        record(&path, &PullRequest::unread(repository, 5)).unwrap();
+        assert!(load(&path)[0].viewed_at > 1_700_000_000);
 
         std::fs::write(&path, "not json").unwrap();
         assert!(load(&path).is_empty(), "a broken file reads as none");

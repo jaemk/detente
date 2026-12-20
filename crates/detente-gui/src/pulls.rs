@@ -3,7 +3,7 @@
 //! of any repository that ask for their review, each opened from the list.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -36,6 +36,66 @@ impl Global for Recent {}
 impl Default for Recent {
     fn default() -> Self {
         Recent(detente_core::recent::path())
+    }
+}
+
+/// When each pull request was viewed last, in seconds since 1970, by its repository (in
+/// lowercase) and number. An app global.
+#[derive(Default)]
+struct Seen(HashMap<(String, u64), u64>);
+
+impl Global for Seen {}
+
+impl Seen {
+    fn note(&mut self, repository: &str, number: u64, at: u64) {
+        let seen = (self.0)
+            .entry((repository.to_ascii_lowercase(), number))
+            .or_default();
+        *seen = at.max(*seen);
+    }
+}
+
+/// Notes that pull request `number` of `repository` is viewed now.
+pub(crate) fn note_viewed(repository: &Repository, number: u64, cx: &mut App) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    cx.default_global::<Seen>()
+        .note(&repository.to_string(), number, now);
+}
+
+/// Whether pull request `number` of `repository` changed, at `updated_at` (RFC 3339), since it
+/// was viewed last; not one never viewed.
+fn unseen(repository: &Repository, number: u64, updated_at: &str, cx: &App) -> bool {
+    let key = (repository.to_string().to_ascii_lowercase(), number);
+    let seen = cx.try_global::<Seen>().and_then(|seen| seen.0.get(&key));
+    let updated = updated_at.parse::<jiff::Timestamp>().ok();
+    (seen.zip(updated)).is_some_and(|(seen, updated)| updated.as_second() > *seen as i64)
+}
+
+/// The mark of a row whose pull request changed since it was viewed.
+fn unseen_mark(number: u64, cx: &App) -> AnyElement {
+    div()
+        .id("unseen")
+        .debug_selector(move || format!("unseen-{number}"))
+        .flex_none()
+        .self_center()
+        .size(px(6.))
+        .rounded_full()
+        .bg(cx.theme().primary)
+        .tooltip(|window, cx| {
+            gpui::component::tooltip::Tooltip::new("Changed since you viewed it").build(window, cx)
+        })
+        .into_any_element()
+}
+
+/// `text` with the search term `term` added, or without it when it was there.
+fn toggled(text: &str, term: &str) -> String {
+    let padded = format!(" {} ", text.trim());
+    let spaced = format!(" {term} ");
+    match padded.contains(&spaced) {
+        true => padded.replacen(&spaced, " ", 1).trim().to_string(),
+        false => format!("{} {term}", text.trim()).trim().to_string(),
     }
 }
 
@@ -101,6 +161,10 @@ pub struct ItemSearch {
     pub more: bool,
     /// Why the search failed.
     pub error: Option<String>,
+    /// Whether the labels to filter by show.
+    pub picking: bool,
+    /// The repository's labels, once asked for.
+    pub labels: Option<Result<Vec<String>, String>>,
     id: u64,
 }
 
@@ -430,22 +494,37 @@ impl Workspace {
             // The recently viewed are kept here, so they list without GitHub (offline, or
             // without a token).
             let (_, repository) = repo.github()?;
-            let recent = recent
-                .map(|recent| detente_core::recent::of(&recent, &repository))
+            let viewed = recent
+                .map(|recent| detente_core::recent::load(&recent))
                 .unwrap_or_default();
+            let seen: Vec<(String, u64, u64)> = (viewed.iter())
+                .map(|v| (v.repository.clone(), v.pull.number, v.viewed_at))
+                .filter(|(_, _, at)| *at > 0)
+                .collect();
+            let name = repository.to_string();
+            let recent: Vec<PullSummary> = (viewed.into_iter())
+                .filter(|v| v.repository.eq_ignore_ascii_case(&name))
+                .map(|v| v.pull)
+                .collect();
             let read = connect.0().and_then(|mut client| client.pulls(&repository));
-            Ok::<_, String>((repository, recent, read))
+            Ok::<_, String>((repository, recent, seen, read))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
+                if let Ok((_, _, seen, _)) = &read {
+                    let known = cx.default_global::<Seen>();
+                    for (repository, number, at) in seen {
+                        known.note(repository, *number, *at);
+                    }
+                }
                 // A list of another repository since then is not this read's.
                 let list = this.pull_list.as_mut().filter(|l| l.repo.root() == root);
                 let Some(list) = list else {
                     return;
                 };
                 if quiet {
-                    if let Ok((repository, recent, Ok(lists))) = read {
+                    if let Ok((repository, recent, _, Ok(lists))) = read {
                         list.repository = Some(repository);
                         list.error = None;
                         list.take(PullLists { recent, ..lists });
@@ -459,7 +538,7 @@ impl Workspace {
                 }
                 list.loading = false;
                 match read {
-                    Ok((repository, recent, read)) => {
+                    Ok((repository, recent, _, read)) => {
                         list.repository = Some(repository);
                         match read {
                             Ok(lists) => {
@@ -625,6 +704,8 @@ impl Workspace {
                 next: None,
                 more: false,
                 error: None,
+                picking: false,
+                labels: None,
                 id: 0,
             });
         }
@@ -643,6 +724,79 @@ impl Workspace {
             search.open = open;
             self.run_item_search(window, cx);
         }
+    }
+
+    /// Changes what the search box says with `change`, which searches for it, the box keeping
+    /// the keys.
+    fn retype_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&str) -> String,
+    ) {
+        let Some(search) = self.pull_list.as_ref().and_then(|l| l.search.as_ref()) else {
+            return;
+        };
+        let input = search.input.clone();
+        let text = change(&input.read(cx).value());
+        input.update(cx, |input, cx| {
+            input.replace_all(text, window, cx);
+            input.focus(window, cx);
+        });
+    }
+
+    /// Adds the search term `term` to what the searched tabs' box says, or takes it out.
+    pub fn filter_search(&mut self, term: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.retype_search(window, cx, |text| toggled(text, term));
+    }
+
+    /// Puts `author:` at the end of the search box, in place of the author it names, for a
+    /// login to be typed.
+    pub fn filter_by_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.retype_search(window, cx, |text| {
+            let others = text
+                .split_whitespace()
+                .filter(|word| !word.to_ascii_lowercase().starts_with("author:"));
+            others.chain(["author:"]).collect::<Vec<_>>().join(" ")
+        });
+    }
+
+    /// Shows the repository's labels to filter the search by, reading them the first time, or
+    /// hides them.
+    pub fn toggle_label_filter(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        let repo = list.repo.clone();
+        let Some(search) = list.search.as_mut() else {
+            return;
+        };
+        search.picking = !search.picking;
+        cx.notify();
+        // One that could not be read is tried again.
+        if !search.picking || matches!(search.labels, Some(Ok(_))) {
+            return;
+        }
+        search.labels = None;
+        let input = search.input.entity_id();
+        let connect = cx.default_global::<GitHub>().clone();
+        let read = cx.background_spawn(async move {
+            let (_, repository) = repo.github()?;
+            let labels = connect.0()?.repo_labels(&repository)?;
+            Ok::<_, String>(labels.into_iter().map(|(_, name)| name).collect())
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let search = this.pull_list.as_mut().and_then(|l| l.search.as_mut());
+                // Another repository's list since then has its own box.
+                if let Some(search) = search.filter(|s| s.input.entity_id() == input) {
+                    search.labels = Some(read);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Searches the listed repository's pull requests or issues (by the shown tab) for what is
@@ -1144,10 +1298,80 @@ impl Workspace {
                         }))
                 }),
             );
+            let typed = search.input.read(cx).value().to_string();
+            let has = |term: &str| format!(" {typed} ").contains(&format!(" {term} "));
+            let filters = h_flex()
+                .gap_1()
+                .child(
+                    Button::new("filter-author")
+                        .ghost()
+                        .xsmall()
+                        .label("Author")
+                        .debug_selector(|| "filter-author".into())
+                        .tooltip("Search by author: type a login, or @me")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.filter_by_author(window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("filter-label")
+                        .ghost()
+                        .xsmall()
+                        .label("Label")
+                        .debug_selector(|| "filter-label".into())
+                        .selected(search.picking)
+                        .tooltip("Search by label")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_label_filter(cx))),
+                )
+                .when(!issues, |d| {
+                    d.child(
+                        Button::new("filter-draft")
+                            .ghost()
+                            .xsmall()
+                            .label("Draft")
+                            .debug_selector(|| "filter-draft".into())
+                            .selected(has("draft:true"))
+                            .tooltip("Search drafts only")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.filter_search("draft:true", window, cx)
+                            })),
+                    )
+                });
+            let picker = search.picking.then(|| {
+                let note = |text: String, color| div().text_xs().text_color(color).child(text);
+                match &search.labels {
+                    None => note("reading labels...".into(), muted).into_any_element(),
+                    Some(Err(error)) => note(error.clone(), danger).into_any_element(),
+                    Some(Ok(labels)) if labels.is_empty() => {
+                        note("the repository has no labels".into(), muted).into_any_element()
+                    }
+                    Some(Ok(labels)) => h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(labels.iter().enumerate().map(|(at, name)| {
+                            let term = format!("label:\"{name}\"");
+                            Button::new(("filter-by-label", at))
+                                .outline()
+                                .xsmall()
+                                .label(name.clone())
+                                .debug_selector(move || format!("filter-by-label-{at}"))
+                                .selected(has(&term))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.filter_search(&term, window, cx)
+                                }))
+                        }))
+                        .into_any_element(),
+                }
+            });
             let rows = search.items.iter().enumerate().map(|(at, item)| {
                 let number = item.number;
                 let (icon, color) = item_icon(item, issues, cx);
-                let details = item_details(format!("#{number}"), item, cx);
+                let mark = (!issues && shown != Some(number))
+                    .then_some(list.repository.as_ref())
+                    .flatten()
+                    .filter(|repository| unseen(repository, number, &item.updated_at, cx))
+                    .map(|_| unseen_mark(number, cx));
+                let details = item_details(mark, format!("#{number}"), item, cx);
                 entry(
                     (if issues { "issue" } else { "item" }, number as usize),
                     icon,
@@ -1172,7 +1396,15 @@ impl Workspace {
                 }))
             });
             body = body
-                .child(states)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_1()
+                        .child(states)
+                        .child(filters),
+                )
+                .children(picker)
                 .child(
                     div().key_context(crate::PULL_SEARCH_CONTEXT).child(
                         Input::new(&search.input)
@@ -1217,7 +1449,11 @@ impl Workspace {
             let rows = (for_you.requests.iter().enumerate()).map(|(at, (repository, item))| {
                 let is = |(r, number): &Numbered| *number == item.number && r.same(repository);
                 let (icon, color) = item_icon(item, false, cx);
-                let details = item_details(format!("{repository}#{}", item.number), item, cx);
+                let shown = shown.as_ref().is_some_and(is);
+                let changed = unseen(repository, item.number, &item.updated_at, cx);
+                let mark = (changed && !shown).then(|| unseen_mark(item.number, cx));
+                let name = format!("{repository}#{}", item.number);
+                let details = item_details(mark, name, item, cx);
                 entry(
                     ("request", at),
                     icon,
@@ -1225,7 +1461,7 @@ impl Workspace {
                     item.title.clone(),
                     &item.updated_at,
                     details,
-                    shown.as_ref().is_some_and(is),
+                    shown,
                     reading.iter().any(is),
                     cursor_at(at),
                     cx,
@@ -1278,9 +1514,13 @@ impl Workspace {
                     (false, "recent") => (IconName::GitPullRequest, muted),
                     (false, _) => (IconName::GitPullRequest, success),
                 };
+                let changed = (list.repository.as_ref())
+                    .is_some_and(|r| unseen(r, number, &pull.updated_at, cx));
+                let mark = (changed && shown != Some(number)).then(|| unseen_mark(number, cx));
                 let details = h_flex()
                     .min_w_0()
                     .gap_2()
+                    .children(mark)
                     .child(div().flex_none().child(format!("#{number}")))
                     .children(
                         pull.author
@@ -1400,11 +1640,12 @@ impl Workspace {
 }
 
 /// What the second line of a searched pull request or issue shows, `name` first.
-fn item_details(name: String, item: &Item, cx: &App) -> gpui::Div {
+fn item_details(mark: Option<AnyElement>, name: String, item: &Item, cx: &App) -> gpui::Div {
     let muted = cx.theme().muted_foreground;
     h_flex()
         .min_w_0()
         .gap_2()
+        .children(mark)
         .child(div().flex_none().child(name))
         .children(item.author.clone().map(|a| div().flex_none().child(a)))
         .when(item.comments > 0, |d| {

@@ -414,6 +414,10 @@ impl DiffView {
                 return;
             }
         };
+        // What shows in front is seen, the user's own writes with it.
+        if self.in_front.get() {
+            super::opening::record_viewed(&pull, cx);
+        }
         // A write ran meanwhile: what was read may be from before it, and would undo what the
         // view shows of it.
         let wrote = self.pr.writes.get() != writes;
