@@ -325,8 +325,9 @@ pub fn execute(request: Request, cx: &mut App) -> Result<Outcome, String> {
 /// What a command reads from git before it runs: [`run`] reads it off the UI thread.
 enum Read {
     Nothing,
-    /// `open`: the repository, the file's path within it, and its text in the revision.
-    File(Repo, PathBuf, String),
+    /// `open`: the repository, the file's path within it, and its text in the revision; `None`
+    /// for an image that is not text, which the view reads and draws.
+    File(Repo, PathBuf, Option<String>),
     /// `open_diff`: the repository, the path the diff is limited to, the base, and what the
     /// diff reads.
     Diff(Repo, Option<PathBuf>, String, Box<crate::diff::Read>),
@@ -342,9 +343,16 @@ fn read(command: &Command) -> Result<Read, String> {
         } => {
             let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
             let path = within(&repo, path)?;
-            let text = repo
-                .read(rev.as_deref(), &path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let text = match repo.read(rev.as_deref(), &path) {
+                Ok(text) => Some(text),
+                Err(_)
+                    if crate::picture::format_of(&path).is_some()
+                        && repo.size(rev.as_deref(), &path).is_some() =>
+                {
+                    None
+                }
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            };
             Ok(Read::File(repo, path, text))
         }
         Command::OpenDiff {
@@ -428,7 +436,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                                 repo,
                                 rev,
                                 path.clone(),
-                                Some(text),
+                                text,
                                 lines,
                                 pane,
                                 window,

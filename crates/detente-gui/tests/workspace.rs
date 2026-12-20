@@ -3886,3 +3886,77 @@ fn a_file_that_is_not_text_is_named_and_never_written(cx: &mut TestAppContext) {
     let text = vcx.update(|_, cx| view.read(cx).editor.read(cx).text().to_string());
     assert_eq!(text, "now text\n");
 }
+
+/// A transparent PNG one pixel wide and high.
+const PNG: [u8; 67] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
+
+#[gpui::test]
+fn images_are_drawn_in_place_of_the_editor(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("dot.png"), PNG).unwrap();
+    std::fs::write(
+        d.join("box.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"4\"></svg>\n",
+    )
+    .unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let open_from_tree = |vcx: &mut VisualTestContext, path: &str| {
+        vcx.dispatch_action(detente_gui::OpenFromTree {
+            path: path.into(),
+            beside: false,
+        });
+        vcx.run_until_parked();
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+    };
+
+    open_from_tree(vcx, "dot.png");
+    let png = vcx.update(|_, cx| ws.read(cx).view(2).unwrap().clone());
+    let pixels = vcx.update(|_, cx| {
+        let unreadable = png.read(cx).unreadable.as_ref().unwrap();
+        let picture = unreadable.picture.as_ref().unwrap();
+        (picture.bytes(), picture.pixels())
+    });
+    assert_eq!(pixels, (PNG.len() as u64, Some((1, 1))));
+    assert!(vcx.debug_bounds("unreadable").is_some());
+
+    // An SVG file is text, drawn when asked.
+    open_from_tree(vcx, "box.svg");
+    let svg = vcx.update(|_, cx| ws.read(cx).view(3).unwrap().clone());
+    assert!(vcx.debug_bounds("drawn").is_none());
+    vcx.update(|_, cx| svg.update(cx, |view, cx| view.toggle_image(cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("drawn").is_some());
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    let drawn = vcx.update(|_, cx| svg.read(cx).drawn.as_ref().unwrap().pixels());
+    assert!(drawn.is_some_and(|(width, height)| width == 2 * height));
+    vcx.update(|_, cx| svg.update(cx, |view, cx| view.toggle_image(cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("drawn").is_none());
+
+    // An agent opens an image as it opens a file; one that is not there is still refused.
+    std::fs::write(d.join("other.png"), PNG).unwrap();
+    run(vcx, Target::Focused, open(d, "other.png", None, None)).unwrap();
+    vcx.run_until_parked();
+    let drawn = vcx.update(|_, cx| {
+        let view = ws.read(cx).view(4).unwrap().read(cx);
+        view.unreadable
+            .as_ref()
+            .is_some_and(|u| u.picture.is_some())
+    });
+    assert!(drawn);
+    assert!(run(vcx, Target::Focused, open(d, "none.png", None, None)).is_err());
+}

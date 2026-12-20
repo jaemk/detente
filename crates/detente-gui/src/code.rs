@@ -23,8 +23,8 @@ use gpui::component::input::{
 };
 use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Hsla, Task, WeakEntity, Window, div, prelude::*,
-    px,
+    App, Context, Entity, FocusHandle, Focusable, Hsla, ImageFormat, Task, WeakEntity, Window, div,
+    prelude::*, px,
 };
 use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 
@@ -33,6 +33,7 @@ mod notes;
 pub mod refactor;
 
 use crate::lsp::Ask;
+use crate::picture::{self, Picture};
 use crate::{
     Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, Save, SelectNext,
     SelectPrevious,
@@ -399,6 +400,8 @@ pub struct Unreadable {
     pub size: Option<u64>,
     /// Its GitHub link, once read, when it has one.
     pub link: Option<String>,
+    /// The image it holds, once read, drawn in place of the message.
+    pub picture: Option<Picture>,
 }
 
 pub struct CodeView {
@@ -522,6 +525,8 @@ pub struct CodeView {
     pub kind: crate::chrome::FileKind,
     /// Why the view's file is not shown, when it is not: a panel takes the editor's place.
     pub unreadable: Option<Unreadable>,
+    /// The shown SVG file drawn in the editor's place, while asked for.
+    pub drawn: Option<Picture>,
 }
 
 impl CodeView {
@@ -616,6 +621,7 @@ impl CodeView {
         // The server reads the shown file from disk again once the view is gone. A scratch
         // view never gave the server its file.
         cx.on_release(|this: &mut Self, cx| {
+            this.release_pictures(cx);
             if this.rev.is_none() && !this.scratch && this.unreadable.is_none() {
                 crate::lsp::close(this.repo.root(), &this.shown.borrow(), cx);
             }
@@ -741,6 +747,7 @@ impl CodeView {
             read_ahead: read_ahead.map(|text| (location.path.clone(), text)),
             kind: Default::default(),
             unreadable: None,
+            drawn: None,
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
@@ -2627,6 +2634,9 @@ impl CodeView {
         self.vim_text_replaced();
         self.lsp_synced = false;
         self.decorate(cx);
+        if self.drawn.is_some() {
+            self.draw_svg(cx);
+        }
         self.status = "changed on disk; reloaded".into();
         cx.notify();
         true
@@ -2695,6 +2705,7 @@ impl CodeView {
                             state.set_soft_wrap(true, window, cx);
                         }
                     });
+                    self.release_pictures(cx);
                     let unread = self.unreadable.take().is_some();
                     let was = self.shown.replace(to.path.clone());
                     // The server reads the file left from disk again: its unsaved edits are gone.
@@ -2783,10 +2794,18 @@ impl CodeView {
         };
         self.saved.clear();
         self.kind = Default::default();
+        // A picture of the file read before stays until the new one is read. An SVG file is
+        // text, so one that is not is no picture.
+        let format = (error.message == NOT_TEXT)
+            .then(|| picture::format_of(&to.path))
+            .flatten()
+            .filter(|format| *format != ImageFormat::Svg);
+        let kept = self.unreadable.take().and_then(|u| u.picture);
         self.unreadable = Some(Unreadable {
             message,
             size: None,
             link: None,
+            picture: kept,
         });
         self.location = to;
         window.set_window_title(&self.title());
@@ -2800,22 +2819,63 @@ impl CodeView {
             async move {
                 let size = repo.size(rev.as_deref(), &path);
                 let link = repo.permalink(rev.as_deref(), &path, None).ok();
-                (size, link.map(|link| link.url))
+                let bytes = format
+                    .filter(|_| size.is_some_and(|size| size <= picture::LIMIT))
+                    .and_then(|format| {
+                        let bytes = repo.read_bytes(rev.as_deref(), &path).ok()?;
+                        Some((format, bytes))
+                    });
+                (size, link.map(|link| link.url), bytes)
             }
         });
         cx.spawn(async move |this, cx| {
-            let (size, link) = reading.await;
+            let (size, link, bytes) = reading.await;
             let _ = this.update(cx, |this, cx| {
-                if *this.shown.borrow() == path
-                    && let Some(unreadable) = &mut this.unreadable
-                {
-                    unreadable.size = size;
-                    unreadable.link = link;
-                    cx.notify();
+                if *this.shown.borrow() != path {
+                    return;
                 }
+                let picture = bytes.map(|(format, bytes)| Picture::new(format, bytes, cx));
+                let Some(unreadable) = &mut this.unreadable else {
+                    return;
+                };
+                unreadable.size = size;
+                unreadable.link = link;
+                if format.is_some() && size.is_some_and(|size| size > picture::LIMIT) {
+                    unreadable.message = "This image is over 20 MB, so it is not shown.".into();
+                }
+                if let Some(old) = std::mem::replace(&mut unreadable.picture, picture) {
+                    old.release(cx);
+                }
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Frees the decoded forms of the images the view draws.
+    fn release_pictures(&mut self, cx: &mut App) {
+        let unread = self.unreadable.as_mut().and_then(|u| u.picture.take());
+        for picture in unread.into_iter().chain(self.drawn.take()) {
+            picture.release(cx);
+        }
+    }
+
+    /// Draws the SVG file's shown text in the editor's place.
+    fn draw_svg(&mut self, cx: &mut App) {
+        let text = self.editor.read(cx).text().to_string();
+        let picture = Picture::new(ImageFormat::Svg, text.into_bytes(), cx);
+        if let Some(old) = self.drawn.replace(picture) {
+            old.release(cx);
+        }
+    }
+
+    /// Shows the SVG file as an image, or as its text again.
+    pub fn toggle_image(&mut self, cx: &mut Context<Self>) {
+        match self.drawn.take() {
+            Some(picture) => picture.release(cx),
+            None => self.draw_svg(cx),
+        }
+        cx.notify();
     }
 
     /// The panel in the editor's place for a file not shown: why, its size, and where else to
@@ -2823,8 +2883,13 @@ impl CodeView {
     fn unreadable_panel(
         &self,
         unreadable: &Unreadable,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let drawn = unreadable
+            .picture
+            .as_ref()
+            .map(|picture| picture.draw(window, cx));
         let muted = cx.theme().muted_foreground;
         let path = self.location.path.clone();
         v_flex()
@@ -2835,14 +2900,21 @@ impl CodeView {
             .justify_center()
             .gap_2()
             .px_4()
-            .child(unreadable.message.clone())
-            .children(
-                unreadable
-                    .size
-                    .map(|size| div().text_color(muted).child(size_text(size))),
-            )
+            .map(|panel| match drawn {
+                // The picture says its own size.
+                Some(drawn) => panel.child(div().flex_1().min_h_0().w_full().child(drawn)),
+                None => panel
+                    .child(unreadable.message.clone())
+                    .children(unreadable.size.map(|size| {
+                        div()
+                            .text_color(muted)
+                            .child(crate::chrome::size_text(size))
+                    })),
+            })
             .child(
                 h_flex()
+                    .flex_none()
+                    .pb_2()
                     .gap_2()
                     .children(unreadable.link.clone().map(|url| {
                         Button::new("unreadable-github")
@@ -3218,7 +3290,21 @@ impl Render for CodeView {
         let unreadable = self
             .unreadable
             .as_ref()
-            .map(|unreadable| self.unreadable_panel(unreadable, cx).into_any_element());
+            .map(|unreadable| {
+                self.unreadable_panel(unreadable, window, cx)
+                    .into_any_element()
+            })
+            .or_else(|| {
+                let drawn = self.drawn.as_ref()?;
+                Some(
+                    div()
+                        .debug_selector(|| "drawn".into())
+                        .track_focus(&self.editor.focus_handle(cx))
+                        .size_full()
+                        .child(drawn.draw(window, cx))
+                        .into_any_element(),
+                )
+            });
         let shown = unreadable.is_none();
         let blame = self.blame_column(cx);
         let editor = Editor::new(&self.editor)
@@ -3462,22 +3548,28 @@ impl CodeView {
                 )
             })
             .child(div().flex_1())
+            .when(
+                self.unreadable.is_none()
+                    && picture::format_of(&self.location.path) == Some(ImageFormat::Svg),
+                |d| {
+                    d.child(
+                        Button::new("show-image")
+                            .ghost()
+                            .xsmall()
+                            .label(match self.drawn {
+                                Some(_) => "Show Text",
+                                None => "Show Image",
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_image(cx))),
+                    )
+                },
+            )
             .child(crate::chrome::chip(
                 self.rev
                     .as_deref()
                     .map_or("work tree".into(), crate::short_rev),
                 muted,
             ))
-    }
-}
-
-/// `bytes` as a size is written: `12 bytes`, `1.5 KB`, `3.0 MB`.
-fn size_text(bytes: u64) -> String {
-    let units = [(1u64 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")];
-    match units.iter().find(|(size, _)| bytes >= *size) {
-        Some((size, unit)) => format!("{:.1} {unit}", bytes as f64 / *size as f64),
-        None if bytes == 1 => "1 byte".into(),
-        None => format!("{bytes} bytes"),
     }
 }
 

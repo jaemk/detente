@@ -142,6 +142,16 @@ pub fn status_end(place: impl IntoElement, kind: FileKind, cx: &App) -> impl Int
         })
 }
 
+/// `bytes` as a size is written: `12 bytes`, `1.5 KB`, `3.0 MB`.
+pub fn size_text(bytes: u64) -> String {
+    let units = [(1u64 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")];
+    match units.iter().find(|(size, _)| bytes >= *size) {
+        Some((size, unit)) => format!("{:.1} {unit}", bytes as f64 / *size as f64),
+        None if bytes == 1 => "1 byte".into(),
+        None => format!("{bytes} bytes"),
+    }
+}
+
 /// A short label in a rounded fill of `color`, e.g. a revision or a state.
 pub fn chip(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
     div()
