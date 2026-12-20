@@ -127,6 +127,15 @@ pub struct Layout {
     /// The file tree's width, once it was dragged.
     #[serde(default)]
     pub tree_width: Option<f32>,
+    /// Whether the file tree was hidden.
+    #[serde(default)]
+    pub tree_hidden: bool,
+    /// Whether the side panel was hidden.
+    #[serde(default)]
+    pub side_hidden: bool,
+    /// Whether the window was maximized; the size and place are those it goes back to.
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// The file the layout is kept in: `layout.json` beside [`path`]'s.
@@ -329,6 +338,9 @@ mod tests {
             height: 800.,
             side_width: Some(420.),
             tree_width: None,
+            tree_hidden: true,
+            side_hidden: false,
+            maximized: true,
         };
         save_layout(&file, &layout).unwrap();
         assert_eq!(load_layout(&file), Some(layout));
