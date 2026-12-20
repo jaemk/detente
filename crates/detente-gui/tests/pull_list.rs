@@ -2027,3 +2027,131 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     assert_eq!(sent.len(), before + 1);
     assert!(sent.last().unwrap().contains("is:issue"));
 }
+
+#[gpui::test]
+fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let repo = |name: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a.rs"), "one\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let url = format!("https://github.com/{name}.git");
+        git(d, &["remote", "add", "origin", &url]);
+        dir
+    };
+    let (here, tool) = (repo("o/n"), repo("them/tool"));
+    let request = |number: u64, owner: &str, name: &str| {
+        json!({"number": number, "title": format!("Fix {name}"), "url": format!("u{number}"),
+            "state": "OPEN", "author": {"login": "ann"},
+            "repository": {"name": name, "owner": {"login": owner}}})
+    };
+    let requests = [request(3, "them", "tool"), request(4, "who", "else")];
+    let searched = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = searched.clone();
+    let folder = tool.path().to_path_buf();
+    cx.update(|cx| {
+        cx.set_global(Recent(None));
+        cx.set_global(detente_gui::start::RecentFolders {
+            file: None,
+            folders: vec![folder],
+        });
+        cx.set_global(GitHub(Arc::new(move || {
+            let (record, requests) = (record.clone(), requests.clone());
+            Ok(Client::new(Box::new(move |body: Value| {
+                if let Some(q) = body["variables"]["q"].as_str() {
+                    record.lock().unwrap().push(q.to_owned());
+                    return Ok(json!({"data": {"search": {"issueCount": 2, "nodes": requests}}}));
+                }
+                if body["variables"]["requested"].is_string() {
+                    return Ok(
+                        json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}),
+                    );
+                }
+                Err("offline".into())
+            })))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: here.path().to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    vcx.run_until_parked();
+
+    let tab = vcx.debug_bounds("tab-for-you").expect("the tab");
+    vcx.simulate_click(tab.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let rows = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            (list.tab, list.rows(), list.for_you.total)
+        })
+    };
+    let both = vec![Listed::Request(0), Listed::Request(1)];
+    assert!(rows(vcx) == (ListTab::ForYou, both.clone(), 2));
+    assert_eq!(
+        searched.lock().unwrap().as_slice(),
+        ["is:pr is:open review-requested:@me archived:false sort:updated-desc"]
+    );
+
+    // With no folder of its repository, it says so and offers its page.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_request(1, window, cx)));
+    vcx.run_until_parked();
+    let unfound = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let unfound = list.for_you.unfound.clone();
+        unfound.map(|(repository, url)| (repository.to_string(), url))
+    });
+    assert_eq!(unfound, Some(("who/else".into(), "u4".into())));
+    let page = vcx.debug_bounds("open-unfound").expect("the button");
+    vcx.simulate_click(page.center(), gpui::Modifiers::none());
+    assert_eq!(vcx.opened_url().as_deref(), Some("u4"));
+
+    // One of a folder shown lately opens from it.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_request(0, window, cx)));
+    vcx.run_until_parked();
+    let shown = vcx.update(|_, cx| {
+        let view = ws.read(cx).active_view().and_then(|v| v.diff().cloned());
+        let view = view.expect("a diff").read(cx);
+        let pull = view.pull.as_ref().expect("a pull request");
+        (
+            view.repo().root().file_name().map(|n| n.to_owned()),
+            pull.repository.to_string(),
+            pull.number,
+        )
+    });
+    assert_eq!(
+        shown,
+        (
+            tool.path().file_name().map(|n| n.to_owned()),
+            "them/tool".into(),
+            3
+        )
+    );
+
+    // Listing again moves to that work tree and stays on the tab.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(rows(vcx) == (ListTab::ForYou, both, 2));
+    let listed = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        list.repository.as_ref().map(|r| r.to_string())
+    });
+    assert_eq!(listed.as_deref(), Some("them/tool"));
+    assert_eq!(searched.lock().unwrap().len(), 2, "read again");
+}

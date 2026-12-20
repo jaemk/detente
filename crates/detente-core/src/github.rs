@@ -436,6 +436,49 @@ pub fn checks_text(state: &str) -> &'static str {
     }
 }
 
+/// The fields of a searched pull request [`read_item`] reads.
+fn pull_item_fields() -> String {
+    format!(
+        "number title url isDraft state updatedAt \
+         author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
+         comments {{ totalCount }} {} {CHECKS_STATE_FIELDS}",
+        Reviews::FIELDS
+    )
+}
+
+/// The results of the `search` in `data`: those that matched no fragment come back empty.
+fn found(data: &Value) -> impl Iterator<Item = &Value> {
+    (data["search"]["nodes"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|node| node.get("number").is_some())
+}
+
+/// A searched pull request or issue.
+fn read_item(node: &Value) -> Result<Item, String> {
+    Ok(Item {
+        number: node["number"].as_u64().ok_or("an item has no number")?,
+        title: node["title"].as_str().unwrap_or_default().to_owned(),
+        author: timeline::handle(&node["author"]),
+        state: node["state"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        draft: node["isDraft"].as_bool().unwrap_or(false),
+        labels: node["labels"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["name"].as_str().map(str::to_owned))
+            .collect(),
+        comments: node["comments"]["totalCount"].as_u64().unwrap_or(0),
+        updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
+        url: node["url"].as_str().unwrap_or_default().to_owned(),
+        reviews: Reviews::read(node),
+        checks_state: timeline::checks(node).0,
+    })
+}
+
 /// The reviews and checks of a listed pull request as the end of its line, e.g.
 /// ` 2 approved, checks fail`; empty with neither.
 fn standing(reviews: &Reviews, checks: Option<&str>) -> String {
@@ -1873,13 +1916,11 @@ impl Client {
             "query($q: String!, $limit: Int!, $after: String) {{ \
              search(type: ISSUE, query: $q, first: $limit, after: $after) {{ issueCount \
              pageInfo {{ hasNextPage endCursor }} nodes {{ \
-             ... on PullRequest {{ number title url isDraft state updatedAt \
-               author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
-               comments {{ totalCount }} {} {CHECKS_STATE_FIELDS} }} \
+             ... on PullRequest {{ {} }} \
              ... on Issue {{ number title url state updatedAt \
                author {{ login ... on User {{ name }} }} labels(first: 5) {{ nodes {{ name }} }} \
                comments {{ totalCount }} }} }} }} }}",
-            Reviews::FIELDS
+            pull_item_fields()
         );
         let kind = match kind {
             Kind::Pulls => "is:pr",
@@ -1921,34 +1962,8 @@ impl Client {
             json!({ "q": q, "limit": page.limit.clamp(1, 100), "after": page.after }),
             UNLISTED,
         )?;
-        let items = data["search"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|node| node.get("number").is_some())
-            .map(|node| {
-                Ok(Item {
-                    number: node["number"].as_u64().ok_or("an item has no number")?,
-                    title: node["title"].as_str().unwrap_or_default().to_owned(),
-                    author: timeline::handle(&node["author"]),
-                    state: node["state"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase(),
-                    draft: node["isDraft"].as_bool().unwrap_or(false),
-                    labels: node["labels"]["nodes"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|l| l["name"].as_str().map(str::to_owned))
-                        .collect(),
-                    comments: node["comments"]["totalCount"].as_u64().unwrap_or(0),
-                    updated_at: node["updatedAt"].as_str().unwrap_or_default().to_owned(),
-                    url: node["url"].as_str().unwrap_or_default().to_owned(),
-                    reviews: Reviews::read(node),
-                    checks_state: timeline::checks(node).0,
-                })
-            })
+        let items = found(&data)
+            .map(read_item)
             .collect::<Result<Vec<_>, String>>()?;
         let total = data["search"]["issueCount"]
             .as_u64()
@@ -1958,6 +1973,43 @@ impl Client {
             .then(|| info["endCursor"].as_str().map(str::to_owned))
             .flatten();
         Ok(Items { items, total, next })
+    }
+
+    /// The open pull requests of any repository that ask for the viewer's review, each with its
+    /// repository, most recently updated first: up to `limit` (at most 100) of them, and how
+    /// many there are in all. Those of archived repositories are left out.
+    pub fn review_requests(
+        &mut self,
+        limit: usize,
+    ) -> Result<(Vec<(Repository, Item)>, u64), String> {
+        let query = format!(
+            "query($q: String!, $limit: Int!) {{ \
+             search(type: ISSUE, query: $q, first: $limit) {{ issueCount nodes {{ \
+             ... on PullRequest {{ {} repository {{ name owner {{ login }} }} }} }} }} }}",
+            pull_item_fields()
+        );
+        let q = "is:pr is:open review-requested:@me archived:false sort:updated-desc";
+        let data = self.graphql_skipping(
+            &query,
+            json!({ "q": q, "limit": limit.clamp(1, 100) }),
+            UNLISTED,
+        )?;
+        let requests = found(&data)
+            .map(|node| {
+                let repository = &node["repository"];
+                let named = |value: &Value| value.as_str().map(str::to_owned);
+                let repository = Repository {
+                    owner: named(&repository["owner"]["login"])
+                        .ok_or("a pull request has no repository")?,
+                    name: named(&repository["name"]).ok_or("a pull request has no repository")?,
+                };
+                Ok((repository, read_item(node)?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let total = data["search"]["issueCount"]
+            .as_u64()
+            .unwrap_or(requests.len() as u64);
+        Ok((requests, total))
     }
 
     /// Sets the title and description of the issue with node id `issue`.
@@ -4043,6 +4095,32 @@ mod tests {
             PullLists::default().text(),
             "Review requested:\n  none\n\nMine:\n  none\n\nRecently viewed:\n  none\n"
         );
+    }
+
+    #[test]
+    fn review_requests_of_every_repository_are_searched() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let page = json!({"data": {"search": {"issueCount": 9, "nodes": [
+            {"number": 7, "title": "Crash", "url": "u7", "state": "OPEN", "updatedAt": "t",
+             "author": {"login": "ann"}, "labels": {"nodes": []},
+             "comments": {"totalCount": 1},
+             "repository": {"name": "tool", "owner": {"login": "them"}}},
+            {},
+        ]}}});
+        let mut client = Client::new(transport(vec![page], sent.clone()));
+        let (requests, total) = client.review_requests(30).unwrap();
+        assert_eq!(total, 9);
+        assert_eq!(requests.len(), 1);
+        let (repository, item) = &requests[0];
+        assert_eq!(repository.to_string(), "them/tool");
+        assert_eq!((item.number, item.comments), (7, 1));
+        let sent = sent.lock().unwrap();
+        let q = sent[0]["variables"]["q"].as_str().unwrap();
+        assert_eq!(
+            q,
+            "is:pr is:open review-requested:@me archived:false sort:updated-desc"
+        );
+        assert_eq!(sent[0]["variables"]["limit"], 30);
     }
 
     #[test]
