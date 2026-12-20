@@ -341,6 +341,8 @@ pub struct Workspace {
     pub issue_edits: HashMap<(std::path::PathBuf, u64), (String, String)>,
     /// The pull requests being written and not opened yet, by work tree.
     pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
+    /// The diff view whose pull request's base the palette is choosing.
+    choosing_base: Option<gpui::WeakEntity<DiffView>>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
     /// Counts what was asked to be shown once git has read it, so a later one replaces one
@@ -454,6 +456,7 @@ impl Workspace {
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
             new_pulls: HashMap::new(),
+            choosing_base: None,
             proposals: Vec::new(),
             shows_asked: 0,
             taken: None,
@@ -2234,6 +2237,38 @@ impl Workspace {
             .detach();
         cx.subscribe_in(view, window, Self::show_pull_conflicts)
             .detach();
+        cx.subscribe_in(view, window, Self::choose_pull_base)
+            .detach();
+    }
+
+    /// Lists the branches `diff`'s pull request can be opened into, in the palette.
+    fn choose_pull_base(
+        &mut self,
+        diff: &Entity<DiffView>,
+        choose: &crate::diff::ChooseBase,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = diff.read(cx).pull.as_ref().map(|p| p.base_ref.clone());
+        let entries = (choose.0.iter())
+            .map(|name| crate::palette::Entry {
+                action: Box::new(crate::diff::SetPullBase { name: name.clone() }),
+                title: name.clone(),
+                doc: None,
+                keys: (Some(name) == current.as_ref()).then(|| "in use".to_owned()),
+                recent: false,
+                font: None,
+            })
+            .collect();
+        self.choosing_base = Some(diff.downgrade());
+        self.palette_show(
+            entries,
+            "The branch to open it into",
+            "no branch matches",
+            window,
+            cx,
+        );
+        self.palette_choose_in_use(cx);
     }
 
     /// Shows the conflicts a pull request's base has with its branch, once they are merged in
@@ -4347,6 +4382,13 @@ impl Render for Workspace {
                     this.set_new_pull_base(&chosen.name, window, cx)
                 },
             ))
+            .on_action(
+                cx.listener(|this, chosen: &crate::diff::SetPullBase, _, cx| {
+                    if let Some(diff) = this.choosing_base.take().and_then(|d| d.upgrade()) {
+                        diff.update(cx, |d, cx| d.ask_base(Some(chosen.name.clone()), cx));
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::OpenInGitHub, _, cx| {
                 match this.github_link(cx) {
                     Ok(link) => {

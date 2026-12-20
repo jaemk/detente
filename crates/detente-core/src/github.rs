@@ -1185,6 +1185,9 @@ pub struct PullRequest {
     pub can_enable_auto_merge: bool,
     #[serde(default)]
     pub can_disable_auto_merge: bool,
+    /// Whether the viewer can change its title, description, and base.
+    #[serde(default)]
+    pub can_edit: bool,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -1251,6 +1254,7 @@ impl PullRequest {
             auto_merge: None,
             can_enable_auto_merge: false,
             can_disable_auto_merge: false,
+            can_edit: false,
         }
     }
 }
@@ -1553,7 +1557,7 @@ fn pull_query() -> String {
     pullRequest(number: $number) {{
       id number title body url isDraft updatedAt viewerDidAuthor viewerCanUpdateBranch {MERGE_FIELDS}
       autoMergeRequest {{ mergeMethod enabledBy {{ login }} }}
-      viewerCanEnableAutoMerge viewerCanDisableAutoMerge
+      viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanUpdate
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
       headRepository {{ nameWithOwner }} viewerCanDeleteHeadRef headRef {{ id }}
@@ -2308,6 +2312,26 @@ impl Client {
         self.graphql(query, json!({ "pull": pull })).map(drop)
     }
 
+    /// Changes the pull request's title, description, and base branch: those given.
+    pub fn update_pull(
+        &mut self,
+        pull: &str,
+        title: Option<&str>,
+        body: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $title: String, $body: String, $base: String) { \
+             updatePullRequest(input: {pullRequestId: $pull, title: $title, body: $body, \
+             baseRefName: $base}) { clientMutationId } }";
+        let mut variables = json!({ "pull": pull });
+        for (name, value) in [("title", title), ("body", body), ("base", base)] {
+            if let Some(value) = value {
+                variables[name] = json!(value);
+            }
+        }
+        self.graphql(query, variables).map(drop)
+    }
+
     /// Deletes the branch with node id `branch` from GitHub.
     pub fn delete_ref(&mut self, branch: &str) -> Result<(), String> {
         let query = "mutation($branch: ID!) { \
@@ -2580,6 +2604,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         auto_merge: auto_merge(&node["autoMergeRequest"]),
         can_enable_auto_merge: node["viewerCanEnableAutoMerge"].as_bool() == Some(true),
         can_disable_auto_merge: node["viewerCanDisableAutoMerge"].as_bool() == Some(true),
+        can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
     })
 }
 
@@ -3050,6 +3075,7 @@ mod tests {
         pr["headRepository"] = json!({"nameWithOwner": "O/N"});
         pr["autoMergeRequest"] = json!({"mergeMethod": "SQUASH", "enabledBy": {"login": "me"}});
         pr["viewerCanDisableAutoMerge"] = json!(true);
+        pr["viewerCanUpdate"] = json!(true);
         first["data"]["repository"]["pullRequest"]["reviewThreads"] = json!({
             "pageInfo": {"hasNextPage": true, "endCursor": "t1"},
             "nodes": [thread("T1", "RIGHT", Some(9))],
@@ -3143,6 +3169,7 @@ mod tests {
         };
         assert_eq!(pull.auto_merge, Some(auto));
         assert!(pull.can_disable_auto_merge && !pull.can_enable_auto_merge);
+        assert!(pull.can_edit);
         // A fork's branch is not ours to delete.
         let fork = json!({"viewerCanDeleteHeadRef": true, "headRef": {"id": "REF_2"},
             "headRepository": {"nameWithOwner": "them/n"}});
@@ -3396,6 +3423,7 @@ mod tests {
             done("enablePullRequestAutoMerge"),
             done("disablePullRequestAutoMerge"),
             done("convertPullRequestToDraft"),
+            done("updatePullRequest"),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         assert_eq!(
@@ -3423,6 +3451,10 @@ mod tests {
         );
         assert_eq!(client.disable_auto_merge("PR_1"), Ok(()));
         assert_eq!(client.convert_to_draft("PR_1"), Ok(()));
+        assert_eq!(
+            client.update_pull("PR_1", Some("New"), None, Some("next")),
+            Ok(())
+        );
         let sent = sent.lock().unwrap();
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
         assert!(query(0).contains("mergePullRequest(input"));
@@ -3455,6 +3487,11 @@ mod tests {
         assert!(query(10).contains("disablePullRequestAutoMerge(input"));
         assert!(query(11).contains("convertPullRequestToDraft(input"));
         assert_eq!(sent[11]["variables"], json!({"pull": "PR_1"}));
+        assert!(query(12).contains("updatePullRequest(input"));
+        assert_eq!(
+            sent[12]["variables"],
+            json!({"pull": "PR_1", "title": "New", "base": "next"})
+        );
     }
 
     #[test]
@@ -4301,6 +4338,7 @@ mod tests {
             auto_merge: None,
             can_enable_auto_merge: false,
             can_disable_auto_merge: false,
+            can_edit: false,
         }
     }
 

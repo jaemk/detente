@@ -119,6 +119,12 @@ GitHub make it once the requirements are met, with the same message
 auto-merge chip, the row says how it will be merged and who turned it on, and has Turn off
 auto-merge when the viewer can (`Client::disable_auto_merge`). An open one that is not a draft
 has Convert to draft (`Client::convert_to_draft`).
+When the viewer can edit it (`PullRequest::can_edit`), the header's Edit button opens the title in
+a box in its place and the description in a box in the conversation; ctrl-enter or Save sends what
+was changed (`Client::update_pull`), Cancel drops it, and while open they hold a re-read, and
+edited text counts as not sent (`crates/detente-gui/tests/pulls.rs`). The actions row then has
+Change base for an open one, which lists the branches of its repository fetched here, less its own,
+and asks to confirm the one chosen.
 Each change is sent off the UI thread, then the pull request is read again and the notice says
 what was done; when GitHub refuses, the error shows and the row stays open
 (`crates/detente-gui/tests/pulls.rs`).

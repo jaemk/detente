@@ -88,6 +88,12 @@ pub struct PullViewState {
     pub(super) merge_filled: Option<(github::MergeMethod, github::MergeMessage)>,
     /// Whether to delete the head branch after merging.
     pub delete_branch: bool,
+    /// Whether the title and description are open in `pull_title` and `pull_description`.
+    pub editing_pull: bool,
+    pub pull_title: Entity<InputState>,
+    pub pull_description: Entity<TextareaState>,
+    /// The base waiting to be confirmed.
+    pub rebasing: Option<String>,
     /// Whether closing the pull request waits to be confirmed.
     pub closing: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.
@@ -155,6 +161,14 @@ impl PullViewState {
             }),
             merge_filled: None,
             delete_branch: false,
+            editing_pull: false,
+            pull_title: cx.new(|cx| InputState::new(window, cx).placeholder("Title")),
+            pull_description: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(8)
+                    .placeholder("Description, in Markdown")
+            }),
+            rebasing: None,
             closing: false,
             acting: false,
             unpushed: None,
@@ -290,6 +304,7 @@ impl DiffView {
         self.pr.full_range.is_some()
             || self.pr.replying.is_some()
             || self.drafting.is_some()
+            || self.pr.editing_pull
             || self.sending
             || Rc::strong_count(&self.pr.writes) > 1
     }
@@ -1303,6 +1318,19 @@ impl DiffView {
                 let result = this.refresh_pull(window, cx);
                 this.report(result, cx);
             }));
+        let edit = pull.can_edit.then(|| {
+            Button::new("edit-pull")
+                .debug_selector(|| "edit-pull".into())
+                .ghost()
+                .small()
+                .icon(IconName::Pencil)
+                .selected(self.pr.editing_pull)
+                .tooltip("Edit the title and description")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let result = this.edit_pull(window, cx);
+                    this.report(result, cx);
+                }))
+        });
         v_flex()
             .border_b_1()
             .border_color(border)
@@ -1340,13 +1368,24 @@ impl DiffView {
                                     .text_color(muted)
                                     .child(format!("#{}", pull.number)),
                             )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_semibold()
-                                    .child(pull.title.clone()),
-                            ),
+                            .map(|d| match self.pr.editing_pull {
+                                true => d
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .debug_selector(|| "pull-title-box".into())
+                                            .child(Input::new(&self.pr.pull_title)),
+                                    )
+                                    .children(self.pull_edit_buttons("title", cx)),
+                                false => d.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_semibold()
+                                        .child(pull.title.clone()),
+                                ),
+                            }),
                     ),
             )
             .child(
@@ -1373,6 +1412,7 @@ impl DiffView {
                             })
                             .child(refresh)
                             .child(github)
+                            .children(edit)
                             .when(!unread, |d| d.child(actions).child(review)),
                     ),
             )

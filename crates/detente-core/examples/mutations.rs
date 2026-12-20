@@ -79,6 +79,10 @@ fn main() -> Result<(), String> {
         ),
         ("disable_auto_merge", client.disable_auto_merge(missing)),
         ("convert_to_draft", client.convert_to_draft(missing)),
+        (
+            "update_pull",
+            client.update_pull(missing, Some("probe"), Some("probe"), Some("main")),
+        ),
     ];
     for (name, result) in results {
         println!("{name}: {result:?}");
