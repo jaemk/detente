@@ -1970,13 +1970,14 @@ impl DiffView {
         (self.pull.as_ref()).is_some_and(|p| p.pending_review.is_some())
     }
 
-    /// Whether closing would lose text written for GitHub and not sent: in an open reply or
-    /// review summary box, the new comment box (open or not), or the conversation's comment box.
+    /// Whether closing would lose text written for GitHub and not sent: in a reply, review
+    /// summary, or new comment box (open or not), or the conversation's comment box.
     pub fn has_unsent(&self, cx: &App) -> bool {
         let written = |state: &Entity<TextareaState>| !state.read(cx).value().trim().is_empty();
         (self.pr.replying.is_some() && written(&self.pr.reply))
             || written(&self.draft)
-            || (self.pr.finishing && written(&self.pr.summary))
+            || written(&self.pr.summary)
+            || !self.pr.replies.is_empty()
             || written(&self.pr.comment)
             || self.unsaved_edit(cx)
     }

@@ -14,6 +14,8 @@ pub struct PullViewState {
     pub sync_error: Option<String>,
     /// The thread (an index into the pull request's) the reply box is open on.
     pub replying: Option<usize>,
+    /// Text typed in reply boxes no longer open, by thread node id.
+    pub replies: HashMap<String, String>,
     /// Whether the reply box is in the conversation panel rather than under the thread's lines.
     pub reply_in_panel: bool,
     /// Threads open in the conversation panel's list, by node id (REVIEW-5).
@@ -46,6 +48,8 @@ pub struct PullViewState {
     pub(super) reply: Entity<TextareaState>,
     /// Whether the box submitting the review is open.
     pub finishing: bool,
+    /// Whether discarding the pending review waits to be confirmed.
+    pub discarding: bool,
     /// The box the review's summary is typed in.
     pub(super) summary: Entity<TextareaState>,
     /// The comments whose suggestions were committed here (REVIEW-4), by node id, with the
@@ -77,6 +81,8 @@ pub struct PullViewState {
     pub actions_open: bool,
     /// The merge waiting to be confirmed.
     pub merging: Option<github::MergeMethod>,
+    /// Whether closing the pull request waits to be confirmed.
+    pub closing: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.
     pub acting: bool,
     /// How many commits the pull request's branch here has that GitHub's lacks, as read when
@@ -90,6 +96,7 @@ impl PullViewState {
             pull_files: HashMap::new(),
             sync_error: None,
             replying: None,
+            replies: HashMap::new(),
             reply_in_panel: false,
             panel_threads: HashSet::new(),
             unresolved_only: false,
@@ -109,6 +116,7 @@ impl PullViewState {
                     .placeholder("Reply to this thread")
             }),
             finishing: false,
+            discarding: false,
             summary: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(3)
@@ -132,6 +140,7 @@ impl PullViewState {
             reacting: None,
             actions_open: false,
             merging: None,
+            closing: false,
             acting: false,
             unpushed: None,
         }
@@ -438,6 +447,7 @@ impl DiffView {
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.pr.panel_threads.retain(|id| ids.contains(id));
+        self.drop_replies_to_gone_threads();
         if let Some(pull) = &self.pull {
             keep_copy(pull, &self.base, cx);
         }
@@ -901,6 +911,31 @@ impl DiffView {
         self.open_reply_in(index, true, window, cx)
     }
 
+    /// Closes the reply box, keeping what was typed there for when its thread is replied to
+    /// again.
+    pub(super) fn set_reply_aside(&mut self, cx: &App) {
+        let Some(id) = self.pr.replying.and_then(|i| self.thread_id(i).ok()) else {
+            return;
+        };
+        let text = self.reply_text(cx);
+        match text.trim().is_empty() {
+            true => self.pr.replies.remove(&id),
+            false => self.pr.replies.insert(id, text),
+        };
+        self.pr.replying = None;
+        self.pr.reply_in_panel = false;
+    }
+
+    /// Forgets the replies kept for threads the pull request no longer has.
+    pub(super) fn drop_replies_to_gone_threads(&mut self) {
+        let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
+        self.pr
+            .replies
+            .retain(|id, _| threads.iter().any(|t| t.id == *id));
+    }
+
+    /// Opens the reply box on thread `index`, or closes it with `None`, which drops its text
+    /// (Cancel). The box of another thread keeps its text for later.
     pub(super) fn open_reply_in(
         &mut self,
         index: Option<usize>,
@@ -908,13 +943,15 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if let Some(index) = index {
-            self.thread_id(index)?;
-        }
+        let id = index.map(|index| self.thread_id(index)).transpose()?;
         if self.pr.replying != index {
-            self.pr
-                .reply
-                .update(cx, |state, cx| state.set_value("", window, cx));
+            let text = id.and_then(|id| {
+                self.set_reply_aside(cx);
+                self.pr.replies.remove(&id)
+            });
+            self.pr.reply.update(cx, |state, cx| {
+                state.set_value(text.unwrap_or_default(), window, cx)
+            });
         }
         self.pr.replying = index;
         self.pr.reply_in_panel = panel && index.is_some();
@@ -971,6 +1008,7 @@ impl DiffView {
     ) -> Result<(), String> {
         let index = self.pr.replying.ok_or("no reply is open")?;
         let sent_body = self.reply_text(cx).trim().to_owned();
+        let id = self.thread_id(index)?;
         let done = self.reply(index, &sent_body, in_review, cx)?;
         cx.spawn_in(window, async move |this, cx| {
             let Some(done) = done.await else {
@@ -978,6 +1016,10 @@ impl DiffView {
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 cx.emit(done);
+                // Another thread was replied to meanwhile: what was posted is not kept.
+                if (this.pr.replies.get(&id)).is_some_and(|text| text.trim() == sent_body) {
+                    this.pr.replies.remove(&id);
+                }
                 // Closed only while it holds what was posted: text typed while it was sent
                 // stays, in the box still open.
                 if this.pr.replying == Some(index) && this.reply_text(cx).trim() == sent_body {

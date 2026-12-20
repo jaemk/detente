@@ -1758,6 +1758,121 @@ fn text_not_sent_keeps_a_pull_request_from_closing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_is_kept_by_its_box_and_discard_and_close_ask(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(query.to_owned());
+                }
+                Ok(json!({"data": {}}))
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.pending_review = Some("PRR_1".into());
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("a.rs", Side::Left, Some(1), "old"),
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let open = |vcx: &mut VisualTestContext, index| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(index, window, cx)))
+            .unwrap();
+        vcx.update(|_, cx| diff.read(cx).reply_text(cx))
+    };
+    let write = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_reply_text(text, window, cx)))
+    };
+    let unsent = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).has_unsent(cx));
+
+    // Each thread keeps its reply while another is replied to; Cancel drops it.
+    open(vcx, Some(0));
+    write(vcx, "for the first");
+    assert_eq!(open(vcx, Some(1)), "");
+    write(vcx, "for the second");
+    assert_eq!(open(vcx, Some(0)), "for the first");
+    open(vcx, None);
+    assert!(unsent(vcx), "the second is still kept");
+    assert_eq!(open(vcx, Some(0)), "");
+    assert_eq!(open(vcx, Some(1)), "for the second");
+    open(vcx, None);
+    assert!(!unsent(vcx));
+
+    // Collapsing its thread in the panel is not Cancel.
+    let panel = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_panel_reply(Some(0), window, cx)))
+            .unwrap();
+        vcx.update(|_, cx| diff.read(cx).reply_text(cx))
+    };
+    panel(vcx);
+    write(vcx, "kept");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_panel_thread(0, window, cx)))
+        .unwrap();
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.replying), None);
+    assert!(unsent(vcx));
+    assert_eq!(panel(vcx), "kept");
+    open(vcx, None);
+
+    // The summary stays while its box is closed.
+    let finish = |vcx: &mut VisualTestContext, open: bool| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(open, window, cx)));
+        vcx.run_until_parked();
+    };
+    finish(vcx, true);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_summary_text("so far", window, cx)));
+    finish(vcx, false);
+    assert!(unsent(vcx));
+    finish(vcx, true);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).summary_text(cx)), "so far");
+
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let sent_last = |name: &str| {
+        sent.lock()
+            .unwrap()
+            .last()
+            .is_some_and(|q| q.contains(name))
+    };
+    click(vcx, "discard-review");
+    assert!(sent.lock().unwrap().is_empty(), "it asks first");
+    click(vcx, "confirm-discard-review");
+    assert!(sent_last("deletePullRequestReview("));
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).summary_text(cx)), "so far");
+
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    vcx.run_until_parked();
+    click(vcx, "close-pull");
+    assert!(sent_last("deletePullRequestReview("), "it asks first");
+    click(vcx, "confirm-close-pull");
+    assert!(sent_last("closePullRequest("));
+}
+
+#[gpui::test]
 fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
@@ -2414,7 +2529,9 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
         "the box stays open"
     );
     assert!(!focused(vcx), "the summary keeps the focus");
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).summary_text(cx)), "refuse");
     submit(vcx, "lgtm").unwrap();
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).summary_text(cx)), "");
     let submitted: Vec<String> = vec!["T_new".into(), "T_added".into(), "T_added".into()];
     assert_eq!(
         state(vcx),

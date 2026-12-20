@@ -209,7 +209,7 @@ error when GitHub refused the last change. `mark_reviewed` (command and MCP tool
 review snapshot of a repository's work tree, and `open_diff` with base `reviewed` shows what
 changed since (WORKSP-9). `submit_review` (command and MCP tool) submits the pending review as
 a comment, approval, or request for changes, starting one when there is none, with `body`
-replacing the window's summary text; it adds `submit review #N: EVENT` to the activity list, and
+as its summary in place of the window's summary box, whose text stays; it adds `submit review #N: EVENT` to the activity list, and
 `get_review` reads whether GitHub took it. It is refused while the review is still being sent
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). `get_threads` (command
 and MCP tool) reads a shown pull request's review threads with their comments, whether a change

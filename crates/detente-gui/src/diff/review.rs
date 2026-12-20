@@ -361,10 +361,8 @@ impl DiffView {
 
     /// Opens the box submitting the review, or closes it.
     pub fn open_finish(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.pr.discarding = false;
         if open && !self.pr.finishing {
-            self.pr
-                .summary
-                .update(cx, |state, cx| state.set_value("", window, cx));
             self.pr
                 .summary
                 .update(cx, |state, cx| state.focus(window, cx));
@@ -405,8 +403,22 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Task<bool>, String> {
+        self.submit_review_with(event, None, window, cx)
+    }
+
+    /// [`Self::submit_review`], with `body` as the summary in place of the box's text, which
+    /// then keeps what the user typed (AGENT-8).
+    pub fn submit_review_with(
+        &mut self,
+        event: ReviewEvent,
+        body: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Task<bool>, String> {
         let (pull, review) = self.review_target()?;
-        let body = self.summary_text(cx).trim().to_owned();
+        let body = body.unwrap_or_else(|| self.summary_text(cx));
+        let body = body.trim().to_owned();
+        let sent_body = body.clone();
         self.sending = true;
         self.pr.sync_error = None;
         self.notice = None;
@@ -434,6 +446,10 @@ impl DiffView {
                             for comment in comments {
                                 comment.pending = false;
                             }
+                        }
+                        // Text typed while it was sent stays.
+                        if this.summary_text(cx).trim() == sent_body {
+                            this.set_summary_text("", window, cx);
                         }
                         this.pr.finishing = false;
                         this.notice = Some(format!("submitted the {}", event_name(event)));
@@ -473,6 +489,8 @@ impl DiffView {
                 match result {
                     Ok(()) => {
                         this.refocus(window, cx);
+                        // Kept by thread: thread indexes may move.
+                        this.set_reply_aside(cx);
                         if let Some(pull) = this.pull.as_mut() {
                             pull.pending_review = None;
                             for thread in &mut pull.threads {
@@ -484,8 +502,8 @@ impl DiffView {
                             };
                             cx.emit(UserDid { path: None, did });
                         }
-                        // Thread indexes may have moved.
-                        this.pr.replying = None;
+                        this.drop_replies_to_gone_threads();
+                        this.pr.discarding = false;
                         this.pr.finishing = false;
                         this.notice = Some("discarded the pending review".into());
                         this.lay_out();
@@ -681,16 +699,40 @@ impl DiffView {
             .pull
             .as_ref()
             .is_some_and(|p| p.pending_review.is_some());
-        let discard = has_pending.then(|| {
+        // Discarding deletes comments on GitHub, so it asks first.
+        let asking = has_pending && self.pr.discarding;
+        let discard = (has_pending && !asking).then(|| {
             Button::new("discard-review")
+                .debug_selector(|| "discard-review".into())
                 .ghost()
                 .small()
                 .label("Discard")
                 .disabled(sending)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pr.discarding = true;
+                    cx.notify();
+                }))
+        });
+        let confirm_discard = asking.then(|| {
+            let confirm = Button::new("confirm-discard-review")
+                .debug_selector(|| "confirm-discard-review".into())
+                .danger()
+                .small()
+                .label("Confirm: discard the review")
+                .disabled(sending)
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.discard_review(window, cx);
                     this.report(result, cx);
-                }))
+                }));
+            let keep = Button::new("keep-review")
+                .ghost()
+                .small()
+                .label("Not yet")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pr.discarding = false;
+                    cx.notify();
+                }));
+            h_flex().gap_2().child(confirm).child(keep)
         });
         let cancel = Button::new("cancel-review")
             .ghost()
@@ -711,6 +753,7 @@ impl DiffView {
                         .child(approve)
                         .child(request)
                         .children(discard)
+                        .children(confirm_discard)
                         .child(cancel),
                 )
                 .into_any_element(),

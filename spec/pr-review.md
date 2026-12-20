@@ -265,8 +265,14 @@ to review adds it. The comment shows as a new thread once GitHub has it. Pending
 marked `pending`. The header's Review (with the count pending) opens a summary box with
 Comment, Approve, Request changes, and Discard (with a review pending): submitting starts a
 review when there is none, then clears the pending marks; discarding deletes the review and
-drops its comments, and threads left empty. Once a comment, reply, or review is sent, its box
-closes and the diff has the focus again (`crates/detente-gui/tests/pulls.rs`).
+drops its comments, and threads left empty. Discard and the actions' Close ask to confirm
+first. Once a comment, reply, or review is sent, its box closes and the diff has the focus
+again.
+
+Text not sent is kept: the summary while its box is closed, and each thread's reply while
+another thread is replied to or its thread is collapsed; Cancel in a reply box drops that
+reply. All of it counts as unsent when the tab or window closes
+(`crates/detente-gui/tests/pulls.rs`).
 
 ## REVIEW-7 Incremental review
 

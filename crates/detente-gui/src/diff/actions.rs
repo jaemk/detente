@@ -102,6 +102,7 @@ impl DiffView {
     pub fn show_actions(&mut self, open: bool, cx: &mut Context<Self>) {
         self.pr.actions_open = open;
         self.pr.merging = None;
+        self.pr.closing = false;
         if open {
             self.read_unpushed(cx);
         }
@@ -270,6 +271,7 @@ impl DiffView {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pr.acting = false;
                 this.pr.merging = None;
+                this.pr.closing = false;
                 match result {
                     Ok(()) => {
                         this.pr.actions_open = false;
@@ -477,8 +479,43 @@ impl DiffView {
             (PullState::Closed, _) => Some(act("reopen", "Reopen".into(), PullAction::Reopen, cx)),
             _ => None,
         };
-        let close = (pull.state == PullState::Open)
-            .then(|| act("close-pull", "Close".into(), PullAction::Close, cx).ghost());
+        // Closing asks first.
+        let close = (pull.state == PullState::Open).then(|| match self.pr.closing {
+            false => h_flex().child(
+                Button::new("close-pull")
+                    .debug_selector(|| "close-pull".into())
+                    .ghost()
+                    .small()
+                    .label("Close")
+                    .disabled(acting)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.pr.closing = true;
+                        cx.notify();
+                    })),
+            ),
+            true => h_flex()
+                .gap_2()
+                .child(
+                    act(
+                        "confirm-close-pull",
+                        "Confirm: close".into(),
+                        PullAction::Close,
+                        cx,
+                    )
+                    .debug_selector(|| "confirm-close-pull".into())
+                    .danger(),
+                )
+                .child(
+                    Button::new("keep-pull-open")
+                        .ghost()
+                        .small()
+                        .label("Not yet")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pr.closing = false;
+                            cx.notify();
+                        })),
+                ),
+        });
         let branch = checkout_branch(pull);
         // Commits here that GitHub lacks may be the conflicts resolved: pushing them is next.
         let open = pull.state == PullState::Open;
