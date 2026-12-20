@@ -25,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The conversation of a pull request you can edit adds and removes its assignees and labels, and requests reviews. `Person`, `PullRequest::assignees`, `Label::id`, `Client::assignable_users`, `Client::set_assignees`, `Pick`, `PeopleChange`, and `DiffView::pick` and `change_people` are new.
 - A pull request's title, description, and base can be changed, when GitHub lets you edit it. `PullRequest::can_edit`, `Client::update_pull`, `Repo::remote_branches`, `ChooseBase`, `SetPullBase`, and `DiffView::edit_pull`, `save_pull_edit`, `choose_base`, `ask_base`, `change_base` are new.
 - A pull request's Actions turn auto-merge on (Merge when ready) and off, and convert it to a draft; its header shows when auto-merge is on. `AutoMerge`, `PullRequest::auto_merge`, `can_enable_auto_merge`, `can_disable_auto_merge`, `Client::enable_auto_merge`, `Client::disable_auto_merge`, `Client::convert_to_draft`, and `PullAction::AutoMerge`, `DisableAutoMerge`, `Draft` are new.
 - Confirming a merge or squash shows the commit's title and message to edit, and a box to delete the branch on GitHub after merging. `MergeMessage`, `PullRequest::merge_message`, `squash_message`, `head_ref_id`, `PullRequest::message_for`, and `Client::delete_ref` are new.

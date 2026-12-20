@@ -14,7 +14,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb,
 };
 
-use super::{DiffView, Item};
+use super::{DiffView, Item, Pick};
 
 /// The color of check or review state `state`.
 fn state_color(state: &str, cx: &App) -> Hsla {
@@ -904,10 +904,19 @@ impl DiffView {
                         )
                 }))
         });
-        let reviewers = (!pull.reviewers.is_empty()).then(|| {
+        // A card's title, with the button that adds to it.
+        let titled = |title: &'static str, of: Pick, cx: &Context<Self>| {
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().flex_1().child(heading(title)))
+                .children(self.add_button(of, cx))
+        };
+        let shown = |empty: bool| !empty || pull.can_edit;
+        let reviewers = shown(pull.reviewers.is_empty()).then(|| {
             card(v_flex())
                 .gap_1()
-                .child(heading("Reviewers"))
+                .child(titled("Reviewers", Pick::Reviewer, cx))
                 .children(pull.reviewers.iter().map(|reviewer| {
                     let state = reviewer.state.clone().unwrap_or("requested".into());
                     h_flex()
@@ -944,24 +953,41 @@ impl DiffView {
                         )
                 }))
         });
-        let labels = (!pull.labels.is_empty()).then(|| {
-            card(v_flex()).gap_1().child(heading("Labels")).child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(pull.labels.iter().map(|label| {
-                        let color = label_color(&label.color, cx);
-                        div()
-                            .px_2()
-                            .rounded_md()
-                            .text_xs()
-                            .border_1()
-                            .border_color(color)
-                            .bg(color.opacity(0.2))
-                            .child(label.name.clone())
-                    })),
-            )
+        let reviewers = reviewers.map(|card| card.children(self.picker_list(Pick::Reviewer, cx)));
+        let assignees = shown(pull.assignees.is_empty()).then(|| {
+            card(v_flex())
+                .gap_1()
+                .child(titled("Assignees", Pick::Assignee, cx))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(self.assignee_pills(pull, cx)),
+                )
+                .children(self.picker_list(Pick::Assignee, cx))
         });
+        let labels =
+            shown(pull.labels.is_empty()).then(|| {
+                card(v_flex())
+                    .gap_1()
+                    .child(titled("Labels", Pick::Label, cx))
+                    .child(h_flex().flex_wrap().gap_1().children(
+                        pull.labels.iter().enumerate().map(|(i, label)| {
+                            let color = label_color(&label.color, cx);
+                            h_flex()
+                                .gap_1()
+                                .px_2()
+                                .rounded_md()
+                                .text_xs()
+                                .border_1()
+                                .border_color(color)
+                                .bg(color.opacity(0.2))
+                                .child(label.name.clone())
+                                .children(self.remove_label(i, label, cx))
+                        }),
+                    ))
+                    .children(self.picker_list(Pick::Label, cx))
+            });
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
         let only = self.pr.unresolved_only;
         let threads = (count > 0).then(|| {
@@ -1128,6 +1154,7 @@ impl DiffView {
                         .children(description)
                         .children(checks)
                         .children(reviewers)
+                        .children(assignees)
                         .children(labels)
                         .children(threads)
                         .child(

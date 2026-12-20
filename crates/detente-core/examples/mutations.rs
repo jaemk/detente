@@ -80,6 +80,14 @@ fn main() -> Result<(), String> {
         ("disable_auto_merge", client.disable_auto_merge(missing)),
         ("convert_to_draft", client.convert_to_draft(missing)),
         (
+            "set_assignees",
+            client.set_assignees(missing, &[missing.to_owned()], true),
+        ),
+        (
+            "unset_assignees",
+            client.set_assignees(missing, &[missing.to_owned()], false),
+        ),
+        (
             "update_pull",
             client.update_pull(missing, Some("probe"), Some("probe"), Some("main")),
         ),

@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    AutoMerge, Check, Client, Event, MergeMessage, MergeMethod, MergeState, NewThread, PullFile,
-    PullRequest, PullState, PullStatus, Reaction, Repository, ReviewComment, ReviewEvent,
-    ReviewThread, Reviewer, Side, TimelineItem, Viewed,
+    AutoMerge, Check, Client, Event, Label, MergeMessage, MergeMethod, MergeState, NewThread,
+    Person, PullFile, PullRequest, PullState, PullStatus, Reaction, Repository, ReviewComment,
+    ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
 };
 use detente_core::resolution::{Choice, State};
-use detente_gui::diff::{GitHub, Item, PullAction, new_thread};
+use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
 use detente_gui::instance::Instance;
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -96,6 +96,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         can_enable_auto_merge: false,
         can_disable_auto_merge: false,
         can_edit: false,
+        assignees: Vec::new(),
     }
 }
 
@@ -1645,6 +1646,133 @@ fn a_pull_requests_title_description_and_base_are_changed(cx: &mut TestAppContex
         vcx.update(|_, cx| diff.read(cx).notice.clone()).as_deref(),
         Some("the pull request's base is now next")
     );
+}
+
+#[gpui::test]
+fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(body.clone());
+                }
+                Ok(if query.contains("assignableUsers(") {
+                    let all = [("U_me", "me"), ("U_bob", "bob"), ("U_cy", "cy")];
+                    let typed = body["variables"]["query"].as_str().unwrap_or_default();
+                    let nodes: Vec<Value> = (all.iter())
+                        .filter(|(_, login)| login.contains(typed))
+                        .map(|(id, login)| json!({"id": id, "login": login}))
+                        .collect();
+                    json!({"data": {"repository": {"assignableUsers": {"nodes": nodes}}}})
+                } else if query.contains("labels(first: 100, after:") {
+                    json!({"data": {"repository": {"labels": {
+                        "pageInfo": {"hasNextPage": false, "endCursor": null},
+                        "nodes": [{"id": "L1", "name": "bug"}, {"id": "L2", "name": "docs"}]}}}})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.can_edit = true;
+    pull.labels = vec![Label {
+        id: "L1".into(),
+        name: "bug".into(),
+        color: "d73a4a".into(),
+    }];
+    pull.assignees = vec![Person {
+        id: "U_cy".into(),
+        login: "cy".into(),
+    }];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.show_conversation(true, window, cx)));
+    vcx.run_until_parked();
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).unwrap();
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let last = |sent: &Arc<Mutex<Vec<Value>>>| {
+        let body = sent.lock().unwrap().last().unwrap().clone();
+        (
+            body["query"].as_str().unwrap().to_owned(),
+            body["variables"].clone(),
+        )
+    };
+
+    // The author is not offered as a reviewer; typing asks GitHub for those who match.
+    click(vcx, "add-reviewer");
+    assert!(vcx.debug_bounds("pick-U_me").is_none());
+    assert!(vcx.debug_bounds("pick-U_cy").is_some());
+    vcx.simulate_input("bo");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pick-U_cy").is_none());
+    click(vcx, "pick-U_bob");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("requestReviews("), "{query}");
+    assert_eq!(vars, json!({"pull": "PR_12", "user": "U_bob"}));
+
+    // One already assigned is not offered again, and a click on them unassigns.
+    click(vcx, "add-assignee");
+    assert!(vcx.debug_bounds("pick-U_cy").is_none());
+    click(vcx, "pick-U_bob");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("addAssigneesToAssignable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "users": ["U_bob"]}));
+    click(vcx, "unassign-U_cy");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("removeAssigneesFromAssignable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "users": ["U_cy"]}));
+
+    // Labels are read once and narrowed here.
+    click(vcx, "add-label");
+    assert!(vcx.debug_bounds("pick-L1").is_none(), "it has bug");
+    click(vcx, "pick-L2");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("addLabelsToLabelable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "labels": ["L2"]}));
+    click(vcx, "remove-label-L1");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("removeLabelsFromLabelable"), "{query}");
+    assert_eq!(vars, json!({"to": "PR_12", "labels": ["L1"]}));
+
+    // Without the right to edit, nothing is offered or sent.
+    vcx.update(|_, cx| diff.update(cx, |d, _| d.pull.as_mut().unwrap().can_edit = false));
+    let refused = vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let change = PeopleChange::Reviewer { id: "U_cy".into() };
+            d.change_people(change, window, cx)
+        })
+    });
+    assert_eq!(
+        refused,
+        Err("GitHub does not let you edit this pull request".into())
+    );
+    vcx.update(|_, cx| diff.update(cx, |_, cx| cx.notify()));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("add-reviewer").is_none());
 }
 
 #[gpui::test]

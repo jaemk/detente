@@ -9,9 +9,19 @@ use super::{Reaction, text};
 /// A label on a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Label {
+    /// Its node id, to remove it by.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     /// Hex RGB, without `#`.
     pub color: String,
+}
+
+/// A user of GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: String,
+    pub login: String,
 }
 
 /// A reviewer of a pull request: requested, or with their latest review.
@@ -168,7 +178,8 @@ impl TimelineItem {
 
 /// The overview fields read with the first page (labels, reviewers, the first page of checks).
 pub(super) const OVERVIEW_FIELDS: &str = "
-      labels(first: 100) { nodes { name color } }
+      labels(first: 100) { nodes { id name color } }
+      assignees(first: 100) { nodes { id login } }
       reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { id login name } ... on Team { name } } } }
       latestReviews(first: 100) { nodes { author { login ... on User { id name } } state } }
       latestOpinionatedReviews(first: 100) { nodes { author { login } state } }
@@ -261,8 +272,20 @@ pub(super) fn labels(node: &Value) -> Vec<Label> {
     nodes(&node["labels"])
         .filter_map(|l| {
             Some(Label {
+                id: l["id"].as_str().unwrap_or_default().to_owned(),
                 name: l["name"].as_str()?.to_owned(),
                 color: l["color"].as_str().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn people(list: &Value) -> Vec<Person> {
+    nodes(list)
+        .filter_map(|n| {
+            Some(Person {
+                id: n["id"].as_str()?.to_owned(),
+                login: n["login"].as_str()?.to_owned(),
             })
         })
         .collect()
