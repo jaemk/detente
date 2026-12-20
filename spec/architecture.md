@@ -105,6 +105,12 @@ Built for pull requests of thousands of files and files of 100k+ lines: file lis
 views are virtualized, diffs are computed per file on demand and off the UI thread, and GitHub
 data is paged and cached per pull request.
 
+A pull request is read with one request for its overview and the first page of each list, then
+the later pages of its files, checks, review threads, and timeline at the same time, each list's
+in order. Each page of files, threads, and timeline carries the head it was read at: when it
+moved, the pull request is read again once, then refused as changed while it was read
+(`Client::pull_request` in `crates/detente-core/src/github.rs`).
+
 The conflict view's rows are a gpui `list`: only rows within the viewport plus 400px each side
 are built and measured, and moving to an off-screen conflict scrolls by row (test:
 `large_files_build_only_rows_in_view` in `crates/detente-gui/tests/conflicts.rs`). File lists
