@@ -43,7 +43,13 @@ the header and the conversation show when GitHub answers (`detente_core::github:
 then the files and the diff when its commits are fetched (`Unfetched::fetch`), the diff's place
 saying what it waits for and for how long. A failure shows in the header, with Try again in the
 diff's place. One read before, also before the app last quit, shows from its copy (ARCH-5)
-until it is read, its diff too when its commits are still in the repository. Once the lists are
+until it is read, its diff too when its commits are still in the repository. A For You tab lists
+the open pull requests of every repository that ask for the viewer's review, without those of
+archived repositories (`Client::review_requests`, the 50 updated last, with how many there are),
+each row naming its repository. It is read again with the lists and stays when another work tree
+is listed. Opening one shows it from the listed work tree, else from a folder shown lately, whose
+remote is its repository (`Workspace::open_request`); with neither, the tab says so and offers
+its page in the browser. Nothing is cloned (`crates/detente-gui/tests/pull_list.rs`). Once the lists are
 read, the first 10 pull requests that ask for the viewer's review are read ahead, one after the
 other off the UI thread: each is read, its commits fetched (leaving `FETCH_HEAD`), and its copy
 kept, so it opens as one read before does. Those open in a tab or whose copy is as new as the

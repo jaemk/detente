@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The pull request list has a For You tab: the pull requests of every repository that ask for your review, opened from a folder shown lately. `Client::review_requests`, `ListTab::ForYou`, `Listed::Request`, `pulls::ForYou`, `PullList::for_you`, and `Workspace::open_request` are new.
 - `list_pull_requests` takes `query`, `state`, `limit`, and `after`, searching the repository's pull requests of any state.
 - Open in Tab shows an issue in a tab. `View::Issue`, `issue::IssueTab`, `Workspace::issue_tabs`, `Workspace::open_issue_tab`, and `reopen::Reopen::Issue` are new.
 - An issue you can edit has its title, description, and assignees changed in the panel. `Client::update_issue`, `Issue::can_edit`, `Issue::assignee_ids`, `ShownIssue::texts`, `Workspace::issue_texts`, `Workspace::edit_issue`, `Workspace::save_issue_texts`, `Workspace::cancel_issue_edit`, `Workspace::toggle_assignee_picker`, and `Workspace::assign_issue` are new.
