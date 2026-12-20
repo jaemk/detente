@@ -23,6 +23,7 @@ use crate::conflicts::ConflictView;
 use crate::diff::DiffView;
 use crate::findings::Found;
 use crate::guard::Loss;
+use crate::issue::{IssueTab, ShownIssue};
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
@@ -102,6 +103,7 @@ pub enum View {
     Code(Entity<CodeView>),
     Diff(Entity<DiffView>),
     Conflicts(Entity<ConflictView>),
+    Issue(Entity<IssueTab>),
 }
 
 impl View {
@@ -111,6 +113,7 @@ impl View {
             View::Code(v) => v.read(cx).editor.focus_handle(cx),
             View::Diff(v) => v.focus_handle(cx),
             View::Conflicts(v) => v.read(cx).focus_handle(),
+            View::Issue(v) => v.read(cx).focus.clone(),
         }
     }
 
@@ -119,6 +122,7 @@ impl View {
             View::Code(v) => v.read(cx).title(),
             View::Diff(v) => v.read(cx).title(),
             View::Conflicts(v) => v.read(cx).title(),
+            View::Issue(v) => v.read(cx).title.clone(),
         }
     }
 
@@ -127,7 +131,7 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).in_front.set(front),
             View::Diff(v) => v.read(cx).in_front.set(front),
-            View::Conflicts(_) => {}
+            View::Conflicts(_) | View::Issue(_) => {}
         }
     }
 
@@ -143,6 +147,8 @@ impl View {
             View::Code(v) => v.read(cx).has_unsaved(cx),
             View::Diff(v) => v.read(cx).has_unsent(cx),
             View::Conflicts(v) => v.read(cx).has_unwritten(),
+            // What is written on an issue is kept when its tab closes.
+            View::Issue(_) => false,
         }
     }
 
@@ -177,6 +183,7 @@ impl View {
             View::Code(v) => v.clone().into_any_element(),
             View::Diff(v) => v.clone().into_any_element(),
             View::Conflicts(v) => v.clone().into_any_element(),
+            View::Issue(v) => v.clone().into_any_element(),
         }
     }
 }
@@ -342,6 +349,10 @@ pub struct Workspace {
     /// The title and description of an issue edited and not saved, by the work tree's root and
     /// the issue's number.
     pub issue_texts: HashMap<(std::path::PathBuf, u64), (String, String)>,
+    /// The issues shown in tabs, by the work tree's root and the issue's number.
+    pub issue_tabs: HashMap<(std::path::PathBuf, u64), ShownIssue>,
+    /// The issue last acted on in a tab, which the issue's methods are about.
+    pub(crate) issue_at: Option<(std::path::PathBuf, u64)>,
     /// The pull requests being written and not opened yet, by work tree.
     pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
     /// The diff view whose pull request's base the palette is choosing.
@@ -459,6 +470,8 @@ impl Workspace {
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
             issue_texts: HashMap::new(),
+            issue_tabs: HashMap::new(),
+            issue_at: None,
             new_pulls: HashMap::new(),
             choosing_base: None,
             proposals: Vec::new(),
@@ -1243,6 +1256,7 @@ impl Workspace {
         };
         let code = match &tab.view {
             View::Code(code) => code,
+            View::Issue(_) => return Err(format!("view {} shows an issue", tab.id)),
             View::Conflicts(_) => {
                 return Err(format!(
                     "view {} shows conflicts; read them with get_conflicts",
@@ -1319,7 +1333,7 @@ impl Workspace {
                 let lines = match &tab.view {
                     View::Code(code) => code.read(cx).visible_lines(cx),
                     View::Diff(diff) => diff.read(cx).visible_lines(),
-                    View::Conflicts(_) => None,
+                    View::Conflicts(_) | View::Issue(_) => None,
                 };
                 Some(command::Visible {
                     pane: pane.id,
@@ -1373,6 +1387,7 @@ impl Workspace {
         match (tab.view.clone(), lines, path) {
             (_, None, None) => Err("scroll takes lines or a path".into()),
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
+            (View::Issue(_), _, _) => Err(format!("view {view} shows an issue")),
             (View::Conflicts(_), _, _) => Err(format!(
                 "view {view} shows conflicts; go to one with resolve_conflict"
             )),
@@ -2642,7 +2657,7 @@ impl Workspace {
     }
 
     /// Adds `view` as a new tab of pane `pane`: its pane, index, and id.
-    fn add_tab(&mut self, pane: u64, view: View) -> Result<(u64, usize, u64), String> {
+    pub(crate) fn add_tab(&mut self, pane: u64, view: View) -> Result<(u64, usize, u64), String> {
         let id = self.next_view;
         let Some(p) = self.pane_mut(pane) else {
             return Err(format!("no pane {pane}"));
@@ -2877,6 +2892,8 @@ impl Workspace {
             .contains_focused(window, cx);
         if !discard && p.tabs[index].view.modified(cx) {
             return Err(match p.tabs[index].view {
+                // It is never modified.
+                View::Issue(_) => format!("view {view} shows an issue"),
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
                 View::Conflicts(_) => {
@@ -3626,6 +3643,7 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
         View::Diff(diff) if diff.read(cx).pull.is_some() => IconName::GitPullRequest,
         View::Diff(_) => IconName::GitCompare,
         View::Conflicts(_) => IconName::GitMerge,
+        View::Issue(_) => IconName::CircleDot,
     }
 }
 
@@ -3742,6 +3760,17 @@ impl Workspace {
                     path: view.path().to_path_buf(),
                     rev: view.rev.clone(),
                     base: Some(view.base.clone()),
+                    agent,
+                }
+            }
+            View::Issue(view) => {
+                let view = view.read(cx);
+                ViewInfo {
+                    view: tab.id,
+                    repo: view.root().to_path_buf(),
+                    path: format!("issue #{}", view.number()).into(),
+                    rev: None,
+                    base: None,
                     agent,
                 }
             }
@@ -3975,6 +4004,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
             format!("{} ({})", name(scope), view.revs())
         }
         View::Conflicts(view) => view.read(cx).label(),
+        View::Issue(view) => crate::truncate(&view.read(cx).title, 40),
     }
 }
 

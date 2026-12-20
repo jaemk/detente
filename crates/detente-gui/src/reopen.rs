@@ -35,6 +35,8 @@ pub enum Reopen {
         repository: Repository,
         number: u64,
     },
+    /// An issue of the repository of the work tree `root`.
+    Issue { root: PathBuf, number: u64 },
 }
 
 /// A closed tab: what it showed, and where it was.
@@ -79,6 +81,13 @@ impl Reopen {
                 }
             }
             View::Conflicts(_) => None,
+            View::Issue(issue) => {
+                let issue = issue.read(cx);
+                Some(Self::Issue {
+                    root: issue.root().to_path_buf(),
+                    number: issue.number(),
+                })
+            }
         }
     }
 }
@@ -102,6 +111,10 @@ enum Reading {
     Pull {
         repo: Repo,
         repository: Repository,
+        number: u64,
+    },
+    Issue {
+        repo: Repo,
         number: u64,
     },
 }
@@ -153,6 +166,10 @@ impl Reading {
             } => Self::Pull {
                 repo: discover(&root)?,
                 repository,
+                number,
+            },
+            Reopen::Issue { root, number } => Self::Issue {
+                repo: discover(&root)?,
                 number,
             },
         })
@@ -248,6 +265,7 @@ impl Workspace {
                 };
                 self.start_pull(repo, pull, base, window, cx)?
             }
+            Reading::Issue { repo, number } => self.reopen_issue_tab(&repo, number, window, cx)?,
         };
         // A tab already showing it stays where it is.
         if let Some((pane, index)) = at
