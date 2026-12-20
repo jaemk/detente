@@ -6,9 +6,10 @@ use std::path::PathBuf;
 
 use detente_core::history::Blamed;
 use gpui::component::ActiveTheme;
+use gpui::component::tooltip::Tooltip;
 use gpui::{
-    App, AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled,
-    Window, div, px,
+    App, AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::CodeView;
@@ -31,6 +32,27 @@ fn hashed(text: &str) -> u64 {
     hasher.finish()
 }
 
+/// The blame column's label for each line: its commit's date and author, and whether the line
+/// is the first of a run of lines from that commit.
+pub fn labels(lines: &[Blamed]) -> Vec<(String, bool)> {
+    let label = |(i, line): (usize, &Blamed)| {
+        let first = i == 0 || lines[i - 1].hash != line.hash;
+        let text = match line.committed() {
+            true => format!("{} {}", date(line.time), line.author),
+            false => "not committed".to_owned(),
+        };
+        (text, first)
+    };
+    lines.iter().enumerate().map(label).collect()
+}
+
+/// What the column draws beside `row`: the label of the first line of each run, and of the
+/// first row in view, whose run may start above it.
+pub fn label_of(labels: &[(String, bool)], row: usize, first_visible: usize) -> Option<&str> {
+    let (text, first) = labels.get(row)?;
+    (*first || row == first_visible).then_some(text.as_str())
+}
+
 /// `time` (seconds since the Unix epoch) as a date in the system's time zone.
 pub fn date(time: i64) -> String {
     jiff::Timestamp::from_second(time)
@@ -45,7 +67,7 @@ impl CodeView {
         self.blaming = !self.blaming;
         match self.blaming {
             true => self.refresh_blame(cx),
-            false => self.blame = None,
+            false => (self.blame, self.blame_hover) = (None, None),
         }
         cx.notify();
     }
@@ -104,23 +126,25 @@ impl CodeView {
             .flatten()
     }
 
+    /// The commit of the line under the mouse in the blame column: its short hash and subject.
+    pub fn blame_tip(&self) -> Option<String> {
+        let blamed = self.blame_of(self.blame_hover?)?;
+        Some(match blamed.committed() {
+            true => format!("{} {}", crate::short_rev(&blamed.hash), blamed.summary),
+            false => "not committed".to_owned(),
+        })
+    }
+
     /// The blame column, beside the editor's rows: the date and author of each line's commit,
-    /// at the first line of each run of lines from one commit. Clicking one shows what that
-    /// commit changed in the file.
+    /// at the first line of each run of lines from one commit and at the first line in view.
+    /// Hovering a line names its commit; clicking shows what that commit changed in the file.
     pub(super) fn blame_column(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let blame = self.blame.as_ref()?;
         if blame.path != *self.shown.borrow() {
             return None;
         }
-        let labels: Vec<Option<String>> = (blame.lines.iter().enumerate())
-            .map(|(i, line)| {
-                let first = i == 0 || blame.lines[i - 1].hash != line.hash;
-                first.then(|| match line.committed() {
-                    true => format!("{} {}", date(line.time), line.author),
-                    false => "not committed".to_owned(),
-                })
-            })
-            .collect();
+        let labels = labels(&blame.lines);
+        let view = cx.entity().downgrade();
         let editor = self.editor.clone();
         let (font, size, muted, border) = (
             cx.theme().mono_font_family.clone(),
@@ -139,12 +163,16 @@ impl CodeView {
                 let rows: Vec<_> = rows
                     .filter_map(|row| Some((row, state.row_bounds(row)?)))
                     .collect();
+                let top = rows.iter().find(|(_, at)| at.origin.y >= bounds.top());
+                let Some(top) = top.map(|(row, _)| *row) else {
+                    return;
+                };
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                     for (row, at) in rows {
-                        let Some(Some(label)) = labels.get(row) else {
+                        let Some(label) = label_of(&labels, row, top) else {
                             continue;
                         };
-                        let label: gpui::SharedString = label.clone().into();
+                        let label: gpui::SharedString = label.to_owned().into();
                         let run = gpui::TextRun {
                             len: label.len(),
                             font: gpui::font(font.clone()),
@@ -172,6 +200,21 @@ impl CodeView {
                 .border_r_1()
                 .border_color(border)
                 .cursor_pointer()
+                .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                    let row = this.row_at(event.position.y, cx);
+                    if row != this.blame_hover {
+                        this.blame_hover = row;
+                        cx.notify();
+                    }
+                }))
+                .tooltip(move |window, cx| {
+                    let view = view.clone();
+                    Tooltip::element(move |_, cx| {
+                        let tip = view.upgrade().and_then(|v| v.read(cx).blame_tip());
+                        div().children(tip)
+                    })
+                    .build(window, cx)
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {

@@ -1846,6 +1846,69 @@ impl Workspace {
         .detach();
     }
 
+    /// Opens the shown code view's file as it was before the commit that last changed the
+    /// cursor's line, with blame on and at that line (`BlameBefore`, NAVIGA-12). The line is
+    /// blamed off the UI thread; says why when nothing is before it.
+    pub fn blame_before(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(View::Code(code)) = self.active_view().cloned() else {
+            self.tell("blame is of a file shown in a code view", cx);
+            return;
+        };
+        let view = code.read(cx);
+        let (repo, rev, path) = (
+            view.repo().clone(),
+            view.rev.clone(),
+            view.location.path.clone(),
+        );
+        let editor = view.editor.read(cx);
+        let line = editor.cursor_position().line as usize;
+        // Unsaved edits move the lines, so the work tree's blame is of the text shown.
+        let text = rev.is_none().then(|| editor.text().to_string());
+        let (read, asked) = (repo.clone(), path.clone());
+        let reading =
+            cx.background_spawn(async move { read.blame(rev.as_deref(), &asked, text.as_deref()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let shown = matches!(this.active_view(), Some(View::Code(now)) if *now == code);
+                if !shown || code.read(cx).location.path != path {
+                    return;
+                }
+                let blamed = match read {
+                    Ok(lines) => lines.into_iter().nth(line),
+                    Err(error) => return this.tell(error.to_string(), cx),
+                };
+                let Some(blamed) = blamed else {
+                    return this.tell("no commit has this line", cx);
+                };
+                if !blamed.committed() {
+                    return this.tell("the line is not committed yet", cx);
+                }
+                let Some((before, path)) = blamed.previous else {
+                    let added = crate::short_rev(&blamed.hash);
+                    return this.tell(format!("nothing before {added}, which added the file"), cx);
+                };
+                let location = Location {
+                    path,
+                    line,
+                    column: 0,
+                };
+                let opened = this
+                    .show(repo, Some(before), location, None, window, cx)
+                    .and_then(|id| this.code_view(id));
+                match opened {
+                    Ok(view) => view.update(cx, |view, cx| {
+                        if !view.blaming {
+                            view.toggle_blame(cx);
+                        }
+                    }),
+                    Err(error) => this.tell(error, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Shows what commit `rev` changed in file `path` in a diff tab (NAVIGA-12), read off the
     /// UI thread: from its first parent, or from nothing for a first commit.
     pub fn show_commit(
@@ -3945,6 +4008,11 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::FileHistory, window, cx| {
                     this.file_history(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::BlameBefore, window, cx| {
+                    this.blame_before(window, cx)
                 }),
             )
             .on_action(cx.listener(|this, shown: &crate::ShowCommit, window, cx| {
