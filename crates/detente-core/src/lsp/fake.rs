@@ -40,6 +40,16 @@ pub fn client(
     encoding: &'static str,
     answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static,
 ) -> Result<(Client, Received), String> {
+    configured(root, encoding, &Value::Null, answer)
+}
+
+/// [`client`], configured with `settings`.
+pub fn configured(
+    root: &Path,
+    encoding: &'static str,
+    settings: &Value,
+    answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static,
+) -> Result<(Client, Received), String> {
     let (client_reads, server_writes) = std::io::pipe().map_err(|e| e.to_string())?;
     let (server_reads, client_writes) = std::io::pipe().map_err(|e| e.to_string())?;
     let received = Received::default();
@@ -95,6 +105,7 @@ pub fn client(
         client_reads,
         client_writes,
         root,
+        settings.clone(),
         None,
         Duration::from_secs(5),
     )?;

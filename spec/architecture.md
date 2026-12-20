@@ -61,8 +61,14 @@ not reaching GitHub is not a failure (tests in `github.rs` and
   to install in a bar over each window (`lsp::Missing`): the default server's install command
   (`Language::install`), run on Install, which then starts the server for the file that asked
   for it, or says why it failed; Copy Command copies it; the close button stops asking until
-  the app restarts. A server the system's package manager installs (clangd), or a command from
-  the settings, is described (`Language::how`) without an Install button.
+  the app restarts. Cancel ends the install command's process group and offers it again. Don't
+  Ask Again adds the program to `lsp.dont_ask`, whose servers are not offered. A server the
+  system's package manager installs (clangd), or a command from the settings, is described
+  (`Language::how`) without an Install button.
+- `lsp.settings.NAME` is the configuration of a language's server: sent as
+  `initializationOptions` and in `workspace/didChangeConfiguration`, and answered to
+  `workspace/configuration` with the value at each item's dotted `section`, `null` where there
+  is none (`crates/detente-core/src/lsp/tests.rs`).
 - The code view's status bar names the shown work tree file's server and its state
   (`Servers::state`): starting, busy with the oldest `$/progress` work it has not ended
   (`Client::busy`), ready, or failed with why. Clicking it opens Restart

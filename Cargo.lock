@@ -1755,6 +1755,7 @@ dependencies = [
  "log",
  "lsp-types",
  "ropey",
+ "rustix",
  "serde_json",
  "tempfile",
 ]

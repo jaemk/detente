@@ -30,6 +30,10 @@ read_ahead = true    # false: pull requests asking for your review are read only
 
 [lsp]
 enabled = true       # false: no language servers; definitions are searched for by name
+dont_ask = []        # servers not installed that are not offered: ["gopls"]
+
+[lsp.settings.rust]  # what the language's server is configured with
+rust-analyzer.check.command = "clippy"
 
 [lsp.servers]        # by language: rust, go, python, typescript, javascript, c, cpp
 rust = ["rust-analyzer"]
@@ -110,6 +114,10 @@ k = "LineUp"
 ## Language servers
 
 Showing a work tree file starts its language's server (see [Code and diff views](views.md#language-servers)). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is logged and not tried again until the app restarts; one that stops is started again with the next file shown. Changes apply to servers started after them.
+
+`[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server.
+
+`lsp.dont_ask` lists programs that are not offered to be installed. Don't Ask Again in the bar adds to it.
 
 ## Agent behavior
 

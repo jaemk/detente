@@ -233,6 +233,8 @@ struct Shared {
     diagnostics: Mutex<HashMap<PathBuf, Vec<lsp_types::Diagnostic>>>,
     /// How many times the server published diagnostics.
     published: AtomicU64,
+    /// The server's settings (`lsp.settings` in the settings file): null when there are none.
+    settings: Value,
     /// The work the server said it began and has not ended, oldest first.
     progress: Mutex<Vec<Work>>,
 }
@@ -280,13 +282,16 @@ impl Shared {
     /// Answers a request the server made of the client.
     fn answer(&self, id: &Value, method: &str, params: Option<&Value>) {
         let result = match method {
-            // No settings: each server uses its defaults.
+            // What the settings say of each section asked for; null leaves its default.
             "workspace/configuration" => {
                 let items = params
                     .and_then(|p| p.get("items"))
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-                Ok(Value::Array(vec![Value::Null; items]))
+                    .and_then(Value::as_array);
+                let sections = items.into_iter().flatten().map(|item| {
+                    let section = item.get("section").and_then(Value::as_str);
+                    at_section(&self.settings, section.unwrap_or_default())
+                });
+                Ok(Value::Array(sections.collect()))
             }
             "workspace/workspaceFolders" => Ok(self.folders.clone()),
             "client/registerCapability"
@@ -301,6 +306,15 @@ impl Shared {
         };
         let _ = self.send(&message);
     }
+}
+
+/// The value of `settings` at dotted `section`: all of them for none, null when missing.
+fn at_section(settings: &Value, section: &str) -> Value {
+    let mut at = settings;
+    for key in section.split('.').filter(|key| !key.is_empty()) {
+        at = at.get(key).unwrap_or(&Value::Null);
+    }
+    at.clone()
 }
 
 /// Reads one message: `None` at the end of the output, `Some(Value::Null)` for a message that
@@ -438,8 +452,9 @@ pub struct Client {
 }
 
 impl Client {
-    /// Starts `command` in the work tree at `root` and initializes it.
-    pub fn spawn(command: &[String], root: &Path) -> Result<Client, String> {
+    /// Starts `command` in the work tree at `root` and initializes it, with `settings` as
+    /// [`Client::connect`] takes them.
+    pub fn spawn(command: &[String], root: &Path, settings: &Value) -> Result<Client, String> {
         let (program, args) = command
             .split_first()
             .ok_or("the language server's command is empty")?;
@@ -470,7 +485,8 @@ impl Client {
                     }
                 }
             });
-        Client::connect(stdout, stdin, root, Some(child), START_TIMEOUT).map_err(|e| {
+        let settings = settings.clone();
+        Client::connect(stdout, stdin, root, settings, Some(child), START_TIMEOUT).map_err(|e| {
             // The log is read to its end once the process exits.
             std::thread::sleep(Duration::from_millis(100));
             let last = last.lock().unwrap_or_else(|e| e.into_inner());
@@ -483,11 +499,13 @@ impl Client {
     }
 
     /// Initializes the server reading from `reader` and writing to `writer`, for the work
-    /// tree at `root`, waiting `timeout` for its answer. `child` is its process, if any.
+    /// tree at `root`, waiting `timeout` for its answer. `settings` are what the server is
+    /// configured with, null for its defaults. `child` is its process, if any.
     pub fn connect(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
         root: &Path,
+        settings: Value,
         child: Option<Child>,
         timeout: Duration,
     ) -> Result<Client, String> {
@@ -504,6 +522,7 @@ impl Client {
             folders: folders.clone(),
             diagnostics: Mutex::default(),
             published: AtomicU64::new(0),
+            settings: settings.clone(),
             progress: Mutex::default(),
         });
         let reading = shared.clone();
@@ -520,7 +539,7 @@ impl Client {
             documents: Mutex::default(),
             child: Mutex::new(child),
         };
-        let params = json!({
+        let mut params = json!({
             "processId": std::process::id(),
             "clientInfo": {"name": "detente", "version": env!("CARGO_PKG_VERSION")},
             "rootUri": root_uri,
@@ -556,12 +575,19 @@ impl Client {
                 "window": {"workDoneProgress": true},
             },
         });
+        if !settings.is_null() {
+            params["initializationOptions"] = settings.clone();
+        }
         let result = client.call("initialize", params, timeout)?;
         client.utf8 = result
             .pointer("/capabilities/positionEncoding")
             .and_then(Value::as_str)
             == Some("utf-8");
         client.notify("initialized", json!({}))?;
+        if !settings.is_null() {
+            let changed = json!({"settings": settings});
+            client.notify("workspace/didChangeConfiguration", changed)?;
+        }
         Ok(client)
     }
 
@@ -1349,8 +1375,8 @@ pub enum State {
     Failed(String),
 }
 
-/// Starts a server: its command, and the work tree it serves.
-pub type Starter = dyn Fn(&[String], &Path) -> Result<Client, String> + Send + Sync;
+/// Starts a server: its command, the work tree it serves, and its settings.
+pub type Starter = dyn Fn(&[String], &Path, &Value) -> Result<Client, String> + Send + Sync;
 
 /// A server once it started, or why it did not.
 type Slot = Arc<OnceLock<Result<Arc<Client>, String>>>;
@@ -1401,6 +1427,14 @@ impl Servers {
         (!command.is_empty()).then_some(command)
     }
 
+    /// The settings of the server for `path`'s language, null when there are none.
+    fn configured(&self, path: &Path) -> Value {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        language_of(path)
+            .and_then(|(language, _)| settings.settings.get(language.name))
+            .map_or(Value::Null, Value::clone)
+    }
+
     fn slot(&self, root: &Path, command: Vec<String>) -> Slot {
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let slot = running.entry((root.to_owned(), command)).or_default();
@@ -1422,7 +1456,8 @@ impl Servers {
             return Ok(None);
         };
         let slot = self.slot(root, command.clone());
-        slot.get_or_init(|| (self.start)(&command, root).map(Arc::new))
+        let configured = self.configured(path);
+        slot.get_or_init(|| (self.start)(&command, root, &configured).map(Arc::new))
             .clone()
             .map(Some)
     }

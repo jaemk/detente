@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Duration;
 
 use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
@@ -155,7 +155,26 @@ pub struct Missing {
     pub root: PathBuf,
     pub path: PathBuf,
     pub state: Install,
+    /// The install command run last.
+    running: Arc<Mutex<Running>>,
 }
+
+/// An install command, for [`cancel_install`] to end.
+#[derive(Debug, Default)]
+struct Running {
+    cancelled: bool,
+    /// Its process group, while it runs.
+    group: Option<rustix::process::Pid>,
+    /// How it ended.
+    done: Option<Result<(), String>>,
+}
+
+fn lock(running: &Mutex<Running>) -> std::sync::MutexGuard<'_, Running> {
+    running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How often a running install is looked at.
+const INSTALL_POLL: Duration = Duration::from_millis(100);
 
 /// Where installing a missing server is.
 #[derive(Clone, Debug, PartialEq)]
@@ -185,9 +204,15 @@ impl Missing {
     }
 }
 
-/// The server missing first, which a window offers to install.
+/// The server missing first, which a window offers to install: none for a program in
+/// `lsp.dont_ask`.
 pub fn first_missing(cx: &App) -> Option<Missing> {
-    cx.try_global::<MissingServers>()?.missing.first().cloned()
+    let list = cx.try_global::<MissingServers>()?;
+    let dont_ask = crate::settings::settings(cx).lsp.dont_ask;
+    list.missing
+        .iter()
+        .find(|m| !dont_ask.iter().any(|p| p == m.program()))
+        .cloned()
 }
 
 /// Lists the server for `path` as missing when its program is not installed and the user has
@@ -224,6 +249,7 @@ fn missing(root: PathBuf, path: PathBuf, cx: &mut App) {
         root,
         path,
         state: Install::Asking,
+        running: Arc::default(),
     });
     cx.refresh_windows();
 }
@@ -247,34 +273,104 @@ pub fn install(command: &[String], cx: &mut App) {
         return;
     };
     missing.state = Install::Installing;
+    missing.running = Arc::default();
+    let running = missing.running.clone();
     let command = command.to_vec();
     cx.refresh_windows();
-    let installing = cx.background_spawn(async move {
-        let output = std::process::Command::new(&install[0])
-            .args(&install[1..])
-            .stdin(std::process::Stdio::null())
-            .output();
-        match output {
-            Ok(output) if output.status.success() => Ok(()),
-            Ok(output) => {
-                let printed = String::from_utf8_lossy(&output.stderr).into_owned()
-                    + &String::from_utf8_lossy(&output.stdout);
-                let last = printed.lines().rev().find(|l| !l.trim().is_empty());
-                Err(last.map_or_else(|| output.status.to_string(), str::to_owned))
-            }
-            Err(error) => Err(format!("could not run {}: {error}", install[0])),
-        }
-    });
+    // On a thread of its own: an install takes minutes. How it ended is looked for, as a
+    // thread of the app's cannot wake its executor in tests.
+    let ran = running.clone();
+    let thread = std::thread::Builder::new()
+        .name("lsp-install".into())
+        .spawn(move || {
+            let installed = run_install(&install, &ran);
+            lock(&ran).done = Some(installed);
+        });
+    if let Err(error) = thread {
+        lock(&running).done = Some(Err(error.to_string()));
+    }
     cx.spawn(async move |cx| {
-        let installed = installing.await;
-        cx.update(|cx| installed_server(&command, installed, cx));
+        let installed = loop {
+            cx.background_executor().timer(INSTALL_POLL).await;
+            if let Some(done) = lock(&running).done.take() {
+                break done;
+            }
+        };
+        cx.update(|cx| installed_server(&command, &running, installed, cx));
     })
     .detach();
 }
 
-fn installed_server(command: &[String], installed: Result<(), String>, cx: &mut App) {
+/// Runs `install` to its end, in its own process group so that cancelling ends what it
+/// started too. A failure is the last line it printed.
+fn run_install(install: &[String], running: &Mutex<Running>) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let could_not = |e: std::io::Error| format!("could not run {}: {e}", install[0]);
+    let child = {
+        let mut running = lock(running);
+        if running.cancelled {
+            return Err("cancelled".into());
+        }
+        let child = std::process::Command::new(&install[0])
+            .args(&install[1..])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .map_err(could_not)?;
+        running.group = rustix::process::Pid::from_raw(child.id().cast_signed());
+        child
+    };
+    let output = child.wait_with_output();
+    lock(running).group = None;
+    let output = output.map_err(could_not)?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let printed = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let last = printed.lines().rev().find(|l| !l.trim().is_empty());
+    Err(last.map_or_else(|| output.status.to_string(), str::to_owned))
+}
+
+/// Ends the install command of the missing server run by `command`, which is offered again.
+pub fn cancel_install(command: &[String], cx: &mut App) {
     let list = cx.default_global::<MissingServers>();
-    let Some(at) = list.missing.iter().position(|m| m.command == command) else {
+    let Some(missing) = list
+        .missing
+        .iter_mut()
+        .find(|m| m.command == command && m.state == Install::Installing)
+    else {
+        return;
+    };
+    {
+        let mut running = lock(&missing.running);
+        running.cancelled = true;
+        if let Some(group) = running.group {
+            let signal = rustix::process::Signal::TERM;
+            if let Err(error) = rustix::process::kill_process_group(group, signal) {
+                log::warn!("install not cancelled: {error}");
+            }
+        }
+    }
+    missing.state = Install::Asking;
+    cx.refresh_windows();
+}
+
+fn installed_server(
+    command: &[String],
+    running: &Arc<Mutex<Running>>,
+    installed: Result<(), String>,
+    cx: &mut App,
+) {
+    let list = cx.default_global::<MissingServers>();
+    // A cancelled install, or one another has replaced, says nothing.
+    let current = |m: &Missing| {
+        m.command == command && m.state == Install::Installing && Arc::ptr_eq(&m.running, running)
+    };
+    let Some(at) = list.missing.iter().position(current) else {
         return;
     };
     match installed {

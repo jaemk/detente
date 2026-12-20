@@ -74,7 +74,7 @@ fn fakes(
     let answer = Arc::new(answer);
     let servers = Servers::with_starter(
         Lsp::default(),
-        Box::new(move |_: &[String], root: &Path| {
+        Box::new(move |_: &[String], root: &Path, _: &Value| {
             let (answer, root_dir) = (answer.clone(), root.to_owned());
             let (client, received) = fake::client(root, "utf-16", move |method, _| {
                 Some(answer(&root_dir, method))
@@ -549,7 +549,7 @@ fn a_server_that_did_not_start_is_named_with_why(cx: &mut TestAppContext) {
     let counted = tries.clone();
     let servers = Arc::new(Servers::with_starter(
         Lsp::default(),
-        Box::new(move |_: &[String], _: &Path| {
+        Box::new(move |_: &[String], _: &Path, _: &Value| {
             *counted.lock().unwrap() += 1;
             Err("no such server".into())
         }),
@@ -1236,7 +1236,7 @@ fn a_server_that_is_not_installed_is_offered_to_install(cx: &mut TestAppContext)
     let counted = starts.clone();
     let servers = not_installed(
         &program,
-        Box::new(move |command: &[String], root: &Path| {
+        Box::new(move |command: &[String], root: &Path, _: &Value| {
             let mut starts = counted.lock().unwrap();
             *starts += 1;
             if *starts == 1 {
@@ -1264,6 +1264,7 @@ fn a_server_that_is_not_installed_is_offered_to_install(cx: &mut TestAppContext)
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
+            vcx.executor().advance_clock(Duration::from_millis(100));
             let state = missing(vcx).map(|m| m.state);
             if state != Some(Install::Installing) {
                 return state;
@@ -1300,7 +1301,9 @@ fn a_missing_server_the_user_dismissed_is_not_offered_again(cx: &mut TestAppCont
     let root: PathBuf = repo.root().to_owned();
     let servers = not_installed(
         "detente-no-such-server",
-        Box::new(|command: &[String], _: &Path| Err(format!("could not start {}", command[0]))),
+        Box::new(|command: &[String], _: &Path, _: &Value| {
+            Err(format!("could not start {}", command[0]))
+        }),
     );
     let (_view, vcx) = open(cx, &servers, repo, None, at("main.rs", 1, 4));
     let command = missing(vcx).expect("listed as missing").command;
@@ -1311,6 +1314,71 @@ fn a_missing_server_the_user_dismissed_is_not_offered_again(cx: &mut TestAppCont
     servers.forget_failed(&command);
     vcx.update(|_, cx| detente_gui::lsp::start(&root, Path::new("main.rs"), cx));
     assert!(missing(vcx).is_none());
+}
+
+#[gpui::test]
+fn a_server_not_to_be_asked_about_is_not_offered(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let servers = not_installed(
+        "detente-no-such-server",
+        Box::new(|command: &[String], _: &Path, _: &Value| {
+            Err(format!("could not start {}", command[0]))
+        }),
+    );
+    let config = tempfile::tempdir().unwrap();
+    let path = config.path().join("config.toml");
+    let (_view, vcx) = open(cx, &servers, repo, None, at("main.rs", 1, 4));
+    vcx.update(|_, cx| detente_gui::settings::load(path.clone(), cx));
+    // Loading put the file's servers in effect; the test's are put back.
+    vcx.update(|_, cx| cx.set_global(LanguageServers(servers.clone())));
+    let command = missing(vcx).expect("listed as missing").command;
+    let choice = detente_core::settings::Choice::DontAsk(command[0].clone());
+    vcx.update(|_, cx| detente_gui::settings::choose(&choice, cx))
+        .unwrap();
+    assert!(missing(vcx).is_none());
+    let written = detente_core::settings::Settings::load(&path).unwrap();
+    assert_eq!(written.lsp.dont_ask, command);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn an_install_can_be_cancelled(cx: &mut TestAppContext) {
+    use detente_gui::lsp::{Install, MissingServers, cancel_install, install};
+    let (_dir, repo) = repo();
+    let servers = not_installed(
+        "detente-no-such-server",
+        Box::new(|command: &[String], _: &Path, _: &Value| {
+            Err(format!("could not start {}", command[0]))
+        }),
+    );
+    let (_view, vcx) = open(cx, &servers, repo, None, at("main.rs", 1, 4));
+    let command = missing(vcx).expect("listed as missing").command;
+    let dir = tempfile::tempdir().unwrap();
+    let began = dir.path().join("began");
+    let finished = dir.path().join("finished");
+    // What the shell starts must end with it.
+    let script = format!(
+        "(sleep 1; : > '{}') & : > '{}'; wait",
+        finished.display(),
+        began.display()
+    );
+    vcx.update(|_, cx| {
+        cx.global_mut::<MissingServers>().missing[0].install =
+            Some(vec!["sh".into(), "-c".into(), script]);
+        install(&command, cx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !began.exists() {
+        assert!(Instant::now() < deadline, "the install did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    vcx.update(|_, cx| cancel_install(&command, cx));
+    assert_eq!(missing(vcx).map(|m| m.state), Some(Install::Asking));
+    std::thread::sleep(Duration::from_millis(1500));
+    vcx.executor().advance_clock(Duration::from_millis(500));
+    vcx.run_until_parked();
+    assert!(!finished.exists(), "what the install started still ran");
+    assert_eq!(missing(vcx).map(|m| m.state), Some(Install::Asking));
 }
 
 #[gpui::test]
