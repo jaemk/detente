@@ -236,15 +236,27 @@ enum Command {
 enum Auth {
     /// Store a GitHub token (a personal access token) in the system keychain, read from
     /// standard input or typed at a hidden prompt.
-    SetToken,
+    SetToken {
+        /// The host the token is for: github.com, or one listed in `[github.hosts]`.
+        #[arg(long, default_value = "github.com")]
+        host: String,
+    },
     /// Remove the token from the system keychain.
-    ClearToken,
+    ClearToken {
+        /// The host whose token to remove.
+        #[arg(long, default_value = "github.com")]
+        host: String,
+    },
     /// Print where the token comes from, and the login GitHub knows it as. Exits 1 when there
     /// is none, or GitHub refuses it.
     Status {
         /// Only say where the token comes from, without asking GitHub.
         #[arg(long)]
         offline: bool,
+        /// The host whose token to say: github.com, or one listed in `[github.hosts]`. Only
+        /// github.com is asked whose it is.
+        #[arg(long, default_value = "github.com")]
+        host: String,
     },
 }
 
@@ -787,47 +799,63 @@ fn auth(action: Auth) -> ExitCode {
         },
         None => Settings::default(),
     };
-    let source = |source: TokenSource| match source {
+    let source = |source: TokenSource, host: &str| match source {
         TokenSource::Auto => "auto".to_owned(),
         TokenSource::Gh => "`gh auth token`".to_owned(),
-        TokenSource::Env => settings.github.token_env.clone(),
+        TokenSource::Env => github::token_setting(&settings.github, host)
+            .ok()
+            .and_then(|(_, name)| name)
+            .unwrap_or("token_env")
+            .to_owned(),
         TokenSource::Keychain => "the keychain".to_owned(),
     };
+    // The host, where a command says which token; nothing for github.com's.
+    let of = |host: &str| match host.eq_ignore_ascii_case(github::GITHUB) {
+        true => String::new(),
+        false => format!(" for {host}"),
+    };
     let result = match action {
-        Auth::SetToken => read_token().and_then(|token| {
+        Auth::SetToken { host } => read_token().and_then(|token| {
             if token.trim().is_empty() {
                 return Err("no token given".into());
             }
-            github::store_token(&token)?;
-            let mut said = "stored the GitHub token in the keychain".to_owned();
-            match settings.github.token {
-                TokenSource::Keychain | TokenSource::Auto => {}
-                other => said.push_str(&format!(
-                    "\nnote that the settings read the token from {}; set `[github] token = \
-                     \"keychain\"` to use this one",
-                    source(other)
+            github::store_token(&host, &token)?;
+            let mut said = format!("stored the GitHub token{} in the keychain", of(&host));
+            match github::token_setting(&settings.github, &host) {
+                Ok((TokenSource::Keychain | TokenSource::Auto, _)) => {}
+                Ok((other, _)) => said.push_str(&format!(
+                    "\nnote that the settings read the token from {}; set `token = \"keychain\"` \
+                     to use this one",
+                    source(other, &host)
                 )),
+                Err(why) => said.push_str(&format!("\nnote that {why}")),
             }
             Ok(said)
         }),
-        Auth::ClearToken => github::delete_token().map(|deleted| {
+        Auth::ClearToken { host } => github::delete_token(&host).map(|deleted| {
             if deleted {
-                "removed the GitHub token from the keychain".into()
+                format!("removed the GitHub token{} from the keychain", of(&host))
             } else {
-                "no GitHub token was stored in the keychain".into()
+                format!("no GitHub token{} was stored in the keychain", of(&host))
             }
         }),
-        Auth::Status { offline } => {
+        Auth::Status { offline, host } => {
             let found = github::find_token(
                 &settings.github,
+                &host,
                 github::from_gh,
                 github::env,
                 github::keychain_token,
             );
             return match found {
                 Ok((token, from)) => {
-                    println!("the GitHub token comes from {}", source(from));
-                    if offline {
+                    println!(
+                        "the GitHub token{} comes from {}",
+                        of(&host),
+                        source(from, &host)
+                    );
+                    // Another host's token is not sent to github.com.
+                    if offline || !host.eq_ignore_ascii_case(github::GITHUB) {
                         ExitCode::SUCCESS
                     } else {
                         confirm(&token)

@@ -62,6 +62,41 @@ pub struct GitHub {
     /// Whether the pull requests that ask for the user's review are read, and their commits
     /// fetched, when they are listed, before the user opens them (REVIEW-1).
     pub read_ahead: bool,
+    /// The GitHub Enterprise hosts, by name. No token is found for a host not here.
+    pub hosts: BTreeMap<String, Host>,
+}
+
+/// Where the token of a GitHub Enterprise host comes from. Never github.com's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Host {
+    pub token: TokenSource,
+    /// The environment variable the token is read from; none by default, so that
+    /// github.com's is not sent to another host.
+    pub token_env: Option<String>,
+}
+
+impl GitHub {
+    fn check(&self) -> Result<(), String> {
+        for (name, host) in &self.hosts {
+            let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+            if name.starts_with(['.', '-']) || !name.chars().all(plain) || !name.contains('.') {
+                return Err(format!("github.hosts.{name:?}: not a host's name"));
+            }
+            let github = ["github.com", "api.github.com", "ssh.github.com"];
+            if github.iter().any(|g| name.eq_ignore_ascii_case(g)) {
+                return Err(format!(
+                    "github.hosts.{name:?}: github.com's token is set by [github]"
+                ));
+            }
+            if host.token == TokenSource::Env && host.token_env.is_none() {
+                return Err(format!(
+                    "github.hosts.{name:?}: token = \"env\" needs token_env"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for GitHub {
@@ -70,6 +105,7 @@ impl Default for GitHub {
             token: TokenSource::Auto,
             token_env: "GITHUB_TOKEN".into(),
             read_ahead: true,
+            hosts: BTreeMap::new(),
         }
     }
 }
@@ -443,6 +479,7 @@ impl Settings {
         settings.colors.dark.check("dark")?;
         settings.lsp.check()?;
         settings.font.check()?;
+        settings.github.check()?;
         socket_path(&settings.socket, Path::new("/"))?;
         Ok(settings)
     }
@@ -934,6 +971,10 @@ mod tests {
             Settings {
                 colors: Colors::default(),
                 keys: BTreeMap::new(),
+                github: GitHub {
+                    hosts: BTreeMap::new(),
+                    ..all.github.clone()
+                },
                 lsp: Lsp {
                     servers: BTreeMap::new(),
                     settings: BTreeMap::new(),
@@ -961,7 +1002,9 @@ mod tests {
         {
             // Each language's settings are a table of their own.
             let shown = SAMPLE.lines().any(|line| {
-                line.starts_with(&format!("# {key} = ")) || line.starts_with(&format!("[{key}"))
+                line.starts_with(&format!("# {key} = "))
+                    || line.starts_with(&format!("[{key}"))
+                    || line.starts_with(&format!("# [github.{key}."))
             });
             assert!(shown, "`{key}` is not in the sample");
         }
@@ -1116,6 +1159,7 @@ mod tests {
                 token: TokenSource::Env,
                 token_env: "GH_PAT".into(),
                 read_ahead: false,
+                hosts: BTreeMap::new(),
             }
         );
         let keychain = Settings::parse("[github]\ntoken = \"keychain\"")
@@ -1124,6 +1168,19 @@ mod tests {
         assert_eq!(keychain.token, TokenSource::Keychain);
         assert_eq!(keychain.token_env, "GITHUB_TOKEN");
         assert!(Settings::parse("[github]\ntoken = \"file\"").is_err());
+
+        let text = "[github.hosts.\"ghe.example.com\"]\ntoken = \"env\"\ntoken_env = \"GHE\"";
+        let hosts = Settings::parse(text).unwrap().github.hosts;
+        assert_eq!(hosts["ghe.example.com"].token_env.as_deref(), Some("GHE"));
+        for bad in [
+            "[github.hosts.\"github.com\"]",
+            "[github.hosts.\"ghe.example.com/x\"]",
+            "[github.hosts.\"me@ghe.example.com\"]",
+            "[github.hosts.\"ghe.example.com\"]\ntoken = \"env\"",
+            "[github.hosts.\"ghe.example.com\"]\nread_ahead = true",
+        ] {
+            assert!(Settings::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
