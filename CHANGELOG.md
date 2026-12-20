@@ -21,6 +21,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A tour's step number opens the list of its steps with what was made of each, and every step has End tour.
 - Messages the agent has not read are listed in the side panel, with Edit and Remove, and `<` and `>` step between several open questions or pending patches. `Workspace::remove_message`, `Workspace::edit_message`, `Workspace::step_question`, `Workspace::shown_proposal`, `Workspace::step_proposal`, and `diff::DiffView::forget_agent_note` are new.
 - `detente wait message [--window W]` ends once messages the user sent wait, leaving them for `get_messages`, and the MCP server's instructions and the skill tell agents to run it in the background. The app command `count_messages` (`Command::CountMessages`, `Outcome::MessageCount`) counts them.
 - Actions, in the command palette and menus, for finishing a review (`secondary-shift-enter`), replying to and resolving the thread at the cursor (`r` and `shift-r`, while no box has the focus), suggesting a change, showing the conversation or threads, checking out, merging or closing, and dismissing a question: `FinishReview`, `ReplyToThread`, `ResolveThread`, `SuggestChange`, `ShowConversation`, `ShowThreads`, `CheckOutPull`, `MergePull`, and `DismissQuestion`. Keys bound in `DiffRows` apply in a diff only while no box in it has the focus. `DiffView::reply_at_cursor` and `DiffView::resolve_at_cursor` are new.

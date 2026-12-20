@@ -9,7 +9,7 @@ use detente_core::command::{
 };
 use detente_core::diff::Row;
 use detente_gui::instance::{Instance, WorkspaceWindow};
-use gpui::{Focusable, TestAppContext, VisualTestContext};
+use gpui::{Focusable, Modifiers, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
     let ok = Std::new("git")
@@ -333,6 +333,50 @@ fn diff_step_highlights_show_while_the_step_does(cx: &mut TestAppContext) {
     assert_eq!(marks(vcx).len(), 2, "going back shows them again");
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_tour(1, cx)).unwrap());
     assert_eq!(marks(vcx), [], "ending the tour clears them");
+}
+
+#[gpui::test]
+fn a_tour_lists_its_steps_and_is_ended_early(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let steps = vec![
+        step(d, "b.rs", None, false),
+        step(d, "a.rs", None, false),
+        step(d, "b.rs", None, false),
+    ];
+    run(cx, Command::Tour { steps }).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, Modifiers::none());
+        vcx.run_until_parked();
+    };
+
+    assert_eq!(vcx.debug_bounds("tour-step-0"), None, "listed on request");
+    click(vcx, "tour-steps");
+    click(vcx, "tour-step-1");
+    assert_eq!(state(vcx, 1).1, 1);
+    let ws = w.workspace.clone();
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| ws.judge(1, Verdict::Dismiss, cx))
+            .unwrap()
+    });
+    click(vcx, "end-tour");
+    let dismissed = Reaction {
+        verdict: Some(Verdict::Dismiss),
+        comment: None,
+    };
+    assert_eq!(
+        state(vcx, 1),
+        (
+            TourStatus::Done,
+            1,
+            vec![Reaction::default(), dismissed, Reaction::default()]
+        )
+    );
 }
 
 #[gpui::test]

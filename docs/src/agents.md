@@ -111,7 +111,7 @@ The agent runs it in the background (in Claude Code, Bash with `run_in_backgroun
 
 ## Tours
 
-A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction.
+A tour is ordered steps, each a file and lines (or a file in a diff) with highlights and a note. You move with Next and Back (`f9` and `shift-f9`) and can agree, dismiss, or comment on each step. The result lists each step's reaction. "Step 1 of 3" opens a list of the steps with what you made of each, and clicking one goes there. "End tour" finishes early.
 
 ![Step 1 of a tour: a note, Agree and Dismiss, a comment box, and Back and Next beside the diff](images/tour.png)
 
