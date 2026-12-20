@@ -233,6 +233,15 @@ struct Shared {
     diagnostics: Mutex<HashMap<PathBuf, Vec<lsp_types::Diagnostic>>>,
     /// How many times the server published diagnostics.
     published: AtomicU64,
+    /// The work the server said it began and has not ended, oldest first.
+    progress: Mutex<Vec<Work>>,
+}
+
+/// Work a server reports the progress of.
+struct Work {
+    token: Value,
+    title: String,
+    message: Option<String>,
 }
 
 impl Shared {
@@ -242,6 +251,30 @@ impl Shared {
         write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())
             .and_then(|()| writer.flush())
             .map_err(|e| format!("could not write to the language server: {e}"))
+    }
+
+    /// Keeps what a `$/progress` notification says of the server's work.
+    fn progress(&self, params: &Value) {
+        let (Some(token), Some(value)) = (params.get("token"), params.get("value")) else {
+            return;
+        };
+        let text = |key| value.get(key).and_then(Value::as_str).map(str::to_owned);
+        let mut progress = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        match value.get("kind").and_then(Value::as_str) {
+            Some("begin") => progress.push(Work {
+                token: token.clone(),
+                title: text("title").unwrap_or_default(),
+                message: text("message"),
+            }),
+            Some("report") => {
+                if let Some(work) = progress.iter_mut().find(|w| w.token == *token) {
+                    // A report without a message keeps the last one.
+                    work.message = text("message").or_else(|| work.message.take());
+                }
+            }
+            Some("end") => progress.retain(|w| w.token != *token),
+            _ => {}
+        }
     }
 
     /// Answers a request the server made of the client.
@@ -334,7 +367,12 @@ fn read_loop(reader: impl Read, shared: Arc<Shared>) {
                     shared.published.fetch_add(1, Ordering::SeqCst);
                 }
             }
-            // Other notifications (progress, log messages) are not shown.
+            (None, Some("$/progress")) => {
+                if let Some(params) = message.get("params") {
+                    shared.progress(params);
+                }
+            }
+            // Other notifications (log messages) are not shown.
             _ => {}
         }
     }
@@ -466,6 +504,7 @@ impl Client {
             folders: folders.clone(),
             diagnostics: Mutex::default(),
             published: AtomicU64::new(0),
+            progress: Mutex::default(),
         });
         let reading = shared.clone();
         std::thread::Builder::new()
@@ -624,6 +663,16 @@ impl Client {
     /// Whether the server stopped.
     pub fn stopped(&self) -> bool {
         self.shared.closed.load(Ordering::SeqCst)
+    }
+
+    /// The oldest work the server reports not finished, as it names it: `Indexing: 3/10`.
+    pub fn busy(&self) -> Option<String> {
+        let progress = self.shared.progress.lock();
+        let progress = progress.unwrap_or_else(|e| e.into_inner());
+        progress.first().map(|work| match &work.message {
+            Some(message) => format!("{}: {message}", work.title),
+            None => work.title.clone(),
+        })
     }
 
     /// Sends request `method` and waits up to `timeout` for its result.
@@ -1287,6 +1336,19 @@ pub fn path_of(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(if windows { &text[1..] } else { &text }))
 }
 
+/// Where the server of a file's language is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// The language has none, or it is not started.
+    None,
+    Starting,
+    /// Running, and reporting work it has not finished, as it names it.
+    Busy(String),
+    Ready,
+    /// It did not start, and why.
+    Failed(String),
+}
+
 /// Starts a server: its command, and the work tree it serves.
 pub type Starter = dyn Fn(&[String], &Path) -> Result<Client, String> + Send + Sync;
 
@@ -1419,6 +1481,43 @@ impl Servers {
     pub fn forget_failed(&self, command: &[String]) {
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         running.retain(|(_, c), slot| c != command || !slot.get().is_some_and(|s| s.is_err()));
+    }
+
+    /// Where the server for `path` in the work tree at `root` is, without starting one or
+    /// waiting for it.
+    pub fn state(&self, root: &Path, path: &Path) -> State {
+        let Some(command) = self.command(path) else {
+            return State::None;
+        };
+        let key = (root.to_owned(), command);
+        let starting = || {
+            let starting = self.starting.lock().unwrap_or_else(|e| e.into_inner());
+            starting.contains(&key)
+        };
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(slot) = running.get(&key) else {
+            drop(running);
+            return match starting() {
+                true => State::Starting,
+                false => State::None,
+            };
+        };
+        match slot.get() {
+            None => State::Starting,
+            Some(Err(error)) => State::Failed(error.clone()),
+            Some(Ok(client)) if client.stopped() => State::None,
+            Some(Ok(client)) => client.busy().map_or(State::Ready, State::Busy),
+        }
+    }
+
+    /// Forgets the server for `path` in the work tree at `root`, one that runs or one that did
+    /// not start, so [`Servers::start`] starts another. One still starting is left to it.
+    /// Returns the running one, to be dropped off the UI thread: dropping it ends its process.
+    pub fn remove(&self, root: &Path, path: &Path) -> Option<Arc<Client>> {
+        let key = (root.to_owned(), self.command(path)?);
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        running.get(&key)?.get()?;
+        running.remove(&key)?.get()?.clone().ok()
     }
 
     /// The work trees with a running server.

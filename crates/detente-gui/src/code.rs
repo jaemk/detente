@@ -32,6 +32,7 @@ mod changes;
 pub mod history;
 mod notes;
 pub mod refactor;
+mod server;
 mod symbols;
 
 use crate::lsp::Ask;
@@ -556,6 +557,8 @@ pub struct CodeView {
     /// The lines changed since `HEAD`.
     changes: changes::Changes,
     symbols: symbols::Symbols,
+    /// The shown file's language server and where it is, when the status bar names one.
+    server: Option<(String, detente_core::lsp::State)>,
 }
 
 impl CodeView {
@@ -783,6 +786,7 @@ impl CodeView {
             drawn: None,
             changes: Default::default(),
             symbols: Default::default(),
+            server: None,
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
@@ -835,6 +839,7 @@ impl CodeView {
     /// Gives the work tree's language server the shown text when it changed, and shows the
     /// diagnostics it last published for the file when they are new (NAVIGA-10).
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
+        self.read_server_state(cx);
         // A library's problems are not the user's, and its server has it once it is asked about
         // a symbol there.
         if self.unreadable.is_some() || self.outside().is_some() {
@@ -850,8 +855,10 @@ impl CodeView {
             }
             return;
         };
-        if !self.lsp_synced {
+        // A server restarted elsewhere has not been given the file.
+        if !self.lsp_synced || !client.is_open(&path) {
             self.lsp_synced = true;
+            self.diagnostics_stale = true;
             let text = self.editor.read(cx).text().to_string();
             let (client, path) = (client.clone(), path.clone());
             cx.background_spawn(async move {
@@ -2924,6 +2931,7 @@ impl CodeView {
                     self.read_head(cx);
                     self.forget_symbols();
                     self.read_symbols(std::time::Duration::ZERO, cx);
+                    self.read_server_state(cx);
                 }
                 Err(error) => {
                     self.status = error.to_string();
@@ -3483,6 +3491,7 @@ impl Render for CodeView {
         let mode = self.vim_mode(cx);
         let problem = self.problem(cx);
         let (errors, warnings) = self.problem_counts(cx);
+        let server = self.server_chip(cx);
         let contexts = self.key_contexts(cx);
         let scratch = self.scratch;
         let view = crate::vim::handlers(v_flex(), cx)
@@ -3660,6 +3669,7 @@ impl Render for CodeView {
                         let (danger, warning) = (cx.theme().danger, cx.theme().warning);
                         let place = h_flex()
                             .gap_3()
+                            .children(server)
                             .when(errors > 0, |d| {
                                 d.child(div().text_color(danger).child(plural(errors, "error")))
                             })
@@ -3732,6 +3742,13 @@ impl CodeView {
             .on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
                 this.show_problems(window, cx);
             }))
+            .when(self.server.is_some(), |d| {
+                d.on_action(
+                    cx.listener(|this, _: &crate::RestartLanguageServer, _, cx| {
+                        this.restart_server(cx);
+                    }),
+                )
+            })
             .on_action(cx.listener(|this, _: &FindEverywhere, window, cx| {
                 this.find_start(window, cx);
             }))

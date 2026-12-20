@@ -125,6 +125,8 @@ actions!(
         /// List the errors and warnings the work tree's language servers reported, by file
         /// (NAVIGA-10).
         Problems,
+        /// End the shown file's language server and start another (NAVIGA-8).
+        RestartLanguageServer,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
         FindEverywhere,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
@@ -1008,6 +1010,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Side by Side", ToggleSplit),
                 MenuItem::action("Ignore Whitespace", ToggleWhitespace),
                 MenuItem::action("Problems", Problems),
+                MenuItem::action("Restart Language Server", RestartLanguageServer),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Wrap Lines", ToggleWrap),
                 MenuItem::action("Blame", ToggleBlame),

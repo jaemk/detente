@@ -707,6 +707,75 @@ fn servers_start_once_from_the_settings_and_remember_failures() {
 }
 
 #[test]
+fn a_server_says_what_it_is_busy_with_and_can_be_removed() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let progress = |token: &str, value: Value| json!({"method": "$/progress", "params": {"token": token, "value": value}});
+    let servers = Servers::with_starter(
+        settings::Lsp::default(),
+        Box::new(move |command: &[String], root: &Path| {
+            if command[0] == "gopls" {
+                return Err("could not start gopls".into());
+            }
+            let (client, _) = fake(root, "utf-16", move |method, _| {
+                Some(match method {
+                    "a/index" => progress("i", json!({"kind": "begin", "title": "Indexing"})),
+                    "a/check" => progress(
+                        "c",
+                        json!({"kind": "begin", "title": "check", "message": "a"}),
+                    ),
+                    "a/report" => progress("i", json!({"kind": "report", "message": "3/10"})),
+                    "a/more" => progress("i", json!({"kind": "report", "percentage": 40})),
+                    "a/done" => progress("i", json!({"kind": "end"})),
+                    "a/checked" => progress("c", json!({"kind": "end"})),
+                    _ => Value::Null,
+                })
+            });
+            Ok(client)
+        }),
+    );
+    let a = Path::new("a.rs");
+    assert_eq!(servers.state(&root, a), State::None);
+    assert_eq!(servers.state(&root, Path::new("n.txt")), State::None);
+    assert!(servers.remove(&root, a).is_none(), "nothing to remove");
+
+    let client = servers.get(&root, a).unwrap().unwrap();
+    assert_eq!(servers.state(&root, a), State::Ready);
+    let said = |method: &str, expected: State| {
+        client.notify(method, Value::Null).unwrap();
+        let deadline = std::time::Instant::now() + WAIT;
+        while servers.state(&root, a) != expected {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{method}: {:?}",
+                servers.state(&root, a)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let busy = |text: &str| State::Busy(text.to_owned());
+    said("a/index", busy("Indexing"));
+    said("a/check", busy("Indexing"));
+    said("a/report", busy("Indexing: 3/10"));
+    said("a/more", busy("Indexing: 3/10"));
+    said("a/done", busy("check: a"));
+    said("a/checked", State::Ready);
+
+    let removed = servers.remove(&root, a).expect("the running one");
+    assert!(Arc::ptr_eq(&removed, &client));
+    assert_eq!(servers.state(&root, a), State::None);
+
+    let go = Path::new("main.go");
+    assert!(servers.get(&root, go).is_err());
+    assert_eq!(
+        servers.state(&root, go),
+        State::Failed("could not start gopls".into())
+    );
+    assert!(servers.remove(&root, go).is_none());
+    assert_eq!(servers.state(&root, go), State::None, "to be tried again");
+}
+
+#[test]
 fn servers_start_in_the_background_once() {
     let dir = work_tree();
     let root = dir.path().to_owned();
