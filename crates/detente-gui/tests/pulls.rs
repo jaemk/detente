@@ -55,10 +55,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
     };
     PullRequest {
         id: "PR_12".into(),
-        repository: Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        },
+        repository: Repository::new("o", "n"),
         number: 12,
         title: title.into(),
         body: "Fixes **it**.".into(),

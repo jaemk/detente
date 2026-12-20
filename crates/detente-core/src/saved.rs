@@ -1,5 +1,6 @@
-//! Copies of the pull requests read lately (ARCH-5), each a JSON file `OWNER/NAME/N.json` under
-//! `pulls/` beside `recent.json`, so one opens at once as it was read last. Only the user can
+//! Copies of the pull requests read lately (ARCH-5), each a JSON file `OWNER/NAME/N.json`
+//! (`OWNER@HOST/NAME/N.json` for a host other than github.com) under `pulls/` beside
+//! `recent.json`, so one opens at once as it was read last. Only the user can
 //! read them: they hold what a private repository's pull requests say.
 
 use std::path::{Path, PathBuf};
@@ -37,8 +38,15 @@ fn file(dir: &Path, repository: &Repository, number: u64) -> Option<PathBuf> {
             && !name.is_empty()
             && (name.chars()).all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     };
-    (plain(&repository.owner) && plain(&repository.name)).then(|| {
-        dir.join(repository.owner.to_ascii_lowercase())
+    let host = repository.host.to_ascii_lowercase();
+    let mut owner = repository.owner.to_ascii_lowercase();
+    let named = plain(&owner) && plain(&repository.name) && plain(&host);
+    // `@` is in no name, so no owner's copies are another host's.
+    if host != github::GITHUB {
+        owner = format!("{owner}@{host}");
+    }
+    named.then(|| {
+        dir.join(owner)
             .join(repository.name.to_ascii_lowercase())
             .join(format!("{number}.json"))
     })
@@ -156,10 +164,7 @@ mod tests {
     use super::*;
 
     fn repository(owner: &str, name: &str) -> Repository {
-        Repository {
-            owner: owner.into(),
-            name: name.into(),
-        }
+        Repository::new(owner, name)
     }
 
     fn copy(repository: Repository, number: u64) -> SavedPull {
@@ -200,6 +205,21 @@ mod tests {
         }
         std::fs::write(&path, r#"{"pull": {}}"#).unwrap();
         assert_eq!(load(&dir, &repo, 1), None, "another version's");
+    }
+
+    #[test]
+    fn copies_of_two_hosts_are_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = repository("o", "n");
+        let mut there = here.clone();
+        there.host = "ghe.example.com".into();
+        save(dir.path(), &copy(here.clone(), 1)).unwrap();
+        assert_eq!(load(dir.path(), &there, 1), None);
+        save(dir.path(), &copy(there.clone(), 1)).unwrap();
+        assert_eq!(load(dir.path(), &there, 1).unwrap().pull.repository, there);
+        assert_eq!(load(dir.path(), &here, 1).unwrap().pull.repository, here);
+        there.host = "..".into();
+        assert!(save(dir.path(), &copy(there, 2)).is_err());
     }
 
     #[test]

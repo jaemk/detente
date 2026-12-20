@@ -623,10 +623,7 @@ fn a_copy_kept_on_disk_shows_until_the_pull_request_is_read(cx: &mut TestAppCont
         d,
         &["remote", "add", "origin", "https://github.com/o/n.git"],
     );
-    let repository = Repository {
-        owner: "o".into(),
-        name: "n".into(),
-    };
+    let repository = Repository::new("o", "n");
     let copies = tempfile::tempdir().unwrap();
     let mut copy = SavedPull {
         pull: PullRequest::unread(repository.clone(), 12),
@@ -806,10 +803,7 @@ fn pull_requests_asking_for_review_are_read_ahead(cx: &mut TestAppContext) {
     assert_eq!(list(vcx), [0; 0], "turned off");
     set(vcx, true);
     assert_eq!(list(vcx), [1, 2, 3], "not the user's own");
-    let repository = Repository {
-        owner: "o".into(),
-        name: "n".into(),
-    };
+    let repository = Repository::new("o", "n");
     let copy = saved::load(copies.path(), &repository, 2).unwrap();
     assert_eq!((copy.pull.title.as_str(), copy.base.len()), ("Read", 40));
     let tabs = vcx.update(|_, cx| ws.read(cx).tabs().count());

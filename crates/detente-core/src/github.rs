@@ -20,22 +20,47 @@ pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use references::link_references;
 pub use timeline::{Check, Event, Label, Person, Reviewer, TimelineItem};
 
+/// The host of GitHub itself.
+pub const GITHUB: &str = "github.com";
+
+fn github_host() -> String {
+    GITHUB.to_owned()
+}
+
 /// A repository on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Repository {
+    /// The host it is on. What was kept before hosts were is github.com's.
+    #[serde(default = "github_host")]
+    pub host: String,
     pub owner: String,
     pub name: String,
 }
 
 impl Repository {
-    /// Whether `other` names the same repository: GitHub's names ignore case.
+    /// `owner/name` on github.com.
+    pub fn new(owner: impl Into<String>, name: impl Into<String>) -> Repository {
+        Repository {
+            host: github_host(),
+            owner: owner.into(),
+            name: name.into(),
+        }
+    }
+
+    /// Whether `other` names the same repository: GitHub's names ignore case, as hosts do.
     pub fn same(&self, other: &Repository) -> bool {
-        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+        self.host.eq_ignore_ascii_case(&other.host)
+            && self.owner.eq_ignore_ascii_case(&other.owner)
+            && self.name.eq_ignore_ascii_case(&other.name)
     }
 }
 
+/// `OWNER/NAME`, with `HOST/` before it for a host other than github.com.
 impl std::fmt::Display for Repository {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.host.eq_ignore_ascii_case(GITHUB) {
+            write!(f, "{}/", self.host)?;
+        }
         write!(f, "{}/{}", self.owner, self.name)
     }
 }
@@ -54,10 +79,7 @@ pub fn parse_remote(url: &str) -> Option<Repository> {
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
     let (owner, name) = rest.split_once('/')?;
     let valid = |s: &str| !s.is_empty() && !s.contains('/');
-    (valid(owner) && valid(name)).then(|| Repository {
-        owner: owner.into(),
-        name: name.into(),
-    })
+    (valid(owner) && valid(name)).then(|| Repository::new(owner, name))
 }
 
 /// The repository a remote URL names: as [`parse_remote`], or an ssh remote whose host is an
@@ -167,10 +189,7 @@ pub fn parse_pull(arg: &str) -> Option<PullRef> {
             .then_some(())
             .and_then(|_| number(n))
             .map(|number| PullRef {
-                repository: Some(Repository {
-                    owner: owner.into(),
-                    name: name.into(),
-                }),
+                repository: Some(Repository::new(owner, name)),
                 number,
             });
     }
@@ -186,10 +205,7 @@ pub fn parse_pull(arg: &str) -> Option<PullRef> {
                 .then_some(())
                 .and_then(|_| number(n))
                 .map(|number| PullRef {
-                    repository: Some(Repository {
-                        owner: owner.into(),
-                        name: name.into(),
-                    }),
+                    repository: Some(Repository::new(owner, name)),
                     number,
                 })
         }
@@ -2161,11 +2177,11 @@ impl Client {
             .map(|node| {
                 let repository = &node["repository"];
                 let named = |value: &Value| value.as_str().map(str::to_owned);
-                let repository = Repository {
-                    owner: named(&repository["owner"]["login"])
+                let repository = Repository::new(
+                    named(&repository["owner"]["login"])
                         .ok_or("a pull request has no repository")?,
-                    name: named(&repository["name"]).ok_or("a pull request has no repository")?,
-                };
+                    named(&repository["name"]).ok_or("a pull request has no repository")?,
+                );
                 Ok((repository, read_item(node)?))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -2253,7 +2269,7 @@ impl Client {
     /// The log of GitHub Actions job `job` as plain text, its lines' timestamps and colors
     /// left out.
     pub fn check_log(&mut self, repository: &Repository, job: u64) -> Result<String, String> {
-        let Repository { owner, name } = repository;
+        let Repository { owner, name, .. } = repository;
         let path = format!("/repos/{owner}/{name}/actions/jobs/{job}/logs");
         let log = self.rest(RestMethod::Get, &path)?;
         Ok(plain_log(&String::from_utf8_lossy(&log)))
@@ -2261,7 +2277,7 @@ impl Client {
 
     /// Starts the failed jobs of GitHub Actions workflow run `run` again.
     pub fn rerun_failed_jobs(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
-        let Repository { owner, name } = repository;
+        let Repository { owner, name, .. } = repository;
         let path = format!("/repos/{owner}/{name}/actions/runs/{run}/rerun-failed-jobs");
         self.rest(RestMethod::Post(None), &path).map(drop)
     }
@@ -3203,10 +3219,7 @@ mod tests {
     }
 
     fn repository() -> Repository {
-        Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        }
+        Repository::new("o", "n")
     }
 
     #[test]
@@ -3323,10 +3336,7 @@ mod tests {
         );
         git(&["remote", "add", "mirror", "https://example.com/m.git"]);
         git(&["remote", "add", "origin", "git@github.com:me/n.git"]);
-        let mine = Repository {
-            owner: "me".into(),
-            name: "n".into(),
-        };
+        let mine = Repository::new("me", "n");
         assert_eq!(repo.github(), Ok(("origin".into(), mine)));
         git(&["remote", "add", "upstream", "https://github.com/o/n.git"]);
         assert_eq!(repo.github(), Ok(("upstream".into(), repository())));
@@ -4325,10 +4335,7 @@ mod tests {
             "mine": {"nodes": [unchecked]},
         }, "errors": [{"message": "Resource not accessible", "path": path}]})];
         let mut client = Client::new(transport(pages, sent.clone()));
-        let repository = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let repository = Repository::new("o", "n");
         let lists = client.pulls(&repository).unwrap();
         assert_eq!(
             lists.review_requested,
@@ -4410,10 +4417,7 @@ mod tests {
         let mut paged = page.clone();
         paged["data"]["search"]["pageInfo"] = json!({"hasNextPage": true, "endCursor": "c2"});
         let mut client = Client::new(transport(vec![page, paged], sent.clone()));
-        let repository = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let repository = Repository::new("o", "n");
         let found = client
             .items(
                 &repository,
@@ -4490,10 +4494,7 @@ mod tests {
             json!({"data": {"repository": {"issue": null}}}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
-        let repository = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let repository = Repository::new("o", "n");
         let issue = client.issue(&repository, 7).unwrap();
         assert_eq!(
             (
@@ -4608,10 +4609,7 @@ mod tests {
             json!({"data": {"createIssue": null}}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
-        let at = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let at = Repository::new("o", "n");
         let template = |name: &str, title: &str, body: &str| IssueTemplate {
             name: name.into(),
             title: title.into(),
@@ -4663,10 +4661,7 @@ mod tests {
             json!({"data": {}}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
-        let repository = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let repository = Repository::new("o", "n");
         client.close_issue("I_1", CloseReason::NotPlanned).unwrap();
         client.reopen_issue("I_1").unwrap();
         client.update_issue("I_1", "New", "Text").unwrap();
@@ -5079,6 +5074,22 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_names_its_host_unless_it_is_github_s() {
+        let here = Repository::new("o", "n");
+        assert_eq!(here.to_string(), "o/n");
+        let mut there = here.clone();
+        there.host = "ghe.example.com".into();
+        assert_eq!(there.to_string(), "ghe.example.com/o/n");
+        assert!(!there.same(&here) && there != here);
+        let mut spelled = there.clone();
+        spelled.host = "GHE.example.com".into();
+        assert!(spelled.same(&there));
+        // Kept before hosts were.
+        let kept: Repository = serde_json::from_value(json!({"owner": "o", "name": "n"})).unwrap();
+        assert_eq!(kept, here);
+    }
+
+    #[test]
     fn a_run_s_failed_jobs_are_started_again() {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
@@ -5087,10 +5098,7 @@ mod tests {
             seen.lock().unwrap().push((method, path.to_owned()));
             Ok(Vec::new())
         }));
-        let repository = Repository {
-            owner: "o".into(),
-            name: "r".into(),
-        };
+        let repository = Repository::new("o", "r");
         client.rerun_failed_jobs(&repository, 9).unwrap();
         let sent = asked.lock().unwrap().clone();
         let path = "/repos/o/r/actions/runs/9/rerun-failed-jobs".to_owned();
@@ -5110,10 +5118,7 @@ mod tests {
             seen.lock().unwrap().push((method, path.to_owned()));
             Ok(log.as_bytes().to_vec())
         }));
-        let repository = Repository {
-            owner: "o".into(),
-            name: "r".into(),
-        };
+        let repository = Repository::new("o", "r");
         let text = client.check_log(&repository, 7).unwrap();
         assert_eq!(
             text,

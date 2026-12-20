@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `Repository` has a `host`, `github.com` for every repository read so far; build one with
+  `Repository::new`.
 - `detente_core::github::NewThread::line` and `detente_core::command::ReviewComment::lines` are `Option`, `None` for a comment on a whole file. An accepted finding without lines becomes such a comment, and `add_review_comments` takes a comment without `start_line`.
 - `Client::set_issue_open` is `Client::close_issue` and `Client::reopen_issue`, and `Workspace::set_issue_open` is `Workspace::end_issue` and `Workspace::reopen_issue`. An issue's Comment button is disabled while the box is blank.
 - `Client::merge` takes the commit message, and `DiffView::ask_merge` takes a window.

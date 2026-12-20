@@ -113,10 +113,7 @@ impl Repo {
         let head = (pull.head_repository.as_deref())
             .and_then(|name| name.split_once('/'))
             .ok_or("the repository the branch is from was deleted")?;
-        let repository = Repository {
-            owner: head.0.to_owned(),
-            name: head.1.to_owned(),
-        };
+        let repository = Repository::new(head.0, head.1);
         let (_, to) = self.remote_of(&repository)?;
         let spec = format!("refs/heads/{branch}:refs/heads/{}", pull.head_ref);
         self.push(&to, &spec, branch, false)
@@ -217,10 +214,7 @@ mod tests {
         git(&work, &["update-ref", "refs/remotes/origin/main", &start]);
         git(&work, &["branch", "-q", "-D", "fix"]);
 
-        let repository = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let repository = Repository::new("o", "n");
         let mut pull = PullRequest::unread(repository, 1);
         pull.base_ref = "main".into();
         pull.head_ref = "fix".into();
