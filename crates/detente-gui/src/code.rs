@@ -2767,8 +2767,13 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The status keeps git's words for a file that could not be read; one that is only not
+        // text is said by the panel.
         let message = match error.message == NOT_TEXT {
-            true => "This file is binary or not UTF-8, so it is not shown.".into(),
+            true => {
+                self.status.clear();
+                "This file is binary or not UTF-8, so it is not shown.".into()
+            }
             false => error.message.clone(),
         };
         self.shown.replace(to.path.clone());
@@ -2778,7 +2783,6 @@ impl CodeView {
         };
         self.saved.clear();
         self.kind = Default::default();
-        self.status.clear();
         self.unreadable = Some(Unreadable {
             message,
             size: None,
