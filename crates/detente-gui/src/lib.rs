@@ -446,6 +446,17 @@ pub struct ShowCommit {
     pub path: std::path::PathBuf,
 }
 
+/// Show the log of GitHub Actions job `job`, the check named `name`, in a code view
+/// (REVIEW-2).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ShowCheckLog {
+    pub root: std::path::PathBuf,
+    pub repository: detente_core::github::Repository,
+    pub job: u64,
+    pub name: String,
+}
+
 /// Show what commit `rev` changed, in a diff tab (NAVIGA-12).
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]

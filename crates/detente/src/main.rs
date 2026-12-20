@@ -1469,17 +1469,17 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
             }),
         );
     }
-    // Tools that read GitHub only do not start the app.
-    let window = match tool {
-        "list_pull_requests" | "list_issues" | "get_issue" | "get_checks" => None,
-        _ => match reached(call(
+    let window = if reads_only(tool) {
+        None
+    } else {
+        match reached(call(
             Target::Focused,
             Cmd::SessionWindow { name: name.clone() },
         )) {
             Ok(Outcome::Session { window }) => window,
             Ok(other) => return print_result(Err(format!("unexpected answer {other:?}"))),
             Err(error) => return print_result(Err(error)),
-        },
+        }
     };
     let mut server = Server::new(cwd, call)
         .with_window(window)
@@ -1489,6 +1489,19 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
         server = server.with_exe(&exe);
     }
     print_result(server.call(tool, &args))
+}
+
+/// Whether `tool` reads GitHub only, so `detente agent` does not start the app for it.
+fn reads_only(tool: &str) -> bool {
+    matches!(
+        tool,
+        "list_pull_requests"
+            | "list_issues"
+            | "get_issue"
+            | "get_checks"
+            | "get_check_log"
+            | "get_pull_request"
+    )
 }
 
 /// The version of the app answering on the socket, without starting one.
@@ -1823,6 +1836,19 @@ mod tests {
         let connected = await_app_with(&mut app, &log, wait, &mut connect);
         assert!(connected.is_ok(), "{:?}", connected.err());
         assert_eq!(tries, 2, "once more after it exited");
+    }
+
+    #[test]
+    fn the_tools_that_read_github_only_need_no_app() {
+        for tool in [
+            "get_issue",
+            "get_checks",
+            "get_check_log",
+            "get_pull_request",
+        ] {
+            assert!(reads_only(tool), "{tool}");
+        }
+        assert!(!reads_only("open_pr"));
     }
 
     #[test]

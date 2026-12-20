@@ -29,6 +29,10 @@ pub(crate) fn of(view: &View, cx: &gpui::App) -> Option<Reopen> {
     match view {
         View::Code(code) => {
             let code = code.read(cx);
+            // A check's log is read from GitHub, not from a file.
+            if crate::code::log_of(&code.location.path).is_some() {
+                return None;
+            }
             Some(Reopen::Code {
                 root: code.repo().root().to_path_buf(),
                 rev: code.rev.clone(),

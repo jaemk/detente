@@ -101,6 +101,8 @@ bar the user can follow. Do not repeat the call.
   with the user's unsaved edits.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
   GitHub.
+- `get_check_log` (`pull`, `check`, `lines`): a GitHub Actions check's log around its first error
+  and its end. Read it before guessing why a check failed.
 - `get_pull_request` (`number` or `url`): a pull request's description, files, checks, review
   threads, and conversation, without opening it.
 - `draft_pull_request` (`title`, `body`, `base`, `draft`): fill the New Pull Request form from

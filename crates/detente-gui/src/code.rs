@@ -185,6 +185,22 @@ impl DefinitionProvider for Definitions {
     }
 }
 
+/// Where the logs of checks stand: absolute paths that name no file, so their views are
+/// read-only and have no history or language server (REVIEW-2).
+const CHECK_LOGS: &str = "/check-logs";
+
+/// The path of the view of job `job`'s log, of the check named `name`.
+pub(crate) fn log_path(job: u64, name: &str) -> PathBuf {
+    let file = format!("{}.log", name.replace('/', "-"));
+    Path::new(CHECK_LOGS).join(job.to_string()).join(file)
+}
+
+/// The check whose log `path` is the view of.
+pub(crate) fn log_of(path: &Path) -> Option<std::borrow::Cow<'_, str>> {
+    path.strip_prefix(CHECK_LOGS).ok()?;
+    path.file_stem().map(|name| name.to_string_lossy())
+}
+
 /// The text of the first of `found` when it is outside the work tree, to show without reading
 /// it on the UI thread. Blocks.
 pub(crate) fn read_outside(found: &[Location]) -> Option<(PathBuf, String)> {
@@ -3859,7 +3875,10 @@ impl CodeView {
                         .debug_selector(|| "outside-path".into())
                         .min_w_0()
                         .truncate()
-                        .child(path.display().to_string()),
+                        .child(match log_of(path) {
+                            Some(check) => format!("Log of check {check}"),
+                            None => path.display().to_string(),
+                        }),
                 ),
                 None => header.child(crate::chrome::breadcrumb(
                     self.repo.root(),

@@ -45,6 +45,10 @@ pub struct Check {
     /// `success`, `failure`, `pending`, `neutral`, `skipped`, `cancelled`, ...
     pub state: String,
     pub url: Option<String>,
+    /// The id of a GitHub Actions job, whose log [`Client::check_log`] reads; `None` for
+    /// another service's check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<u64>,
 }
 
 /// An event on a pull request's timeline.
@@ -186,13 +190,13 @@ pub(super) const OVERVIEW_FIELDS: &str = "
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) {
         pageInfo { hasNextPage endCursor }
         nodes { __typename
-          ... on CheckRun { name conclusion status detailsUrl
+          ... on CheckRun { databaseId name conclusion status detailsUrl
             checkSuite { workflowRun { databaseId event workflow { name } } } }
           ... on StatusContext { context state targetUrl } } } } } } }";
 
 /// The fields of a check, a node of a commit's `statusCheckRollup.contexts`.
 pub(super) const CHECK_FIELDS: &str = "__typename
-          ... on CheckRun { name conclusion status detailsUrl
+          ... on CheckRun { databaseId name conclusion status detailsUrl
             checkSuite { workflowRun { databaseId event workflow { name } } } }
           ... on StatusContext { context state targetUrl }";
 
@@ -369,11 +373,16 @@ pub(super) fn latest_checks(contexts: &[Value]) -> Vec<Check> {
                 // A run without a conclusion has not finished.
                 state: lower(&c["conclusion"]).unwrap_or("pending".into()),
                 url: c["detailsUrl"].as_str().map(str::to_owned),
+                // Only Actions' checks are of a workflow's run.
+                job: (c["checkSuite"]["workflowRun"].is_object())
+                    .then(|| c["databaseId"].as_u64())
+                    .flatten(),
             }),
             "StatusContext" => Some(Check {
                 name: c["context"].as_str()?.to_owned(),
                 state: lower(&c["state"])?,
                 url: c["targetUrl"].as_str().map(str::to_owned),
+                job: None,
             }),
             _ => None,
         })

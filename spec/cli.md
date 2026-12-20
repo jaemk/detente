@@ -122,7 +122,8 @@ tool's arguments as a JSON object (`{}` when omitted); `-` reads it from standar
 `--session`, else `DETENTE_SESSION`, else the name of the repository containing the working
 directory. Each call first reads the window NAME holds (`session_window`), so calls with the same
 NAME share a window, made by the first that needs one; `list_pull_requests`, `list_issues`,
-`get_issue`, `get_checks`, and `get_pull_request` read GitHub only and do not start the app. `detente agent end` ends the session (`end_session`), printing the
+`get_issue`, `get_checks`, `get_check_log`, and `get_pull_request` read GitHub only and do not
+start the app. `detente agent end` ends the session (`end_session`), printing the
 window it marked disconnected; with no app running it starts none and prints no window. When a
 call fails and the running app is another version than the command (an app from before named
 sessions refuses them), the error says to quit the app so the next call starts this version. `detente agent tools` lists the tools with the first sentence of
