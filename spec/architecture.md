@@ -86,7 +86,8 @@ window is diffed off the UI thread (WORKSP-8). Commands read git off the UI thre
 they reach a window (`instance::run`): `open` reads the file once and the view takes that text,
 `open_diff` and `open_pr` list the changed files and diff the first, a conflict command finds
 its repository and reads its unmerged files, `ask`, `tour`, and `add_findings` check the places
-they name, and `mark_reviewed` (and Review > Mark
+they name, `propose_patch` checks the patch and reads its diff (accepting or saving one runs
+git off the thread too), and `mark_reviewed` (and Review > Mark
 Work Tree Reviewed) builds its snapshot there. GitHub data is read in pages. The app keeps the
 last 16 pull requests closed, as their views had them, by work tree; one opened again from the
 list (REVIEW-1) shows at once from that copy, when no tab shows it, while it is read again,

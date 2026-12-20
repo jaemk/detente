@@ -291,6 +291,8 @@ pub struct Workspace {
     pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
+    /// Counts the proposals asked to be shown, so a later one replaces one still being read.
+    pub(crate) patches_shown: u64,
     /// The patch accepted last, which can still be taken back.
     pub taken: Option<crate::proposals::Taken>,
     pub(crate) next_proposal: u64,
@@ -397,6 +399,7 @@ impl Workspace {
             issue_edits: HashMap::new(),
             new_pulls: HashMap::new(),
             proposals: Vec::new(),
+            patches_shown: 0,
             taken: None,
             next_proposal: 1,
             focus: None,
