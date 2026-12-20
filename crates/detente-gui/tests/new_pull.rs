@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
-use detente_core::command::{Command, Request, Target};
+use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::Client;
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
@@ -231,6 +231,60 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
         ("Fix the thing", Some("no"))
     );
     github.lock().unwrap().refuse = None;
+
+    // An agent's draft does not replace what the user typed.
+    let agent = |vcx: &mut VisualTestContext, title: &str, body: &str, base: Option<&str>| {
+        let request = Request {
+            id: 2,
+            target: Target::Focused,
+            session: None,
+            named: false,
+            command: Command::DraftPull {
+                repo: d.to_path_buf(),
+                title: title.to_owned(),
+                body: body.to_owned(),
+                base: base.map(str::to_owned),
+                draft: false,
+            },
+        };
+        // Outside the window's update, as a command from the socket runs.
+        let outcome = vcx
+            .cx
+            .update(|cx| detente_gui::instance::execute(request, cx));
+        vcx.run_until_parked();
+        outcome
+    };
+    assert_eq!(
+        agent(vcx, "Theirs", "", None),
+        Err("the user is writing a pull request".into())
+    );
+    assert_eq!(shown(vcx).2, "Fix the thing");
+    // With nothing typed it fills the form and shows it, opening nothing; an empty body is
+    // left to the commits, and another draft replaces it.
+    set_title(vcx, "");
+    vcx.simulate_keystrokes("escape");
+    let window = vcx.update(|_, cx| ws.read(cx).id);
+    let drafted = Ok(Outcome::Drafted { window });
+    assert_eq!(agent(vcx, "Agent's", "As asked.", None), drafted);
+    assert_eq!(creating(vcx), Some(true));
+    let texts = |vcx: &mut VisualTestContext| {
+        let form = shown(vcx);
+        (form.0, form.2, form.3)
+    };
+    let owned = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+    assert_eq!(texts(vcx), owned("main", "Agent's", "As asked."));
+    assert!(unsaved(vcx), "a draft is not lost unasked");
+    assert_eq!(agent(vcx, "Again", "", Some("next")), drafted);
+    assert_eq!(
+        texts(vcx),
+        owned("next", "Again", "- fix it\n- test it\n- more")
+    );
+    assert_eq!(
+        agent(vcx, "No", "", Some("gone")),
+        Err("no branch gone of origin is fetched".into())
+    );
+    assert!(github.lock().unwrap().created.is_empty());
+    set_title(vcx, "Fix the thing");
 
     // Opened: the branch is on GitHub, and the pull request shows in a tab.
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_new_pull_draft(true, cx)));

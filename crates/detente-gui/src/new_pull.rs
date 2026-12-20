@@ -49,8 +49,19 @@ pub struct NewPullForm {
     /// The title and description last suggested: replaced by the next suggestion while the
     /// boxes hold them.
     suggested: (String, String),
+    /// The title and description an agent last filled in, which another draft replaces.
+    drafted: (String, String),
     /// Counts reads, so a read another one replaced is dropped.
     read_id: u64,
+}
+
+/// A pull request as an agent drafts it ([`Workspace::draft_pull`]).
+pub(crate) struct Drafted {
+    pub title: String,
+    /// Empty for what the form suggests.
+    pub body: String,
+    pub base: Option<String>,
+    pub draft: bool,
 }
 
 /// What a read of the branch found.
@@ -62,13 +73,21 @@ struct Read {
 }
 
 impl NewPullForm {
-    /// Whether the boxes hold something typed.
+    /// Whether the boxes hold something the form did not suggest: typed, or drafted by an
+    /// agent.
     pub(crate) fn written(&self, cx: &App) -> bool {
         let (title, body) = (self.title.read(cx).value(), self.body.read(cx).value());
-        let typed = |text: &str, suggested: &str| {
-            !text.trim().is_empty() && text.trim() != suggested.trim()
+        differs(&title, &self.suggested.0) || differs(&body, &self.suggested.1)
+    }
+
+    /// Whether the boxes hold something the user typed.
+    fn typed(&self, cx: &App) -> bool {
+        let (title, body) = (self.title.read(cx).value(), self.body.read(cx).value());
+        let typed = |text: &str, suggested: &str, drafted: &str| {
+            differs(text, suggested) && differs(text, drafted)
         };
-        typed(&title, &self.suggested.0) || typed(&body, &self.suggested.1)
+        typed(&title, &self.suggested.0, &self.drafted.0)
+            || typed(&body, &self.suggested.1, &self.drafted.1)
     }
 
     /// Why it cannot be opened yet, once the branch is read.
@@ -85,6 +104,11 @@ impl NewPullForm {
             .is_empty()
             .then(|| format!("{} has no commits that {} lacks", head.branch, self.base))
     }
+}
+
+/// Whether a box holds text other than `other`.
+fn differs(text: &str, other: &str) -> bool {
+    !text.trim().is_empty() && text.trim() != other.trim()
 }
 
 /// Reads the branch checked out in `repo`, and what GitHub says of its repository. The base is
@@ -129,7 +153,64 @@ impl Workspace {
         list.issue = None;
         list.creating = true;
         let root = list.repo.root().to_path_buf();
-        if !self.new_pulls.contains_key(&root) {
+        self.make_new_pull(&root, window, cx);
+        if let Some(form) = self.new_pulls.get(&root) {
+            let title = form.title.clone();
+            title.update(cx, |title, cx| title.focus(window, cx));
+        }
+        self.read_new_pull(window, cx);
+        Ok(())
+    }
+
+    /// Fills the form for a pull request from the branch checked out in `repo` as an agent
+    /// drafted it, and shows it for the user to open. Refused while it holds text the user
+    /// typed.
+    pub(crate) fn draft_pull(
+        &mut self,
+        repo: Repo,
+        drafted: Drafted,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let root = repo.root().to_path_buf();
+        if let Some(form) = self.new_pulls.get(&root) {
+            if form.sending {
+                return Err("a pull request is being opened".into());
+            }
+            if form.typed(cx) {
+                return Err("the user is writing a pull request".into());
+            }
+        }
+        if (self.pull_list.as_ref()).is_none_or(|list| list.repo.root() != repo.root()) {
+            self.list_pulls_of(repo, cx);
+        }
+        self.make_new_pull(&root, window, cx);
+        if let Some(form) = self.new_pulls.get_mut(&root) {
+            let Drafted {
+                title,
+                body,
+                base,
+                draft,
+            } = drafted;
+            form.chosen = base.is_some();
+            form.base = base.unwrap_or_default();
+            form.draft = draft;
+            form.drafted = (title.clone(), body.clone());
+            let body = match body.is_empty() {
+                true => form.suggested.1.clone(),
+                false => body,
+            };
+            let (title_box, body_box) = (form.title.clone(), form.body.clone());
+            title_box.update(cx, |state, cx| state.set_value(title, window, cx));
+            body_box.update(cx, |state, cx| state.set_value(body, window, cx));
+        }
+        (self.side_hidden, self.side_shown) = (false, true);
+        self.start_new_pull(window, cx)
+    }
+
+    /// Makes the form for the work tree at `root`, unless there is one.
+    fn make_new_pull(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.new_pulls.contains_key(root) {
             let title = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
             let body = cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -173,16 +254,11 @@ impl Workspace {
                 sending: false,
                 error: None,
                 suggested: Default::default(),
+                drafted: Default::default(),
                 read_id: 0,
             };
-            self.new_pulls.insert(root.clone(), form);
+            self.new_pulls.insert(root.to_path_buf(), form);
         }
-        if let Some(form) = self.new_pulls.get(&root) {
-            let title = form.title.clone();
-            title.update(cx, |title, cx| title.focus(window, cx));
-        }
-        self.read_new_pull(window, cx);
-        Ok(())
     }
 
     /// The listed work tree's root and the form shown for it.

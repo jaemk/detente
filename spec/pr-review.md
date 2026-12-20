@@ -366,7 +366,8 @@ remote `git push` would pick, `origin` when it tracks none) and opens the pull r
 when the branch has moved since it was read, and a failure shows in the form, which keeps its
 text. Pull requests (a back arrow) and escape go back to the lists; what is written is kept per
 work tree while the window is open (`Workspace::new_pulls`), and the window asks before closing
-or quitting with it (`crates/detente-gui/tests/new_pull.rs`).
+or quitting with it (`crates/detente-gui/tests/new_pull.rs`). An agent can fill the form and
+leave opening it to the user (AGENT-8).
 
 ## REVIEW-10 Resolving a pull request's conflicts
 

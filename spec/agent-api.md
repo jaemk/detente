@@ -22,7 +22,7 @@ reconnecting when the connection drops (a request the dropped connection could n
 sent again on the new one; one it sent is an error, since the app may have run it); the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
 the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1),
-`list_issues`, `get_issue`, `get_checks`, and `get_pull_request` (GitHub reads that open nothing), `definition`,
+`list_issues`, `get_issue`, `get_checks`, and `get_pull_request` (GitHub reads that open nothing), `draft_pull_request` (AGENT-8), `definition`,
 `references`, `hover`, and `diagnostics` (commands `symbol` and `diagnostics`, answered off the
 UI thread by `detente_gui::lsp::answer` from the language server the app runs for the file,
 started when it is not running, with a code view's text when one shows the file; a file no view
@@ -217,7 +217,17 @@ The agent can also run the window's other commands: review snapshots (WORKSP-9),
 resolution (CONFLI-*), continuing or aborting operations (GITOPS-6), and pull request comments
 and reviews (REVIEW-*). Each appears in the activity list (WORKSP-10).
 
-Built: the command `add_review_comments` and the MCP tool of the same name add comments to the
+Built: the command `draft_pull` and the MCP tool `draft_pull_request` fill the New Pull Request
+form (REVIEW-9) for the work tree at `repo` with a title, description, base, and draft mark, show
+it, and raise the window as `ask` does, making one when the session has none. A description left
+out is what the form suggests, a base left out the form's usual one. Nothing is pushed or
+opened: only the user's Open does that, and `get_pull_request` finds the pull request afterward.
+It is refused while the form holds text the user typed or is being sent, when the branch checked
+out cannot be read, and when the base is not a fetched branch of the remote. A later draft
+replaces an earlier one the user has not typed in (`crates/detente-gui/tests/new_pull.rs`,
+`crates/detente-core/src/mcp.rs`).
+
+The command `add_review_comments` and the MCP tool of the same name add comments to the
 pending review of a pull request the window shows (by number, else the one in front), each on
 lines of the new version of a file it changes, starting a review when there is none. Nothing is
 published until the review is submitted, by the user (REVIEW-6) or with `submit_review`. The result counts the comments being
