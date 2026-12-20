@@ -638,6 +638,21 @@ pub struct Replaced {
     pub line_break: bool,
 }
 
+/// A file of more bytes than this has its search matches filled only around what is in view.
+const LARGE_TEXT: usize = 200_000;
+
+/// How many rows each way past those in view a large file's matches are filled.
+const MATCH_MARGIN: usize = 200;
+
+/// What the search matches filled are of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Matched {
+    /// The search's pattern, and whether it matches whole words.
+    pub search: (String, bool),
+    /// The rows searched, in a large file.
+    pub rows: Option<std::ops::Range<usize>>,
+}
+
 /// Marks by [`CodeView::mark_key`].
 pub type Marks = std::collections::HashMap<(PathBuf, char), Location>;
 
@@ -652,6 +667,10 @@ pub struct Vim {
     pub typing: Option<bool>,
     /// The last search, for `n` and `N`.
     pub search: Option<Search>,
+    /// Whether the last search's matches are filled: from a search until `:noh`.
+    pub highlight: bool,
+    /// Whether the text changed since the matches filled were found.
+    pub matches_stale: bool,
     /// The selection of a visual mode, while in one.
     pub visual: Option<Selecting>,
     /// The marks set in the view, by [`CodeView::mark_key`]: a lowercase letter's in its file,
@@ -977,6 +996,68 @@ impl CodeView {
             })
             .collect();
         self.set_vim_block(ranges, fills, cx);
+    }
+
+    /// Fills the last search's matches, while they are highlighted: all of them, or in a large
+    /// file those around the rows in view and the cursor's. Called as the view renders, and
+    /// sets the fills only when the search, the text, or those rows change.
+    pub(crate) fn vim_paint_matches(&mut self, cx: &mut Context<Self>) {
+        let search = (self.vim.highlight && self.vim_on(cx))
+            .then_some(self.vim.search.as_ref())
+            .flatten()
+            .map(|s| (s.pattern.clone(), s.word));
+        let stale = std::mem::take(&mut self.vim.matches_stale);
+        let shown = self.vim_matched().clone();
+        let Some(search) = search else {
+            if shown.is_some() {
+                self.set_vim_matches(None, Vec::new(), cx);
+            }
+            return;
+        };
+        let editor = self.editor.read(cx);
+        let needed = (editor.text().len() > LARGE_TEXT).then(|| {
+            let cursor = editor.cursor_position().line as usize;
+            let view = editor.visible_row_range().unwrap_or(cursor..cursor + 1);
+            view.start.min(cursor)..view.end.max(cursor + 1)
+        });
+        let covered = |rows: &Option<std::ops::Range<usize>>| match (rows, &needed) {
+            (None, None) => true,
+            (Some(rows), Some(needed)) => rows.start <= needed.start && needed.end <= rows.end,
+            _ => false,
+        };
+        if !stale && matches!(&shown, Some(m) if m.search == search && covered(&m.rows)) {
+            return;
+        }
+        let rows = needed.map(|rows| {
+            rows.start.saturating_sub(MATCH_MARGIN)..rows.end.saturating_add(MATCH_MARGIN)
+        });
+        let ranges = match vim::search_pattern(&search.0, search.1) {
+            Ok(Some(pattern)) => {
+                let text = editor.text().to_string();
+                let line_start = |line: usize| match line {
+                    0 => 0,
+                    line => {
+                        (text.match_indices('\n').nth(line - 1)).map_or(text.len(), |(i, _)| i + 1)
+                    }
+                };
+                let within = match &rows {
+                    Some(rows) => line_start(rows.start)..line_start(rows.end),
+                    None => 0..text.len(),
+                };
+                pattern
+                    .find_iter(&text[within.clone()])
+                    .filter(|found| !found.is_empty())
+                    .map(|found| within.start + found.start()..within.start + found.end())
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        self.set_vim_matches(Some(Matched { search, rows }), ranges, cx);
+    }
+
+    /// The matches filled, for tests.
+    pub fn vim_matches(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        self.vim_match_ranges(cx)
     }
 
     /// The block's bytes filled, for tests.
@@ -1387,6 +1468,7 @@ impl CodeView {
             cx.notify();
             return;
         };
+        self.vim.highlight = true;
         let pattern = match vim::search_pattern(&search.pattern, search.word) {
             Ok(Some(pattern)) => pattern,
             Ok(None) => {
@@ -2534,7 +2616,7 @@ impl CodeView {
                     self.vim_quit(false, window, cx);
                 }
             }
-            vim::Ex::NoHighlight => {}
+            vim::Ex::NoHighlight => self.vim.highlight = false,
             vim::Ex::Substitute {
                 range,
                 pattern,
@@ -2586,7 +2668,17 @@ impl CodeView {
                 self.status = "no pattern: s/pattern/replacement/".into();
                 return;
             }
-            (pattern, _) => pattern.to_owned(),
+            (pattern, last) => {
+                // The last search, for `n`, as vim has it: in the direction it went.
+                let forward = last.as_ref().is_none_or(|last| last.forward);
+                self.vim.search = Some(Search {
+                    pattern: pattern.to_owned(),
+                    forward,
+                    word: false,
+                });
+                self.vim.highlight = true;
+                pattern.to_owned()
+            }
         };
         self.vim.last_substitute =
             Some((pattern.clone(), replacement.to_owned(), global, ignore_case));
@@ -2696,6 +2788,7 @@ impl CodeView {
     /// so a change from outside (a reload) or from `u` and `.` is not a change to repeat.
     pub(crate) fn vim_text_changed(&mut self) {
         self.vim.changed = true;
+        self.vim.matches_stale = true;
         if !self.vim.replaying && !self.vim.recording.is_empty() {
             self.vim.edited = true;
         }
@@ -2707,6 +2800,7 @@ impl CodeView {
         let vim = &mut self.vim;
         vim.shadow = None;
         vim.changed = false;
+        vim.matches_stale = true;
         vim.undo.clear();
         vim.redo.clear();
         vim.undo_marks.clear();
