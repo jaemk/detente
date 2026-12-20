@@ -15,6 +15,7 @@ use gpui::component::{ActiveTheme, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Window, div, prelude::*, px, uniform_list};
 
 use crate::code::style_color;
+use crate::reopen::Reopen;
 use crate::workspace::Workspace;
 
 /// The most entries the activity list keeps.
@@ -87,6 +88,8 @@ pub struct Activity {
     /// The agent, by a command, or the user, in the window.
     pub owner: Owner,
     pub at: Instant,
+    /// What the view showed, to show it again once it is closed.
+    pub reopen: Option<Reopen>,
 }
 
 /// A line of Markdown as plain text: without heading, quote, and list marks, emphasis and
@@ -251,12 +254,15 @@ impl Workspace {
         owner: Owner,
         cx: &mut Context<Self>,
     ) {
+        let reopen =
+            (self.tabs().find(|tab| tab.id == view)).and_then(|tab| Reopen::of(&tab.view, cx));
         self.activity.push(Activity {
             view,
             path,
             did,
             owner,
             at: Instant::now(),
+            reopen,
         });
         if self.activity.len() > ACTIVITY_LIMIT {
             let over = self.activity.len() - ACTIVITY_LIMIT;
@@ -313,8 +319,8 @@ impl Workspace {
         self.record(view, None, Did::Marked { commit }, cx);
     }
 
-    /// Whether entry `entry` can still be shown: its view is open and, for a highlight, the
-    /// highlight was not cleared.
+    /// Whether entry `entry` can still be shown: its view is open or can be opened again, and
+    /// for a highlight, the highlight is still there.
     pub fn activity_live(&self, entry: &Activity, cx: &App) -> bool {
         self.live_check(cx)(entry)
     }
@@ -323,16 +329,17 @@ impl Workspace {
     fn live_check(&self, cx: &App) -> impl Fn(&Activity) -> bool + use<> {
         let views: HashSet<u64> = self.tabs().map(|t| t.id).collect();
         let highlights: HashSet<u64> = self.listed_highlights(cx).iter().map(|h| h.id).collect();
-        move |entry| {
-            views.contains(&entry.view)
-                && match entry.did {
-                    Did::Highlighted { highlight, .. } => highlights.contains(&highlight),
-                    _ => true,
-                }
+        move |entry| match entry.did {
+            // One goes with its view, so a closed view has none to show.
+            Did::Highlighted { highlight, .. } => {
+                views.contains(&entry.view) && highlights.contains(&highlight)
+            }
+            _ => views.contains(&entry.view) || entry.reopen.is_some(),
         }
     }
 
-    /// Shows entry `index` of the activity list: its view, at its lines.
+    /// Shows entry `index` of the activity list: its view, at its lines, opening a closed view
+    /// again first.
     pub fn show_activity(
         &mut self,
         index: usize,
@@ -350,6 +357,26 @@ impl Workspace {
         self.activity_at = Some(index);
         if let Did::Highlighted { highlight, .. } = entry.did {
             return self.show_highlight(highlight, window, cx);
+        }
+        if !self.tabs().any(|tab| tab.id == entry.view) {
+            let what = entry.reopen.ok_or("the view is gone")?;
+            let (closed, when) = (entry.view, entry.at);
+            // Its entries are the new view's, then it is shown as an open one's is.
+            let shown =
+                move |this: &mut Self, view: u64, window: &mut Window, cx: &mut Context<Self>| {
+                    for entry in this.activity.iter_mut().filter(|e| e.view == closed) {
+                        entry.view = view;
+                    }
+                    let index = this
+                        .activity
+                        .iter()
+                        .position(|e| e.at == when && e.view == view);
+                    if let Some(Err(error)) = index.map(|i| this.show_activity(i, window, cx)) {
+                        this.tell(error, cx);
+                    }
+                };
+            self.reopen_then(what, None, shown, window, cx);
+            return Ok(());
         }
         let (pane, tab) = self
             .panes()
@@ -567,6 +594,7 @@ mod tests {
     #[test]
     fn entries_are_summarized_in_a_line() {
         let entry = |path: Option<&str>, did| Activity {
+            reopen: None,
             view: 1,
             path: path.map(PathBuf::from),
             did,
@@ -738,6 +766,7 @@ mod tests {
         ];
         for (note, summary) in cases {
             let entry = Activity {
+                reopen: None,
                 view: 1,
                 path: Some(PathBuf::from("a.rs")),
                 did: Did::Highlighted {

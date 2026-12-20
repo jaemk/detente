@@ -2382,7 +2382,7 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     assert_eq!(entries(vcx).1, Some(2));
     vim(vcx, false);
 
-    // A cleared highlight and a closed view are dimmed and stepped over.
+    // A cleared highlight is dimmed and stepped over. A closed view can be opened again.
     run(
         vcx,
         Target::Focused,
@@ -2397,11 +2397,20 @@ fn the_activity_list_steps_through_what_commands_did(cx: &mut TestAppContext) {
     let (listed, at) = entries(vcx);
     assert_eq!(
         listed.iter().map(|(_, live)| *live).collect::<Vec<_>>(),
-        [true, false, false]
+        [true, true, false]
     );
     assert_eq!(at, Some(2));
+    assert_eq!(tabs(vcx)[0].0.len(), 1);
     step(vcx, false).unwrap();
-    assert_eq!(entries(vcx).1, Some(0), "back over both to the first");
+    assert_eq!(entries(vcx).1, Some(1));
+    assert_eq!(tabs(vcx)[0].0.len(), 2, "b.rs is open again");
+    assert_eq!(shown(vcx), ("b.rs".into(), 0));
+    // Its entry is of the new view.
+    let view = vcx.cx.update(|cx| workspace.read(cx).activity[1].view);
+    assert_eq!(view, tabs(vcx)[0].0[1].0);
+    assert_ne!(view, 2);
+    step(vcx, false).unwrap();
+    assert_eq!(entries(vcx).1, Some(0));
 
     cx.update(|cx| workspace.update(cx, |ws, cx| ws.clear_activity(cx)));
     assert_eq!(entries(cx), (Vec::new(), None));
