@@ -1059,6 +1059,52 @@ fn a_file_changed_on_disk_is_reloaded_unless_it_has_unsaved_edits(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_file_deleted_while_open_says_so_and_saving_writes_it_again(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let file = sub.join("gone.rs");
+    std::fs::write(&file, "one\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("sub/gone.rs", 0, 0));
+    let save = format!("{}-s", detente_gui::SECONDARY);
+    let check =
+        |cx: &mut VisualTestContext| view.update_in(cx, |v, window, cx| v.check_disk(window, cx));
+    let shown =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.gone(), v.status.clone()));
+
+    // Its directory goes too, and saving makes both again.
+    std::fs::remove_dir_all(&sub).unwrap();
+    assert!(!check(cx));
+    assert_eq!(
+        shown(cx),
+        (true, "deleted on disk; saving writes it again".into())
+    );
+    assert_eq!(text(&view, cx), "one\n");
+    view.update_in(cx, |v, _, _| v.status.clear());
+    assert!(!check(cx));
+    assert_eq!(shown(cx), (true, String::new()), "not said again");
+    cx.simulate_keystrokes(&save);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+    assert!(!shown(cx).0);
+
+    // Deleted, then written by someone else: the new text is read.
+    std::fs::remove_file(&file).unwrap();
+    check(cx);
+    assert!(shown(cx).0);
+    std::fs::write(&file, "other\n").unwrap();
+    assert!(check(cx));
+    assert_eq!(text(&view, cx), "other\n");
+    assert_eq!(shown(cx), (false, "changed on disk; reloaded".into()));
+
+    // Back as it was, nothing is said about it.
+    std::fs::remove_file(&file).unwrap();
+    check(cx);
+    std::fs::write(&file, "other\n").unwrap();
+    check(cx);
+    assert_eq!(shown(cx), (false, String::new()));
+}
+
+#[gpui::test]
 fn saving_over_a_change_on_disk_takes_a_second_save(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
