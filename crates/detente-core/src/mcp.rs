@@ -409,6 +409,7 @@ impl<'a> Server<'a> {
             "list_issues" => self.list_issues(args),
             "get_issue" => self.get_issue(args),
             "get_checks" => self.get_checks(args),
+            "get_pull_request" => self.get_pull_request(args),
             "highlight" => self.highlight(args),
             "annotate" => self.annotate(args),
             "clear" => self.clear(args),
@@ -763,6 +764,48 @@ impl<'a> Server<'a> {
             "state": pull.checks_state,
             "checks": pull.checks,
             "merge_state": pull.merge_state,
+        }))
+    }
+
+    fn get_pull_request(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = self.repo_dir(args)?;
+        let pull = match (int(args, "number")?, string(args, "url")?) {
+            (Some(number), None) => number.to_string(),
+            (None, Some(url)) => url,
+            _ => return Err("get_pull_request needs one of number and url".into()),
+        };
+        let mut client = (self.github)()?;
+        let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
+        // Without the node ids and marks only the window uses.
+        let reviewers: Vec<Value> = (pull.reviewers.iter())
+            .map(|r| json!({ "name": r.name, "state": r.state }))
+            .collect();
+        let labels: Vec<&str> = pull.labels.iter().map(|l| l.name.as_str()).collect();
+        let files: Vec<Value> = (pull.files.iter())
+            .map(|f| json!({ "path": f.path, "additions": f.additions, "deletions": f.deletions }))
+            .collect();
+        Ok(json!({
+            "number": pull.number,
+            "url": pull.url,
+            "title": pull.title,
+            "body": pull.body,
+            "author": pull.author,
+            "state": pull.state,
+            "draft": pull.draft,
+            "base": { "ref": pull.base_ref, "oid": pull.base_oid },
+            "head": {
+                "ref": pull.head_ref,
+                "oid": pull.head_oid,
+                "repository": pull.head_repository,
+            },
+            "merge_state": pull.merge_state,
+            "reviewers": reviewers,
+            "labels": labels,
+            "checks_state": pull.checks_state,
+            "checks": pull.checks,
+            "files": files,
+            "threads": pull.threads,
+            "conversation": pull.timeline,
         }))
     }
 
@@ -1502,6 +1545,19 @@ pub fn tools() -> Value {
             "required": ["pull"],
         },
     });
+    let get_pull_request = json!({
+        "name": "get_pull_request",
+        "title": "Read a pull request",
+        "description": "Read a pull request: its title, body, author, state, draft, base and head, merge state (as get_checks says), reviewers, labels, checks, changed files, review threads (as get_threads gives them), and conversation (comments, reviews, commits, and other events, oldest first). Give number or url. Opens nothing; open_pr shows it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "number": { "type": "integer", "minimum": 1, "description": "Of the repository's github.com remote, upstream first." },
+                "url": { "type": "string", "description": "Instead of number: its URL, or OWNER/NAME#N." },
+                "repo": in_repo,
+            },
+        },
+    });
     let at_symbol = json!({
         "type": "object",
         "properties": {
@@ -1971,6 +2027,7 @@ pub fn tools() -> Value {
             list_issues,
             get_issue,
             get_checks,
+            get_pull_request,
         ],
     );
     all.push(review_findings);
@@ -2583,6 +2640,7 @@ mod tests {
                 "list_issues",
                 "get_issue",
                 "get_checks",
+                "get_pull_request",
                 "highlight",
                 "clear",
                 "get_layout",
@@ -2867,16 +2925,27 @@ mod tests {
             "state": "OPEN", "createdAt": "s", "author": {"login": "ann"},
             "labels": {"nodes": [{"id": "L1", "name": "bug"}]}, "assignees": {"nodes": []},
             "comments": {"pageInfo": {"hasNextPage": false}, "nodes": []}}}}});
-        let pull = json!({"data": {"repository": {"pullRequest": {
+        let mut pull = json!({"data": {"repository": {"pullRequest": {
             "id": "PR_2", "number": 2, "title": "Fix", "body": "", "url": "u", "state": "OPEN",
             "isDraft": false, "author": {"login": "me"}, "baseRefName": "main",
             "headRefName": "fix", "baseRefOid": "b", "headRefOid": "h",
             "additions": 1, "deletions": 1, "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
-            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                {"path": "a.rs", "additions": 1, "deletions": 1, "viewerViewedState": "VIEWED"}]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
                 "contexts": {"nodes": [{"__typename": "CheckRun", "name": "test",
                     "conclusion": "FAILURE", "status": "COMPLETED", "detailsUrl": "d"}]}}}}]},
         }}}});
+        // Set apart: together they are past `json!`'s recursion limit.
+        let node = &mut pull["data"]["repository"]["pullRequest"];
+        node["labels"] = json!({"nodes": [{"name": "bug", "color": "f00"}]});
+        node["reviewThreads"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{
+            "id": "T1", "path": "a.rs", "diffSide": "RIGHT", "line": 1,
+            "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [{"id": "C1",
+                "author": {"login": "ann"}, "body": "why", "createdAt": "t", "url": "c1"}]}}]});
+        node["timelineItems"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [
+            {"__typename": "IssueComment", "id": "IC1", "createdAt": "t",
+             "author": {"login": "bo"}, "body": "ship it", "url": "c"}]});
         let sent = RefCell::new(Vec::new());
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let asks = asked.clone();
@@ -2927,6 +2996,23 @@ mod tests {
             json!({"number": 2, "head": "h", "state": "failure", "merge_state": "blocked",
                    "checks": [{"name": "test", "state": "failure", "url": "d"}]})
         );
+
+        for (id, args) in [(5, json!({"number": 2})), (6, json!({"url": "o/n#2"}))] {
+            let read = call(&mut server, id, "get_pull_request", args);
+            let read = &read["structuredContent"];
+            assert_eq!(
+                (&read["title"], &read["head"]["oid"], &read["labels"]),
+                (&json!("Fix"), &json!("h"), &json!(["bug"]))
+            );
+            assert_eq!(
+                read["files"],
+                json!([{"path": "a.rs", "additions": 1, "deletions": 1}])
+            );
+            assert_eq!(read["threads"][0]["comments"][0]["body"], "why", "{read}");
+            assert_eq!(read["conversation"][0]["body"], "ship it", "{read}");
+        }
+        let neither = call(&mut server, 7, "get_pull_request", json!({}));
+        assert_eq!(neither["isError"], true);
         assert!(sent.borrow().is_empty(), "nothing is opened");
     }
 
