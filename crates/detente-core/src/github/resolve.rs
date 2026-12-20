@@ -1,7 +1,7 @@
 //! Resolving a pull request's conflicts with its base here (REVIEW-10): its branch is checked
 //! out, the base merged into it, and the result pushed to where the branch is from.
 
-use super::{PullRequest, Repository, parse_remote};
+use super::{PullRequest, Repository, named_repository};
 use crate::git::Repo;
 use crate::operation::Operation;
 
@@ -21,7 +21,7 @@ impl Repo {
         let named = String::from_utf8_lossy(&out)
             .lines()
             .find(|remote| {
-                let named = url(remote).and_then(|url| parse_remote(&url));
+                let named = url(remote).and_then(|url| named_repository(&url));
                 named.is_some_and(|r| r.same(repository))
             })
             .map(str::to_owned);

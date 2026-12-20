@@ -1,6 +1,7 @@
 //! GitHub access (ARCH-3): finding a work tree's repository on GitHub, the user's token, and
 //! pull requests through the GraphQL API.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -57,6 +58,89 @@ pub fn parse_remote(url: &str) -> Option<Repository> {
         owner: owner.into(),
         name: name.into(),
     })
+}
+
+/// The repository a remote URL names: as [`parse_remote`], or an ssh remote whose host is an
+/// alias of GitHub's in ssh's configuration (`git@github-work:OWNER/NAME`).
+fn named_repository(url: &str) -> Option<Repository> {
+    remote_repository(url, ssh_hostname)
+}
+
+/// [`named_repository`], with `resolve` saying which host an alias stands for.
+fn remote_repository(url: &str, resolve: impl Fn(&str) -> Option<String>) -> Option<Repository> {
+    parse_remote(url).or_else(|| {
+        let (host, path) = ssh_remote(url.trim())?;
+        let real = resolve(host)?;
+        ["github.com", "ssh.github.com"]
+            .iter()
+            .any(|github| real.eq_ignore_ascii_case(github))
+            .then(|| parse_remote(&format!("git@github.com:{path}")))?
+    })
+}
+
+/// The host and path of an ssh remote, when the host is plain enough to hand to `ssh`: one
+/// starting with `-` would be read as an option.
+fn ssh_remote(url: &str) -> Option<(&str, &str)> {
+    let after_user = |authority: &'_ str| authority.rfind('@').map_or(0, |at| at + 1);
+    let (host, path) = match url.strip_prefix("ssh://") {
+        Some(rest) => {
+            let (authority, path) = rest.split_once('/')?;
+            let host = &authority[after_user(authority)..];
+            (host.split_once(':').map_or(host, |(host, _)| host), path)
+        }
+        None if url.contains("://") => return None,
+        None => {
+            let (authority, path) = url.split_once(':')?;
+            if authority.contains('/') {
+                return None;
+            }
+            (&authority[after_user(authority)..], path)
+        }
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    // A single letter is a Windows drive.
+    (host.len() > 1 && !host.starts_with('-') && host.chars().all(plain))
+        .then(|| (host, path.trim_start_matches('/')))
+}
+
+/// The `hostname` ssh's configuration gives `host` (`ssh -G`, which connects to nothing),
+/// asked once per run of the app.
+fn ssh_hostname(host: &str) -> Option<String> {
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Option<String>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(answer) = known().get(host) {
+        return answer.clone();
+    }
+    let answer = ask_ssh(host);
+    known().insert(host.to_owned(), answer.clone());
+    answer
+}
+
+/// Runs `ssh -G HOST`, giving it two seconds.
+fn ask_ssh(host: &str) -> Option<String> {
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("ssh")
+        .args(["-G", host])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while child.try_wait().ok()?.is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let out = child.wait_with_output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let name = text.lines().find_map(|line| line.strip_prefix("hostname "));
+    out.status.success().then(|| name.map(str::to_owned))?
 }
 
 /// A pull request named on the command line or by an agent: its number, and its repository
@@ -201,7 +285,7 @@ impl Repo {
             let Ok(url) = self.git(&["remote", "get-url", "--", &remote]) else {
                 continue;
             };
-            if let Some(repository) = parse_remote(&String::from_utf8_lossy(&url)) {
+            if let Some(repository) = named_repository(&String::from_utf8_lossy(&url)) {
                 return Ok((remote, repository));
             }
         }
@@ -2595,6 +2679,40 @@ mod tests {
             "/srv/git/n.git",
         ] {
             assert_eq!(parse_remote(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn ssh_aliases_of_github_name_repositories() {
+        let resolve = |host: &str| match host {
+            "github-work" => Some("github.com".to_owned()),
+            "over-https" => Some("ssh.github.com".to_owned()),
+            "lab" => Some("gitlab.com".to_owned()),
+            _ => None,
+        };
+        for url in [
+            "git@github-work:o/n.git",
+            "github-work:o/n\n",
+            "ssh://git@over-https:443/o/n.git",
+        ] {
+            assert_eq!(remote_repository(url, resolve), Some(repository()), "{url}");
+        }
+        for url in [
+            "git@lab:o/n.git",
+            "git@unknown:o/n",
+            "https://github-work/o/n",
+            "git@github-work:o",
+        ] {
+            assert_eq!(remote_repository(url, resolve), None, "{url}");
+        }
+        // Never handed to `ssh`.
+        for url in [
+            "/srv/github-work:o/n",
+            "git@-oProxyCommand=x:o/n",
+            "git@a$(x):o/n",
+            "c:/o/n",
+        ] {
+            assert_eq!(ssh_remote(url), None, "{url}");
         }
     }
 

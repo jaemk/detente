@@ -1,6 +1,6 @@
 # GitHub token
 
-Pull request commands (`detente review`, `open_pr`, and the review actions) read and write GitHub with a token. Only `github.com` is supported.
+Pull request commands (`detente review`, `open_pr`, and the review actions) read and write GitHub with a token. Only `github.com` is supported. An ssh remote may name it by a `Host` alias from `~/.ssh/config`, e.g. `git@github-work:OWNER/NAME.git`.
 
 The `[github]` table of the [settings file](settings.md) picks where the token comes from:
 

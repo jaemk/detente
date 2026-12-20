@@ -36,6 +36,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An ssh remote naming GitHub by a `Host` alias of ssh's configuration (`git@github-work:OWNER/NAME`) is found, in place of "no github.com remote".
 - Language servers are told of files changed on disk (`workspace/didChangeWatchedFiles`), so definitions, references, and diagnostics follow a checkout or an agent's edits. `Client::files_changed` sends them as `FileChange`s, `DiskState` and `changes_since` find them, and `Repo::head_id`, `Repo::changed_files`, `Repo::files_between`, and `Servers::roots` are what they read.
 - A second suggestion can be committed without opening the pull request again.
 - Suggesting lines that hold a code fence no longer breaks the block: its fence is longer than theirs. `github::suggestion_block` writes one, and `github::body_parts` splits a comment at them.

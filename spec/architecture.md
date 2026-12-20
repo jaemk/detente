@@ -21,7 +21,9 @@ GitHub only; no other hosts. The GraphQL API covers pull requests, review thread
 resolve/unresolve), reviews, and the timeline; REST fills gaps (e.g. file viewed state if not in
 GraphQL, check runs). The token comes from `gh auth token`, an environment variable, or a
 personal access token stored in the platform keychain, as the settings choose. The remote's
-`github.com` URL picks the repository.
+`github.com` URL picks the repository; an ssh remote with another host counts when `ssh -G HOST`
+(two seconds at most, asked once per run) names `github.com` or `ssh.github.com` as its
+`hostname`, so aliases in ssh's configuration work.
 
 Requests follow `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`, and trust the certificate
 authorities the system does (`crates/detente-core/tests/proxy.rs`).
