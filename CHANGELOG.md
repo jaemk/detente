@@ -17,6 +17,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A file deleted while open is marked deleted, in its header and tab, instead of looking unchanged, and saving it creates its directory again. `CodeView::gone` says whether it is.
 - A review summary is no longer cleared when its box is opened again, nor a reply when another thread is replied to, its thread is collapsed, or the review is discarded. Both count as unsent text when a tab or window closes. An agent's `submit_review` with a body leaves the summary box as it is.
 - Discarding the pending review and closing a pull request ask to confirm first.
 - Closing a window asks about a message not sent or not read by the agent, an edited proposal, and a typed answer. Cancel in a proposal's edit box asks before it drops an edit.

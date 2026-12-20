@@ -145,6 +145,11 @@ impl View {
         }
     }
 
+    /// Whether the view shows a work tree file deleted on disk.
+    fn gone(&self, cx: &gpui::App) -> bool {
+        self.code().is_some_and(|v| v.read(cx).gone())
+    }
+
     pub fn code(&self) -> Option<&Entity<CodeView>> {
         match self {
             View::Code(v) => Some(v),
@@ -2903,6 +2908,7 @@ impl Workspace {
                         .min_w_0()
                         .max_w(px(220.))
                         .truncate()
+                        .when(tab.view.gone(cx), |d| d.line_through())
                         .child(labels[i].clone()),
                 )
                 .children(hints[i].clone().map(|hint| {

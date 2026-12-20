@@ -476,6 +476,8 @@ pub struct CodeView {
     stale: Option<String>,
     /// The shown file's size and modification time when it was last read from disk.
     disk_stamp: Option<(u64, std::time::SystemTime)>,
+    /// Whether the shown work tree file was deleted on disk since it was read.
+    gone: bool,
     /// Whether the view is its pane's shown tab, as the workspace last drew it: the disk and
     /// the language server are checked only then.
     pub(crate) in_front: std::cell::Cell<bool>,
@@ -727,6 +729,7 @@ impl CodeView {
             overwrite: None,
             stale: None,
             disk_stamp: None,
+            gone: false,
             in_front: std::cell::Cell::new(true),
             highlights: Vec::new(),
             decorations,
@@ -2625,6 +2628,7 @@ impl CodeView {
         let saved = self.saved.clone();
         self.write_file(&path, &saved, &text, overwrite, cx)?;
         self.overwrite = None;
+        self.gone = false;
         if crate::lsp::running(self.repo.root(), &path, cx).is_some() {
             self.lsp_synced = true;
         }
@@ -2652,6 +2656,10 @@ impl CodeView {
             && overwrite != Some(disk.as_slice())
         {
             return Err(SaveError::ChangedOnDisk(disk));
+        }
+        // Its directory may have been deleted with it.
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(SaveError::Write)?;
         }
         std::fs::write(&file, text).map_err(SaveError::Write)?;
         // The server checks the saved file (NAVIGA-10).
@@ -2700,14 +2708,27 @@ impl CodeView {
             return false;
         }
         self.disk_stamp = stamp;
+        // A missing file has no stamp: nothing to read until it is back.
+        if self.gone && stamp.is_none() && self.missing(&path) {
+            return false;
+        }
         if self.unreadable.is_some() {
             // Shown once it reads as text.
             return self.repo.read(None, &path).is_ok()
                 && self.show(self.location.clone(), window, cx);
         }
         let Ok(disk) = self.repo.read(None, &path) else {
+            if !self.gone && self.missing(&path) {
+                self.gone = true;
+                self.status = "deleted on disk; saving writes it again".into();
+                cx.notify();
+            }
             return false;
         };
+        if std::mem::take(&mut self.gone) {
+            self.status.clear();
+            cx.notify();
+        }
         if disk == self.saved {
             self.stale = None;
             return false;
@@ -2738,6 +2759,17 @@ impl CodeView {
         self.status = "changed on disk; reloaded".into();
         cx.notify();
         true
+    }
+
+    /// Whether the shown work tree file was deleted on disk since it was read. Saving writes
+    /// it again.
+    pub fn gone(&self) -> bool {
+        self.gone
+    }
+
+    fn missing(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(self.repo.root().join(path))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     }
 
     /// The size and modification time of the work tree file at `path`.
@@ -2781,6 +2813,7 @@ impl CodeView {
                     }
                     self.unsaved.remove(&to.path);
                     self.overwrite = None;
+                    self.gone = false;
                     self.disk_stamp = match self.rev {
                         None if !restored => self.disk_stamp_of(&to.path),
                         _ => None,
@@ -2886,6 +2919,7 @@ impl CodeView {
             false => error.message.clone(),
         };
         self.shown.replace(to.path.clone());
+        self.gone = false;
         self.disk_stamp = match self.rev {
             None => self.disk_stamp_of(&to.path),
             Some(_) => None,
@@ -3682,6 +3716,9 @@ impl CodeView {
                     )
                 },
             )
+            .when(self.gone, |d| {
+                d.child(crate::chrome::chip("deleted", cx.theme().danger))
+            })
             .child(crate::chrome::chip(
                 self.rev
                     .as_deref()

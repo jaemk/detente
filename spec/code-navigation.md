@@ -183,7 +183,9 @@ shown files and those navigated away from (`CodeView::save_all`); one changed on
 was read is not written over, and the window or tab stays. A work tree file changed on
 disk meanwhile (an agent's edit, a checkout) is checked for every second: without unsaved edits
 it is reloaded with the cursor kept; with them the edits stay, and the status says so once
-(`CodeView::check_disk`). A file that is not shown as text (WORKSP-3) cannot be edited or
+(`CodeView::check_disk`). A file deleted on disk keeps its text: the status says so once, the
+header shows "deleted", the tab's label is struck through, and saving writes it again, with its
+directory (`CodeView::gone`). A file that is not shown as text (WORKSP-3) cannot be edited or
 saved. In a file whose lines all end in CRLF, saving ends the lines typed with Enter or pasted
 with CRLF too, in the file and in the editor.
 
