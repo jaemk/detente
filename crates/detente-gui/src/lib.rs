@@ -640,6 +640,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-shift-p", "ctrl-shift-p"), CommandPalette, w),
         KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new(secondary("cmd-p", "ctrl-p"), FindEverywhere, w),
+        KeyBinding::new(secondary("cmd-t", "ctrl-t"), GoToSymbol, w),
         KeyBinding::new(secondary("cmd-o", "ctrl-o"), OpenFile, w),
         KeyBinding::new(secondary("cmd-k cmd-o", "ctrl-k ctrl-o"), OpenFolder, w),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), Problems, w),
