@@ -69,6 +69,9 @@ const PULL_POLL: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long after it is read a pull request is checked again when GitHub was still working out
 /// whether it can be merged.
 const MERGE_POLL: std::time::Duration = std::time::Duration::from_secs(4);
+/// With its window in the background, a pull request whose checks run is asked about every
+/// this many [`PULL_POLL`]s.
+const BACKGROUND_TICKS: u64 = 5;
 
 /// Rows the page keys move.
 const PAGE: usize = 20;
@@ -306,6 +309,16 @@ pub struct ChooseBase(pub Vec<String>);
 impl gpui::EventEmitter<ChooseBase> for DiffView {}
 
 impl gpui::EventEmitter<UserDid> for DiffView {}
+
+/// The checks of the view's pull request were seen to finish while its window was not active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChecksFinished {
+    pub number: u64,
+    pub title: String,
+    pub passed: bool,
+}
+
+impl gpui::EventEmitter<ChecksFinished> for DiffView {}
 
 /// The lines thread `thread` is on, in the version of its side.
 pub(crate) fn thread_lines(thread: &ReviewThread) -> Option<Lines> {

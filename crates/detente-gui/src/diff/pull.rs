@@ -6,6 +6,15 @@ use gpui::ScrollHandle;
 
 use super::*;
 
+/// Whether checks in `state` passed, once they finished.
+fn checks_passed(state: &str) -> Option<bool> {
+    match state {
+        "success" => Some(true),
+        "failure" | "error" => Some(false),
+        _ => None,
+    }
+}
+
 /// What a [`DiffView`] keeps for its pull request; unused for other diffs.
 pub struct PullViewState {
     /// Where each of the pull request's files is in its `files`, by path.
@@ -42,6 +51,11 @@ pub struct PullViewState {
     pub(super) polling: bool,
     /// Whether a check is out.
     pub(super) asking: bool,
+    /// The ticks of the loop so far.
+    ticks: u64,
+    /// Whether the checks were seen to finish in the background, and the pull request is not
+    /// read since.
+    checks_told: bool,
     /// Resolved threads shown in full, by node id; the others show one line (REVIEW-4).
     pub expanded: HashSet<String>,
     /// The box a reply to a thread is typed in.
@@ -124,6 +138,8 @@ impl PullViewState {
             held: false,
             polling: false,
             asking: false,
+            ticks: 0,
+            checks_told: false,
             expanded: HashSet::new(),
             reply: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -200,6 +216,7 @@ impl DiffView {
             .map(|(at, file)| (file.path.clone(), at))
             .collect();
         self.pull = Some(pull);
+        self.pr.checks_told = false;
         self.pr.full_range = None;
         self.pr.range_start = None;
         // Read again (Refresh, a change on GitHub), it stays where it was scrolled to.
@@ -210,7 +227,7 @@ impl DiffView {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(PULL_POLL).await;
-                    let alive = this.update_in(cx, |this, window, cx| this.poll_pull(window, cx));
+                    let alive = this.update_in(cx, |this, window, cx| this.tick_pull(window, cx));
                     if alive.is_err() {
                         break;
                     }
@@ -230,16 +247,44 @@ impl DiffView {
         cx.notify();
     }
 
-    /// Asks GitHub when the pull request last changed, with its checks' state and whether it can
-    /// be merged, which change without that, unless the window is in the
-    /// background or a comment is being sent (a read then could show it twice), and passes the
-    /// answer to [`DiffView::polled`]. Failures are ignored: the next check tries again.
+    /// One [`PULL_POLL`] of the pull request: asks GitHub about it. With the window in the
+    /// background, only every [`BACKGROUND_TICKS`]th does, and only while its checks run and
+    /// notifications of them are on.
+    fn tick_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pr.ticks += 1;
+        if window.is_window_active() {
+            self.poll_pull(window, cx);
+            return;
+        }
+        let running = self
+            .pull
+            .as_ref()
+            .and_then(|p| p.checks_state.as_deref())
+            .is_some_and(|state| checks_passed(state).is_none());
+        let due = self.pr.ticks.is_multiple_of(BACKGROUND_TICKS);
+        if due && running && !self.pr.checks_told && crate::settings::settings(cx).notify.checks {
+            self.ask_pull_status(window, cx);
+        }
+    }
+
+    /// Asks GitHub about the pull request while the window is active; see
+    /// [`DiffView::ask_pull_status`].
     pub(super) fn poll_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() {
+            self.ask_pull_status(window, cx);
+        }
+    }
+
+    /// Asks GitHub when the pull request last changed, with its checks' state and whether it can
+    /// be merged, which change without that, unless its tab is behind another or a comment is
+    /// being sent (a read then could show it twice), and passes the answer to
+    /// [`DiffView::polled`]. Failures are ignored: the next check tries again.
+    fn ask_pull_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.pull.as_ref().map(|p| p.id.clone()) else {
             return;
         };
         let busy = self.pr.asking || self.pr.refreshing || self.sending;
-        if id.is_empty() || busy || !window.is_window_active() || !self.in_front.get() {
+        if id.is_empty() || busy || !self.in_front.get() {
             return;
         }
         self.pr.asking = true;
@@ -257,12 +302,24 @@ impl DiffView {
         .detach();
     }
 
+    /// Reads the pull request again when its checks were seen to finish in the background,
+    /// unless [`DiffView::holds_refresh`].
+    pub(crate) fn read_finished_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pr.checks_told && !self.pr.refreshing && !self.holds_refresh() {
+            let _ = self.refresh_pull(window, cx);
+        }
+    }
+
     /// Takes GitHub's answer for when the pull request last changed. The baseline is when it
     /// changed as read, else the first answer. A later one that differs, or another state of its
     /// checks, reads the pull request again, unless that would drop something the user is in the
     /// middle of (a diff limited to some commits, a reply or new comment box open, a comment
     /// being sent): then the header says it changed, and it is read once that ends, or on
     /// Refresh. Whether it can be merged shows at once.
+    ///
+    /// With the window in the background, it is not read again: checks that finished are
+    /// emitted as [`ChecksFinished`], and the baseline stays, so that the next check with the
+    /// window active reads the change.
     pub fn polled(
         &mut self,
         status: github::PullStatus,
@@ -277,6 +334,22 @@ impl DiffView {
                 pull.merge_state = status.merge_state;
                 cx.notify();
             }
+        }
+        if !window.is_window_active() {
+            let was = self.pull.as_ref().and_then(|p| p.checks_state.as_deref());
+            let running = was.is_some_and(|state| checks_passed(state).is_none());
+            let now = status.checks_state.as_deref().and_then(checks_passed);
+            if let (true, Some(passed), Some(pull)) = (running, now, self.pull.as_ref())
+                && !self.pr.checks_told
+            {
+                self.pr.checks_told = true;
+                cx.emit(ChecksFinished {
+                    number: pull.number,
+                    title: pull.title.clone(),
+                    passed,
+                });
+            }
+            return;
         }
         let Some(seen) = self.pr.updated_seen.replace(at.clone()) else {
             return;

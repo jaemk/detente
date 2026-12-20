@@ -209,6 +209,14 @@ that is not held drops it. The outcome of a held command has `held: true`
 question's text box does not take the focus, and the tour's first step waits behind the bar
 (`crates/detente-gui/tests/tours.rs`).
 
+A window that is not active sends a desktop notification for an agent's `ask`, `tour`, or
+`propose_patch` in it (`notify.agent`), titled "detente: the agent asks" with the first line of
+the question, the tour's first note, or the patch's title, and when the checks of the pull request
+in front finish (`notify.checks`, REVIEW-1). Its tag is `window-ID/question-ID`, `tour-ID`,
+`patch-ID`, or `pull-NUMBER`; clicking it activates the window and shows that side panel section
+or pull request. On macOS they are sent only from an app bundle
+(`crates/detente-gui/tests/questions.rs`).
+
 A view opened by a command of an agent session (AGENT-1) has a dot before its tab's label, and
 `agent: true` in `get_layout`'s views; one opened by `detente open` or in the window does not
 (`crates/detente-gui/tests/workspace.rs`). Highlights have an owner, and the agent's are labeled
@@ -561,6 +569,7 @@ opens the file in the system's editor, start a missing file as `detente_core::se
 theme = "system"  # or "light", "dark"
 raise = true      # false: the agent's windows ask for attention instead of coming forward
 follow_agent = true  # false: the agent's moves wait while you are using the window
+notify = { agent = true, checks = true }  # desktop notifications; WORKSP-7
 vim = false       # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's (WORKSP-3)
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on

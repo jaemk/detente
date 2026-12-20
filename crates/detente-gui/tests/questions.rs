@@ -7,8 +7,10 @@ use std::time::Duration;
 use detente_core::command::{
     Anchor, Answer, Choice, Command, Lines, Outcome, PatchAnchor, Request, Target, ViewInfo,
 };
+use detente_core::settings::Settings;
 use detente_gui::instance::{Instance, WorkspaceWindow};
-use gpui::{TestAppContext, VisualTestContext};
+use detente_gui::workspace::SideTab;
+use gpui::{SystemNotificationResponse, TestAppContext, VisualTestContext};
 
 fn git(dir: &Path, args: &[&str]) {
     let ok = Std::new("git")
@@ -622,4 +624,65 @@ fn a_question_cancelled_while_typing_its_answer_leaves_the_keys_working(cx: &mut
             text: None,
         })
     );
+}
+
+#[gpui::test]
+fn a_question_in_a_window_not_in_front_is_notified(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    run(cx, ask(vec![choice("yes", None)], false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let shown = |vcx: &mut VisualTestContext| vcx.cx.shown_system_notifications();
+    let in_front = vcx.update(|window, _| window.is_window_active());
+    let before = shown(vcx).len();
+
+    vcx.deactivate_window();
+    let asked = run(vcx, ask(vec![choice("yes", None)], false, false)).unwrap();
+    let Outcome::Asked {
+        window: id,
+        question,
+    } = asked
+    else {
+        panic!("{asked:?}");
+    };
+    let all = shown(vcx);
+    assert_eq!(all.len(), before + 1, "in front before: {in_front}");
+    let last = all.last().unwrap();
+    assert_eq!(last.tag, format!("window-{id}/question-{question}"));
+    assert_eq!(last.title, "detente: the agent asks");
+    assert_eq!(last.body, "Which?");
+
+    // Clicking it brings the window and the question forward.
+    vcx.update(|_, cx| {
+        w.workspace.update(cx, |ws, cx| {
+            ws.toggle_side_panel(cx);
+            assert!(ws.side_panel_hidden());
+        })
+    });
+    vcx.deactivate_window();
+    vcx.cx
+        .simulate_system_notification_response(SystemNotificationResponse {
+            tag: last.tag.clone(),
+            action_id: None,
+        });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        assert!(window.is_window_active());
+        let ws = w.workspace.read(cx);
+        assert!(!ws.side_panel_hidden());
+        assert_eq!(ws.side_front(), Some(SideTab::Question));
+    });
+
+    // In front, and turned off, nothing is sent.
+    let count = shown(vcx).len();
+    run(vcx, ask(vec![choice("yes", None)], false, false)).unwrap();
+    assert_eq!(shown(vcx).len(), count, "in front");
+    vcx.update(|_, cx| {
+        let settings = Settings::parse("raise = false\n[notify]\nagent = false").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    vcx.deactivate_window();
+    run(vcx, ask(vec![choice("yes", None)], false, false)).unwrap();
+    assert_eq!(shown(vcx).len(), count, "turned off");
 }

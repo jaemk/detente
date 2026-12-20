@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Desktop notifications, sent about a window that is not active: a question, tour, or patch from the agent, and the checks of the pull request in front passing or failing, asked about every 5 minutes in the background. Clicking one shows it. The settings `notify.agent` and `notify.checks` (`settings::Notify`) turn them off; the diff view emits `diff::ChecksFinished`.
 - A dot marks listed pull requests that changed since you viewed them. `recent::Viewed::viewed_at` is new.
 - Author, Label, and Draft buttons filter a search of pull requests or issues. `Workspace::filter_search`, `Workspace::filter_by_author`, `Workspace::toggle_label_filter`, `ItemSearch::picking`, and `ItemSearch::labels` are new.
 - The pull request list has a For You tab: the pull requests of every repository that ask for your review, opened from a folder shown lately. `Client::review_requests`, `ListTab::ForYou`, `Listed::Request`, `pulls::ForYou`, `PullList::for_you`, and `Workspace::open_request` are new.
