@@ -17,21 +17,21 @@ Reads that run often (status, blobs at a revision, diffs of large trees) may mov
 
 ## ARCH-3 GitHub access
 
-GitHub only; no other hosts. The GraphQL API covers pull requests, review threads (including
+GitHub only: github.com and the GitHub Enterprise hosts the settings list. The GraphQL API covers pull requests, review threads (including
 resolve/unresolve), reviews, and the timeline; REST fills gaps (`Client::rest`: an Actions job's
 log, `Client::check_log`, which needs read access to Actions, and running a run's failed jobs
 again, `Client::rerun_failed_jobs`, which needs write access). The token comes from `gh auth token`, an environment variable, or a
 personal access token stored in the platform keychain, as the settings choose. The remote's
-`github.com` URL picks the repository; an ssh remote with another host counts when `ssh -G HOST`
-(two seconds at most, asked once per run) names `github.com` or `ssh.github.com` as its
-`hostname`, so aliases in ssh's configuration work.
+URL on github.com or a listed host picks the repository; an ssh remote with another host counts
+when `ssh -G HOST` (two seconds at most, asked once per run) names one of those (or
+`ssh.github.com`) as its `hostname`, so aliases in ssh's configuration work.
 
 Requests follow `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`, and trust the certificate
 authorities the system does (`crates/detente-core/tests/proxy.rs`).
 
 Built so far (`detente_core::github`; tests there): the repository from the `upstream`, else
-`origin`, else another `github.com` remote; pull requests named as `N`, `#N`, `OWNER/NAME#N`,
-or a URL; the token (below); and a GraphQL client (`ureq`
+`origin`, else another remote on GitHub; pull requests named as `N`, `#N`, `OWNER/NAME#N`,
+`HOST/OWNER/NAME#N`, or a URL; the token (below); and a GraphQL client (`ureq`
 with rustls on ring) reading a pull request's overview and every page of its changed files
 with their viewed state; and fetching a pull request's base and head commits into the work
 tree (by commit, else by `refs/pull/N/head` and the base branch) and finding the merge base.
@@ -55,7 +55,11 @@ A GitHub Enterprise host has a `[github.hosts."HOST"]` table with its own `token
 `token_env` (no variable by default), and `detente auth --host HOST`. Its token comes from
 `gh auth token --hostname HOST` (without `GH_TOKEN` and `GITHUB_TOKEN` in gh's environment),
 the keychain entry of that host, or its variable, never from github.com's sources; a host
-without a table has no token.
+without a table has no token, so a URL naming one gets nothing sent to it.
+
+A listed host's APIs are `https://HOST/api/graphql` and `https://HOST/api/v3`. Each request goes
+to the host of its repository, with that host's token; a `Client` refuses a repository of
+another host. Data residency hosts (`*.ghe.com`), whose API is on `api.HOST`, are not handled.
 
 ## ARCH-4 Code intelligence
 

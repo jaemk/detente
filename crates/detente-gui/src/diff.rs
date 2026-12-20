@@ -156,12 +156,38 @@ pub struct SentToAgent(pub AgentNote);
 
 impl gpui::EventEmitter<SentToAgent> for DiffView {}
 
-/// The GitHub client for a write, and what the write holds until it is done: a view's
+impl DiffView {
+    /// The host of the shown pull request, which its writes are sent to.
+    fn host(&self) -> String {
+        (self.pull.as_ref()).map_or_else(
+            || github::GITHUB.into(),
+            |pull| pull.repository.host.clone(),
+        )
+    }
+}
+
+/// Makes the client a write is sent with, of its pull request's host.
+pub(crate) struct Writer {
+    github: GitHub,
+    host: String,
+}
+
+impl Writer {
+    pub(crate) fn client(&self) -> Result<Client, String> {
+        (self.github.0)(&self.host)
+    }
+}
+
+/// The GitHub client of `host` for a write, and what the write holds until it is done: a view's
 /// [`DiffView::writes`].
-pub(crate) fn writer(writes: &Rc<std::cell::Cell<u64>>, cx: &mut App) -> (GitHub, Writing) {
+pub(crate) fn writer(
+    writes: &Rc<std::cell::Cell<u64>>,
+    host: String,
+    cx: &mut App,
+) -> (Writer, Writing) {
     writes.set(writes.get() + 1);
-    let connect = cx.default_global::<GitHub>().clone();
-    (connect, Writing(writes.clone()))
+    let github = cx.default_global::<GitHub>().clone();
+    (Writer { github, host }, Writing(writes.clone()))
 }
 
 /// Held by a write to GitHub while it runs; counts its end.
@@ -211,18 +237,21 @@ pub fn last_shown(
         .map(|(_, pull, base)| (pull.clone(), base.clone()))
 }
 
-/// Makes the client changes to pull requests are sent to GitHub with (REVIEW-3); tests set
+/// Makes a GitHub client of the host named.
+pub type Clients = dyn Fn(&str) -> Result<Client, String> + Send + Sync;
+
+/// Makes the client of a host that changes to pull requests are sent with (REVIEW-3); tests set
 /// their own.
 #[derive(Clone)]
-pub struct GitHub(pub Arc<dyn Fn() -> Result<Client, String> + Send + Sync>);
+pub struct GitHub(pub Arc<Clients>);
 
 impl Global for GitHub {}
 
 impl Default for GitHub {
     fn default() -> Self {
-        // One connection for the app: its token is read once, its connections reused.
+        // One connection for the app: each host's token is read once, its connections reused.
         let connection = github::Connection::new();
-        GitHub(Arc::new(move || connection.client()))
+        GitHub(Arc::new(move |host| connection.client(host)))
     }
 }
 

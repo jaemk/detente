@@ -153,8 +153,8 @@ fn a_certificate_authority_the_system_trusts_is_accepted() {
 #[test]
 fn a_rest_redirect_is_followed_without_the_token() {
     if std::env::var_os(CLIENT).is_some() {
-        let connection = Connection::with_token(|| Ok("secret".into()));
-        let mut client = connection.client().unwrap();
+        let connection = Connection::with_token(|_| Ok("secret".into()));
+        let mut client = connection.client("github.com").unwrap();
         let log = client.rest(RestMethod::Get, "/repos/o/r/actions/jobs/1/logs");
         assert_eq!(log.as_deref(), Ok(b"the log".as_slice()));
         let again = client.rest(RestMethod::Post(None), "/repos/o/r/actions/runs/2/rerun");

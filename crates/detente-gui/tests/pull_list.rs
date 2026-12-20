@@ -82,7 +82,7 @@ fn opening_another_repository_lists_its_pull_requests(cx: &mut TestAppContext) {
     let record = searched.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 if let Some(q) = body["variables"]["q"].as_str() {
@@ -156,7 +156,7 @@ fn the_lists_are_read_again_while_the_app_is_in_front(cx: &mut TestAppContext) {
     let listed = mine.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let mine = listed.lock().unwrap().clone().ok_or("no network")?;
             let mine: Vec<Value> = (mine.into_iter())
                 .map(|n| json!({"number": n, "title": "Fix", "url": "u", "updatedAt": "t"}))
@@ -247,7 +247,7 @@ fn pull_requests_are_listed_and_opened_in_the_window(cx: &mut TestAppContext) {
     let recent = state.path().join("recent.json");
     cx.update(|cx| {
         cx.set_global(Recent(Some(recent.clone())));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (record, base, head) = (record.clone(), base_oid.clone(), head_oid.clone());
             let title = titled.clone();
             Ok(Client::new(Box::new(move |body: Value| {
@@ -495,7 +495,7 @@ fn the_conversation_shows_before_the_commits_are_here(cx: &mut TestAppContext) {
     git(d, &["config", "ssh.variant", "simple"]);
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (base, head) = (base.clone(), head.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 let number = body["variables"]["number"].as_u64();
@@ -643,7 +643,7 @@ fn a_copy_kept_on_disk_shows_until_the_pull_request_is_read(cx: &mut TestAppCont
         cx.set_global(detente_gui::diff::PullCopies(Some(
             copies.path().to_path_buf(),
         )));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             if !*answers.lock().unwrap() {
                 return Err("no network".into());
             }
@@ -741,7 +741,7 @@ fn pull_requests_asking_for_review_are_read_ahead(cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.set_global(Recent(None));
         cx.set_global(detente_gui::diff::PullCopies(Some(kept)));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (base, head) = (base.clone(), head.clone());
             let (record, at, refused) = (record.clone(), at.clone(), refused.clone());
             Ok(Client::new(Box::new(move |body: Value| {
@@ -880,7 +880,7 @@ fn the_recently_viewed_list_without_github(cx: &mut TestAppContext) {
     .unwrap();
     cx.update(|cx| {
         cx.set_global(Recent(Some(recent.clone())));
-        cx.set_global(GitHub(Arc::new(|| Err("no GitHub token".into()))));
+        cx.set_global(GitHub(Arc::new(|_: &str| Err("no GitHub token".into()))));
     });
     run(
         cx,
@@ -939,7 +939,7 @@ fn the_list_takes_keys(cx: &mut TestAppContext) {
     std::fs::write(&recent, json!(viewed).to_string()).unwrap();
     cx.update(|cx| {
         cx.set_global(Recent(Some(recent.clone())));
-        cx.set_global(GitHub(Arc::new(|| Err("no GitHub token".into()))));
+        cx.set_global(GitHub(Arc::new(|_: &str| Err("no GitHub token".into()))));
     });
     run(
         cx,
@@ -1038,7 +1038,7 @@ fn more_results_are_read_a_page_at_a_time(cx: &mut TestAppContext) {
     let record = afters.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 if body["variables"]["q"].is_null() {
@@ -1146,7 +1146,7 @@ fn issue_comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     let state = github.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let state = state.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -1430,7 +1430,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
     let changes = issue_state.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (record, changes) = (record.clone(), changes.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -2052,7 +2052,7 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
             file: None,
             folders: vec![folder],
         });
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (record, requests) = (record.clone(), requests.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 if let Some(q) = body["variables"]["q"].as_str() {
@@ -2177,7 +2177,7 @@ fn changed_pull_requests_are_marked_and_searches_filtered(cx: &mut TestAppContex
     let record = searched.clone();
     cx.update(|cx| {
         cx.set_global(Recent(Some(recent.clone())));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (record, commit) = (record.clone(), commit.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();

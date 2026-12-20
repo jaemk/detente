@@ -1,6 +1,6 @@
 # GitHub token
 
-Pull request commands (`detente review`, `open_pr`, and the review actions) read and write GitHub with a token. Only `github.com` is supported. An ssh remote may name it by a `Host` alias from `~/.ssh/config`, e.g. `git@github-work:OWNER/NAME.git`.
+Pull request commands (`detente review`, `open_pr`, and the review actions) read and write GitHub with a token, on `github.com` and on the [GitHub Enterprise hosts](#github-enterprise) the settings list. An ssh remote may name a host by a `Host` alias from `~/.ssh/config`, e.g. `git@github-work:OWNER/NAME.git`.
 
 The `[github]` table of the [settings file](settings.md) picks where the token comes from:
 
@@ -19,6 +19,24 @@ token_env = "GITHUB_TOKEN"
 
 With a single source, the error names what is missing, for example `no GitHub token in GITHUB_TOKEN`.
 
+## GitHub Enterprise
+
+Each host has a table in the settings file:
+
+```toml
+[github.hosts."ghe.example.com"]
+token = "auto"            # or "gh", "env", "keychain"
+token_env = "GHE_TOKEN"   # no variable unless set
+```
+
+```sh
+gh auth login --hostname ghe.example.com             # or:
+detente auth set-token --host ghe.example.com
+detente auth status --host ghe.example.com
+```
+
+A repository whose remote is on the host uses it, as do `HOST/OWNER/NAME#N` and the URL of one of its pull requests. Each token is sent to its own host only: a host without a table gets nothing. Data residency hosts (`*.ghe.com`) are not supported.
+
 ## Proxies
 
 Requests to GitHub use the proxy `HTTPS_PROXY` or `ALL_PROXY` names, except for hosts in `NO_PROXY`. Certificates are checked against the system's trust store, so a proxy that re-signs TLS works when its certificate authority is installed there. On Linux, `SSL_CERT_FILE` names another bundle.
@@ -35,7 +53,7 @@ detente auth status        # where it comes from and whose it is; exits 1 when n
 printf '%s\n' "$TOKEN" | detente auth set-token
 ```
 
-The token is kept in the platform's keychain: Keychain Services on macOS, the Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) on Linux. It is under the service `detente` and the user `github.com`.
+The token is kept in the platform's keychain: Keychain Services on macOS, the Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) on Linux. It is under the service `detente` and, as the user, the host's name.
 
 Under `auto`, a stored token is used before `gh auth token` and the environment. `set-token` says so when the setting names another source.
 

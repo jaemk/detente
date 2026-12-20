@@ -331,7 +331,7 @@ previous entry, over the box's own keys.
 state: the tabs kept for it (WORKSP-1) when there are any, else the diff of the work tree from
 `HEAD` when anything changed, else the top-level README (or the first file listed) in a code
 view; PATH a file shows that file. A repository with a
-`github.com` remote also lists its pull requests (REVIEW-1), on the list's last tab. A
+GitHub remote also lists its pull requests (REVIEW-1), on the list's last tab. A
 repository with nothing to show (no files) keeps its window open, saying why in the notice bar.
 Not a repository, or a merge whose state can't be read: a window on the welcome page with the
 reason in the notice bar. Without PATH, outside a repository: the welcome page.

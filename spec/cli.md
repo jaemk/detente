@@ -7,7 +7,7 @@ The `detente` binary (`crates/detente/src/main.rs`). Tests: `crates/detente/test
 Opens the GUI on the repository containing PATH (the current directory by default; a file
 is shown itself). With conflicts it shows them; otherwise a workspace window shows the work
 tree's changes, else the README or first file, and lists the repository's pull requests when it has a
-`github.com` remote (WORKSP-14). Without PATH, outside a repository (as when started from its
+GitHub remote (WORKSP-14). Without PATH, outside a repository (as when started from its
 icon), it shows the welcome page (WORKSP-14). When an app already answers on the socket, it asks that app to
 open the window (the `start` command, `crates/detente-gui/tests/workspace.rs`) and returns;
 else it runs the app until its windows close. A build without the `gui` feature prints an
@@ -41,7 +41,7 @@ With `--dry-run` it says which side it would keep.
 ## CLI-4 `detente review [--window ID | --new-window] PR`
 
 Opens a pull request in the running app (REVIEW-1), starting it as `detente open` does (CLI-5).
-`PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then
+`PR` is `N` or `#N` of the current repository's GitHub remote (`upstream` first, then
 `origin`), `OWNER/NAME#N`, or a URL. The pull request is read with the token of ARCH-3, and its
 commits are fetched into the current repository when missing. Prints `#N TITLE: window W, view
 V`; exits 2 when it can't be read, fetched, or shown (`crates/detente/tests/open.rs`).
@@ -100,7 +100,7 @@ editor can't run, or the socket path can't be used (`crates/detente/tests/config
 
 ## CLI-10 `detente issues [--closed | --all] [QUERY...]`
 
-Prints the issues of the current repository's `github.com` remote that are open (closed with
+Prints the issues of the current repository's GitHub remote that are open (closed with
 `--closed`, either with `--all`) and match QUERY, in GitHub's search syntax, as
 `#N TITLE (AUTHOR) [LABEL]... N comments` lines, most recently updated first, up to 100
 (`Client::items`, `Item::line`); `no issues` when none match. Exits 2 when they can't be read.

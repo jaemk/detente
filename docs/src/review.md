@@ -17,7 +17,7 @@ A dot marks a pull request that changed since you last viewed it. Above a search
 
 For You lists the pull requests of every repository that ask for your review, leaving out archived repositories. One opens from the listed repository or a folder you opened lately whose remote is its repository. With neither, open that repository first, or use Open in Browser; detente does not clone.
 
-`detente PATH` opens a repository on its uncommitted changes (or its README) and lists its pull requests when it has a `github.com` remote.
+`detente PATH` opens a repository on its uncommitted changes (or its README) and lists its pull requests when it has a GitHub remote.
 
 ![A pull request's description, files with viewed state, and a review thread under its line](images/pull.png)
 

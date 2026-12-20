@@ -169,7 +169,7 @@ impl NewPullForm {
 /// The page a description of a pull request being written links `#N` from.
 fn forms_page(head: &Option<HeadBranch>) -> String {
     head.as_ref().map_or_else(String::new, |head| {
-        format!("https://github.com/{}/pull/new", head.repository)
+        format!("{}/pull/new", head.repository.url())
     })
 }
 
@@ -182,7 +182,8 @@ pub(crate) fn differs(text: &str, other: &str) -> bool {
 /// `wanted`, else the repository's default branch, else one named as default branches are.
 fn read(repo: &Repo, wanted: Option<String>, connect: &GitHub) -> Result<Read, String> {
     let head = repo.head_branch()?;
-    let target = connect.0().and_then(|mut client| client.pull_target(&head));
+    let target =
+        (connect.0(&head.repository.host)).and_then(|mut client| client.pull_target(&head));
     let default = target.as_ref().ok().and_then(|t| t.default_branch.clone());
     let usual = ["main", "master"].map(str::to_owned);
     let base = (wanted.or(default).into_iter())
@@ -570,7 +571,7 @@ impl Workspace {
                 return Err(format!("{} has moved: read it again", at.branch));
             }
             // A token that is missing fails before anything is pushed.
-            let mut client = connect.0()?;
+            let mut client = connect.0(&at.repository.host)?;
             if !now.pushed {
                 sent.push_head(&at)?;
             }

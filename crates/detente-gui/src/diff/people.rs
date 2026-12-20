@@ -117,10 +117,10 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let what = change.what();
         let sent = cx.background_spawn(async move {
-            let mut client = connect.0()?;
+            let mut client = connect.client()?;
             match change {
                 PeopleChange::Label { id: label, add } => client.set_labels(&id, &[label], add),
                 PeopleChange::Assignee { id: user, add } => client.set_assignees(&id, &[user], add),

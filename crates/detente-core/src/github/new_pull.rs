@@ -197,6 +197,7 @@ impl Client {
              pullRequests(headRefName: $branch, states: OPEN, first: 20) { \
                nodes { number headRepositoryOwner { login } } } } }";
         let repository = &head.repository;
+        self.owns(repository)?;
         let variables = json!({ "owner": repository.owner, "name": repository.name,
             "branch": head.branch });
         let data = self.graphql(query, variables)?;

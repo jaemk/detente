@@ -13,7 +13,7 @@ use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Hsla, Task, Window, div, prelude::*, px};
 
-use super::{DiffView, GitHub, Item};
+use super::{DiffView, Item, Writer};
 use crate::activity::{Did, UserDid};
 
 const OWN_PULL: &str = "GitHub does not take this on your own pull request";
@@ -115,12 +115,12 @@ fn insert_suggestion(
 /// Runs `send` in pending review `review` of pull request `pull`, starting one when `None`,
 /// with the review's id (once there is one) beside the result.
 pub(super) fn send_in_review<T>(
-    connect: GitHub,
+    connect: Writer,
     pull: &str,
     review: Option<String>,
     send: impl FnOnce(&mut Client, &str) -> Result<T, String>,
 ) -> (Option<String>, Result<T, String>) {
-    let mut client = match connect.0() {
+    let mut client = match connect.client() {
         Ok(client) => client,
         Err(error) => return (review, Err(error)),
     };
@@ -420,14 +420,17 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent = cx.background_spawn(async move {
             if in_review {
                 send_in_review(connect, &pull, review, |client, review| {
                     client.add_thread(review, &new)
                 })
             } else {
-                (None, connect.0().and_then(|mut c| c.comment(&pull, &new)))
+                (
+                    None,
+                    connect.client().and_then(|mut c| c.comment(&pull, &new)),
+                )
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -512,7 +515,7 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent = cx.background_spawn(async move {
             send_in_review(connect, &pull, review, |client, review| {
                 let results: Vec<_> = new.iter().map(|n| client.add_thread(review, n)).collect();
@@ -666,7 +669,7 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent = cx.background_spawn(async move {
             send_in_review(connect, &pull, review, |client, review| {
                 client.submit_review(review, event, &body)
@@ -721,8 +724,8 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
-        let sent = cx.background_spawn(async move { connect.0()?.discard_review(&review) });
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
+        let sent = cx.background_spawn(async move { connect.client()?.discard_review(&review) });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).

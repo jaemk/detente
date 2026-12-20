@@ -88,8 +88,7 @@ fn a_host_s_token_is_read_from_its_own_table() {
     let config =
         "[github.hosts.\"ghe.example.com\"]\ntoken = \"env\"\ntoken_env = \"DETENTE_GHE\"\n";
     let status = ["status", "--host", "ghe.example.com"];
-    // Without `--offline`: github.com is not asked about another host's token.
-    auth(&dir, config, &status)
+    auth(&dir, config, &[&status[..], &["--offline"]].concat())
         .env("DETENTE_GHE", "secret")
         .assert()
         .success()
@@ -104,6 +103,40 @@ fn a_host_s_token_is_read_from_its_own_table() {
         .assert()
         .code(1)
         .stderr("ghe.example.com is not in [github.hosts] in the settings\n");
+}
+
+#[test]
+fn a_repository_on_a_listed_host_takes_that_host_s_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "git@ghe.example.com:o/n.git"]);
+    let config = dir.path().join("config.toml");
+    let issues = |settings: &str| {
+        std::fs::write(&config, settings).unwrap();
+        let mut cmd = Command::cargo_bin("detente").unwrap();
+        cmd.arg("issues")
+            .current_dir(&repo)
+            .env("DETENTE_CONFIG", &config)
+            .env("GITHUB_TOKEN", "github.com's")
+            .env_remove("DETENTE_GHE")
+            .env("DBUS_SESSION_BUS_ADDRESS", dir.path().join("no-bus"));
+        cmd.assert().code(2)
+    };
+    issues("[github.hosts.\"ghe.example.com\"]\ntoken = \"env\"\ntoken_env = \"DETENTE_GHE\"\n")
+        .stderr("error: no GitHub token in DETENTE_GHE\n");
+    // A host the settings do not list is not GitHub's.
+    issues("").stderr(contains("has no github.com remote"));
 }
 
 #[test]

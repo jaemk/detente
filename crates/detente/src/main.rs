@@ -117,7 +117,7 @@ enum Command {
     /// V`. Without a pull request, prints the open ones that ask for your review and your own.
     /// Exits 2 when it can't be read or shown.
     Review {
-        /// `N` or `#N` (of the repository's github.com remote, upstream first),
+        /// `N` or `#N` (of the repository's GitHub remote, upstream first),
         /// `OWNER/NAME#N`, or a URL.
         pull: Option<String>,
         /// Open in the window with this id.
@@ -127,7 +127,7 @@ enum Command {
         #[arg(long, requires = "pull")]
         new_window: bool,
     },
-    /// List the issues of the current repository's github.com remote (CLI-10, REVIEW-1).
+    /// List the issues of the current repository's GitHub remote (CLI-10, REVIEW-1).
     ///
     /// Prints `#N TITLE (AUTHOR) [LABEL]...` lines, most recently updated first (up to 100).
     /// Exits 2 when they can't be read.
@@ -254,7 +254,7 @@ enum Auth {
         #[arg(long)]
         offline: bool,
         /// The host whose token to say: github.com, or one listed in `[github.hosts]`. Only
-        /// github.com is asked whose it is.
+        /// that host is asked whose it is.
         #[arg(long, default_value = "github.com")]
         host: String,
     },
@@ -764,14 +764,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// Says who GitHub knows `token` as (ARCH-3); 1 when it refuses it. Not reaching GitHub says
+/// Says who `host` knows its `token` as (ARCH-3); 1 when it refuses it. Not reaching it says
 /// nothing about the token, so it is not a failure.
-fn confirm(token: &str) -> ExitCode {
+fn confirm(host: &str, token: &str) -> ExitCode {
     use detente_core::github::{self, Unconfirmed};
 
-    match github::viewer_login(token) {
+    let name = match host.eq_ignore_ascii_case(github::GITHUB) {
+        true => "GitHub",
+        false => host,
+    };
+    match github::viewer_login(host, token) {
         Ok(login) => {
-            println!("GitHub accepts it, as {login}");
+            println!("{name} accepts it, as {login}");
             ExitCode::SUCCESS
         }
         Err(Unconfirmed::Refused(why)) => {
@@ -779,7 +783,7 @@ fn confirm(token: &str) -> ExitCode {
             ExitCode::from(1)
         }
         Err(Unconfirmed::Unasked(why)) => {
-            println!("could not check it with GitHub: {why}");
+            println!("could not check it with {name}: {why}");
             ExitCode::SUCCESS
         }
     }
@@ -854,11 +858,11 @@ fn auth(action: Auth) -> ExitCode {
                         of(&host),
                         source(from, &host)
                     );
-                    // Another host's token is not sent to github.com.
-                    if offline || !host.eq_ignore_ascii_case(github::GITHUB) {
+                    // Each token is checked with its own host only.
+                    if offline {
                         ExitCode::SUCCESS
                     } else {
-                        confirm(&token)
+                        confirm(&host, &token)
                     }
                 }
                 Err(error) => {
@@ -1159,8 +1163,8 @@ fn review(arg: &str, target: Target) -> ExitCode {
         eprintln!("error: {arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)");
         return ExitCode::from(2);
     }
-    let loaded = github::token()
-        .map(|token| github::Client::new(github::http(token)))
+    let loaded = github::pull_host(&cwd, arg)
+        .and_then(|host| github::Connection::new().client(&host))
         .and_then(|mut client| github::load(&cwd, arg, &mut client));
     let loaded = match loaded {
         Ok(loaded) => loaded,
@@ -1207,8 +1211,8 @@ fn list_pulls() -> ExitCode {
     use detente_core::github;
 
     let cwd = std::env::current_dir().unwrap_or_default();
-    let listed = github::token()
-        .map(|token| github::Client::new(github::http(token)))
+    let listed = github::repo_host(&cwd)
+        .and_then(|host| github::Connection::new().client(&host))
         .and_then(|mut client| github::list(&cwd, &mut client));
     match listed {
         Ok((repository, mut lists)) => {
@@ -1230,8 +1234,8 @@ fn list_issues(query: &str, open: detente_core::github::Open) -> ExitCode {
     use detente_core::github::{self, Kind, Page};
 
     let cwd = std::env::current_dir().unwrap_or_default();
-    let listed = github::token()
-        .map(|token| github::Client::new(github::http(token)))
+    let listed = github::repo_host(&cwd)
+        .and_then(|host| github::Connection::new().client(&host))
         .and_then(|mut client| {
             github::search(
                 &cwd,

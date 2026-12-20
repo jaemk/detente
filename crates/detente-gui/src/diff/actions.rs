@@ -403,10 +403,10 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let deleting = delete.is_some();
         let sent = cx.background_spawn(async move {
-            let mut client = connect.0()?;
+            let mut client = connect.client()?;
             match action {
                 PullAction::Merge(method) => {
                     let message = (message.as_ref()).map(|m| (&*m.headline, &*m.body));
@@ -509,9 +509,10 @@ impl DiffView {
         let id = pull.id.clone();
         self.pr.sync_error = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (user, sent_user) = (user.to_owned(), user.to_owned());
-        let sent = cx.background_spawn(async move { connect.0()?.request_review(&id, &sent_user) });
+        let sent =
+            cx.background_spawn(async move { connect.client()?.request_review(&id, &sent_user) });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
