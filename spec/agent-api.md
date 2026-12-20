@@ -128,6 +128,9 @@ line range (as for `open`), or with `diff` set, a file in a diff (as for `open_d
 the line in the new version); steps are checked before the tour starts. The window shows the
 oldest open tour below any question: the step number, its place, its note, Agree and Dismiss
 toggles, a comment box, and Back and Next (Done on the last step); f9 and shift-f9 also move.
+The step number opens a list of the steps, each with its finding's title or its place and what
+the user made of it, and clicking one shows it. End tour, on every step, finishes the tour with
+what was judged so far.
 When that tour ends, the next open one's step is shown.
 The result is the status (`pending`, `done`, or `cancelled`), the current step, and each step's
 verdict and comment (`crates/detente-gui/tests/tours.rs`, `crates/detente-core/src/mcp.rs`).

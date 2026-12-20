@@ -1,12 +1,12 @@
 //! Tours an agent gives in a workspace window (AGENT-5): a side panel showing the oldest
 //! unfinished tour's current step, its Markdown note, the user's verdict and comment on it,
-//! and buttons to move between steps. Each step shows its file or diff in the window.
+//! the list of its steps, and buttons to move between them or end it. Each step shows its file or diff in the window.
 
 use detente_core::command::{Owner, Reaction, Severity, Step, Style, TourStatus, Triage, Verdict};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::text::TextView;
-use gpui::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
 
 use crate::workspace::Workspace;
@@ -18,6 +18,8 @@ pub struct Touring {
     pub steps: Vec<Step>,
     /// The index of the step shown.
     pub current: usize,
+    /// Whether the panel lists the steps.
+    listed: bool,
     /// The user's reaction to each step.
     pub reactions: Vec<Reaction>,
     pub status: TourStatus,
@@ -62,6 +64,7 @@ impl Workspace {
             reactions: vec![Reaction::default(); steps.len()],
             steps,
             current: 0,
+            listed: false,
             status: TourStatus::Pending,
             comment,
             marks: Vec::new(),
@@ -370,6 +373,57 @@ impl Workspace {
         }
     }
 
+    /// Opens or closes the open tour's list of steps.
+    fn list_steps(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Ok(tour) = self.pending_tour(id) {
+            tour.listed = !tour.listed;
+            cx.notify();
+        }
+    }
+
+    /// The tour's steps, each with its finding's title, else its place, and what the user made
+    /// of it. Clicking one shows it.
+    fn step_list(&self, tour: &Touring, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, shown) = (theme.muted_foreground, theme.accent);
+        let id = tour.id;
+        let rows = tour.steps.iter().enumerate().map(|(i, step)| {
+            let title = (tour.findings.get(i))
+                .and_then(|&finding| self.findings.iter().find(|f| f.id == finding))
+                .map_or_else(|| step.place.describe(), |f| f.finding.title.clone());
+            let reaction = &tour.reactions[i];
+            let judged = match reaction.verdict {
+                Some(Verdict::Agree) => Some("agreed"),
+                Some(Verdict::Dismiss) => Some("dismissed"),
+                None => reaction.comment.is_some().then_some("commented"),
+            };
+            h_flex()
+                .id(("tour-step", i))
+                .debug_selector(move || format!("tour-step-{i}"))
+                .justify_between()
+                .gap_2()
+                .px_1()
+                .text_sm()
+                .rounded_sm()
+                .cursor_pointer()
+                .when(i == tour.current, |row| row.bg(shown))
+                .hover(|row| row.bg(shown))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("{}. {title}", i + 1)),
+                )
+                .children(judged.map(|judged| div().flex_none().text_color(muted).child(judged)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Err(error) = this.go_to_step(id, i, window, cx) {
+                        this.tell(error, cx);
+                    }
+                }))
+        });
+        v_flex().children(rows).into_any_element()
+    }
+
     /// The panel showing the open tour's current step, if a tour is under way.
     pub(crate) fn tour_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tour = self.open_tour()?;
@@ -413,6 +467,20 @@ impl Workspace {
         };
         let agree = judge("agree", "Agree", Verdict::Agree);
         let dismiss = judge("dismiss-step", "Dismiss", Verdict::Dismiss);
+        let list = tour.listed.then(|| self.step_list(tour, cx));
+        // Done and End tour both finish it with what was judged so far.
+        let finishes = |name: &'static str, label: &'static str| {
+            Button::new(name)
+                .label(label)
+                .debug_selector(move || name.into())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Err(error) = this.close_tour(id, true, window, cx) {
+                        this.tell(error, cx);
+                    }
+                }))
+        };
+        let done = finishes("done", "Done").primary();
+        let end = finishes("end-tour", "End tour").ghost();
         Some(
             v_flex()
                 .id("tour")
@@ -427,8 +495,18 @@ impl Workspace {
                         .text_sm()
                         .text_color(muted)
                         .child("Tour")
-                        .child(format!("step {} of {count}", at + 1)),
+                        .child(
+                            Button::new("tour-steps")
+                                .ghost()
+                                .small()
+                                .label(format!("Step {} of {count}", at + 1))
+                                .debug_selector(|| "tour-steps".into())
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.list_steps(id, cx)),
+                                ),
+                        ),
                 )
+                .children(list)
                 .child(div().text_xs().text_color(muted).child(place))
                 .child(crate::chrome::web_links(
                     TextView::markdown(("note", at), step.note.clone()),
@@ -457,15 +535,9 @@ impl Workspace {
                                 cx.listener(|this, _, window, cx| this.step_tour(1, window, cx)),
                             )
                         } else {
-                            Button::new("done")
-                                .primary()
-                                .label("Done")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Err(error) = this.close_tour(id, true, window, cx) {
-                                        this.tell(error, cx);
-                                    }
-                                }))
-                        }),
+                            done
+                        })
+                        .child(end),
                 )
                 .into_any_element(),
         )
