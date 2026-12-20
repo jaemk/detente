@@ -32,6 +32,11 @@
 # token_env = "GITHUB_TOKEN"
 # read_ahead = true    # false: pull requests asking for your review are read only when opened
 
+## A GitHub Enterprise host, with a token of its own: github.com's is never sent to it.
+# [github.hosts."ghe.example.com"]
+# token = "auto"       # "gh", "env" (which needs token_env), or "keychain"
+# token_env = "GHE_TOKEN"
+
 ## Language servers, started for a work tree when one of its files is shown. Each language
 ## uses its default server when it is installed: rust (rust-analyzer), go (gopls), python
 ## (pyright-langserver --stdio), typescript and javascript (typescript-language-server

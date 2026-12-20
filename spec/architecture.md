@@ -51,6 +51,12 @@ whose it is (`viewer_login`) and exits 1 when GitHub refuses it; `--offline` doe
 not reaching GitHub is not a failure (tests in `github.rs` and
 `crates/detente/tests/auth.rs`).
 
+A GitHub Enterprise host has a `[github.hosts."HOST"]` table with its own `token` and
+`token_env` (no variable by default), and `detente auth --host HOST`. Its token comes from
+`gh auth token --hostname HOST` (without `GH_TOKEN` and `GITHUB_TOKEN` in gh's environment),
+the keychain entry of that host, or its variable, never from github.com's sources; a host
+without a table has no token.
+
 ## ARCH-4 Code intelligence
 
 - Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Outlines from them

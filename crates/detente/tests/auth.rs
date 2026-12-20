@@ -83,6 +83,30 @@ fn a_broken_settings_file_is_said_before_reaching_github() {
 }
 
 #[test]
+fn a_host_s_token_is_read_from_its_own_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let config =
+        "[github.hosts.\"ghe.example.com\"]\ntoken = \"env\"\ntoken_env = \"DETENTE_GHE\"\n";
+    let status = ["status", "--host", "ghe.example.com"];
+    // Without `--offline`: github.com is not asked about another host's token.
+    auth(&dir, config, &status)
+        .env("DETENTE_GHE", "secret")
+        .assert()
+        .success()
+        .stdout("the GitHub token for ghe.example.com comes from DETENTE_GHE\n");
+    auth(&dir, config, &status)
+        .env("GITHUB_TOKEN", "secret")
+        .assert()
+        .code(1)
+        .stderr("no GitHub token in DETENTE_GHE\n");
+    auth(&dir, "", &status)
+        .env("GITHUB_TOKEN", "secret")
+        .assert()
+        .code(1)
+        .stderr("ghe.example.com is not in [github.hosts] in the settings\n");
+}
+
+#[test]
 fn an_empty_token_is_not_stored() {
     let dir = tempfile::tempdir().unwrap();
     auth(&dir, "", &["set-token"])

@@ -44,7 +44,7 @@ Waits for you to answer a question, finish a tour, or decide on a proposed patch
 
 ## `detente auth (set-token | clear-token | status)`
 
-Stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from.
+Stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from. `--host HOST` is for the token of a host listed in `[github.hosts]`; only github.com is asked whose a token is.
 
 ## `detente config [show | edit | path | socket | keys]`
 

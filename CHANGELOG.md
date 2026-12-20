@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `github::from_gh`, `keychain_token`, `store_token`, and `delete_token` take the host.
 - `Repository` has a `host`, `github.com` for every repository read so far; build one with
   `Repository::new`.
 - `detente_core::github::NewThread::line` and `detente_core::command::ReviewComment::lines` are `Option`, `None` for a comment on a whole file. An accepted finding without lines becomes such a comment, and `add_review_comments` takes a comment without `start_line`.
@@ -29,6 +30,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `[github.hosts."HOST"]` in the settings and `detente auth --host HOST` name a token for a
+  GitHub Enterprise host, apart from github.com's. `find_token` takes the host, and
+  `token_for`, `token_setting` are new.
 - Re-run failed over a pull request's checks starts the failed jobs of their GitHub Actions runs
   again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`, `Check::run`). The token needs
   write access to Actions.

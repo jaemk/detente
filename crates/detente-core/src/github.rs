@@ -799,21 +799,31 @@ fn named_pull(dir: &std::path::Path, arg: &str) -> Result<(Repo, String, Reposit
     Ok((repo, source, repository, named.number))
 }
 
-/// The user's GitHub token, from where the settings file's `[github]` table says (ARCH-3). A
-/// settings file that can't be read is an error, not the default source: it may name another.
+/// The user's token for github.com: [`token_for`] it.
 pub fn token() -> Result<String, String> {
+    token_for(GITHUB)
+}
+
+/// The user's GitHub token for `host`, from where the settings file's `[github]` table says
+/// (ARCH-3). A settings file that can't be read is an error, not the default source: it may
+/// name another.
+pub fn token_for(host: &str) -> Result<String, String> {
     let settings = match crate::settings::path() {
         Some(path) => crate::settings::Settings::load(&path)
             .map_err(|e| format!("the settings cannot be read (see `detente config path`): {e}"))?,
         None => crate::settings::Settings::default(),
     };
-    find_token(&settings.github, from_gh, env, keychain_token).map(|(token, _)| token)
+    find_token(&settings.github, host, from_gh, env, keychain_token).map(|(token, _)| token)
 }
 
-/// The token from `gh auth token`, if it gives one.
-pub fn from_gh() -> Option<String> {
-    std::process::Command::new("gh")
-        .args(["auth", "token", "--hostname", "github.com"])
+/// The token from `gh auth token` for `host`, if it gives one.
+pub fn from_gh(host: &str) -> Option<String> {
+    let mut gh = std::process::Command::new("gh");
+    // gh gives these for some hosts besides github.com (`*.ghe.com`).
+    if !host.eq_ignore_ascii_case(GITHUB) {
+        gh.env_remove("GH_TOKEN").env_remove("GITHUB_TOKEN");
+    }
+    gh.args(["auth", "token", "--hostname", host])
         .stdin(std::process::Stdio::null())
         .output()
         .ok()
@@ -826,73 +836,100 @@ pub fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
-/// The GitHub token from where `github` says, reading `gh auth token` with `gh`, an
-/// environment variable with `env`, and the keychain with `keychain`; with where it came
-/// from. [`TokenSource::Auto`] tries the keychain, then `gh`, then the environment. Blank
-/// tokens are none.
+/// Where the settings say `host`'s token comes from, and the environment variable it is read
+/// from, if one is named. A host that is neither github.com nor listed has none.
+pub fn token_setting<'a>(
+    github: &'a crate::settings::GitHub,
+    host: &str,
+) -> Result<(TokenSource, Option<&'a str>), String> {
+    if host.eq_ignore_ascii_case(GITHUB) {
+        return Ok((github.token, Some(&github.token_env)));
+    }
+    (github.hosts.iter())
+        .find(|(name, _)| name.eq_ignore_ascii_case(host))
+        .map(|(_, host)| (host.token, host.token_env.as_deref()))
+        .ok_or_else(|| format!("{host} is not in [github.hosts] in the settings"))
+}
+
+/// The token for `host` from where `github` says, reading `gh auth token` with `gh`, an
+/// environment variable with `env`, and the keychain with `keychain`, the first and last by
+/// host; with where it came from. [`TokenSource::Auto`] tries the keychain, then `gh`, then
+/// the environment. Blank tokens are none.
 pub fn find_token(
     github: &crate::settings::GitHub,
-    gh: impl FnOnce() -> Option<String>,
+    host: &str,
+    gh: impl FnOnce(&str) -> Option<String>,
     env: impl FnOnce(&str) -> Option<String>,
-    keychain: impl FnOnce() -> Result<Option<String>, String>,
+    keychain: impl FnOnce(&str) -> Result<Option<String>, String>,
 ) -> Result<(String, TokenSource), String> {
     let found =
         |token: Option<String>| token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
-    let name = &github.token_env;
-    match github.token {
-        TokenSource::Gh => found(gh())
+    let (source, name) = token_setting(github, host)?;
+    // How the commands name a host other than github.com.
+    let other = !host.eq_ignore_ascii_case(GITHUB);
+    let (login, set) = match other {
+        true => (format!(" --hostname {host}"), format!(" --host {host}")),
+        false => Default::default(),
+    };
+    match source {
+        TokenSource::Gh => found(gh(host))
             .map(|t| (t, TokenSource::Gh))
-            .ok_or_else(|| "no GitHub token from `gh auth token`: run `gh auth login`".into()),
-        TokenSource::Env => found(env(name))
+            .ok_or_else(|| {
+                format!("no GitHub token from `gh auth token{login}`: run `gh auth login{login}`")
+            }),
+        TokenSource::Env => found(name.and_then(env))
             .map(|t| (t, TokenSource::Env))
-            .ok_or_else(|| format!("no GitHub token in {name}")),
-        TokenSource::Keychain => found(keychain()?)
+            .ok_or_else(|| format!("no GitHub token in {}", name.unwrap_or("token_env"))),
+        TokenSource::Keychain => found(keychain(host)?)
             .map(|t| (t, TokenSource::Keychain))
-            .ok_or_else(|| "no GitHub token in the keychain: run `detente auth set-token`".into()),
+            .ok_or_else(|| {
+                format!("no GitHub token in the keychain: run `detente auth set-token{set}`")
+            }),
         TokenSource::Auto => {
             // A keychain that cannot be read is no token here.
-            if let Some(token) = found(keychain().ok().flatten()) {
+            if let Some(token) = found(keychain(host).ok().flatten()) {
                 return Ok((token, TokenSource::Keychain));
             }
-            if let Some(token) = found(gh()) {
+            if let Some(token) = found(gh(host)) {
                 return Ok((token, TokenSource::Gh));
             }
-            if let Some(token) = found(env(name)) {
+            if let Some(token) = found(name.and_then(env)) {
                 return Ok((token, TokenSource::Env));
             }
+            let named = name.map_or(String::new(), |name| format!(" set {name},"));
             Err(format!(
-                "no GitHub token: run `gh auth login`, set {name}, or run `detente auth \
-                 set-token`"
+                "no GitHub token: run `gh auth login{login}`,{named} or run `detente auth \
+                 set-token{set}`"
             ))
         }
     }
 }
 
-/// The keychain entry the token is stored in.
-fn keychain_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("detente", "github.com")
+/// The keychain entry `host`'s token is stored in.
+fn keychain_entry(host: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("detente", &host.to_ascii_lowercase())
         .map_err(|e| format!("the keychain cannot be used: {e}"))
 }
 
-/// The token stored in the system keychain, if there is one.
-pub fn keychain_token() -> Result<Option<String>, String> {
-    match keychain_entry()?.get_password() {
+/// The token for `host` stored in the system keychain, if there is one.
+pub fn keychain_token(host: &str) -> Result<Option<String>, String> {
+    match keychain_entry(host)?.get_password() {
         Ok(token) => Ok(Some(token)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(format!("the keychain cannot be read: {e}")),
     }
 }
 
-/// Stores `token` in the system keychain, in place of any stored before.
-pub fn store_token(token: &str) -> Result<(), String> {
-    keychain_entry()?
+/// Stores `host`'s `token` in the system keychain, in place of any stored before.
+pub fn store_token(host: &str, token: &str) -> Result<(), String> {
+    keychain_entry(host)?
         .set_password(token.trim())
         .map_err(|e| format!("the keychain cannot be written: {e}"))
 }
 
-/// Removes the token from the system keychain. Returns whether there was one.
-pub fn delete_token() -> Result<bool, String> {
-    match keychain_entry()?.delete_credential() {
+/// Removes `host`'s token from the system keychain. Returns whether there was one.
+pub fn delete_token(host: &str) -> Result<bool, String> {
+    match keychain_entry(host)?.delete_credential() {
         Ok(()) => Ok(true),
         Err(keyring::Error::NoEntry) => Ok(false),
         Err(e) => Err(format!("the keychain cannot be written: {e}")),
@@ -3139,9 +3176,10 @@ mod tests {
                     keychain: Result<Option<String>, String>| {
             find_token(
                 github,
-                || gh,
+                GITHUB,
+                |_| gh,
                 |name| var.filter(|(n, _)| *n == name).map(|(_, v)| v.to_owned()),
-                || keychain,
+                |_| keychain,
             )
         };
         let all = |g: crate::settings::GitHub| {
@@ -3216,6 +3254,47 @@ mod tests {
             ),
             Err("no GitHub token from `gh auth token`: run `gh auth login`".into())
         );
+    }
+
+    #[test]
+    fn another_host_s_token_is_never_github_com_s() {
+        let mut github = crate::settings::GitHub::default();
+        github
+            .hosts
+            .insert("ghe.example.com".into(), Default::default());
+        // github.com's variable is set, and only github.com's login and entry have a token.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let find = |host: &str| {
+            let on = |source: &str, at: &str| {
+                asked.borrow_mut().push(format!("{source} {at}"));
+                (at == GITHUB).then(|| "github.com's".to_owned())
+            };
+            find_token(
+                &github,
+                host,
+                |at| on("gh", at),
+                |_| Some("github.com's".into()),
+                |at| Ok(on("keychain", at)),
+            )
+        };
+        assert_eq!(
+            find("GHE.example.com"),
+            Err(
+                "no GitHub token: run `gh auth login --hostname GHE.example.com`, or run \
+                 `detente auth set-token --host GHE.example.com`"
+                    .into()
+            )
+        );
+        assert_eq!(
+            *asked.borrow(),
+            ["keychain GHE.example.com", "gh GHE.example.com"]
+        );
+        asked.borrow_mut().clear();
+        assert_eq!(
+            find("other.example.com"),
+            Err("other.example.com is not in [github.hosts] in the settings".into())
+        );
+        assert!(asked.borrow().is_empty(), "nothing is read for it");
     }
 
     fn repository() -> Repository {
