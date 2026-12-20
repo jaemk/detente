@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use detente_core::command::{self, Direction, Layout, Lines, Owner, Style, ViewInfo};
+use detente_core::command::{self, Answer, Direction, Layout, Lines, Owner, Style, ViewInfo};
 use detente_core::git::Repo;
 use detente_core::github::PullRequest;
 use detente_core::navigate::Location;
@@ -22,6 +22,7 @@ use crate::code::CodeView;
 use crate::conflicts::ConflictView;
 use crate::diff::DiffView;
 use crate::findings::Found;
+use crate::guard::Loss;
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
@@ -741,13 +742,71 @@ impl Workspace {
         )
     }
 
-    /// Whether any tab has unsaved edits, or an issue a comment not posted.
+    /// Whether closing the window would lose work ([`Workspace::loss`]).
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
-        self.panes()
-            .iter()
-            .any(|p| p.tabs.iter().any(|t| t.view.modified(cx)))
-            || self.has_unposted(cx)
-            || self.new_pulls.values().any(|form| form.written(cx))
+        self.loss(cx).any()
+    }
+
+    /// What closing the window would lose: unsaved files; text not sent to GitHub or written
+    /// for the agent; and conflict choices not written.
+    pub fn loss(&self, cx: &gpui::App) -> Loss {
+        let code = |view: &View| view.code().is_some();
+        let lost = self
+            .tabs()
+            .filter(|t| t.view.modified(cx))
+            .map(|t| code(&t.view))
+            .collect::<Vec<bool>>();
+        Loss {
+            files: lost.contains(&true),
+            text: lost.contains(&false)
+                || self.has_unposted(cx)
+                || self.new_pulls.values().any(|form| form.written(cx))
+                || self.has_unsent_to_agent(cx),
+        }
+    }
+
+    /// Whether something written for the agent has not reached it: a message being written,
+    /// one not read while a session is there to read it, an edit of a proposed patch, or a
+    /// typed answer.
+    fn has_unsent_to_agent(&self, cx: &gpui::App) -> bool {
+        let typed = |text: &gpui::Entity<gpui::component::input::TextareaState>| {
+            !text.read(cx).value().trim().is_empty()
+        };
+        (self.session.is_some() && !self.messages.is_empty())
+            || self.composing.as_ref().is_some_and(|c| typed(&c.note))
+            || self.proposals.iter().any(|p| p.has_unsaved_edit(cx))
+            || self
+                .questions
+                .iter()
+                .any(|q| q.answer == Answer::Pending && q.text.as_ref().is_some_and(typed))
+    }
+
+    /// Writes every file with unsaved edits, as [`CodeView::save_all`] does in each view, and
+    /// says in the notice bar why the first one refused was.
+    pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let views: Vec<_> = self.tabs().filter_map(|t| t.view.code().cloned()).collect();
+        self.save_views(&views, window, cx)
+    }
+
+    fn save_views(
+        &mut self,
+        views: &[gpui::Entity<CodeView>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut refused = None;
+        for view in views {
+            if let Err(error) = view.update(cx, |view, cx| view.save_all(window, cx)) {
+                refused.get_or_insert(error);
+            }
+        }
+        match refused {
+            Some(refused) => {
+                self.tell(&refused, cx);
+                Err(refused)
+            }
+            None => Ok(()),
+        }
     }
 
     /// The panes, depth first.
@@ -2399,7 +2458,20 @@ impl Workspace {
         }
         if !kept.is_empty() {
             let this = cx.entity().downgrade();
-            crate::guard::confirm_discard(window, cx, move |window, cx| {
+            let code: Vec<_> = self
+                .tabs()
+                .filter(|t| kept.contains(&t.id))
+                .filter_map(|t| t.view.code().cloned())
+                .collect();
+            let text = kept.len() > code.len();
+            let save = (!code.is_empty()).then(|| {
+                let this = this.clone();
+                Box::new(move |window: &mut Window, cx: &mut gpui::App| {
+                    this.update(cx, |this, cx| this.save_views(&code, window, cx))
+                        .unwrap_or(Ok(()))
+                }) as crate::guard::Save
+            });
+            crate::guard::confirm_discard(window, cx, save, text, move |window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     for id in kept {
                         if let Err(error) = this.close_view(id, true, window, cx) {

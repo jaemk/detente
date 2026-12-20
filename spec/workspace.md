@@ -30,6 +30,12 @@ They are kept in `layout.json` beside `recent.json` (REVIEW-1), written half a s
 last change (`detente_gui::layout`, `detente_core::recent::Layout`). Without the file, windows
 open at 1400x860, centered (`crates/detente-gui/tests/workspace.rs`).
 
+A window asks before it closes, or the app quits, over work that would be lost: unsaved files
+(NAVIGA-9), text written for GitHub and not sent, conflict choices not written, and what was
+written for the agent: a message being written, one not read while a session holds the window,
+an edit of a proposed patch, and a typed answer (`Workspace::loss`). Cancel in a proposal's edit
+box asks before it drops an edit.
+
 ## WORKSP-2 Panes and tabs
 
 A window is a tree of splits, horizontal or vertical, with resizable dividers. Each leaf is a

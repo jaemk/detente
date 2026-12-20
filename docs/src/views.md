@@ -29,7 +29,7 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 - **Open in GitHub**: `cmd-ctrl-b` on macOS, `ctrl-shift-b` elsewhere, the right-click menu, or Go > Open in GitHub opens the selected lines (the cursor's when nothing is selected) on GitHub, at the shown revision's commit, or `HEAD`'s for the work tree, so edits since then can move the lines. In a diff it opens the new version's lines, or the old version's when only removed lines are selected. The repository is the first `github.com` remote, `upstream` then `origin`; a bar says so when no branch there has the commit, since GitHub then may not have it.
 - **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5.
 - **Wrapping**: lines are soft wrapped, except in a file over 5,000 lines or 1 MiB, which opens unwrapped so it shows at once. `alt-z` (View > Wrap Lines) wraps the shown file or stops wrapping it.
-- **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace (`ctrl-h`, `cmd-alt-f` on macOS). `secondary-s` saves. Other revisions are read-only. Unsaved edits are kept while you navigate to other files.
+- **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace (`ctrl-h`, `cmd-alt-f` on macOS). `secondary-s` saves. Other revisions are read-only. Unsaved edits are kept while you navigate to other files. Closing a tab or window with unsaved files offers Save, Discard, or Cancel; Save writes each of them, except one changed on disk since it was read.
 - **Images**: png, jpg, gif, webp, bmp, tiff, and ico files up to 20 MB are drawn in their tab, fitted to the view, with their size in pixels and bytes. An SVG file opens as text; Show Image draws it.
 - **Files not shown**: another file that is binary, not UTF-8, or cannot be read says so in its tab, with its size and buttons to open it on GitHub or show it in the file tree. It is not written, and it is shown once it reads as text.
 
@@ -99,7 +99,7 @@ Typing the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`,
 | Move tab to next or previous pane | `secondary-k shift-right`, `secondary-k shift-left` |
 | New window | `secondary-shift-n` |
 
-Drag a tab onto another tab to put it before that one, or onto a pane to put it last. A middle click closes a tab, and a right-click offers Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree. Closing a tab with unsaved edits, or text written for GitHub and not sent, asks whether to discard them. Hovering one shows its full path and revision, and tabs of files with the same name show their directories.
+Drag a tab onto another tab to put it before that one, or onto a pane to put it last. A middle click closes a tab, and a right-click offers Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree. Closing a tab with unsaved edits offers to save or discard them, and one with text written for GitHub and not sent asks whether to discard it. A window also asks about what was written for the agent and has not reached it. Hovering one shows its full path and revision, and tabs of files with the same name show their directories.
 
 ## File tree
 

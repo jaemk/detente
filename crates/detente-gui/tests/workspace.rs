@@ -3960,3 +3960,162 @@ fn images_are_drawn_in_place_of_the_editor(cx: &mut TestAppContext) {
     assert!(drawn);
     assert!(run(vcx, Target::Focused, open(d, "none.png", None, None)).is_err());
 }
+
+#[gpui::test]
+fn closing_offers_to_save_the_shown_file_and_those_left_behind(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+    // a.rs is left unsaved behind b.rs, in one view.
+    vcx.simulate_input("x");
+    let view = vcx.update(|_, cx| ws.read(cx).tabs().next().unwrap().view.code().cloned());
+    let view = view.unwrap();
+    vcx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let to = detente_core::navigate::Location {
+                path: "b.rs".into(),
+                line: 0,
+                column: 0,
+            };
+            view.navigate(to, window, cx)
+        })
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("y");
+
+    // A file changed on disk since it was edited keeps the window open, however often asked.
+    std::fs::write(d.join("a.rs"), "theirs\n").unwrap();
+    for _ in 0..2 {
+        assert!(!vcx.simulate_close());
+        vcx.simulate_prompt_answer("Save");
+        vcx.run_until_parked();
+        assert_eq!(vcx.read(|cx| cx.windows().len()), 1);
+        assert_eq!(read("a.rs"), "theirs\n", "not written over");
+    }
+    assert_eq!(read("b.rs"), "yb\n", "the other file is saved");
+    let notice = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(
+        notice.as_deref(),
+        Some("could not save a.rs: changed on disk")
+    );
+
+    std::fs::write(d.join("a.rs"), "one\ntwo\nthree\nfour\n").unwrap();
+    vcx.simulate_input("z");
+    assert!(!vcx.simulate_close());
+    vcx.simulate_prompt_answer("Save");
+    vcx.run_until_parked();
+    assert_eq!(read("a.rs"), "xone\ntwo\nthree\nfour\n");
+    assert_eq!(read("b.rs"), "yzb\n");
+    assert_eq!(vcx.read(|cx| cx.windows().len()), 0);
+}
+
+#[gpui::test]
+fn closing_an_edited_tab_offers_to_save_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    vcx.simulate_input("x");
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Save");
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| ws.read(cx).tabs().count()), 0);
+    let saved = std::fs::read_to_string(dir.path().join("b.rs")).unwrap();
+    assert_eq!(saved, "xb\n");
+}
+
+#[gpui::test]
+fn closing_counts_what_was_written_for_the_agent(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let patch = "\
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1 +1 @@
+-b
++B
+";
+    run(
+        cx,
+        Target::Focused,
+        Command::ProposePatch {
+            repo: dir.path().to_path_buf(),
+            patch: patch.into(),
+            title: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    let lost = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).has_unsaved(cx));
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let at = vcx.debug_bounds(selector).unwrap().center();
+        vcx.simulate_click(at, gpui::Modifiers::default());
+        vcx.run_until_parked();
+    };
+    let editing =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).proposals[0].editor.is_some());
+
+    // An edited patch: Cancel asks first.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_proposal(1, true, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(!lost(vcx), "the patch as proposed");
+    vcx.simulate_input("!");
+    assert!(lost(vcx));
+    click(vcx, "cancel-patch-edit");
+    assert!(editing(vcx), "asked first");
+    click(vcx, "confirm-cancel-patch-edit");
+    assert!(!editing(vcx));
+    assert!(!lost(vcx));
+
+    // A message being written.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+    vcx.run_until_parked();
+    assert!(!lost(vcx), "an empty note");
+    vcx.simulate_input("look here");
+    assert!(lost(vcx));
+    // Sent, it counts only while a session is there to read it.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)))
+        .unwrap();
+    assert!(!lost(vcx), "nobody to read it");
+    let claim = Request {
+        id: 1,
+        target: Target::Window(1),
+        session: Some("a".into()),
+        named: false,
+        command: Command::GetVisible,
+    };
+    // Run from outside the window, which the claim updates.
+    cx.update(|cx| instance::execute_on(1, claim, cx)).unwrap();
+    assert!(lost(vcx), "a session has not read it");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.take_messages(cx)));
+    assert!(!lost(vcx));
+
+    // A typed answer.
+    let question = detente_core::command::Question {
+        text: "why?".into(),
+        options: Vec::new(),
+        multiple: false,
+        free_text: true,
+    };
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.ask(question, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(!lost(vcx), "nothing typed");
+    vcx.simulate_input("because");
+    assert!(lost(vcx));
+}

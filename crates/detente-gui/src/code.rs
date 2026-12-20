@@ -373,6 +373,13 @@ impl LineDecorationProvider for Bands {
     }
 }
 
+/// Why a file was not written.
+enum SaveError {
+    /// It was changed on disk since it was read, to this.
+    ChangedOnDisk(Vec<u8>),
+    Write(std::io::Error),
+}
+
 /// The width of the gutter strip highlights are marked in, wide enough for a label.
 const GUTTER_WIDTH: f32 = 18.;
 /// The space between the line numbers and the fold icons, gpui-component's default, set so
@@ -2552,42 +2559,113 @@ impl CodeView {
             self.status = "only the work tree can be saved".into();
             return;
         }
+        let overwrite = self.overwrite.clone();
+        match self.save_shown(overwrite.as_deref(), window, cx) {
+            Ok(path) => self.status = format!("saved {}", path.display()),
+            Err(SaveError::ChangedOnDisk(disk)) => {
+                self.overwrite = Some(disk);
+                self.status = "changed on disk; save again to overwrite it".into();
+            }
+            Err(SaveError::Write(error)) => self.status = format!("could not save: {error}"),
+        }
+    }
+
+    /// Writes every file with unsaved edits: the shown one and those navigated away from,
+    /// refusing those changed on disk, which only [`CodeView::save`] overwrites. A file
+    /// written is no longer unsaved. Returns the first refusal, after trying them all.
+    pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let mut refused = None;
+        let mut refuse = |path: &Path, error: SaveError| {
+            let why = match error {
+                SaveError::ChangedOnDisk(_) => "changed on disk".to_string(),
+                SaveError::Write(error) => error.to_string(),
+            };
+            refused.get_or_insert(format!("could not save {}: {why}", path.display()));
+        };
+        if self.modified(cx)
+            && let Err(error) = self.save_shown(None, window, cx)
+        {
+            refuse(&self.shown.borrow(), error);
+        }
+        let mut away: Vec<PathBuf> = self.unsaved.keys().cloned().collect();
+        away.sort();
+        for path in away {
+            let Some((saved, edited)) = self.unsaved.get(&path) else {
+                continue;
+            };
+            let text = keep_crlf(saved, edited.clone());
+            match self.write_file(&path, saved, &text, None, cx) {
+                Ok(()) => {
+                    self.unsaved.remove(&path);
+                }
+                Err(error) => refuse(&path, error),
+            }
+        }
+        cx.notify();
+        match refused {
+            Some(refused) => {
+                self.status = refused.clone();
+                Err(refused)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Writes the editor's text to the shown file, and returns its path. `overwrite` is as
+    /// in [`CodeView::write_file`].
+    fn save_shown(
+        &mut self,
+        overwrite: Option<&[u8]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<PathBuf, SaveError> {
         let typed = self.editor.read(cx).text().to_string();
         let text = keep_crlf(&self.saved, typed.clone());
         let path = self.shown.borrow().clone();
-        let file = self.repo.root().join(&path);
+        let saved = self.saved.clone();
+        self.write_file(&path, &saved, &text, overwrite, cx)?;
+        self.overwrite = None;
+        if crate::lsp::running(self.repo.root(), &path, cx).is_some() {
+            self.lsp_synced = true;
+        }
+        if text != typed {
+            self.end_lines_with_crlf(&typed, window, cx);
+        }
+        self.saved = text;
+        Ok(path)
+    }
+
+    /// Writes `text` over work tree file `path`, which was read as `saved`. A file changed on
+    /// disk since is refused, unless what is there is `overwrite`, already refused once.
+    fn write_file(
+        &self,
+        path: &Path,
+        saved: &str,
+        text: &str,
+        overwrite: Option<&[u8]>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SaveError> {
+        let file = self.repo.root().join(path);
         if let Ok(disk) = std::fs::read(&file)
-            && disk != self.saved.as_bytes()
+            && disk != saved.as_bytes()
             && disk != text.as_bytes()
-            && self.overwrite.as_ref() != Some(&disk)
+            && overwrite != Some(disk.as_slice())
         {
-            self.overwrite = Some(disk);
-            self.status = "changed on disk; save again to overwrite it".into();
-            return;
+            return Err(SaveError::ChangedOnDisk(disk));
         }
-        match std::fs::write(&file, &text) {
-            Ok(()) => {
-                self.overwrite = None;
-                // The server checks the saved file (NAVIGA-10).
-                if let Some(client) = crate::lsp::running(self.repo.root(), &path, cx) {
-                    self.lsp_synced = true;
-                    let (text, path) = (text.clone(), path.clone());
-                    cx.background_spawn(async move {
-                        let saved = client.sync(&path, &text).and_then(|()| client.saved(&path));
-                        if let Err(error) = saved {
-                            log::debug!("language server: {error}");
-                        }
-                    })
-                    .detach();
+        std::fs::write(&file, text).map_err(SaveError::Write)?;
+        // The server checks the saved file (NAVIGA-10).
+        if let Some(client) = crate::lsp::running(self.repo.root(), path, cx) {
+            let (text, path) = (text.to_string(), path.to_path_buf());
+            cx.background_spawn(async move {
+                let saved = client.sync(&path, &text).and_then(|()| client.saved(&path));
+                if let Err(error) = saved {
+                    log::debug!("language server: {error}");
                 }
-                if text != typed {
-                    self.end_lines_with_crlf(&typed, window, cx);
-                }
-                self.saved = text;
-                self.status = format!("saved {}", path.display());
-            }
-            Err(error) => self.status = format!("could not save: {error}"),
+            })
+            .detach();
         }
+        Ok(())
     }
 
     /// Gives each lone `\n` of the editor's text, `typed`, its `\r`, as [`keep_crlf`] wrote the
@@ -3653,10 +3731,22 @@ pub fn open_choices(
             code.choose(choices, window, cx);
         }
         let this = cx.entity().downgrade();
-        crate::guard::watch(window, cx, move |cx| {
-            this.read_with(cx, |code, cx| code.has_unsaved(cx))
-                .unwrap_or(false)
-        });
+        let saving = this.clone();
+        crate::guard::watch(
+            window,
+            cx,
+            move |cx| crate::guard::Loss {
+                files: this
+                    .read_with(cx, |code, cx| code.has_unsaved(cx))
+                    .unwrap_or(false),
+                text: false,
+            },
+            move |window, cx| {
+                saving
+                    .update(cx, |code, cx| code.save_all(window, cx))
+                    .unwrap_or(Ok(()))
+            },
+        );
         code
     })
 }
