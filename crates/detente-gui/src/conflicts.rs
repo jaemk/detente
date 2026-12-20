@@ -11,7 +11,7 @@ use detente_core::resolution::{Choice, Cursor, Region, Session, State};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::{HighlightTheme, SyntaxHighlighter};
-use gpui::component::input::Escape;
+use gpui::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use std::ops::Range;
 use std::sync::Arc;
@@ -364,6 +364,8 @@ pub struct ConflictView {
     changes: HashMap<(usize, usize), SideChanges>,
     /// Whether a step is running.
     pub busy: bool,
+    /// The message of the commit continuing makes, shown to edit before the step runs.
+    pub message: Option<Entity<TextareaState>>,
     /// The repository's index file, checked for changes made outside the view (CONFLI-1).
     index: Option<std::path::PathBuf>,
     /// The index file's size and time when last checked.
@@ -410,6 +412,7 @@ impl ConflictView {
             columns: HashMap::new(),
             changes: HashMap::new(),
             busy: false,
+            message: None,
             file,
             session,
             repo,
@@ -1037,40 +1040,14 @@ impl ConflictView {
         if self.busy {
             return;
         }
-        if self.editing.is_some() {
-            self.status = format!("finish editing the result first: {}", self.edit_keys(cx));
-            return;
-        }
-        let (Some(repo), Some(op)) = (self.repo.clone(), self.operation) else {
-            self.status = "no merge, rebase, cherry-pick, revert, or am in progress".into();
+        let Some((repo, op)) = self.steppable(cx) else {
             return;
         };
         match step {
             Step::Continue => {
                 self.confirming = None;
-                if self.session.open_count() > 0 {
-                    self.status = format!("{}; resolve them before continuing", self.summary());
+                if !self.settled() {
                     return;
-                }
-                if let Some((path, _)) = self.session.other.first() {
-                    let more = match self.session.other.len() {
-                        1 => String::new(),
-                        n => format!(" and {} more", n - 1),
-                    };
-                    self.status =
-                        format!("keep a side of {}{more} before continuing", path.display());
-                    return;
-                }
-                for i in 0..self.session.files.len() {
-                    if !self.staged.contains(&i)
-                        && let Err(error) = self.stage(i, false, false)
-                    {
-                        // Shown, for marking it resolved again.
-                        self.show(i);
-                        self.cursor = None;
-                        self.status = error;
-                        return;
-                    }
                 }
             }
             Step::Skip if !op.can_skip() => {
@@ -1088,12 +1065,144 @@ impl ConflictView {
             }
             Step::Skip | Step::Abort => {}
         }
+        self.spawn_step(repo, op, step, None, cx);
+    }
+
+    /// Continues as the view's Continue does (CONFLI-3): the first press shows the message git
+    /// prepared for the commit, to edit, and the next writes it back and goes on. An operation
+    /// with no message, such as `git am`, goes on at once.
+    pub fn continue_with_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some((repo, op)) = self.steppable(cx) else {
+            return;
+        };
+        self.confirming = None;
+        if !self.settled() {
+            return;
+        }
+        if let Some(input) = &self.message {
+            let message = input.read(cx).value().trim().to_owned();
+            if message.is_empty() {
+                self.status = "the commit message is empty".into();
+                return;
+            }
+            self.drop_message(window, cx);
+            self.spawn_step(repo, op, Step::Continue, Some(message), cx);
+            return;
+        }
+        self.busy = true;
+        let task = cx.background_spawn(async move { repo.operation_message(op) });
+        cx.spawn_in(window, async move |this, cx| {
+            let message = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match message {
+                    Ok(Some(message)) => this.show_message(message, window, cx),
+                    Ok(None) => this.step(Step::Continue, cx),
+                    Err(error) => this.status = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The repository and operation a step would act on; `None`, with the status saying why,
+    /// when there is none or an edit is open.
+    fn steppable(&mut self, cx: &App) -> Option<(Repo, Operation)> {
+        if self.editing.is_some() {
+            self.status = format!("finish editing the result first: {}", self.edit_keys(cx));
+            return None;
+        }
+        let (Some(repo), Some(op)) = (self.repo.clone(), self.operation) else {
+            self.status = "no merge, rebase, cherry-pick, revert, or am in progress".into();
+            return None;
+        };
+        Some((repo, op))
+    }
+
+    /// Whether continuing can go on: no conflict is open or left to keep a side of, and every
+    /// resolved file is written and staged. The status says why not.
+    fn settled(&mut self) -> bool {
+        if self.session.open_count() > 0 {
+            self.status = format!("{}; resolve them before continuing", self.summary());
+            return false;
+        }
+        if let Some((path, _)) = self.session.other.first() {
+            let more = match self.session.other.len() {
+                1 => String::new(),
+                n => format!(" and {} more", n - 1),
+            };
+            self.status = format!("keep a side of {}{more} before continuing", path.display());
+            return false;
+        }
+        for i in 0..self.session.files.len() {
+            if !self.staged.contains(&i)
+                && let Err(error) = self.stage(i, false, false)
+            {
+                // Shown, for marking it resolved again.
+                self.show(i);
+                self.cursor = None;
+                self.status = error;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Opens the box holding `message` for editing; secondary-enter in it continues.
+    fn show_message(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).auto_grow(3, 12);
+            state.set_value(message, window, cx);
+            state
+        });
+        cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter {
+                secondary: true, ..
+            } = event
+            {
+                this.continue_with_message(window, cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        input.update(cx, |state, cx| state.focus(window, cx));
+        // A new box is not drawn yet, so focus it again once it is.
+        let box_ = input.downgrade();
+        window.on_next_frame(move |window, cx| {
+            let _ = box_.update(cx, |state, cx| state.focus(window, cx));
+        });
+        self.message = Some(input);
+        self.status = "edit the commit message, then continue".into();
+    }
+
+    /// Closes the commit message box and takes the keys back.
+    fn drop_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.message.take().is_some() {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Runs `step`, writing `message` for its commit first.
+    fn spawn_step(
+        &mut self,
+        repo: Repo,
+        op: Operation,
+        step: Step,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.confirming = None;
         self.busy = true;
         self.status = format!("{op}: running...");
         let task = cx.background_spawn(async move {
             let done = match step {
-                Step::Continue => repo.continue_operation(op),
+                Step::Continue => message
+                    .map_or(Ok(()), |m| repo.set_operation_message(op, &m))
+                    .and_then(|()| repo.continue_operation(op)),
                 Step::Skip => repo.skip_operation(op),
                 Step::Abort => repo.abort_operation(op),
             };
@@ -1156,11 +1265,51 @@ impl ConflictView {
         self.markers = None;
         self.written.clear();
         self.editing = None;
+        self.message = None;
         self.undo.clear();
         let cursor = self.session.next_open(None);
         self.file = usize::MAX;
         self.show(cursor.map_or(0, |c| c.file));
         self.go(cursor);
+    }
+
+    /// The commit message being edited before continuing, over the toolbar.
+    fn message_panel(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let input = self.message.as_ref()?;
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let heading = h_flex()
+            .gap_2()
+            .text_xs()
+            .child(div().flex_1().text_color(muted).child("Commit message"))
+            .child(
+                Button::new("message-not-yet")
+                    .ghost()
+                    .xsmall()
+                    .label("Not yet")
+                    .debug_selector(|| "message-not-yet".into())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.drop_message(window, cx);
+                        this.not_yet();
+                        cx.notify();
+                    })),
+            );
+        Some(
+            v_flex()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(border)
+                .debug_selector(|| "commit-message".into())
+                .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                    this.drop_message(window, cx);
+                    this.not_yet();
+                    cx.notify();
+                }))
+                .child(heading)
+                .child(Textarea::new(input)),
+        )
     }
 
     /// The actions, grouped: the magic wand, stepping through conflicts, what to take for the
@@ -1986,18 +2135,21 @@ impl Render for ConflictView {
                 this.mark_resolved();
                 updated(cx);
             }))
-            .on_action(cx.listener(|this, _: &ContinueOperation, _, cx| {
-                this.step(Step::Continue, cx);
+            .on_action(cx.listener(|this, _: &ContinueOperation, window, cx| {
+                this.continue_with_message(window, cx);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &SkipOperation, _, cx| {
+            .on_action(cx.listener(|this, _: &SkipOperation, window, cx| {
+                this.drop_message(window, cx);
                 this.step(Step::Skip, cx);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &AbortOperation, _, cx| {
+            .on_action(cx.listener(|this, _: &AbortOperation, window, cx| {
+                this.drop_message(window, cx);
                 this.step(Step::Abort, cx);
                 cx.notify();
             }))
+            .children(self.message_panel(cx))
             .child(
                 v_flex()
                     .flex_1()

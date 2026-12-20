@@ -1059,8 +1059,7 @@ fn continuing_keeps_a_file_edited_and_added_with_git(cx: &mut TestAppContext) {
     });
 
     git(d, &["add", "file"]);
-    cx.dispatch_action(ContinueOperation);
-    cx.run_until_parked();
+    go_on(cx);
     view.read_with(cx, |v, _| assert_eq!(v.status, "merge finished"));
     assert_eq!(git(d, &["show", "HEAD:file"]), "x = 23\n");
 }
@@ -1093,6 +1092,55 @@ fn status(view: &Entity<ConflictView>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |v, _| v.status.clone())
 }
 
+/// Continue, then Continue again with the message it showed.
+fn go_on(cx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        cx.dispatch_action(ContinueOperation);
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn continuing_shows_the_message_to_edit(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    cx.simulate_keystrokes("alt-right alt-right");
+    let message = |view: &Entity<ConflictView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            (v.message.as_ref()).map(|input| input.read(cx).value().to_string())
+        })
+    };
+    assert_eq!(message(&view, cx), None);
+
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert_eq!(message(&view, cx).as_deref(), Some("Merge branch 'topic'"));
+    assert_eq!(status(&view, cx), "edit the commit message, then continue");
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+
+    // Closed, and opened again.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(message(&view, cx), None);
+    cx.dispatch_action(ContinueOperation);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("commit-message").is_some());
+
+    let input = view.read_with(cx, |v, _| v.message.clone().unwrap());
+    cx.update(|window, cx| input.update(cx, |state, cx| state.set_value(" ", window, cx)));
+    cx.dispatch_action(ContinueOperation);
+    assert_eq!(status(&view, cx), "the commit message is empty");
+
+    cx.update(|window, cx| input.update(cx, |state, cx| state.set_value("mine", window, cx)));
+    cx.simulate_keystrokes("secondary-enter");
+    cx.run_until_parked();
+    assert_eq!(status(&view, cx), "merge finished");
+    assert_eq!(message(&view, cx), None);
+    assert_eq!(git(d, &["log", "-1", "--format=%B"]).trim_end(), "mine");
+}
+
 #[gpui::test]
 fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
@@ -1120,8 +1168,7 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
     );
 
     cx.simulate_keystrokes("alt-right");
-    cx.dispatch_action(ContinueOperation);
-    cx.run_until_parked();
+    go_on(cx);
     assert_eq!(
         status(&view, cx),
         "the rebase stopped again; 1 conflict left"
@@ -1138,8 +1185,7 @@ fn rebase_continues_into_the_next_conflict(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "topic\n");
 
     cx.simulate_keystrokes("alt-right");
-    cx.dispatch_action(ContinueOperation);
-    cx.run_until_parked();
+    go_on(cx);
     assert_eq!(status(&view, cx), "rebase finished");
     view.read_with(cx, |v, _| {
         assert_eq!(v.operation, None);
@@ -1260,8 +1306,7 @@ fn non_text_conflicts_keep_a_side(cx: &mut TestAppContext) {
     assert!(!d.join("g").exists());
     assert_eq!(reasons(&view, cx), Vec::<String>::new());
 
-    cx.dispatch_action(ContinueOperation);
-    cx.run_until_parked();
+    go_on(cx);
     view.read_with(cx, |v, _| assert_eq!(v.operation, None));
     let tree = git(d, &["ls-tree", "--name-only", "HEAD"]);
     assert_eq!(tree, "f\n");

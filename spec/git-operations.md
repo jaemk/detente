@@ -39,12 +39,18 @@ A merge, rebase, cherry-pick, or revert that stops for conflicts opens the confl
 `Repo::operation` (`crates/detente-core/src/operation.rs`) finds the operation: a rebase by its
 `rebase-merge` or `rebase-apply` directory, the others by `MERGE_HEAD`, `CHERRY_PICK_HEAD`, or
 `REVERT_HEAD`. `continue_operation`, `skip_operation`, and `abort_operation` run
-`git <op> --continue`, `--skip`, or `--abort` with `GIT_EDITOR=true`, so commits keep git's
-message. Skip applies to rebase, cherry-pick, and revert.
+`git <op> --continue`, `--skip`, or `--abort` with `GIT_EDITOR=true`, so commits take the
+message git has prepared. `operation_message` reads that message without its comment lines and
+`set_operation_message` replaces it: `MERGE_MSG`, or for a rebase `rebase-merge/message`
+(`rebase-apply/final-commit` with the apply backend). `git am` takes each patch's own. Skip
+applies to rebase, cherry-pick, and revert.
 
 The conflict view's toolbar shows Continue, Skip, and Abort while an operation is in progress
 (tests: `crates/detente-gui/tests/conflicts.rs`). Continue needs no open conflicts; it writes
-and stages every resolved file first. Skip and Abort ask first, with "Confirm: ..." and Not yet in
+and stages every resolved file first. It then shows the commit's message in a box over the
+toolbar, and Continue again, or `secondary-enter` in the box, writes it back and goes on;
+Escape or Not yet closes the box. An empty message is refused. `git am`, and an agent's
+continue, go on at once with the message as it is. Skip and Abort ask first, with "Confirm: ..." and Not yet in
 the toolbar in place of the button, and run when confirmed or pressed again, when nothing else was
 done in between (anything else drops the question). Closing the
 tab or its window, or quitting, while a conflict is settled in a file not yet written and staged, or the
