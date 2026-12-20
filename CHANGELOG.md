@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Go > History... lists the checked out branch's commits, 200 at a time; choosing one shows everything it changed (`ShowHistory`, `ShowCommitDiff`, `MoreHistory`, `Repo::history`, `history::LoggedCommit`). `Workspace::show_commit` takes the path as an `Option`.
 - Opening a repository again shows the panes and tabs its window had; diffs and pull requests are read when first shown. `restore_tabs = false` turns it off (`Settings::restore_tabs`, `View::Waiting`, `restore::init`, `recent::{Reopen, SavedTabs, load_tabs, save_tabs}`).
 - The lists of themes and syntax colors show the highlighted one, and escape brings the old one back.
 - New windows open maximized, and with the file tree and side panel hidden, as the last one changed was (`recent::Layout::{tree_hidden, side_hidden, maximized}`, `layout::hidden`).

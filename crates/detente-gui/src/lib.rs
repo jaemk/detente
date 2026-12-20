@@ -160,6 +160,9 @@ actions!(
         /// List the commits that changed the shown file, following renames; choosing one shows
         /// what it changed in the file (NAVIGA-12).
         FileHistory,
+        /// List the commits of the checked out branch, newest first; choosing one shows what it
+        /// changed (NAVIGA-12).
+        ShowHistory,
         /// Show the shown file as it was before the commit that last changed the cursor's line,
         /// with blame on (NAVIGA-12).
         BlameBefore,
@@ -437,6 +440,20 @@ pub struct CompareWithRevision {
 pub struct ShowCommit {
     pub rev: String,
     pub path: std::path::PathBuf,
+}
+
+/// Show what commit `rev` changed, in a diff tab (NAVIGA-12).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ShowCommitDiff {
+    pub rev: String,
+}
+
+/// List the commits of the checked out branch after the newest `skip` (NAVIGA-12).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct MoreHistory {
+    pub skip: usize,
 }
 
 /// Show what changed in file `path` of the work tree since `HEAD`, in a diff tab.
@@ -1072,6 +1089,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Open in Code", OpenInCode),
                 MenuItem::action("Open in GitHub", OpenInGitHub),
                 MenuItem::action("Blame Before Line's Commit", BlameBefore),
+                MenuItem::action("History...", ShowHistory),
                 MenuItem::separator(),
                 MenuItem::action("Next Change", NextChange),
                 MenuItem::action("Previous Change", PreviousChange),
