@@ -206,6 +206,7 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
     vcx.update(|window, cx| {
         ws.update(cx, |ws, cx| ws.choose(1, 0, window, cx)).unwrap();
     });
+    vcx.run_until_parked();
     let views = vcx.update(|_, cx| ws.read(cx).views(cx));
     assert_eq!(
         views
@@ -367,6 +368,7 @@ fn options_can_show_changes(cx: &mut TestAppContext) {
     vcx.update(|window, cx| {
         ws.update(cx, |ws, cx| ws.choose(1, 0, window, cx)).unwrap();
     });
+    vcx.run_until_parked();
     let shown = vcx.update(|_, cx| {
         let ws = ws.read(cx);
         let diff = ws.active_view().and_then(|v| v.diff().cloned()).unwrap();

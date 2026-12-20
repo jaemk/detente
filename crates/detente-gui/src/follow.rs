@@ -50,6 +50,22 @@ impl Workspace {
             self.pending = None;
             return run(self, window, cx);
         }
+        self.resume(true, window, cx, run)
+    }
+
+    /// Runs a move read off the UI thread, held if it was when asked for (`holding`, see
+    /// [`Self::moving`]).
+    pub(crate) fn resume<T>(
+        &mut self,
+        holding: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> T,
+    ) -> T {
+        if !holding {
+            return run(self, window, cx);
+        }
+        self.holding = true;
         // A view made or updated meanwhile may take the focus; it goes back.
         let focused = window.focused(cx);
         let ran = run(self, window, cx);

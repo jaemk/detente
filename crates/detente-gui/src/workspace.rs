@@ -208,6 +208,27 @@ pub enum Node {
     },
 }
 
+/// What showing a place reads from git.
+enum PlaceRead {
+    /// The repository and the file's text, `None` for the view to read and say why not.
+    File(Repo, Option<String>),
+    /// The repository, the base, and what the diff reads.
+    Diff(Repo, String, Box<crate::diff::Read>),
+}
+
+impl PlaceRead {
+    fn new(place: &command::Place) -> Result<Self, String> {
+        let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
+        if !place.diff {
+            let text = repo.read(place.rev.as_deref(), &place.path).ok();
+            return Ok(Self::File(repo, text));
+        }
+        let base = place.base.clone().unwrap_or_else(|| "HEAD".into());
+        let read = crate::diff::Read::new(&repo, &base, place.rev.as_deref(), None)?;
+        Ok(Self::Diff(repo, base, Box::new(read)))
+    }
+}
+
 pub struct Workspace {
     /// The window's id, unique within the app.
     pub id: u64,
@@ -291,8 +312,9 @@ pub struct Workspace {
     pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
-    /// Counts the proposals asked to be shown, so a later one replaces one still being read.
-    pub(crate) patches_shown: u64,
+    /// Counts what was asked to be shown once git has read it, so a later one replaces one
+    /// still being read.
+    pub(crate) shows_asked: u64,
     /// The patch accepted last, which can still be taken back.
     pub taken: Option<crate::proposals::Taken>,
     pub(crate) next_proposal: u64,
@@ -399,7 +421,7 @@ impl Workspace {
             issue_edits: HashMap::new(),
             new_pulls: HashMap::new(),
             proposals: Vec::new(),
-            patches_shown: 0,
+            shows_asked: 0,
             taken: None,
             next_proposal: 1,
             focus: None,
@@ -2340,34 +2362,104 @@ impl Workspace {
     }
 
     /// Shows `place` (a tour step's or a finding's): its file as for [`Self::open`], or for a
-    /// diff the changes from its base with the file selected at its first line. Returns the
-    /// view's id.
+    /// diff the changes from its base with the file selected at its first line, once git has
+    /// read it off the UI thread. `then` takes the view's id, or why there is none; it is not
+    /// called when something asked for later replaces this. A place in a pull request is
+    /// shown at once.
     pub fn show_place(
         &mut self,
         place: command::Place,
         window: &mut Window,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<u64, String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let asked = self.next_show();
+        if place.pull.is_some() {
+            let shown = self.show_pull_place(&place, window, cx);
+            then(self, shown, window, cx);
+            return;
+        }
+        // Held now, so held when it shows.
+        let holding = self.holding;
+        let reading =
+            cx.background_spawn(async move { PlaceRead::new(&place).map(|read| (place, read)) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
+                this.resume(holding, window, cx, |this, window, cx| {
+                    let shown =
+                        read.and_then(|(place, read)| this.open_place(place, read, window, cx));
+                    then(this, shown, window, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Counts one more thing asked to be shown, replacing what is still being read.
+    pub(crate) fn next_show(&mut self) -> u64 {
+        self.shows_asked += 1;
+        self.shows_asked
+    }
+
+    /// Shows a place of a pull request the window shows.
+    fn show_pull_place(
+        &mut self,
+        place: &command::Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        if let Some(number) = place.pull {
-            let (pane, index, id, view) = self.pull_tab(&place, cx)?;
-            self.activate(pane, index, window, cx);
-            if self.holding {
-                self.pend_place(id, &place);
-            } else if let Some(diff) = view.diff() {
-                let line = place.lines.map(|l| l.start);
-                diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))
-                    .map_err(|e| format!("#{number}: {e}"))?;
+        let (pane, index, id, view) = self.pull_tab(place, cx)?;
+        self.activate(pane, index, window, cx);
+        if self.holding {
+            self.pend_place(id, place);
+        } else if let Some(diff) = view.diff() {
+            let line = place.lines.map(|l| l.start);
+            let number = place.pull.unwrap_or_default();
+            diff.update(cx, |diff, cx| diff.show_file(&place.path, line, window, cx))
+                .map_err(|e| format!("#{number}: {e}"))?;
+        }
+        Ok(id)
+    }
+
+    /// [`Self::show_place`], with what it reads from git read already.
+    fn open_place(
+        &mut self,
+        place: command::Place,
+        read: PlaceRead,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let (repo, base, read) = match read {
+            PlaceRead::File(repo, text) => {
+                return self
+                    .open_text(
+                        repo,
+                        place.rev,
+                        place.path,
+                        text,
+                        place.lines,
+                        None,
+                        window,
+                        cx,
+                    )
+                    .map(|(view, _)| view);
             }
-            return Ok(id);
-        }
-        let repo = Repo::discover(&place.repo).map_err(|e| e.to_string())?;
-        if !place.diff {
-            return self
-                .open(repo, place.rev, place.path, place.lines, None, window, cx)
-                .map(|(view, _)| view);
-        }
-        let base = place.base.clone().unwrap_or_else(|| "HEAD".into());
-        let view = self.open_diff(repo, None, base, place.rev.clone(), None, window, cx)?;
+            PlaceRead::Diff(repo, base, read) => (repo, base, read),
+        };
+        let view = self.open_diff_read(
+            repo,
+            None,
+            base,
+            place.rev.clone(),
+            Some(*read),
+            None,
+            window,
+            cx,
+        )?;
         let line = place.lines.map(|l| l.start);
         if self.holding {
             self.pend_place(view, &place);
@@ -2760,13 +2852,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_tree_file(path, true, window, cx);
+    }
+
+    /// Runs `open` with a new pane to the right of the focused one, or with none when the
+    /// focused pane has no tabs; the new pane goes again when `open` fails.
+    pub(crate) fn in_new_pane(
+        &mut self,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, Option<u64>, &mut Context<Self>) -> Result<(), String>,
+    ) -> Result<(), String> {
         let focused = self.focused;
         let empty = (self.panes().into_iter())
             .find(|p| p.id == focused)
             .is_none_or(|p| p.tabs.is_empty());
         if empty {
-            self.open_from_tree(path, window, cx);
-            return;
+            return open(self, None, cx);
         }
         let id = self.next_pane;
         self.next_pane += 1;
@@ -2777,13 +2878,14 @@ impl Workspace {
         });
         let root = std::mem::replace(&mut self.root, empty_pane(0));
         self.root = self.insert_beside(root, focused, Direction::Row, &mut new);
-        if let Err(error) = self.open_from_tree_in(path, Some(id), window, cx) {
-            self.tell(error, cx);
+        let opened = open(self, Some(id), cx);
+        if opened.is_err() {
             let root = std::mem::replace(&mut self.root, empty_pane(0));
             self.root = self.prune(root).unwrap_or_else(|| empty_pane(focused));
             self.focused = focused;
         }
         cx.notify();
+        opened
     }
 
     /// `node` with `new` after pane `pane`: in its parent split when that runs in `direction`,

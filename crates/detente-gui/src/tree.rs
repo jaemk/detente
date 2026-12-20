@@ -254,6 +254,14 @@ impl FileTree {
     }
 }
 
+/// What opening a file of the tree reads from git.
+enum Opened {
+    /// Its text, `None` when the view is to read it.
+    File(Option<String>),
+    /// What the diff of a deleted one reads.
+    Deleted(Box<crate::diff::Read>),
+}
+
 impl Workspace {
     /// Sets the tree's width, kept between [`MIN_TREE_WIDTH`] and half of the window.
     pub fn set_tree_width(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) {
@@ -690,38 +698,80 @@ impl Workspace {
     /// Shows the file `path` of the tree, from the repository root, in the focused pane. A
     /// deleted file shows as its diff from `HEAD`, all removed.
     pub fn open_from_tree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.open_from_tree_in(path, None, window, cx) {
-            self.tell(error, cx);
-        }
+        self.open_tree_file(path, false, window, cx);
     }
 
-    /// `open_from_tree`, in pane `pane` when given.
-    pub(crate) fn open_from_tree_in(
+    /// [`Self::open_from_tree`], in a new pane to the right when `beside`. Git reads it off the
+    /// UI thread; something asked for meanwhile replaces it.
+    pub(crate) fn open_tree_file(
         &mut self,
         path: PathBuf,
-        pane: Option<u64>,
+        beside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) {
         // The rows are of the repository and revision listed, which another view shown may not
         // be until its list arrives.
         let listed = self.tree.shown.clone();
         let Some((root, rev)) =
             listed.or_else(|| self.tree_subject(cx).map(|(root, rev, _)| (root, rev)))
         else {
-            return Err("no repository is shown".into());
+            self.tell("no repository is shown", cx);
+            return;
         };
         self.tree.cursor = Some(path.clone());
         let deleted = rev.is_none() && self.tree.marks.get(&path) == Some(&'D');
-        let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
-        match deleted {
-            true => self
-                .open_diff(repo, Some(path), "HEAD".into(), None, pane, window, cx)
-                .map(|_| ()),
-            false => self
-                .open(repo, rev, path, None, pane, window, cx)
-                .map(|_| ()),
-        }
+        let asked = self.next_show();
+        let file = path.clone();
+        let reading = cx.background_spawn(async move {
+            let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
+            let read = match deleted {
+                true => Opened::Deleted(Box::new(crate::diff::Read::new(
+                    &repo,
+                    "HEAD",
+                    None,
+                    Some(&file),
+                )?)),
+                // Without the text the view reads it, and says why it cannot.
+                false => Opened::File(repo.read(rev.as_deref(), &file).ok()),
+            };
+            Ok::<_, String>((repo, rev, read))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.shows_asked != asked {
+                    return;
+                }
+                let opened = read.and_then(|(repo, rev, read)| {
+                    let open = |this: &mut Self, pane, cx: &mut Context<Self>| match read {
+                        Opened::Deleted(read) => this
+                            .open_diff_read(
+                                repo,
+                                Some(path),
+                                "HEAD".into(),
+                                None,
+                                Some(*read),
+                                pane,
+                                window,
+                                cx,
+                            )
+                            .map(|_| ()),
+                        Opened::File(text) => this
+                            .open_text(repo, rev, path, text, None, pane, window, cx)
+                            .map(|_| ()),
+                    };
+                    match beside {
+                        true => this.in_new_pane(cx, open),
+                        false => open(this, None, cx),
+                    }
+                });
+                if let Err(error) = opened {
+                    this.tell(error, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// The tree, or the strip it is collapsed to: always there, so the tree can be shown (before

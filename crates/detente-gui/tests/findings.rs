@@ -140,6 +140,7 @@ fn findings_are_listed_shown_and_triaged(cx: &mut TestAppContext) {
         "adding findings shows nothing"
     );
     let shown = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
         vcx.update(|_, cx| {
             let ws = ws.read(cx);
             let view = ws.active_view().unwrap();
