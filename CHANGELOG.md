@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The lists of themes and syntax colors show the highlighted one, and escape brings the old one back.
 - New windows open maximized, and with the file tree and side panel hidden, as the last one changed was (`recent::Layout::{tree_hidden, side_hidden, maximized}`, `layout::hidden`).
 - Markdown boxes complete `@name` and `#number` as you type them.
 - Every Markdown box for GitHub has a Write and a Preview side.

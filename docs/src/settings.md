@@ -63,7 +63,7 @@ down = ""            # removes the bindings of this key in this context
 
 ![A diff in the dark theme](images/dark.png)
 
-View > Theme... chooses the system's theme, light, or dark, and View > Syntax Colors... the syntax colors of the theme shown. A choice applies at once and is written to the settings file, whose comments and other settings stay as they are.
+View > Theme... chooses the system's theme, light, or dark, and View > Syntax Colors... the syntax colors of the theme shown. Moving through either list shows each one, and `escape` brings the old one back. A choice is written to the settings file, whose comments and other settings stay as they are.
 
 `theme = "system"` follows each window's appearance and switches when it changes. `[colors.light]` and `[colors.dark]` override theme colors and, under `.syntax`, syntax colors by token kind. A value that is not a color, or a token kind that does not exist, is an error like an unknown key.
 

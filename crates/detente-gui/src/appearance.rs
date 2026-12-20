@@ -59,6 +59,7 @@ impl Workspace {
         .into();
         self.palette_show(entries, "The theme", "no theme matches", window, cx);
         self.palette_choose_in_use(cx);
+        self.palette_previews(cx);
     }
 
     /// Lists the syntax color schemes for the theme shown, light or dark: its own colors
@@ -93,6 +94,7 @@ impl Workspace {
             .collect();
         self.palette_show(entries, placeholder, "no scheme matches", window, cx);
         self.palette_choose_in_use(cx);
+        self.palette_previews(cx);
     }
 
     /// Lists the installed font families, the default first, for the code (`code`) or the
