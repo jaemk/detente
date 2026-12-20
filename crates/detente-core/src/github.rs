@@ -1167,9 +1167,35 @@ pub struct PullRequest {
     /// and they can push to it.
     #[serde(default)]
     pub can_update_branch: bool,
+    /// The message GitHub would give a merge commit.
+    #[serde(default)]
+    pub merge_message: Option<MergeMessage>,
+    /// The message GitHub would give a squashed commit.
+    #[serde(default)]
+    pub squash_message: Option<MergeMessage>,
+    /// The node id of the head branch, when the viewer can delete it after merging: it is in
+    /// this repository, not a fork's.
+    #[serde(default)]
+    pub head_ref_id: Option<String>,
+}
+
+/// The title and message of the commit a merge makes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeMessage {
+    pub headline: String,
+    pub body: String,
 }
 
 impl PullRequest {
+    /// The message GitHub would give the commit of a merge by `method`: a rebase makes none.
+    pub fn message_for(&self, method: MergeMethod) -> Option<&MergeMessage> {
+        match method {
+            MergeMethod::Merge => self.merge_message.as_ref(),
+            MergeMethod::Squash => self.squash_message.as_ref(),
+            MergeMethod::Rebase => None,
+        }
+    }
+
     /// Pull request `number` of `repository`, not read yet: nothing else of it is known.
     pub fn unread(repository: Repository, number: u64) -> Self {
         PullRequest {
@@ -1203,6 +1229,9 @@ impl PullRequest {
             merge_state: None,
             merge_methods: Vec::new(),
             can_update_branch: false,
+            merge_message: None,
+            squash_message: None,
+            head_ref_id: None,
         }
     }
 }
@@ -1506,7 +1535,11 @@ fn pull_query() -> String {
       id number title body url isDraft updatedAt viewerDidAuthor viewerCanUpdateBranch {MERGE_FIELDS}
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
-      headRepository {{ nameWithOwner }}
+      headRepository {{ nameWithOwner }} viewerCanDeleteHeadRef headRef {{ id }}
+      mergeTitle: viewerMergeHeadlineText(mergeType: MERGE)
+      mergeBody: viewerMergeBodyText(mergeType: MERGE)
+      squashTitle: viewerMergeHeadlineText(mergeType: SQUASH)
+      squashBody: viewerMergeBodyText(mergeType: SQUASH)
       additions deletions
       files(first: 100, after: $after) {{
         pageInfo {{ hasNextPage endCursor }}
@@ -2197,13 +2230,33 @@ impl Client {
         self.graphql(&query, variables).map(drop)
     }
 
-    /// Merges the pull request with node id `pull` by `method`, when its head is still `head`.
-    pub fn merge(&mut self, pull: &str, method: MergeMethod, head: &str) -> Result<(), String> {
-        let query = "mutation($pull: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID) { \
-             mergePullRequest(input: {pullRequestId: $pull, mergeMethod: $method, \
-             expectedHeadOid: $head}) { clientMutationId } }";
-        let variables = json!({ "pull": pull, "method": method.graphql(), "head": head });
+    /// Merges the pull request with node id `pull` by `method`, when its head is still `head`,
+    /// the commit titled and worded as `message` (title, then body) when given, else as
+    /// GitHub would.
+    pub fn merge(
+        &mut self,
+        pull: &str,
+        method: MergeMethod,
+        head: &str,
+        message: Option<(&str, &str)>,
+    ) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID, \
+             $headline: String, $body: String) { mergePullRequest(input: {pullRequestId: $pull, \
+             mergeMethod: $method, expectedHeadOid: $head, commitHeadline: $headline, \
+             commitBody: $body}) { clientMutationId } }";
+        let mut variables = json!({ "pull": pull, "method": method.graphql(), "head": head });
+        if let Some((headline, body)) = message {
+            variables["headline"] = json!(headline);
+            variables["body"] = json!(body);
+        }
         self.graphql(query, variables).map(drop)
+    }
+
+    /// Deletes the branch with node id `branch` from GitHub.
+    pub fn delete_ref(&mut self, branch: &str) -> Result<(), String> {
+        let query = "mutation($branch: ID!) { \
+             deleteRef(input: {refId: $branch}) { clientMutationId } }";
+        self.graphql(query, json!({ "branch": branch })).map(drop)
     }
 
     /// Brings the head branch of the pull request with node id `pull` up to date by merging
@@ -2465,7 +2518,26 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         merge_state: merge_state(node),
         merge_methods: Vec::new(),
         can_update_branch: node["viewerCanUpdateBranch"].as_bool() == Some(true),
+        merge_message: merge_message(node, "mergeTitle", "mergeBody"),
+        squash_message: merge_message(node, "squashTitle", "squashBody"),
+        head_ref_id: deletable_head(repository, node),
     })
+}
+
+fn merge_message(node: &Value, headline: &str, body: &str) -> Option<MergeMessage> {
+    Some(MergeMessage {
+        headline: node[headline].as_str()?.to_owned(),
+        body: node[body].as_str()?.to_owned(),
+    })
+}
+
+/// The head branch's node id, when the viewer can delete it and it is in `repository`.
+fn deletable_head(repository: &Repository, node: &Value) -> Option<String> {
+    let ours = format!("{}/{}", repository.owner, repository.name);
+    let head = node["headRepository"]["nameWithOwner"].as_str()?;
+    (node["viewerCanDeleteHeadRef"].as_bool() == Some(true) && head.eq_ignore_ascii_case(&ours))
+        .then(|| node["headRef"]["id"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 fn review_thread(node: &Value) -> Result<ReviewThread, String> {
@@ -2898,7 +2970,15 @@ mod tests {
             })
         };
         let mut first = node(vec![file("a.rs", "VIEWED")], Some("c1"));
-        first["data"]["repository"]["pullRequest"]["viewerDidAuthor"] = json!(true);
+        let pr = &mut first["data"]["repository"]["pullRequest"];
+        pr["viewerDidAuthor"] = json!(true);
+        pr["mergeTitle"] = json!("Merge pull request #12");
+        pr["mergeBody"] = json!("Fix");
+        pr["squashTitle"] = json!("Fix (#12)");
+        pr["squashBody"] = json!("");
+        pr["viewerCanDeleteHeadRef"] = json!(true);
+        pr["headRef"] = json!({"id": "REF_1"});
+        pr["headRepository"] = json!({"nameWithOwner": "O/N"});
         first["data"]["repository"]["pullRequest"]["reviewThreads"] = json!({
             "pageInfo": {"hasNextPage": true, "endCursor": "t1"},
             "nodes": [thread("T1", "RIGHT", Some(9))],
@@ -2976,6 +3056,20 @@ mod tests {
         assert_eq!(pull.pending_review.as_deref(), Some("R_1"));
         assert_eq!(pull.reviewed_oid.as_deref(), Some("r1"));
         assert!(pull.viewer_is_author);
+        let message = |method| pull.message_for(method).map(|m| (&*m.headline, &*m.body));
+        assert_eq!(
+            [MergeMethod::Merge, MergeMethod::Squash, MergeMethod::Rebase].map(message),
+            [
+                Some(("Merge pull request #12", "Fix")),
+                Some(("Fix (#12)", "")),
+                None
+            ]
+        );
+        assert_eq!(pull.head_ref_id.as_deref(), Some("REF_1"));
+        // A fork's branch is not ours to delete.
+        let fork = json!({"viewerCanDeleteHeadRef": true, "headRef": {"id": "REF_2"},
+            "headRepository": {"nameWithOwner": "them/n"}});
+        assert_eq!(deletable_head(&repository(), &fork), None);
         let sent = sent.lock().unwrap();
         assert_eq!(sent[0]["variables"]["after"], Value::Null);
         assert_eq!(sent[0]["variables"]["threads"], true);
@@ -3220,18 +3314,29 @@ mod tests {
             done("requestReviews"),
             done("updatePullRequestBranch"),
             json!({"errors": [{"message": "Head branch was modified"}]}),
+            done("mergePullRequest"),
+            done("deleteRef"),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
-        assert_eq!(client.merge("PR_1", MergeMethod::Squash, "abc"), Ok(()));
+        assert_eq!(
+            client.merge("PR_1", MergeMethod::Squash, "abc", None),
+            Ok(())
+        );
         assert_eq!(client.set_open("PR_1", false), Ok(()));
         assert_eq!(client.set_open("PR_1", true), Ok(()));
         assert_eq!(client.ready_for_review("PR_1"), Ok(()));
         assert_eq!(client.request_review("PR_1", "U_bob"), Ok(()));
         assert_eq!(client.update_branch("PR_1", "abc"), Ok(()));
         assert_eq!(
-            client.merge("PR_1", MergeMethod::Rebase, "old"),
+            client.merge("PR_1", MergeMethod::Rebase, "old", None),
             Err("Head branch was modified".into())
         );
+        let message = Some(("Fix (#1)", "because"));
+        assert_eq!(
+            client.merge("PR_1", MergeMethod::Merge, "abc", message),
+            Ok(())
+        );
+        assert_eq!(client.delete_ref("REF_1"), Ok(()));
         let sent = sent.lock().unwrap();
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
         assert!(query(0).contains("mergePullRequest(input"));
@@ -3249,6 +3354,13 @@ mod tests {
         );
         assert_eq!(sent[5]["variables"], json!({"pull": "PR_1", "head": "abc"}));
         assert_eq!(sent[6]["variables"]["method"], "REBASE");
+        assert_eq!(
+            sent[7]["variables"],
+            json!({"pull": "PR_1", "method": "MERGE", "head": "abc",
+                "headline": "Fix (#1)", "body": "because"})
+        );
+        assert!(query(8).contains("deleteRef(input"));
+        assert_eq!(sent[8]["variables"], json!({"branch": "REF_1"}));
     }
 
     #[test]
@@ -4089,6 +4201,9 @@ mod tests {
             merge_state: None,
             merge_methods: Vec::new(),
             can_update_branch: false,
+            merge_message: None,
+            squash_message: None,
+            head_ref_id: None,
         }
     }
 

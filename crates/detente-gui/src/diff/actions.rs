@@ -2,11 +2,13 @@
 //! it, marking a draft ready for review, requesting a review again, checking its branch out in
 //! the work tree (REVIEW-8), and resolving its conflicts there (REVIEW-10).
 
-use detente_core::github::{MergeMethod, MergeState, PullRequest, PullState};
+use detente_core::github::{MergeMessage, MergeMethod, MergeState, PullRequest, PullState};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::checkbox::Checkbox;
+use gpui::component::input::{Input, Textarea};
 use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
 
 use super::DiffView;
 
@@ -113,6 +115,8 @@ impl DiffView {
     pub fn show_actions(&mut self, open: bool, cx: &mut Context<Self>) {
         self.pr.actions_open = open;
         self.pr.merging = None;
+        self.pr.merge_filled = None;
+        self.pr.delete_branch = false;
         self.pr.closing = false;
         if open {
             self.read_unpushed(cx);
@@ -224,11 +228,51 @@ impl DiffView {
         Ok(())
     }
 
-    /// Asks to confirm merging by `method` (its button then merges), or stops asking with
-    /// `None`.
-    pub fn ask_merge(&mut self, method: Option<MergeMethod>, cx: &mut Context<Self>) {
+    /// Asks to confirm merging by `method` (its button then merges), with its commit's title
+    /// and message to edit, or stops asking with `None`.
+    pub fn ask_merge(
+        &mut self,
+        method: Option<MergeMethod>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.pr.merging = method;
         cx.notify();
+        let Some(method) = method else {
+            self.pr.merge_filled = None;
+            self.pr.delete_branch = false;
+            return;
+        };
+        // What was edited for this method stays, as after a merge GitHub refused.
+        let filled = self.pr.merge_filled.as_ref();
+        if filled.is_some_and(|(of, _)| *of == method) && self.merge_edited(cx) {
+            return;
+        }
+        let message = self.pull.as_ref().and_then(|p| p.message_for(method));
+        self.pr.merge_filled = message.cloned().map(|message| {
+            (self.pr.merge_title).update(cx, |input, cx| {
+                input.set_value(message.headline, window, cx);
+            });
+            (self.pr.merge_body).update(cx, |input, cx| {
+                input.set_value(message.body, window, cx);
+            });
+            // As the boxes hold them, to tell an edit from how they are shown.
+            (method, self.merge_written(cx))
+        });
+    }
+
+    /// The commit title and message as the boxes hold them.
+    fn merge_written(&self, cx: &App) -> MergeMessage {
+        MergeMessage {
+            headline: self.pr.merge_title.read(cx).value().to_string(),
+            body: self.pr.merge_body.read(cx).value().to_string(),
+        }
+    }
+
+    /// Whether the commit title or message was edited and not sent.
+    pub(super) fn merge_edited(&self, cx: &App) -> bool {
+        let filled = self.pr.merge_filled.as_ref();
+        filled.is_some_and(|(_, filled)| *filled != self.merge_written(cx))
     }
 
     /// Does `action` to the pull request on GitHub, as the user, then reads it again. When
@@ -265,20 +309,41 @@ impl DiffView {
             return Err(format!("the pull request is {state}"));
         }
         let (id, head) = (pull.id.clone(), pull.head_oid.clone());
+        let message = match action {
+            PullAction::Merge(method) => (self.pr.merge_filled.as_ref())
+                .filter(|(of, _)| *of == method)
+                .map(|_| self.merge_written(cx)),
+            _ => None,
+        };
+        if message
+            .as_ref()
+            .is_some_and(|m| m.headline.trim().is_empty())
+        {
+            return Err("the commit title is empty".into());
+        }
+        let merge = matches!(action, PullAction::Merge(_));
+        let delete = pull.head_ref_id.clone();
+        let delete = delete.filter(|_| merge && self.pr.delete_branch);
         self.pr.acting = true;
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let deleting = delete.is_some();
         let sent = cx.background_spawn(async move {
             let mut client = connect.0()?;
             match action {
-                PullAction::Merge(method) => client.merge(&id, method, &head),
-                PullAction::Close => client.set_open(&id, false),
-                PullAction::Reopen => client.set_open(&id, true),
-                PullAction::Ready => client.ready_for_review(&id),
-                PullAction::UpdateBranch => client.update_branch(&id, &head),
+                PullAction::Merge(method) => {
+                    let message = (message.as_ref()).map(|m| (&*m.headline, &*m.body));
+                    client.merge(&id, method, &head, message)?;
+                }
+                PullAction::Close => client.set_open(&id, false)?,
+                PullAction::Reopen => client.set_open(&id, true)?,
+                PullAction::Ready => client.ready_for_review(&id)?,
+                PullAction::UpdateBranch => client.update_branch(&id, &head)?,
             }
+            // The merge stands whether or not the branch goes.
+            Ok::<_, String>(delete.and_then(|branch| client.delete_ref(&branch).err()))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -289,11 +354,18 @@ impl DiffView {
                 this.pr.merging = None;
                 this.pr.closing = false;
                 match result {
-                    Ok(()) => {
+                    Ok(kept) => {
                         this.pr.actions_open = false;
+                        this.pr.merge_filled = None;
+                        this.pr.delete_branch = false;
                         let _ = this.refresh_pull(window, cx);
+                        let done = format!("the pull request was {}", action.done());
                         // After the refresh, which clears the notice.
-                        this.notice = Some(format!("the pull request was {}", action.done()));
+                        this.notice = Some(match kept {
+                            Some(error) => format!("merged; could not delete the branch: {error}"),
+                            None if deleting => format!("{done}, and its branch deleted"),
+                            None => done,
+                        });
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not {}: {error}", action.verb()));
@@ -470,7 +542,9 @@ impl DiffView {
                         .ghost()
                         .small()
                         .label("Not yet")
-                        .on_click(cx.listener(|this, _, _, cx| this.ask_merge(None, cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.ask_merge(None, window, cx)),
+                        ),
                 ),
             None => h_flex()
                 .gap_2()
@@ -479,14 +553,40 @@ impl DiffView {
                         .small()
                         .label(merge_label(method))
                         .disabled(acting || conflicts)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.ask_merge(Some(method), cx);
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.ask_merge(Some(method), window, cx);
                         }));
                     match i == 0 && !conflicts {
                         true => button.primary(),
                         false => button,
                     }
                 })),
+        });
+        let commit = merging.filter(|method| {
+            let filled = self.pr.merge_filled.as_ref();
+            filled.is_some_and(|(of, _)| of == method)
+        });
+        let commit = commit.map(|_| {
+            v_flex()
+                .debug_selector(|| "merge-message".into())
+                .gap_1()
+                .child(Input::new(&self.pr.merge_title).disabled(acting))
+                .child(Textarea::new(&self.pr.merge_body).disabled(acting))
+        });
+        let delete = merging.and(pull.head_ref_id.as_ref()).map(|_| {
+            let checkbox = Checkbox::new("delete-branch")
+                .label("Delete the branch after merging")
+                .checked(self.pr.delete_branch)
+                .disabled(acting)
+                .on_click(cx.listener(|this, delete: &bool, _, cx| {
+                    this.pr.delete_branch = *delete;
+                    cx.notify();
+                }));
+            h_flex().child(
+                div()
+                    .debug_selector(|| "delete-branch".into())
+                    .child(checkbox),
+            )
         });
         let state = match (pull.state, pull.draft) {
             (PullState::Open, true) => {
@@ -609,6 +709,8 @@ impl DiffView {
                 .pb_2()
                 .max_w(px(900.))
                 .children(note)
+                .children(commit)
+                .children(delete)
                 .child(
                     h_flex()
                         .flex_wrap()

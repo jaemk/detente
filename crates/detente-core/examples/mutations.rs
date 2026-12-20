@@ -56,6 +56,7 @@ fn main() -> Result<(), String> {
                 missing,
                 MergeMethod::Squash,
                 "0000000000000000000000000000000000000000",
+                None,
             ),
         ),
         ("close", client.set_open(missing, false)),

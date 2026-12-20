@@ -97,7 +97,13 @@ The header's Actions opens a row under it with what the pull request's state all
 and merge, Merge commit, and Rebase and merge for an open one that is not a draft, those its
 repository allows (`PullRequest::merge_methods`), the one the user merged by last first, each
 asking to confirm (`Confirm: ...` or Not yet) and expecting the head shown, so it fails if the
-branch has moved (`Client::merge`). Over it a line says what GitHub says of merging
+branch has moved (`Client::merge`). While a merge or squash waits, boxes hold the title and
+message of its commit, filled as GitHub would (`PullRequest::message_for`), and are sent as they
+then are; a blank title is refused, and edited text counts as not sent (`has_unsent`). Delete the
+branch after merging, unchecked, shows when the viewer can delete the head branch and it is in the
+repository, not a fork: after the merge it is deleted on GitHub (`Client::delete_ref`), and when
+that fails the merge stands and the notice says the branch was not deleted. Local branches are not
+touched. Over it a line says what GitHub says of merging
 (`PullRequest::merge_state`): conflicts with the base, which disable the merge buttons; a branch
 behind the base; a required review or check missing; checks that are not required failing or
 running; or that it is still being worked out. The first three also show as a chip beside the

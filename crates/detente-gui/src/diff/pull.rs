@@ -81,6 +81,13 @@ pub struct PullViewState {
     pub actions_open: bool,
     /// The merge waiting to be confirmed.
     pub merging: Option<github::MergeMethod>,
+    /// The title and message of the commit a merge makes, edited while it waits.
+    pub merge_title: Entity<InputState>,
+    pub merge_body: Entity<TextareaState>,
+    /// What the two were filled with, and for which method.
+    pub(super) merge_filled: Option<(github::MergeMethod, github::MergeMessage)>,
+    /// Whether to delete the head branch after merging.
+    pub delete_branch: bool,
     /// Whether closing the pull request waits to be confirmed.
     pub closing: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.
@@ -140,6 +147,14 @@ impl PullViewState {
             reacting: None,
             actions_open: false,
             merging: None,
+            merge_title: cx.new(|cx| InputState::new(window, cx).placeholder("Commit title")),
+            merge_body: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(5)
+                    .placeholder("Commit message")
+            }),
+            merge_filled: None,
+            delete_branch: false,
             closing: false,
             acting: false,
             unpushed: None,
