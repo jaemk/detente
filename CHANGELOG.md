@@ -13,7 +13,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Failed checks are listed first, then unfinished ones. A comment's Quote is beside its Edit and Delete.
 - Closing a tab or window with unsaved files offers Save, beside Discard and Cancel. `CodeView::save_all` and `Workspace::save_all` write them, `Workspace::loss` says what closing would lose (`guard::Loss`), and `guard::watch` takes it with a function that saves.
 - File history works from a diff, for the file it shows. Closing the shown tab shows the pane's tab used last. Splitting a pane of one tab says why nothing happens, and a question's options show the keys that choose them.
-- Conflict commands, and showing a pull request's conflicts, read git off the UI thread.
+- Conflict commands, showing a pull request's conflicts, and checking the places of `ask`, `tour`, and `add_findings` read git off the UI thread.
 
 ### Added
 

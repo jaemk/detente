@@ -68,7 +68,10 @@ pub async fn run(
         | Command::GetConflicts { .. }
         | Command::ResolveConflict { .. }
         | Command::MarkResolved { .. }
-        | Command::StepOperation { .. } => {
+        | Command::StepOperation { .. }
+        | Command::Ask { .. }
+        | Command::Tour { .. }
+        | Command::AddFindings { .. } => {
             let command = request.command.clone();
             let reading = cx
                 .background_executor()
@@ -346,6 +349,8 @@ enum Read {
     /// `get_conflicts`, `resolve_conflict`, `mark_resolved`, and `step_operation`: the
     /// repository.
     Conflicts(Repo),
+    /// `ask`, `tour`, and `add_findings`: the command with its places checked, to run.
+    Checked(Box<Command>),
 }
 
 /// Reads what `command` needs from git before it runs.
@@ -403,8 +408,46 @@ fn read(command: &Command) -> Result<Read, String> {
         | Command::StepOperation { repo, .. } => Repo::discover(repo)
             .map(Read::Conflicts)
             .map_err(|e| e.to_string()),
+        Command::Ask { .. } | Command::Tour { .. } | Command::AddFindings { .. } => {
+            checked(command.clone()).map(|command| Read::Checked(Box::new(command)))
+        }
         _ => Ok(Read::Nothing),
     }
+}
+
+/// `command` with every place it names checked ([`check_place`]), and an option's patch checked
+/// against its repository.
+fn checked(mut command: Command) -> Result<Command, String> {
+    match &mut command {
+        Command::Ask { question } => {
+            for (i, option) in question.options.iter_mut().enumerate() {
+                if let Some(anchor) = option.anchor.take() {
+                    option.anchor =
+                        Some(check_place(anchor).map_err(|e| format!("option {i}: {e}"))?);
+                }
+                if let Some(patch) = &mut option.patch {
+                    let repo = Repo::discover(&patch.repo)
+                        .and_then(|repo| repo.patch_trees(&patch.patch).map(|_| repo))
+                        .map_err(|e| format!("option {i}: {e}"))?;
+                    patch.repo = repo.root().to_path_buf();
+                }
+            }
+        }
+        Command::Tour { steps } => {
+            for (i, step) in steps.iter_mut().enumerate() {
+                step.place =
+                    check_place(step.place.clone()).map_err(|e| format!("step {i}: {e}"))?;
+            }
+        }
+        Command::AddFindings { findings } => {
+            for (i, finding) in findings.iter_mut().enumerate() {
+                finding.place =
+                    check_place(finding.place.clone()).map_err(|e| format!("finding {i}: {e}"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(command)
 }
 
 /// Records a snapshot of `repo`'s work tree as reviewed.
@@ -417,7 +460,12 @@ fn mark_reviewed(repo: &Path) -> Result<Outcome, String> {
 
 /// [`execute`], with what the command reads from git read already.
 fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, String> {
-    match request.command {
+    // A command whose places were checked runs as checked.
+    let (command, read) = match read {
+        Read::Checked(command) => (*command, Read::Nothing),
+        read => (request.command, read),
+    };
+    match command {
         Command::Ping => Ok(Outcome::Pong {
             version: env!("CARGO_PKG_VERSION").into(),
         }),
@@ -658,19 +706,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())??;
             Ok(layout(&target, cx))
         }
-        Command::Ask { mut question } => {
-            for (i, option) in question.options.iter_mut().enumerate() {
-                if let Some(anchor) = option.anchor.take() {
-                    option.anchor =
-                        Some(check_place(anchor).map_err(|e| format!("option {i}: {e}"))?);
-                }
-                if let Some(patch) = &mut option.patch {
-                    let repo = Repo::discover(&patch.repo)
-                        .and_then(|repo| repo.patch_trees(&patch.patch).map(|_| repo))
-                        .map_err(|e| format!("option {i}: {e}"))?;
-                    patch.repo = repo.root().to_path_buf();
-                }
-            }
+        Command::Ask { question } => {
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let question = target
@@ -688,14 +724,6 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             })
         }
         Command::Tour { steps } => {
-            let steps = steps
-                .into_iter()
-                .enumerate()
-                .map(|(i, mut step)| {
-                    step.place = check_place(step.place).map_err(|e| format!("step {i}: {e}"))?;
-                    Ok::<_, String>(step)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let tour = target
@@ -861,15 +889,6 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             tour_outcome(&target, tour, cx)
         }
         Command::AddFindings { findings } => {
-            let findings = findings
-                .into_iter()
-                .enumerate()
-                .map(|(i, mut finding)| {
-                    finding.place =
-                        check_place(finding.place).map_err(|e| format!("finding {i}: {e}"))?;
-                    Ok::<_, String>(finding)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let findings = target
