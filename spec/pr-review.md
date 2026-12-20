@@ -103,7 +103,9 @@ behind the base; a required review or check missing; checks that are not require
 running; or that it is still being worked out. The first three also show as a chip beside the
 header's state (conflicts, behind, blocked), which opens the row. The row also has Ready for review for a draft (`Client::ready_for_review`); Close
 for an open one and Reopen for a closed one (`Client::set_open`); Check out (REVIEW-8); and
-Resolve conflicts and Push (REVIEW-10).
+Resolve conflicts and Push (REVIEW-10). Update branch shows for an open one behind its base, or
+that the viewer can update (`PullRequest::can_update_branch`), without conflicts: GitHub merges
+the base into its branch, at the head shown (`Client::update_branch`).
 Each change is sent off the UI thread, then the pull request is read again and the notice says
 what was done; when GitHub refuses, the error shows and the row stays open
 (`crates/detente-gui/tests/pulls.rs`).

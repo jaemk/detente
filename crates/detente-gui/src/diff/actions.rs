@@ -17,6 +17,8 @@ pub enum PullAction {
     Close,
     Reopen,
     Ready,
+    /// Merges the base into the head branch on GitHub.
+    UpdateBranch,
 }
 
 impl PullAction {
@@ -29,6 +31,7 @@ impl PullAction {
             PullAction::Close => "closed",
             PullAction::Reopen => "reopened",
             PullAction::Ready => "marked ready for review",
+            PullAction::UpdateBranch => "brought up to date with its base",
         }
     }
 
@@ -39,6 +42,7 @@ impl PullAction {
             PullAction::Close => "close",
             PullAction::Reopen => "reopen",
             PullAction::Ready => "mark it ready for review",
+            PullAction::UpdateBranch => "update the branch",
         }
     }
 }
@@ -82,6 +86,13 @@ fn merge_note(pull: &PullRequest) -> Option<(Option<&'static str>, String)> {
         ),
         MergeState::Clean => return None,
     })
+}
+
+/// Whether `pull`'s branch is behind its base, and has no conflicts to resolve first.
+fn can_update_branch(pull: &PullRequest) -> bool {
+    pull.state == PullState::Open
+        && pull.merge_state != Some(MergeState::Conflicts)
+        && (pull.can_update_branch || pull.merge_state == Some(MergeState::Behind))
 }
 
 /// The branch `pull` is checked out as: its head branch's name, after the owner of the fork it
@@ -238,6 +249,10 @@ impl DiffView {
             (PullAction::Close, PullState::Open) => true,
             (PullAction::Reopen, PullState::Closed) => true,
             (PullAction::Ready, PullState::Open) => pull.draft,
+            (PullAction::UpdateBranch, PullState::Open) if can_update_branch(pull) => true,
+            (PullAction::UpdateBranch, PullState::Open) => {
+                return Err("the branch cannot be updated".into());
+            }
             _ => false,
         };
         if !allowed {
@@ -262,6 +277,7 @@ impl DiffView {
                 PullAction::Close => client.set_open(&id, false),
                 PullAction::Reopen => client.set_open(&id, true),
                 PullAction::Ready => client.ready_for_review(&id),
+                PullAction::UpdateBranch => client.update_branch(&id, &head),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -516,6 +532,15 @@ impl DiffView {
                         })),
                 ),
         });
+        let update = can_update_branch(pull).then(|| {
+            let label = "Update branch".to_string();
+            act("update-branch", label, PullAction::UpdateBranch, cx)
+                .debug_selector(|| "update-branch".into())
+                .tooltip(format!(
+                    "Merge {} into the pull request's branch on GitHub",
+                    pull.base_ref
+                ))
+        });
         let branch = checkout_branch(pull);
         // Commits here that GitHub lacks may be the conflicts resolved: pushing them is next.
         let open = pull.state == PullState::Open;
@@ -591,6 +616,7 @@ impl DiffView {
                         .items_center()
                         .children(push)
                         .children(resolve)
+                        .children(update)
                         .children(merge)
                         .children(state)
                         .children(close)
