@@ -2501,6 +2501,9 @@ fn windows_open_with_the_size_place_and_widths_kept(cx: &mut TestAppContext) {
         height: 700.,
         side_width: Some(420.),
         tree_width: Some(300.),
+        tree_hidden: false,
+        side_hidden: false,
+        maximized: false,
     };
     save_layout(&file, &kept).unwrap();
     cx.update(|cx| {
@@ -2553,6 +2556,40 @@ fn windows_open_with_the_size_place_and_widths_kept(cx: &mut TestAppContext) {
     assert_eq!((f32::from(origin.x), f32::from(origin.y)), (78., 88.));
     let widths = workspace.read_with(vcx, |ws, _| (ws.side_width, ws.tree.width));
     assert_eq!(widths, (480., 260.));
+
+    // Panels hidden are hidden in the next window, and a maximized one opens so.
+    vcx.update(|window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.toggle_file_tree(window, cx);
+            // The activity alone starts hidden: the first toggle shows it.
+            ws.toggle_side_panel(cx);
+            ws.toggle_side_panel(cx);
+        })
+    });
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    let written = load_layout(&file).unwrap();
+    assert!(written.tree_hidden && written.side_hidden);
+    run(cx, Target::New, open(dir.path(), "a.rs", None, None)).unwrap();
+    let third = cx.update(|cx| cx.global::<Instance>().windows[2].workspace.clone());
+    let hidden = third.read_with(cx, |ws, _| (ws.tree.hidden, ws.side_hidden));
+    assert_eq!(hidden, (true, true));
+
+    save_layout(
+        &file,
+        &Layout {
+            maximized: true,
+            ..kept
+        },
+    )
+    .unwrap();
+    let opening = cx.update(|cx| {
+        detente_gui::layout::init_at(file.clone(), cx);
+        let size = gpui::size(gpui::px(800.), gpui::px(600.));
+        detente_gui::layout::window_bounds(size, cx)
+    });
+    assert!(matches!(opening, gpui::WindowBounds::Maximized(_)));
 }
 
 #[gpui::test]

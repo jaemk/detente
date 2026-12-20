@@ -1515,6 +1515,7 @@ impl Workspace {
         } else {
             self.side_hidden = true;
         }
+        crate::layout::side_hidden_changed(self.side_hidden, cx);
         cx.notify();
     }
 

@@ -1,5 +1,6 @@
-//! The size and place of windows, and the widths of a workspace's panels, kept between runs
-//! (WORKSP-1): a new window opens as the window that changed last was.
+//! The size and place of windows, whether they were maximized, and the widths of a workspace's
+//! panels and which were hidden, kept between runs (WORKSP-1): a new window opens as the window
+//! that changed last was.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -43,7 +44,7 @@ pub fn init_at(path: PathBuf, cx: &mut App) {
 
 /// Where a new window opens: where the window that changed last was, moved down and right for
 /// each window open, with its size; else `default` centered. A place off every display is
-/// centered instead.
+/// centered instead, and one that was maximized opens maximized.
 pub fn window_bounds(default: Size<Pixels>, cx: &App) -> WindowBounds {
     let saved = (cx.try_global::<Saved>())
         .and_then(|s| s.layout)
@@ -55,10 +56,20 @@ pub fn window_bounds(default: Size<Pixels>, cx: &App) -> WindowBounds {
     let origin = point(px(layout.x + step), px(layout.y + step));
     let size = size(px(layout.width), px(layout.height));
     let on_a_display = cx.displays().iter().any(|d| d.bounds().contains(&origin));
-    WindowBounds::Windowed(match on_a_display {
+    let bounds = match on_a_display {
         true => Bounds { origin, size },
         false => Bounds::centered(None, size, cx),
-    })
+    };
+    match layout.maximized {
+        true => WindowBounds::Maximized(bounds),
+        false => WindowBounds::Windowed(bounds),
+    }
+}
+
+/// Whether the file tree, and the side panel, were hidden.
+pub fn hidden(cx: &App) -> (bool, bool) {
+    let layout = cx.try_global::<Saved>().and_then(|s| s.layout);
+    layout.map_or((false, false), |l| (l.tree_hidden, l.side_hidden))
 }
 
 /// The side panel's and the file tree's widths, when they were dragged.
@@ -85,10 +96,36 @@ pub fn tree_width_changed(width: f32, window: &Window, cx: &mut App) {
     update(window, cx, |layout| layout.tree_width = Some(width));
 }
 
-/// Changes the layout to `window`'s size and place and then `change`, and writes it shortly
-/// after, off the UI thread.
+/// Keeps whether the file tree is hidden, and `window`'s size and place.
+pub fn tree_hidden_changed(hidden: bool, window: &Window, cx: &mut App) {
+    update(window, cx, |layout| layout.tree_hidden = hidden);
+}
+
+/// Keeps whether the side panel is hidden.
+pub fn side_hidden_changed(hidden: bool, cx: &mut App) {
+    keep(cx, |layout| layout.side_hidden = hidden);
+}
+
+/// Changes the layout to `window`'s size and place and then `change`. A maximized window
+/// leaves the size and place as they were, to go back to.
 fn update(window: &Window, cx: &mut App, change: impl FnOnce(&mut Layout)) {
     let bounds = window.window_bounds().get_bounds();
+    let maximized = window.is_maximized();
+    keep(cx, |layout| {
+        layout.maximized = maximized;
+        // With none kept yet, its own are better than none.
+        if !maximized || layout.width < SMALLEST.0 {
+            layout.x = f32::from(bounds.origin.x);
+            layout.y = f32::from(bounds.origin.y);
+            layout.width = f32::from(bounds.size.width);
+            layout.height = f32::from(bounds.size.height);
+        }
+        change(layout);
+    });
+}
+
+/// Changes the layout by `change`, and writes it shortly after, off the UI thread.
+fn keep(cx: &mut App, change: impl FnOnce(&mut Layout)) {
     let Some(saved) = cx.try_global::<Saved>() else {
         return;
     };
@@ -99,11 +136,10 @@ fn update(window: &Window, cx: &mut App, change: impl FnOnce(&mut Layout)) {
         height: 0.,
         side_width: None,
         tree_width: None,
+        tree_hidden: false,
+        side_hidden: false,
+        maximized: false,
     });
-    layout.x = f32::from(bounds.origin.x);
-    layout.y = f32::from(bounds.origin.y);
-    layout.width = f32::from(bounds.size.width);
-    layout.height = f32::from(bounds.size.height);
     change(&mut layout);
     let writing = saved.writing;
     let saved = cx.global_mut::<Saved>();

@@ -276,6 +276,7 @@ impl Workspace {
     /// gives them to the focused pane.
     pub fn toggle_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tree.hidden = !self.tree.hidden;
+        crate::layout::tree_hidden_changed(self.tree.hidden, window, cx);
         if self.tree.hidden && self.tree_focus(cx).contains_focused(window, cx) {
             self.focus_pane(0, window, cx);
             if let Some(focus) = self
