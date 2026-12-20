@@ -244,7 +244,8 @@ server, say so in the status bar (`detente_gui::code::refactor`,
 
 ## NAVIGA-12 Blame and file history
 
-A file shows the commit each of its lines last changed in, and the commits that changed it.
+A file shows the commit each of its lines last changed in, and the commits that changed it. The
+checked out branch lists its commits.
 
 Built: View > Blame (`ToggleBlame`, and the editor's context menu) shows a column left of the
 text with the date and author of the commit each line last changed in, at the first line of
@@ -268,3 +269,10 @@ elsewhere it says that no file is shown), newest first and following renames
 date, author, and the file's path then when it differed. Choosing one shows a diff tab of what
 it changed in the file: from its first parent, or from the empty tree for a first commit
 (`Repo::parent_or_empty`), scoped to the file (`crates/detente-gui/tests/workspace.rs`).
+
+Go > History... (`ShowHistory`) lists in the palette the commits of the shown repository's checked
+out branch, newest first (`Repo::history`: `git log`, 200 at a time), each as its short hash and
+subject with its date and author. With more than 200, a last entry, "More...", lists the next
+200 (`MoreHistory`). Choosing a commit shows a diff tab of everything it changed
+(`ShowCommitDiff`): from its first parent, so a merge shows what it brought in, or from the empty
+tree for a first commit. A repository without commits says "no commits yet".

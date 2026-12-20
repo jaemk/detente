@@ -51,6 +51,17 @@ pub struct FileCommit {
     pub path: PathBuf,
 }
 
+/// A commit of a branch (see [`Repo::history`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedCommit {
+    /// The abbreviated hash.
+    pub hash: String,
+    pub author: String,
+    /// When it was authored, in seconds since the Unix epoch.
+    pub time: i64,
+    pub subject: String,
+}
+
 impl Repo {
     /// The commit each line of `path` last changed in, one for each line, as of revision `rev`;
     /// in the work tree when `None`, holding `text` (unsaved edits included) when given, its
@@ -133,6 +144,36 @@ impl Repo {
                 })
             })
             .filter(|c| !c.hash.is_empty())
+            .collect();
+        Ok(commits)
+    }
+
+    /// Up to `count` commits of the checked out branch, newest first, after the newest `skip`;
+    /// none before the first commit.
+    pub fn history(&self, skip: usize, count: usize) -> Result<Vec<LoggedCommit>, Error> {
+        if !self.has_commit("HEAD") {
+            return Ok(Vec::new());
+        }
+        let (skip, count) = (format!("--skip={skip}"), format!("-n{count}"));
+        let out = self.git(&[
+            "log",
+            &skip,
+            &count,
+            "--no-show-signature",
+            "--format=%h%x00%an%x00%at%x00%s",
+            "HEAD",
+        ])?;
+        let commits = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.splitn(4, '\0');
+                Some(LoggedCommit {
+                    hash: fields.next()?.to_owned(),
+                    author: fields.next()?.to_owned(),
+                    time: fields.next()?.parse().unwrap_or(0),
+                    subject: fields.next()?.to_owned(),
+                })
+            })
             .collect();
         Ok(commits)
     }
@@ -332,5 +373,16 @@ mod tests {
         );
         assert_eq!(repo.parent_or_empty(&log[2].hash), repo.empty_tree());
         assert!(is_empty_tree(&repo.empty_tree()));
+
+        let subjects = |skip, count| -> Vec<String> {
+            let history = repo.history(skip, count).unwrap();
+            history.into_iter().map(|c| c.subject).collect()
+        };
+        assert_eq!(subjects(0, 2), ["rename", "change two"]);
+        assert_eq!(subjects(2, 2), ["add a"]);
+        assert!(subjects(3, 2).is_empty());
+        let newest = &repo.history(0, 1).unwrap()[0];
+        assert_eq!((newest.author.as_str(), newest.time), ("t", 1000172800));
+        assert_eq!(newest.hash, log[0].hash);
     }
 }

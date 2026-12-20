@@ -2085,6 +2085,61 @@ impl Workspace {
         .detach();
     }
 
+    /// Lists the commits of the shown repository's checked out branch in the palette, 200
+    /// after the newest `skip`, read off the UI thread (NAVIGA-12).
+    pub fn show_history(&mut self, skip: usize, window: &mut Window, cx: &mut Context<Self>) {
+        const PAGE: usize = 200;
+        let Some(repo) = self.shown_repo(cx) else {
+            self.tell("no repository is shown", cx);
+            return;
+        };
+        // One more than listed says whether there are older ones.
+        let reading = cx.background_spawn(async move { repo.history(skip, PAGE + 1) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let mut commits = match read {
+                    Ok(commits) if commits.is_empty() => return this.tell("no commits yet", cx),
+                    Ok(commits) => commits,
+                    Err(error) => return this.tell(error.to_string(), cx),
+                };
+                let older = commits.len() > PAGE;
+                commits.truncate(PAGE);
+                let entry = |title, doc, action: Box<dyn gpui::Action>| crate::palette::Entry {
+                    action,
+                    title,
+                    doc,
+                    keys: None,
+                    recent: false,
+                    font: None,
+                };
+                let mut entries: Vec<_> = (commits.into_iter())
+                    .map(|c| {
+                        let title = format!("{} {}", c.hash, c.subject);
+                        let doc = format!("{} {}", crate::code::history::date(c.time), c.author);
+                        entry(
+                            title,
+                            Some(doc),
+                            Box::new(crate::ShowCommitDiff { rev: c.hash }),
+                        )
+                    })
+                    .collect();
+                if older {
+                    let next = crate::MoreHistory { skip: skip + PAGE };
+                    entries.push(entry("More...".into(), None, Box::new(next)));
+                }
+                this.palette_show(
+                    entries,
+                    "Commits of the branch, newest first",
+                    "no commits match",
+                    window,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
     /// Opens the shown code view's file as it was before the commit that last changed the
     /// cursor's line, with blame on and at that line (`BlameBefore`, NAVIGA-12). The line is
     /// blamed off the UI thread; says why when nothing is before it.
@@ -2152,16 +2207,16 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows what commit `rev` changed in file `path` in a diff tab (NAVIGA-12), read off the
-    /// UI thread: from its first parent, or from nothing for a first commit.
+    /// Shows what commit `rev` changed, in file `path` when given, in a diff tab (NAVIGA-12),
+    /// read off the UI thread: from its first parent, or from nothing for a first commit.
     pub fn show_commit(
         &mut self,
         rev: String,
-        path: std::path::PathBuf,
+        path: Option<std::path::PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_file_diff(Some(rev), path, window, cx);
+        self.show_scoped_diff(Some(rev), path, window, cx);
     }
 
     /// Shows what changed in file `path` in a diff tab, read off the UI thread: in commit
@@ -2170,6 +2225,17 @@ impl Workspace {
         &mut self,
         rev: Option<String>,
         path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_scoped_diff(rev, Some(path), window, cx);
+    }
+
+    /// [`Self::show_file_diff`], of the whole repository when `path` is `None`.
+    fn show_scoped_diff(
+        &mut self,
+        rev: Option<String>,
+        path: Option<std::path::PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2184,15 +2250,14 @@ impl Workspace {
                 Some(rev) => read.parent_or_empty(rev),
                 None => "HEAD".to_owned(),
             };
-            let diff = crate::diff::Read::new(&read, &base, rev.as_deref(), Some(&scope))?;
+            let diff = crate::diff::Read::new(&read, &base, rev.as_deref(), scope.as_deref())?;
             Ok::<_, String>((base, rev, diff))
         });
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let opened = read.and_then(|(base, rev, read)| {
-                    let scope = Some(path);
-                    this.open_diff_read(repo, scope, base, rev, Some(read), None, window, cx)
+                    this.open_diff_read(repo, path, base, rev, Some(read), None, window, cx)
                 });
                 if let Err(error) = opened {
                     this.tell(error, cx);
@@ -4685,7 +4750,18 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, shown: &crate::ShowCommit, window, cx| {
-                this.show_commit(shown.rev.clone(), shown.path.clone(), window, cx)
+                this.show_commit(shown.rev.clone(), Some(shown.path.clone()), window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, shown: &crate::ShowCommitDiff, window, cx| {
+                    this.show_commit(shown.rev.clone(), None, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::ShowHistory, window, cx| {
+                this.show_history(0, window, cx)
+            }))
+            .on_action(cx.listener(|this, more: &crate::MoreHistory, window, cx| {
+                this.show_history(more.skip, window, cx)
             }))
             .on_action(
                 cx.listener(|this, chosen: &crate::CompareWithRevision, window, cx| {

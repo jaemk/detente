@@ -4485,6 +4485,68 @@ fn blame_and_file_history_show_the_commits_of_a_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn history_lists_the_branch_s_commits_and_shows_one_whole(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let titles = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let palette = ws.read(cx).palette.as_ref().expect("listed");
+            (palette.entries.iter())
+                .map(|e| e.title.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    vcx.dispatch_action(detente_gui::ShowHistory);
+    vcx.run_until_parked();
+    let told = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(told.as_deref(), Some("no commits yet"));
+
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "first"]);
+    for _ in 0..200 {
+        git(d, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    }
+    vcx.dispatch_action(detente_gui::ShowHistory);
+    vcx.run_until_parked();
+    let listed = titles(vcx);
+    assert_eq!(listed.len(), 201);
+    assert!(listed[0].ends_with(" later") && listed[200] == "More...");
+
+    // The older ones.
+    vcx.simulate_input("More");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let listed = titles(vcx);
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].ends_with(" first"));
+
+    // Choosing one shows everything it changed.
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let Some(View::Diff(diff)) = ws.read(cx).active_view().cloned() else {
+            panic!("not a diff");
+        };
+        let diff = diff.read(cx);
+        assert!(detente_core::history::is_empty_tree(&diff.base));
+        assert_eq!(diff.scope, None);
+        let files: Vec<PathBuf> = diff.files.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(files, [PathBuf::from("a.rs"), PathBuf::from("b.rs")]);
+    });
+}
+
+#[gpui::test]
 fn unchanged_diff_lines_are_highlighted(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
