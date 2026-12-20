@@ -66,8 +66,9 @@ impl Workspace {
         })
     }
 
-    /// The accepted findings not yet in a review that are on lines of files `diff`'s pull
-    /// request changes, with the review threads they become: on their lines in the new version.
+    /// The accepted findings not yet in a review that are on files `diff`'s pull request
+    /// changes, with the review threads they become: on their lines in the new version, or on
+    /// the whole file for one without lines.
     fn reviewable(&self, diff: &Entity<DiffView>, cx: &App) -> Vec<(u64, NewThread)> {
         let diff = diff.read(cx);
         let Some(pull) = diff.pull.as_ref() else {
@@ -79,7 +80,8 @@ impl Workspace {
             .filter_map(|state| {
                 let place = &state.finding.place;
                 let path = place.path.to_string_lossy();
-                let lines = place.lines?;
+                // Without lines, the comment is on the whole file.
+                let lines = place.lines;
                 // Lines of another pull request, or of a revision other than this one's head,
                 // are not its lines.
                 let of_pull = place.pull.is_none_or(|number| number == pull.number);
@@ -94,8 +96,8 @@ impl Workspace {
                     let new = NewThread {
                         path: path.into_owned(),
                         side: Side::Right,
-                        line: lines.end as u64,
-                        start_line: (lines.start < lines.end).then_some(lines.start as u64),
+                        line: lines.map(|l| l.end as u64),
+                        start_line: lines.filter(|l| l.start < l.end).map(|l| l.start as u64),
                         body: review_body(&state),
                     };
                     (state.id, new)
@@ -237,11 +239,18 @@ impl Workspace {
             .filter(|thread| thread.side == Side::Right)
             .filter_map(|thread| {
                 let comment = thread.comments.iter().find(|c| c.pending)?;
-                let end = thread.line.or(thread.original_line)? as usize;
-                let start = thread.start_on_side().map_or(end, |line| line as usize);
+                let lines = match thread.line.or(thread.original_line) {
+                    Some(end) => {
+                        let start = thread.start_on_side().unwrap_or(end) as usize;
+                        let end = end as usize;
+                        Some(detente_core::command::Lines { start, end })
+                    }
+                    None if thread.file => None,
+                    None => return None,
+                };
                 Some(detente_core::command::ReviewComment {
                     path: thread.path.clone().into(),
-                    lines: detente_core::command::Lines { start, end },
+                    lines,
                     body: comment.body.clone(),
                 })
             })
@@ -286,7 +295,9 @@ impl Workspace {
                     )));
                 }
                 let lines = comment.lines;
-                if lines.start == 0 || lines.end < lines.start {
+                if let Some(lines) = lines
+                    && (lines.start == 0 || lines.end < lines.start)
+                {
                     return Err(problem(format!(
                         "lines {}-{} are not a range of 1-based lines",
                         lines.start, lines.end
@@ -298,8 +309,8 @@ impl Workspace {
                 new.push(NewThread {
                     path,
                     side: Side::Right,
-                    line: lines.end as u64,
-                    start_line: (lines.start < lines.end).then_some(lines.start as u64),
+                    line: lines.map(|l| l.end as u64),
+                    start_line: lines.filter(|l| l.start < l.end).map(|l| l.start as u64),
                     body: comment.body,
                 });
             }

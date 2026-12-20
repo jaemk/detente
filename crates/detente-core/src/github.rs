@@ -1331,7 +1331,7 @@ pub enum Side {
     Right,
 }
 
-/// A review thread: comments on lines of a file of a pull request.
+/// A review thread: comments on lines of a file of a pull request, or on the whole file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewThread {
     /// The GraphQL node id.
@@ -1351,6 +1351,9 @@ pub struct ReviewThread {
     pub resolved: bool,
     /// Whether the lines changed after the comments.
     pub outdated: bool,
+    /// Whether it is on the whole file: it has no lines, and is never outdated.
+    #[serde(default)]
+    pub file: bool,
     /// The first 100 comments, oldest first.
     pub comments: Vec<ReviewComment>,
 }
@@ -1514,13 +1517,13 @@ pub enum CommentKind {
     Issue,
 }
 
-/// A review thread to start: a comment on lines of a file.
+/// A review thread to start: a comment on lines of a file, or on the whole file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewThread {
     pub path: String,
     pub side: Side,
-    /// The last line, on `side`.
-    pub line: u64,
+    /// The last line, on `side`; `None` for a comment on the whole file.
+    pub line: Option<u64>,
     /// The first line, for a comment on several lines.
     pub start_line: Option<u64>,
     /// In Markdown.
@@ -1568,6 +1571,7 @@ const COMMENT_FIELDS: &str = "id author { login ... on User { name } } body crea
 fn thread_fields() -> String {
     format!(
         "id path diffSide line startLine startDiffSide originalLine isResolved isOutdated \
+         subjectType \
          comments(first: 100) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {COMMENT_FIELDS} }} }}"
     )
 }
@@ -2249,6 +2253,17 @@ impl Client {
 
     /// Starts review thread `new` in the pending review with node id `review`.
     pub fn add_thread(&mut self, review: &str, new: &NewThread) -> Result<ReviewThread, String> {
+        if new.line.is_none() {
+            let query = format!(
+                "mutation($review: ID!, $path: String!, $body: String!) {{ \
+                 addPullRequestReviewThread(input: {{pullRequestReviewId: $review, path: $path, \
+                 body: $body, subjectType: FILE}}) {{ thread {{ {} }} }} }}",
+                thread_fields()
+            );
+            let variables = json!({ "review": review, "path": new.path, "body": new.body });
+            let data = self.graphql(&query, variables)?;
+            return review_thread(&data["addPullRequestReviewThread"]["thread"]);
+        }
         let query = format!(
             "mutation($review: ID!, $path: String!, $body: String!, $line: Int!, $side: DiffSide!, \
              $startLine: Int, $startSide: DiffSide) {{ \
@@ -2780,6 +2795,7 @@ fn review_thread(node: &Value) -> Result<ReviewThread, String> {
         .flatten()
         .map(review_comment)
         .collect::<Result<Vec<_>, String>>()?;
+    let file = node["subjectType"] == "FILE";
     Ok(ReviewThread {
         id: text(node, "id")?,
         path: text(node, "path")?,
@@ -2789,7 +2805,8 @@ fn review_thread(node: &Value) -> Result<ReviewThread, String> {
         start_side,
         original_line: node["originalLine"].as_u64(),
         resolved: node["isResolved"].as_bool().unwrap_or(false),
-        outdated: node["isOutdated"].as_bool().unwrap_or(false),
+        outdated: !file && node["isOutdated"].as_bool().unwrap_or(false),
+        file,
         comments,
     })
 }
@@ -3646,6 +3663,37 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_on_a_whole_file_has_no_lines() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let thread = json!({
+            "id": "T_1", "path": "a.png", "diffSide": "RIGHT", "line": null, "startLine": null,
+            "startDiffSide": null, "originalLine": null, "isResolved": false, "isOutdated": true,
+            "subjectType": "FILE", "comments": {"nodes": []},
+        });
+        let pages = vec![json!({"data": {"addPullRequestReviewThread": {"thread": thread}}})];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let new = NewThread {
+            path: "a.png".into(),
+            side: Side::Right,
+            line: None,
+            start_line: None,
+            body: "too big".into(),
+        };
+        let added = client.add_thread("R_1", &new).unwrap();
+        assert!(added.file);
+        assert!(!added.outdated, "a file does not move out from under it");
+        assert_eq!(added.line, None);
+        let sent = sent.lock().unwrap();
+        let query = sent[0]["query"].as_str().unwrap();
+        assert!(query.contains("subjectType: FILE"), "{query}");
+        assert!(!query.contains("$line"), "{query}");
+        assert_eq!(
+            sent[0]["variables"],
+            json!({"review": "R_1", "path": "a.png", "body": "too big"})
+        );
+    }
+
+    #[test]
     fn reviews_are_started_added_to_submitted_and_discarded() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let thread = json!({"id": "T_9", "path": "a.rs", "diffSide": "LEFT", "line": 4,
@@ -3664,7 +3712,7 @@ mod tests {
         let new = NewThread {
             path: "a.rs".into(),
             side: Side::Left,
-            line: 4,
+            line: Some(4),
             start_line: Some(2),
             body: "why?".into(),
         };
@@ -4436,7 +4484,7 @@ mod tests {
         let new = NewThread {
             path: "a.rs".into(),
             side: Side::Right,
-            line: 4,
+            line: Some(4),
             start_line: None,
             body: "why?".into(),
         };

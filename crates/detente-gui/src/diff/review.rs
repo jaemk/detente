@@ -35,7 +35,7 @@ pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, Str
     Ok(NewThread {
         path: path.to_owned(),
         side,
-        line,
+        line: Some(line),
         start_line,
         body: body.to_owned(),
     })
@@ -297,15 +297,41 @@ impl DiffView {
         if self.diff.rows.is_empty() {
             return Err("no lines to comment on".into());
         }
+        self.show_draft(self.selected_rows(), window, cx);
+        Ok(())
+    }
+
+    /// Opens the box for a new comment on the whole shown file of the pull request, which a file
+    /// with no lines to comment on takes too: binary, renamed, deleted, or not shown.
+    pub fn open_file_draft(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.pull.is_none() {
+            return Err("only a pull request takes a comment on a file".into());
+        }
+        if self.pr.full_range.is_some() {
+            return Err("comments are on all the changes: show them first".into());
+        }
+        self.show_draft(0..0, window, cx);
+        Ok(())
+    }
+
+    fn show_draft(
+        &mut self,
+        rows: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The box keeps its text: Cancel and posting clear it.
-        self.drafting = Some(self.selected_rows());
+        self.drafting = Some(rows);
         self.lay_out();
         if let Some(item) = self.items.iter().position(|item| *item == Item::Draft) {
             self.reveal_item_later(item, window);
         }
         self.draft.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
-        Ok(())
     }
 
     /// Closes the new comment box, dropping its text.
@@ -378,7 +404,16 @@ impl DiffView {
             return Err("a review is pending: add the comment to it, or submit it first".into());
         }
         let path = self.path().to_string_lossy().into_owned();
-        let new = new_thread(&path, &self.diff.rows[rows.clone()], &body)?;
+        let new = match rows.is_empty() {
+            true => NewThread {
+                path,
+                side: Side::Right,
+                line: None,
+                start_line: None,
+                body: body.clone(),
+            },
+            false => new_thread(&path, &self.diff.rows[rows.clone()], &body)?,
+        };
         let sent_body = body;
         self.sending = true;
         self.pr.sync_error = None;
@@ -741,20 +776,23 @@ impl DiffView {
         };
         let path = self.path().to_string_lossy().into_owned();
         let local = self.pull.is_none();
+        let on_file = rows.is_empty();
+        let what = if local {
+            "comment for the agent"
+        } else {
+            "new comment"
+        };
         let lines = match new_thread(&path, &self.diff.rows[rows], "") {
+            _ if on_file => format!("{what} on the file"),
             Ok(new) => {
                 let side = match new.side {
                     Side::Left => "old ",
                     Side::Right => "",
                 };
-                let what = if local {
-                    "comment for the agent"
-                } else {
-                    "new comment"
-                };
+                let end = new.line.unwrap_or_default();
                 match new.start_line {
-                    Some(start) => format!("{what} on {side}lines {start}-{}", new.line),
-                    None => format!("{what} on {side}line {}", new.line),
+                    Some(start) => format!("{what} on {side}lines {start}-{end}"),
+                    None => format!("{what} on {side}line {end}"),
                 }
             }
             Err(error) => error,
@@ -841,7 +879,7 @@ impl DiffView {
                     .child(
                         buttons
                             .items_center()
-                            .when(!local, |d| d.child(suggest))
+                            .when(!local && !on_file, |d| d.child(suggest))
                             .child(cancel)
                             .child(crate::chrome::send_hint(cx)),
                     ),

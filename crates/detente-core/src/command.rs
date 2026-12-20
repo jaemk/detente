@@ -392,11 +392,12 @@ pub struct Finding {
 }
 
 /// A comment for a pull request's pending review (AGENT-8): Markdown `body` on `lines` of the
-/// new version of `path`.
+/// new version of `path`, or on the whole file without them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewComment {
     pub path: PathBuf,
-    pub lines: Lines,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Lines>,
     pub body: String,
 }
 

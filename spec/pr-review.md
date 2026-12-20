@@ -237,6 +237,7 @@ directories it is in.
 Each file's diff, split or unified, with syntax highlighting and expandable context. Review
 threads show inline at their lines, with replies, resolve/unresolve, and outdated threads
 marked. Selecting a line or range adds a comment; a comment can include a suggested change.
+A comment can also be on a whole file.
 
 Built: the review threads are read with the pull request (`detente_core::github::ReviewThread`:
 side, lines, resolved, outdated, and the first 100 comments of each). The shown file's threads

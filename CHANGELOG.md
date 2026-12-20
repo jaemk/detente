@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `detente_core::github::NewThread::line` and `detente_core::command::ReviewComment::lines` are `Option`, `None` for a comment on a whole file. An accepted finding without lines becomes such a comment, and `add_review_comments` takes a comment without `start_line`.
 - `Client::set_issue_open` is `Client::close_issue` and `Client::reopen_issue`, and `Workspace::set_issue_open` is `Workspace::end_issue` and `Workspace::reopen_issue`. An issue's Comment button is disabled while the box is blank.
 - `Client::merge` takes the commit message, and `DiffView::ask_merge` takes a window.
 - An activity entry whose view was closed opens it again when selected or stepped to,
@@ -26,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Comment on file, in the diff's header, adds a review comment on a whole file, images among them. Threads GitHub has on a file show above its lines (`github::ReviewThread::file`, `DiffView::open_file_draft`).
 - Desktop notifications, sent about a window that is not active: a question, tour, or patch from the agent, and the checks of the pull request in front passing or failing, asked about every 5 minutes in the background. Clicking one shows it. The settings `notify.agent` and `notify.checks` (`settings::Notify`) turn them off; the diff view emits `diff::ChecksFinished`.
 - A dot marks listed pull requests that changed since you viewed them. `recent::Viewed::viewed_at` is new.
 - Author, Label, and Draft buttons filter a search of pull requests or issues. `Workspace::filter_search`, `Workspace::filter_by_author`, `Workspace::toggle_label_filter`, `ItemSearch::picking`, and `ItemSearch::labels` are new.

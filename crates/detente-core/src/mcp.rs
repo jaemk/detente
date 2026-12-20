@@ -1054,7 +1054,7 @@ impl<'a> Server<'a> {
             .enumerate()
         {
             let path = string(item, "path")?.ok_or(format!("comment {i} needs a path"))?;
-            let lines = lines(item)?.ok_or(format!("comment {i} needs start_line"))?;
+            let lines = lines(item)?;
             let body = string(item, "body")?
                 .filter(|body| !body.trim().is_empty())
                 .ok_or(format!("comment {i} needs a body"))?;
@@ -1540,7 +1540,7 @@ pub fn tools() -> Value {
     let review_findings = json!({
         "name": "review_findings",
         "title": "Add accepted findings to the review",
-        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version with its title, body, and the user's comment. Only findings with lines in files the pull request changes are added; nothing is published until the review is submitted (by the user, or submit_review when the user asks). Returns the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding is on its files.",
+        "description": "Add this session's accepted findings to the pending GitHub review of the pull request the window shows (starting a review when there is none), each as a comment on its lines in the new version (on the whole file for one without lines) with its title, body, and the user's comment. Only findings in files the pull request changes are added; nothing is published until the review is submitted (by the user, or submit_review when the user asks). Returns the findings being sent; list_findings shows in_review on each once GitHub has it. Fails when no pull request is shown or no accepted finding is on its files.",
         "inputSchema": { "type": "object", "properties": {} },
     });
     let in_repo = json!({ "type": "string", "description": "A directory in the repository; the server's working directory when omitted." });
@@ -2115,14 +2115,14 @@ pub fn tools() -> Value {
     all.push(json!({
         "name": "add_review_comments",
         "title": "Add comments to the review",
-        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of the new version of a file the pull request changes. Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
+        "description": "Add comments to the pending GitHub review of a pull request the window shows (starting a review when there is none), each on lines of the new version of a file the pull request changes, or without start_line on the whole file. Nothing is published until the review is submitted, by the user in the window or with submit_review when the user asks. Returns the pull request, how many comments are being sent, and how many the review already had; the window reports those GitHub refuses (lines outside the diff). Fails when the pull request is not shown or a path is not one of its files.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "comments": {
                     "type": "array",
                     "minItems": 1,
-                    "items": { "type": "object", "properties": comment, "required": ["path", "start_line", "body"] },
+                    "items": { "type": "object", "properties": comment, "required": ["path", "body"] },
                 },
                 "pull": { "type": "integer", "description": "The pull request's number; the one in front when omitted." },
                 "repo": { "type": "string", "description": "Directory relative paths start from." },
@@ -3817,8 +3817,8 @@ mod tests {
         for (args, refusal) in [
             (json!({}), "add_review_comments needs comments"),
             (
-                json!({"comments": [{"path": "a.rs", "body": "b"}]}),
-                "comment 0 needs start_line",
+                json!({"comments": [{"path": "a.rs", "end_line": 2, "body": "b"}]}),
+                "end_line needs start_line",
             ),
             (
                 json!({"comments": [{"path": "a.rs", "start_line": 1, "body": " "}]}),
@@ -3887,7 +3887,7 @@ mod tests {
                     pull: Some(7),
                     comments: vec![command::ReviewComment {
                         path: dir.path().join("a.rs"),
-                        lines: Lines { start: 2, end: 3 },
+                        lines: Some(Lines { start: 2, end: 3 }),
                         body: "why".into(),
                     }],
                 }

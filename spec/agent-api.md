@@ -173,9 +173,9 @@ open findings" button) starts a tour with a step per open finding, most severe f
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
 on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). With a pull
 request shown (the focused pane's, else the first), the panel's "Add N chosen to the review"
-adds the accepted findings with lines in files it changes to its pending review, starting one
-when there is none: each a comment on those lines in the new version, of the title, the body,
-and the user's comment. Those GitHub takes are listed as `in_review` and are not added again;
+adds the accepted findings in files it changes to its pending review, starting one
+when there is none: each a comment on the finding's lines in the new version, or on the whole
+file without them, of the title, the body, and the user's comment. Those GitHub takes are listed as `in_review` and are not added again;
 the rest stay accepted with the refusal shown (`crates/detente-gui/tests/pulls.rs`). The
 command and MCP tool `review_findings` do the same and return the findings being sent.
 
@@ -234,14 +234,16 @@ replaces an earlier one the user has not typed in (`crates/detente-gui/tests/new
 
 The command `add_review_comments` and the MCP tool of the same name add comments to the
 pending review of a pull request the window shows (by number, else the one in front), each on
-lines of the new version of a file it changes, starting a review when there is none. Nothing is
+lines of the new version of a file it changes, or on the whole file without them, starting a
+review when there is none. Nothing is
 published until the review is submitted, by the user (REVIEW-6) or with `submit_review`. The result counts the comments being
 sent and those the review already had; the view reports those GitHub refuses. It is refused
 when the pull request is not shown, a path is not one of its files, or a body is empty
 (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/mcp.rs`). It and
 `review_findings` (AGENT-6) add an entry to the activity list, `review #N: K comments`, which
 goes to the pull request's view. `get_review` (command and MCP tool) reads the pending review
-back: whether something is still being sent, its comments on lines of the new version, and the
+back: whether something is still being sent, its comments on lines of the new version and on
+whole files, and the
 error when GitHub refused the last change. `mark_reviewed` (command and MCP tool) records a
 review snapshot of a repository's work tree, and `open_diff` with base `reviewed` shows what
 changed since (WORKSP-9). `submit_review` (command and MCP tool) submits the pending review as
