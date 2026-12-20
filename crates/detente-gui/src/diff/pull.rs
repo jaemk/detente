@@ -512,8 +512,12 @@ impl DiffView {
         }
     }
 
-    /// Whether the user marked file `path` viewed on GitHub, for a pull request.
+    /// Whether the user marked file `path` viewed: on GitHub for a pull request, here for a
+    /// diff of the work tree, else `None`.
     pub fn viewed(&self, path: &Path) -> Option<Viewed> {
+        if self.local() {
+            return Some(self.local_viewed(path));
+        }
         let pull = self.pull.as_ref()?;
         let path = path.to_str()?;
         // Asked for every listed file on every frame: by the index, checked, else searched.
@@ -525,10 +529,12 @@ impl DiffView {
             .map(|f| f.viewed)
     }
 
-    /// The pull request's review progress (REVIEW-3): files viewed of the files listed, and
-    /// their changed lines of all changed lines.
+    /// The review progress of a pull request or work tree diff (REVIEW-3): files viewed of
+    /// the files listed, and their changed lines of all changed lines.
     pub fn progress(&self) -> Option<Progress> {
-        self.pull.as_ref()?;
+        if self.pull.is_none() && !self.local() {
+            return None;
+        }
         let mut progress = Progress::default();
         for file in &self.files {
             let lines = file.additions + file.deletions;
@@ -542,14 +548,18 @@ impl DiffView {
         Some(progress)
     }
 
-    /// Marks file `path` of the pull request viewed, or not, here and then on GitHub. When
-    /// GitHub refuses, the file goes back to how it was and the error is shown.
+    /// Marks file `path` viewed, or not: in a pull request here and then on GitHub, going back
+    /// to how it was and showing the error when GitHub refuses; in a diff of the work tree
+    /// for the app's run.
     pub fn set_viewed(
         &mut self,
         path: &Path,
         viewed: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if self.local() {
+            return self.set_local_viewed(path, viewed, cx);
+        }
         let shown = path.display().to_string();
         let pull = self.pull.as_mut().ok_or("not a pull request")?;
         let file = pull

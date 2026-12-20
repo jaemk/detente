@@ -148,6 +148,74 @@ fn shown(cx: &mut TestAppContext, view: u64) -> (String, Vec<Row>, Vec<std::ops:
 }
 
 #[gpui::test]
+fn files_of_a_work_tree_diff_are_marked_viewed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let polled = |vcx: &mut VisualTestContext| {
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        vcx.run_until_parked();
+    };
+    // The marks of a.rs and b.rs, the files viewed, and the one shown.
+    let marks = |vcx: &mut VisualTestContext, view: &gpui::Entity<detente_gui::diff::DiffView>| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            let viewed = |path: &str| view.viewed(Path::new(path)).unwrap();
+            (
+                [viewed("a.rs"), viewed("b.rs")],
+                view.progress().unwrap().viewed_files,
+                view.path().to_owned(),
+            )
+        })
+    };
+    let at = |a, b, count, shown: &str| ([a, b], count, shown.into());
+    use detente_core::github::Viewed::{Dismissed, Unviewed, Viewed};
+    assert_eq!(marks(vcx, &view), at(Unviewed, Unviewed, 0, "a.rs"));
+    vcx.dispatch_action(detente_gui::MarkViewedAndNext);
+    assert_eq!(marks(vcx, &view), at(Viewed, Unviewed, 1, "b.rs"));
+
+    // A file that is not shown, changed with the same counts, was changed since; put back, it
+    // is as it was viewed.
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nFOUR\n").unwrap();
+    polled(vcx);
+    assert_eq!(marks(vcx, &view), at(Dismissed, Unviewed, 0, "b.rs"));
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfour\n").unwrap();
+    polled(vcx);
+    assert_eq!(marks(vcx, &view), at(Viewed, Unviewed, 1, "b.rs"));
+
+    // Closed and opened again, the marks are there.
+    vcx.cx.update(|cx| {
+        detente_gui::instance::execute(
+            Request {
+                id: 2,
+                target: Target::Focused,
+                session: None,
+                named: false,
+                command: Command::Close { view: 1 },
+            },
+            cx,
+        )
+        .unwrap()
+    });
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    assert_eq!(run(&mut vcx.cx, diff(d, "", None, None)), opened(2));
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(2).unwrap().clone());
+    polled(vcx);
+    assert_eq!(marks(vcx, &view), at(Dismissed, Unviewed, 0, "a.rs"));
+    vcx.dispatch_action(detente_gui::ToggleViewed);
+    assert_eq!(marks(vcx, &view), at(Viewed, Unviewed, 1, "a.rs"));
+    vcx.dispatch_action(detente_gui::ToggleViewed);
+    assert_eq!(marks(vcx, &view), at(Unviewed, Unviewed, 0, "a.rs"));
+}
+
+#[gpui::test]
 fn a_change_no_line_shows_is_named(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

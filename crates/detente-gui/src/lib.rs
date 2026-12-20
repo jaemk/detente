@@ -220,9 +220,11 @@ actions!(
         NextFile,
         /// Show the previous file of a diff.
         PreviousFile,
-        /// Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3).
+        /// Mark the shown file of a pull request or work tree diff viewed, or unviewed when
+        /// it is (REVIEW-3).
         ToggleViewed,
-        /// Mark the shown file of a pull request viewed and show the next one not viewed
+        /// Mark the shown file of a pull request or work tree diff viewed and show the next
+        /// one not viewed
         /// (REVIEW-3).
         MarkViewedAndNext,
         /// Read the shown pull request from GitHub again (REVIEW-1).

@@ -109,8 +109,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `pageup` | `PageUp` | Move a diff's cursor up a page. |
 | `f8` | `NextFile` | Show the next file of a diff. |
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
-| `alt-v` | `ToggleViewed` | Mark the shown file of a pull request viewed, or unviewed when it is (REVIEW-3). |
-| `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request viewed and show the next one not viewed (REVIEW-3). |
+| `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is (REVIEW-3). |
+| `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
 | `f5` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
 | `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
 | `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |
