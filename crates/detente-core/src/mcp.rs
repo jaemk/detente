@@ -717,6 +717,12 @@ impl<'a> Server<'a> {
     }
 
     fn list_issues(&mut self, args: &Value) -> Result<Value, String> {
+        self.search(args, github::Kind::Issues, "issues")
+    }
+
+    /// The issues or pull requests of the repository that match `args`' `query` and `state`,
+    /// `limit` of them after `after`, named `key`.
+    fn search(&mut self, args: &Value, kind: github::Kind, key: &str) -> Result<Value, String> {
         let dir = self.repo_dir(args)?;
         let open = match string(args, "state")?.as_deref() {
             None | Some("open") => github::Open::Open,
@@ -734,9 +740,9 @@ impl<'a> Server<'a> {
         };
         let text = string(args, "query")?.unwrap_or_default();
         let mut client = (self.github)()?;
-        let found = github::search(&dir, github::Kind::Issues, open, &text, page, &mut client)?;
+        let found = github::search(&dir, kind, open, &text, page, &mut client)?;
         Ok(json!({
-            "issues": found.items,
+            key: found.items,
             "total": found.total,
             "next": found.next,
         }))
@@ -817,6 +823,13 @@ impl<'a> Server<'a> {
     }
 
     fn list_pull_requests(&mut self, args: &Value) -> Result<Value, String> {
+        let given = |name: &str| args.get(name).is_some_and(|v| !v.is_null());
+        if given("query") || given("state") {
+            return self.search(args, github::Kind::Pulls, "pull_requests");
+        }
+        if given("limit") || given("after") {
+            return Err("limit and after page a search: give query or state too".into());
+        }
         let dir = self.repo_dir(args)?;
         let mut client = (self.github)()?;
         let (repository, lists) = github::list(&dir, &mut client)?;
@@ -1679,10 +1692,14 @@ pub fn tools() -> Value {
         {
             "name": "list_pull_requests",
             "title": "List pull requests",
-            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), with checks_state, the combined state of the head commit's checks, when it has any, and in recent those of it opened in detente lately, open or not, latest first. Opens nothing.",
+            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), with checks_state, the combined state of the head commit's checks, when it has any, and in recent those of it opened in detente lately, open or not, latest first. With query or state it searches all of the repository's pull requests instead, as list_issues does: pull_requests, total, and next. Opens nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "query": { "type": "string", "description": "Words to search for, in GitHub's search syntax (e.g. `author:ann label:bug`)." },
+                    "state": { "type": "string", "enum": ["open", "closed", "all"], "description": "Defaults to open." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many of a search to list; 50 by default." },
+                    "after": { "type": "string", "description": "A previous search's next: list the page after it." },
                     "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
                 },
             },
@@ -2916,6 +2933,40 @@ mod tests {
         );
         assert!(sent.borrow().is_empty(), "nothing is opened");
         assert_eq!(server.window, None);
+
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = asked.clone();
+        let found = json!({"data": {"search": {"issueCount": 1, "nodes": [{"number": 4,
+            "title": "Fix", "url": "u4", "state": "MERGED", "updatedAt": "t"}]}}});
+        let mut server = server.with_github(move || {
+            let (record, found) = (record.clone(), found.clone());
+            Ok(github::Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body["variables"].clone());
+                Ok(found.clone())
+            })))
+        });
+        let searched = call(
+            &mut server,
+            2,
+            "list_pull_requests",
+            json!({"query": "fix", "state": "all", "limit": 5, "after": "c1"}),
+        );
+        let searched = &searched["structuredContent"];
+        assert_eq!(searched["pull_requests"][0]["number"], 4);
+        assert_eq!(searched["pull_requests"][0]["state"], "merged");
+        assert_eq!(
+            (&searched["total"], &searched["next"]),
+            (&json!(1), &json!(null))
+        );
+        assert_eq!(
+            asked.lock().unwrap()[0],
+            json!({"q": "repo:o/n is:pr fix sort:updated-desc", "limit": 5, "after": "c1"})
+        );
+        let paged = call(&mut server, 3, "list_pull_requests", json!({"limit": 5}));
+        assert_eq!(
+            paged["content"][0]["text"],
+            "limit and after page a search: give query or state too"
+        );
     }
 
     #[test]
