@@ -24,6 +24,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Go to definition on a library's symbol opens the library's file read-only, where the
+  language server names it. `CodeView::outside` is that file, and
+  `lsp::Client::definitions_and_outside` returns the places outside the work tree with absolute
+  paths.
 - Find in a diff can search all its files, stepping from file to file (`DiffView::set_find_all`, `DiffView::find_place`).
 - Files of a work tree diff can be marked viewed, as a pull request's are; a file changed since shows as not viewed.
 - The `draft_pull_request` tool fills the New Pull Request form for the user to edit and open (`Command::DraftPull`, `Outcome::Drafted`).

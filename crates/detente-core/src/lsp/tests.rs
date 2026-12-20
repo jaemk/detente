@@ -76,10 +76,11 @@ fn definitions_say_when_one_was_outside_the_work_tree() {
     let shape = Arc::new(AtomicUsize::new(0));
     let asked = shape.clone();
     let b = root.join("b.rs");
+    let theirs = outside.clone();
     let (client, _) = fake(&root, "utf-16", move |_, _| {
         Some(match asked.load(Ordering::SeqCst) {
-            0 => place(&outside, 0, 0),
-            1 => json!([place(&b, 0, 3), place(&outside, 0, 0)]),
+            0 => place(&theirs, 0, 0),
+            1 => json!([place(&b, 0, 3), place(&theirs, 0, 0)]),
             _ => Value::Null,
         })
     });
@@ -89,9 +90,14 @@ fn definitions_say_when_one_was_outside_the_work_tree() {
             (client.definitions_and_outside(Path::new("a.rs"), A, 0, WAIT)).unwrap();
         (found.len(), outside)
     };
-    assert_eq!(answer(0), (0, true), "only a library's");
-    assert_eq!(answer(1), (1, true));
-    assert_eq!(answer(2), (0, false), "none");
+    let library = Some(vec![Location {
+        path: outside.clone(),
+        line: 0,
+        column: 0,
+    }]);
+    assert_eq!(answer(0), (0, library.clone()), "only a library's");
+    assert_eq!(answer(1), (1, library));
+    assert_eq!(answer(2), (0, None), "none");
 }
 
 #[test]

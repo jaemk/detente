@@ -30,6 +30,14 @@ none, definitions come from `Repo::definitions(rev, name)` (`crates/detente-core
 `git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,
 `def`, `func`, `const`, ...), optionally past a generic list or a Go receiver.
 
+A definition the server names only outside the work tree (a library's) is not searched for:
+it opens read-only, named by its full path with a `read-only` chip (`CodeView::outside`).
+Highlights, find in the file, the outline, vim motions, and back and forward work there; it has
+no saving, blame, history, rename, code actions, GitHub link, or diagnostics, and definitions
+asked from it go to the same server. Definitions in the work tree win when there are both. One
+that is no file says `NAME is defined outside the work tree`. Agents' `open` still refuses paths
+outside the repository (`crates/detente-gui/tests/lsp.rs`).
+
 ## NAVIGA-2 References
 
 Shift-F12 lists the references to the symbol under the cursor, grouped by file, with a preview.
@@ -136,8 +144,8 @@ thread, unless it runs, is starting, or failed to start (`detente_core::lsp::Ser
 one server per work tree and command, ended when the app quits. Definitions (NAVIGA-1, NAVIGA-4)
 and references (NAVIGA-2) ask the running server first (in a diff of the work tree too, REVIEW-8), sending the shown text (unsaved edits
 included) when it changed; an empty answer, an error, or none within 5 seconds falls back to the
-search, as does a server still starting. Locations outside the work tree (a dependency's, the
-standard library's) are left out. Positions are converted between the editor's characters and
+search, as does a server still starting. References outside the work tree (a dependency's, the
+standard library's) are left out; definitions there open as NAVIGA-1 says. Positions are converted between the editor's characters and
 the server's UTF-8 or UTF-16 units (`detente_core::lsp::Client`, tests in
 `crates/detente-core/src/lsp/tests.rs` and `crates/detente-gui/tests/lsp.rs`). The servers
 and their commands are WORKSP-12's `[lsp]` settings.

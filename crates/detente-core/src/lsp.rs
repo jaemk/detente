@@ -791,16 +791,16 @@ impl Client {
             .map(|(found, _)| found)
     }
 
-    /// [`Client::definitions`], and whether the server named a definition outside the work
-    /// tree, left out: a symbol defined only there has no definition in the work tree to
-    /// search for.
+    /// [`Client::definitions`], and, when the server named definitions outside the work tree
+    /// (a library's), the places of those that are files, their paths absolute. A symbol
+    /// defined only there has no definition in the work tree to search for.
     pub fn definitions_and_outside(
         &self,
         path: &Path,
         text: &str,
         offset: usize,
         timeout: Duration,
-    ) -> Result<(Vec<Location>, bool), String> {
+    ) -> Result<(Vec<Location>, Option<Vec<Location>>), String> {
         let params = self.at(path, text, offset)?;
         let answer = self.call("textDocument/definition", params, timeout)?;
         let answer: Option<GotoDefinitionResponse> =
@@ -817,9 +817,12 @@ impl Client {
                 .collect(),
         };
         let named = targets.len();
-        let found = self.locations(path, text, targets);
-        let outside = found.len() < named;
-        Ok((found, outside))
+        let (found, outside): (Vec<_>, Vec<_>) = (self.each_place(path, text, targets))
+            .into_iter()
+            .flatten()
+            .partition(|place| place.path.is_relative());
+        let elsewhere = found.len() < named;
+        Ok((found, elsewhere.then_some(outside)))
     }
 
     /// The references to the symbol at byte `offset` of `path` (holding `text`), its
@@ -1128,20 +1131,34 @@ impl Client {
         text: &str,
         targets: Vec<(Uri, lsp_types::Position)>,
     ) -> Vec<Option<Location>> {
+        (self.each_place(path, text, targets))
+            .into_iter()
+            .map(|place| place.filter(|place| place.path.is_relative()))
+            .collect()
+    }
+
+    /// Where each of `targets` is, its column in characters: by path in the work tree, else by
+    /// absolute path; `None` for one that names no file.
+    fn each_place(
+        &self,
+        path: &Path,
+        text: &str,
+        targets: Vec<(Uri, lsp_types::Position)>,
+    ) -> Vec<Option<Location>> {
         let mut read: HashMap<PathBuf, Option<String>> = HashMap::new();
         targets
             .into_iter()
             .map(|(uri, at)| {
                 let file = path_of(uri.as_str())?;
-                let relative = file
+                let shown = file
                     .strip_prefix(&self.root)
                     .or_else(|_| file.strip_prefix(&self.canonical_root))
-                    .ok()?
+                    .unwrap_or(&file)
                     .to_owned();
-                let contents = if relative == path {
+                let contents = if shown == path {
                     Some(text)
                 } else {
-                    read.entry(relative.clone())
+                    read.entry(shown.clone())
                         .or_insert_with(|| std::fs::read_to_string(&file).ok())
                         .as_deref()
                 };
@@ -1150,7 +1167,7 @@ impl Client {
                     self.column(line, at.character)
                 });
                 Some(Location {
-                    path: relative,
+                    path: shown,
                     line: at.line as usize,
                     column,
                 })
