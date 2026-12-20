@@ -229,6 +229,18 @@ impl FileTree {
         self.rows = filetree::rows(&self.files, &self.expanded);
     }
 
+    /// Whether the files listed may differ from those `marks` were read with: a marked file
+    /// that is not listed, or one untracked or deleted before that is no longer marked.
+    fn files_changed(&self, marks: &BTreeMap<PathBuf, char>) -> bool {
+        let listed = |path: &PathBuf| self.files.binary_search(path).is_ok();
+        // A repository inside the work tree is marked as its directory, and not listed.
+        let file = |path: &PathBuf| !path.as_os_str().as_encoded_bytes().ends_with(b"/");
+        marks.keys().any(|path| file(path) && !listed(path))
+            || self.marks.iter().any(|(path, mark)| {
+                matches!(mark, '?' | 'D') && !marks.contains_key(path) && listed(path)
+            })
+    }
+
     fn set_marks(&mut self, marks: BTreeMap<PathBuf, char>) {
         self.changed_dirs = marks
             .keys()
@@ -483,6 +495,9 @@ impl Workspace {
         if let Ok(marks) = read
             && marks != self.tree.marks
         {
+            // A file made or removed since the listing is listed again. Only changed marks
+            // ask, so what `git status` says and the listing leaves out does not loop.
+            self.tree.stale |= self.tree.files_changed(&marks);
             self.tree.set_marks(marks);
             cx.notify();
         }
