@@ -182,7 +182,8 @@ asks first (Discard or Cancel; `crates/detente-gui/src/guard.rs`). A work tree f
 disk meanwhile (an agent's edit, a checkout) is checked for every second: without unsaved edits
 it is reloaded with the cursor kept; with them the edits stay, and the status says so once
 (`CodeView::check_disk`). A file that is not shown as text (WORKSP-3) cannot be edited or
-saved.
+saved. In a file whose lines all end in CRLF, saving ends the lines typed with Enter or pasted
+with CRLF too, in the file and in the editor.
 
 ## NAVIGA-11 Rename and code actions
 

@@ -2973,6 +2973,27 @@ fn vim_undo_stays_with_its_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn lines_typed_in_a_crlf_file_end_as_the_others_do(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let file = dir.path().join("w.txt");
+    std::fs::write(&file, "ab\r\ncd\r\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("w.txt", 0, 2));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("secondary-s");
+    cx.run_until_parked();
+
+    assert_eq!(std::fs::read(&file).unwrap(), b"ab\r\nx\r\ncd\r\n");
+    assert_eq!(text(&view, cx), "ab\r\nx\r\ncd\r\n");
+    view.read_with(cx, |v, cx| {
+        assert!(!v.modified(cx));
+        let cursor = v.editor.read(cx).cursor_position();
+        assert_eq!((cursor.line, cursor.character), (1, 1));
+    });
+}
+
+#[gpui::test]
 fn vim_keeps_crlf_line_breaks(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     std::fs::write(dir.path().join("w.txt"), "ab\r\n\r\ncd\r\n").unwrap();

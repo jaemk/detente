@@ -2526,10 +2526,10 @@ impl CodeView {
             vim::Ex::Quit { force: true } if self.scratch => {
                 window.dispatch_action(Box::new(crate::DiscardEdit), cx)
             }
-            vim::Ex::Write => self.save(cx),
+            vim::Ex::Write => self.save(window, cx),
             vim::Ex::Quit { force } => self.vim_quit(force, window, cx),
             vim::Ex::WriteQuit => {
-                self.save(cx);
+                self.save(window, cx);
                 if !self.modified(cx) {
                     self.vim_quit(false, window, cx);
                 }

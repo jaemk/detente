@@ -2543,7 +2543,7 @@ impl CodeView {
 
     /// Writes the shown file to the work tree (NAVIGA-9). A file changed on disk since it was
     /// read is only overwritten by saving a second time.
-    pub fn save(&mut self, cx: &mut Context<Self>) {
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.unreadable.is_some() {
             self.status = format!("{} is not shown as text", self.location.path.display());
             return;
@@ -2552,7 +2552,8 @@ impl CodeView {
             self.status = "only the work tree can be saved".into();
             return;
         }
-        let text = self.editor.read(cx).text().to_string();
+        let typed = self.editor.read(cx).text().to_string();
+        let text = keep_crlf(&self.saved, typed.clone());
         let path = self.shown.borrow().clone();
         let file = self.repo.root().join(&path);
         if let Ok(disk) = std::fs::read(&file)
@@ -2579,11 +2580,30 @@ impl CodeView {
                     })
                     .detach();
                 }
+                if text != typed {
+                    self.end_lines_with_crlf(&typed, window, cx);
+                }
                 self.saved = text;
                 self.status = format!("saved {}", path.display());
             }
             Err(error) => self.status = format!("could not save: {error}"),
         }
+    }
+
+    /// Gives each lone `\n` of the editor's text, `typed`, its `\r`, as [`keep_crlf`] wrote the
+    /// file, as edits that can be undone, with the cursor on its line and column.
+    fn end_lines_with_crlf(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.editor.read(cx).cursor_position();
+        self.editor.update(cx, |state, cx| {
+            // Last first, so the offsets before stay.
+            for (offset, _) in typed.match_indices('\n').rev() {
+                if !typed[..offset].ends_with('\r') {
+                    state.set_selected_range(offset..offset, cx);
+                    state.replace("\r", window, cx);
+                }
+            }
+        });
+        place_cursor(&self.editor, at, cx);
     }
 
     /// Picks up a change made to the shown work tree file on disk (an agent's edit, a checkout,
@@ -3054,6 +3074,26 @@ pub fn offset_at(text: &str, line: usize, column: usize) -> usize {
 }
 
 /// Puts `editor`'s cursor at `at` without moving the focus, which
+/// `text` with the line breaks of `saved`: when every `\n` there follows a `\r`, each lone `\n`
+/// of `text`, as Enter types one, becomes `\r\n`. A file with mixed endings, or none, is left as
+/// typed.
+fn keep_crlf(saved: &str, text: String) -> String {
+    let crlf = saved.matches("\r\n").count();
+    if crlf == 0 || crlf != saved.matches('\n').count() {
+        return text;
+    }
+    let mut kept = String::with_capacity(text.len());
+    let mut previous = None;
+    for c in text.chars() {
+        if c == '\n' && previous != Some('\r') {
+            kept.push('\r');
+        }
+        kept.push(c);
+        previous = Some(c);
+    }
+    kept
+}
+
 /// `InputState::set_cursor_position` takes: a box the user is typing in, or the picker, keeps
 /// it.
 impl CodeView {
@@ -3276,7 +3316,7 @@ impl Render for CodeView {
             .on_action(cx.listener(|this, _: &Save, window, cx| {
                 match this.scratch {
                     true => window.dispatch_action(Box::new(crate::ApplyEdit), cx),
-                    false => this.save(cx),
+                    false => this.save(window, cx),
                 }
                 cx.notify();
             }));
@@ -3623,7 +3663,17 @@ pub fn open_choices(
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, PathBuf, block_char, path_of, uri};
+    use super::{Path, PathBuf, block_char, keep_crlf, path_of, uri};
+
+    #[test]
+    fn crlf_files_keep_their_line_breaks() {
+        let kept = |saved: &str, text: &str| keep_crlf(saved, text.to_owned());
+        assert_eq!(kept("a\r\nb\r\n", "a\r\nx\nb\r\n"), "a\r\nx\r\nb\r\n");
+        assert_eq!(kept("a\r\n", "\n\n"), "\r\n\r\n");
+        assert_eq!(kept("a\nb\n", "a\nx\nb\n"), "a\nx\nb\n", "LF stays");
+        assert_eq!(kept("a\r\nb\n", "a\nb\n"), "a\nb\n", "mixed is left alone");
+        assert_eq!(kept("a", "a\nb"), "a\nb", "no line break to follow");
+    }
 
     #[test]
     fn uris_keep_any_path() {

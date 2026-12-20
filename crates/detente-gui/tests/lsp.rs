@@ -655,7 +655,7 @@ fn diagnostics_follow_the_shown_text(cx: &mut TestAppContext) {
     assert_eq!(*text, "fn main() {\n    hexlper();\n}\n");
 
     // So does the file read again after it changed on disk.
-    view.update(cx, |v, cx| v.save(cx));
+    view.update_in(cx, |v, window, cx| v.save(window, cx));
     std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
     cx.executor().advance_clock(Duration::from_millis(1100));
     cx.run_until_parked();
@@ -721,7 +721,7 @@ fn problems_list_what_the_servers_published(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
 
     // Saving runs the server's check of the work tree.
-    view.update(cx, |v, cx| v.save(cx));
+    view.update_in(cx, |v, window, cx| v.save(window, cx));
     poll(cx, &client, 2);
     cx.simulate_keystrokes(&keys);
     view.read_with(cx, |v, _| {
