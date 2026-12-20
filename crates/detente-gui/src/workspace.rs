@@ -2958,13 +2958,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_tree_file(path, true, window, cx);
+        self.open_tree_file(path, Some(Direction::Row), None, window, cx);
     }
 
-    /// Runs `open` with a new pane to the right of the focused one, or with none when the
-    /// focused pane has no tabs; the new pane goes again when `open` fails.
+    /// Runs `open` with a new pane to the right of the focused one, or below it for
+    /// [`Direction::Column`], or with none when the focused pane has no tabs; the new pane goes
+    /// again when `open` fails.
     pub(crate) fn in_new_pane(
         &mut self,
+        side: Direction,
         cx: &mut Context<Self>,
         open: impl FnOnce(&mut Self, Option<u64>, &mut Context<Self>) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -2979,7 +2981,7 @@ impl Workspace {
         self.next_pane += 1;
         let mut new = Some(Pane::new(id, Vec::new(), 0));
         let root = std::mem::replace(&mut self.root, empty_pane(0));
-        self.root = self.insert_beside(root, focused, Direction::Row, &mut new);
+        self.root = self.insert_beside(root, focused, side, &mut new);
         let opened = open(self, Some(id), cx);
         if opened.is_err() {
             let root = std::mem::replace(&mut self.root, empty_pane(0));
@@ -4166,12 +4168,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, open: &crate::OpenPath, window, cx| {
                 this.open_path(&open.path, window, cx)
             }))
-            .on_action(cx.listener(
-                |this, open: &crate::OpenFromTree, window, cx| match open.beside {
-                    true => this.open_beside(open.path.clone(), window, cx),
-                    false => this.open_from_tree(open.path.clone(), window, cx),
-                },
-            ))
+            .on_action(cx.listener(|this, open: &crate::OpenFromTree, window, cx| {
+                let side = open.beside.then_some(match open.down {
+                    true => Direction::Column,
+                    false => Direction::Row,
+                });
+                this.open_tree_file(open.path.clone(), side, open.at, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
                 this.choose_and_open(true, window, cx)
             }))

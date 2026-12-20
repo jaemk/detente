@@ -24,6 +24,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Vim mode opens files with `:e`, `:sp`, and `:vs`, and `:e` alone reads the file from disk again. `vim::Ex::Edit` and `Ex::Split` are new, and `OpenFromTree` has `down` and `at`.
 - Vim mode folds with `zc`, `zo`, `za`, `zM`, and `zR`, and a motion, search, or jump into a closed fold opens it. `CodeView::vim_fold`, `vim::Fold`, and `CloseFold`, `OpenFold`, `ToggleFold`, `CloseAllFolds`, and `OpenAllFolds` are new.
 - Vim mode fills the last search's matches until `:noh`, and `:s`'s pattern becomes the last search. `CodeView::vim_matches` is new.
 - Go to Implementation (`ctrl-f12`), Go to Type Definition, and Show Callers list what the language server finds, and agents have `implementations`, `type_definition`, and `callers`. `Client::implementations`, `type_definitions`, and `callers`, `SymbolAsk::Implementations`, `TypeDefinition`, and `Callers`, `lsp::Ask`, `lsp::ask_server`, `CodeView::find`, `DiffView::find`, and the three actions are new; `OpenDefinition::references` is replaced by `ask`.

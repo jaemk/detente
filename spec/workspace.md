@@ -625,7 +625,11 @@ in the `VimNormal` context.
 
 Text objects include `ip ap` (whole lines) and `it at` (`vim::Object::{Paragraph, Tag}`). `:`
 opens a box for an ex command (`vim::parse_ex`): a line number, `w` (save), `q` (close the tab,
-refused with unsaved edits), `q!` (drop them and close), `wq` and `x`, `noh`, and
+refused with unsaved edits), `q!` (drop them and close), `wq` and `x`, `noh`, `e` (read the
+file from disk again; with unsaved edits only `e!`, which drops them), `e PATH` (open a file, as
+the file tree does), `sp` and `vs` (the file, or `PATH`, in a new pane below or to the right;
+`PATH` is from the repository's root, else from the shown file's directory, and the result editor
+refuses all three), and
 `[range]s/pattern/replacement/[gi]` (`vim::substitute`; ranges `%`, `.`, `$`, numbers, and
 `'<,'>`, which `:` in a visual mode starts with). `ctrl-o` in insert mode runs one normal mode
 command and returns to insert mode. `gc` (`gcc`) comments lines out or back in by the file's

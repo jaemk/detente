@@ -1,6 +1,7 @@
 //! Vim mode in code views (WORKSP-12): with the `vim` setting on, a code view is in normal
 //! mode, where keys move the cursor, until a key enters insert mode.
 
+use detente_core::git::Repo;
 use detente_core::navigate::Location;
 use detente_core::vim::{self, Motion, Operator};
 use gpui::base::input::RopeExt;
@@ -10,7 +11,7 @@ use gpui::component::input::{
     InputEvent, InputState, Position, Rope, ShowHover,
 };
 use gpui::{App, Context, Entity, KeyBinding, Window, actions, prelude::*};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use crate::code::CodeView;
 
@@ -666,6 +667,26 @@ pub(crate) struct Matched {
     pub search: (String, bool),
     /// The rows searched, in a large file.
     pub rows: Option<std::ops::Range<usize>>,
+}
+
+/// `typed`, from the directory `dir` of the repository at `root`, as a path from that root;
+/// `None` when it leads out of it.
+fn from_root(root: &Path, dir: &Path, typed: &str) -> Option<PathBuf> {
+    let typed = Path::new(typed);
+    let joined = match typed.is_absolute() {
+        true => typed.strip_prefix(root).ok()?.to_path_buf(),
+        false => dir.join(typed),
+    };
+    let mut path = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::Normal(part) => path.push(part),
+            Component::CurDir => {}
+            Component::ParentDir if path.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(path).filter(|path| !path.as_os_str().is_empty())
 }
 
 /// What a fold key does.
@@ -2698,6 +2719,27 @@ impl CodeView {
                 }
             }
             vim::Ex::NoHighlight => self.vim.highlight = false,
+            vim::Ex::Edit { .. } | vim::Ex::Split { .. } if self.scratch => {
+                self.status = "the result editor has no other files".into();
+            }
+            vim::Ex::Edit { path: None, force } => self.vim_reload(force, window, cx),
+            vim::Ex::Edit {
+                path: Some(path), ..
+            } => self.vim_open(&path, None, window, cx),
+            vim::Ex::Split {
+                path: Some(path),
+                down,
+            } => self.vim_open(&path, Some(down), window, cx),
+            vim::Ex::Split { path: None, down } => {
+                let at = self.editor.read(cx).cursor_position();
+                let open = crate::OpenFromTree {
+                    path: self.location.path.clone(),
+                    beside: true,
+                    down,
+                    at: Some((at.line as usize, at.character as usize)),
+                };
+                window.dispatch_action(Box::new(open), cx);
+            }
             vim::Ex::Substitute {
                 range,
                 pattern,
@@ -2717,6 +2759,69 @@ impl CodeView {
     }
 
     /// Closes the tab (`:q`); with unsaved edits only when `force` (`:q!`), dropping them.
+    /// `:e` with no file: reads the shown one from disk again, `:e!` dropping unsaved edits.
+    fn vim_reload(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modified(cx) {
+            if !force {
+                self.status = "unsaved edits; :e! drops them".into();
+                return;
+            }
+            self.reload_text(self.saved.clone(), window, cx);
+        }
+        // Read even with the size and time it last had.
+        self.disk_stamp = None;
+        self.check_disk(window, cx);
+    }
+
+    /// Opens the file `typed` names, from the repository's root, else from the shown file's
+    /// directory: in this pane, or in a new one below (`split` is `Some(true)`) or to the right.
+    fn vim_open(
+        &mut self,
+        typed: &str,
+        split: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self.repo().root().to_path_buf();
+        let shown = self.location.path.clone();
+        let beside = shown.parent().unwrap_or(Path::new(""));
+        let named: Vec<PathBuf> = [Path::new(""), beside]
+            .into_iter()
+            .filter_map(|dir| from_root(&root, dir, typed))
+            .collect();
+        let missing = format!("no file {typed}");
+        let open = move |path| crate::OpenFromTree {
+            path,
+            beside: split.is_some(),
+            down: split == Some(true),
+            at: None,
+        };
+        let Some(rev) = self.rev.clone() else {
+            match named.into_iter().find(|path| root.join(path).is_file()) {
+                Some(path) => window.dispatch_action(Box::new(open(path)), cx),
+                None => self.status = missing,
+            }
+            return;
+        };
+        let listing = cx.background_spawn(async move {
+            let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
+            repo.files(Some(&rev)).map_err(|e| e.to_string())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let listed = listing.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let found = listed.map(|files| named.into_iter().find(|p| files.contains(p)));
+                match found {
+                    Ok(Some(path)) => window.dispatch_action(Box::new(open(path)), cx),
+                    Ok(None) => this.status = missing,
+                    Err(error) => this.status = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn vim_quit(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_unsaved(cx) {
             if !force {

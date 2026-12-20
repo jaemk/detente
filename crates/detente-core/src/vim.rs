@@ -2327,6 +2327,30 @@ mod tests {
         assert_eq!(parse_ex(" wq "), Ok(Ex::WriteQuit));
         assert_eq!(parse_ex("x"), Ok(Ex::WriteQuit));
         assert_eq!(parse_ex("noh"), Ok(Ex::NoHighlight));
+        let edit = |path: Option<&str>, force| {
+            Ok(Ex::Edit {
+                path: path.map(str::to_string),
+                force,
+            })
+        };
+        assert_eq!(parse_ex("e"), edit(None, false));
+        assert_eq!(parse_ex("e!"), edit(None, true));
+        assert_eq!(
+            parse_ex("edit src/a b.rs "),
+            edit(Some("src/a b.rs"), false)
+        );
+        let split = |path: Option<&str>, down| {
+            Ok(Ex::Split {
+                path: path.map(str::to_string),
+                down,
+            })
+        };
+        assert_eq!(parse_ex("sp"), split(None, true));
+        assert_eq!(parse_ex("split a.rs"), split(Some("a.rs"), true));
+        assert_eq!(parse_ex("vs ../a.rs"), split(Some("../a.rs"), false));
+        assert_eq!(parse_ex("vsplit"), split(None, false));
+        assert!(parse_ex("e.rs").is_err());
+        assert!(parse_ex("1,2e a").is_err());
         assert_eq!(
             parse_ex("%s/a\\/b/[&]/gi"),
             Ok(Ex::Substitute {
@@ -2354,7 +2378,7 @@ mod tests {
         assert_eq!(range("s/a/b/"), None);
         assert_eq!(range("3,$s/a/b/"), Some((Address::Line(2), Address::Last)));
         assert_eq!(range(".s/a/b/"), Some((Address::Current, Address::Current)));
-        assert!(parse_ex("e foo").is_err());
+        assert!(parse_ex("sort").is_err());
         assert!(parse_ex("s/a/b/z").is_err());
         assert!(parse_ex("3w").is_err());
     }
@@ -2990,6 +3014,12 @@ pub enum Ex {
     WriteQuit,
     /// `noh`: searches are not highlighted, so this does nothing.
     NoHighlight,
+    /// `e [path]`: open a file, or with none read the shown one again, `e!` (`force`)
+    /// dropping its unsaved edits.
+    Edit { path: Option<String>, force: bool },
+    /// `sp [path]` (`down`) or `vs [path]`: the file, or with none the shown one, in a new
+    /// pane below or to the right.
+    Split { path: Option<String>, down: bool },
     /// `s/pattern/replacement/flags` over the lines `range` names (the cursor's when `None`;
     /// `%` is the whole text). `g` replaces every match in a line, `i` ignores case.
     Substitute {
@@ -3016,12 +3046,34 @@ pub fn parse_ex(typed: &str) -> Result<Ex, String> {
         true => Ok(ex),
         false => Err(format!("not supported: {typed}")),
     };
+    // What follows a command taking a file: nothing, or a path after a blank.
+    let file =
+        |args: &str| match range.is_none() && (args.is_empty() || args.starts_with([' ', '\t'])) {
+            true => Ok(Some(args.trim().to_string()).filter(|path| !path.is_empty())),
+            false => Err(format!("not supported: {typed}")),
+        };
     match command {
         "w" | "write" => simple(Ex::Write),
         "q" | "quit" if args.trim() == "!" && range.is_none() => Ok(Ex::Quit { force: true }),
         "q" | "quit" => simple(Ex::Quit { force: false }),
         "wq" | "x" | "xit" => simple(Ex::WriteQuit),
         "noh" | "nohlsearch" => simple(Ex::NoHighlight),
+        "e" | "edit" => {
+            let (force, args) = match args.strip_prefix('!') {
+                Some(args) => (true, args),
+                None => (false, args),
+            };
+            let path = file(args)?;
+            Ok(Ex::Edit { path, force })
+        }
+        "sp" | "split" => Ok(Ex::Split {
+            path: file(args)?,
+            down: true,
+        }),
+        "vs" | "vsp" | "vsplit" => Ok(Ex::Split {
+            path: file(args)?,
+            down: false,
+        }),
         "s" | "substitute" => substitute_command(range, args),
         "" => Err(format!("not a command: {typed}")),
         _ => Err(format!("not supported: {typed}")),

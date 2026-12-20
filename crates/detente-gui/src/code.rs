@@ -494,7 +494,7 @@ pub struct CodeView {
     /// Contents on disk that differ from the edited text, already reported.
     stale: Option<String>,
     /// The shown file's size and modification time when it was last read from disk.
-    disk_stamp: Option<(u64, std::time::SystemTime)>,
+    pub(crate) disk_stamp: Option<(u64, std::time::SystemTime)>,
     /// Whether the shown work tree file was deleted on disk since it was read.
     gone: bool,
     /// Whether the view is its pane's shown tab, as the workspace last drew it: the disk and
@@ -2855,12 +2855,25 @@ impl CodeView {
             }
             return false;
         }
+        self.reload_text(disk, window, cx);
+        self.status = "changed on disk; reloaded".into();
+        cx.notify();
+        true
+    }
+
+    /// Shows `text`, what the shown file now holds, with the cursor on its line and column.
+    pub(crate) fn reload_text(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let at = self.editor.read(cx).cursor_position();
-        self.saved = disk.clone();
+        self.saved = text.clone();
         self.stale = None;
         self.overwrite = None;
         self.editor
-            .update(cx, |state, cx| state.set_value(disk, window, cx));
+            .update(cx, |state, cx| state.set_value(text, window, cx));
         // A file reloaded in the background leaves the focus where it is.
         place_cursor(&self.editor, at, cx);
         // `set_value` is not an edit the editor reports.
@@ -2872,9 +2885,6 @@ impl CodeView {
         if self.drawn.is_some() {
             self.draw_svg(cx);
         }
-        self.status = "changed on disk; reloaded".into();
-        cx.notify();
-        true
     }
 
     /// Whether the shown work tree file was deleted on disk since it was read. Saving writes

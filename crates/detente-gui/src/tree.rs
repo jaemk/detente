@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use detente_core::command::Direction;
 use detente_core::filetree::{self, Row};
 use detente_core::git::{Head, Repo};
 use detente_core::navigate::Location;
@@ -698,15 +699,17 @@ impl Workspace {
     /// Shows the file `path` of the tree, from the repository root, in the focused pane. A
     /// deleted file shows as its diff from `HEAD`, all removed.
     pub fn open_from_tree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_tree_file(path, false, window, cx);
+        self.open_tree_file(path, None, None, window, cx);
     }
 
-    /// [`Self::open_from_tree`], in a new pane to the right when `beside`. Git reads it off the
-    /// UI thread; something asked for meanwhile replaces it.
+    /// [`Self::open_from_tree`], in a new pane `beside` the focused one when that says on which
+    /// side, at line and column `at`. Git reads it off the UI thread; something asked for
+    /// meanwhile replaces it.
     pub(crate) fn open_tree_file(
         &mut self,
         path: PathBuf,
-        beside: bool,
+        beside: Option<Direction>,
+        at: Option<(usize, usize)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -757,13 +760,20 @@ impl Workspace {
                                 cx,
                             )
                             .map(|_| ()),
-                        Opened::File(text) => this
-                            .open_text(repo, rev, path, text, None, pane, window, cx)
-                            .map(|_| ()),
+                        Opened::File(text) => match at {
+                            Some((line, column)) => {
+                                let at = Location { path, line, column };
+                                this.show_text(repo, rev, at, text, pane, window, cx)
+                                    .map(|_| ())
+                            }
+                            None => this
+                                .open_text(repo, rev, path, text, None, pane, window, cx)
+                                .map(|_| ()),
+                        },
                     };
                     match beside {
-                        true => this.in_new_pane(cx, open),
-                        false => open(this, None, cx),
+                        Some(side) => this.in_new_pane(side, cx, open),
+                        None => open(this, None, cx),
                     }
                 });
                 if let Err(error) = opened {
@@ -1168,6 +1178,8 @@ pub fn tree_menu(
     if !dir {
         let open = |beside| {
             Box::new(crate::OpenFromTree {
+                down: false,
+                at: None,
                 path: path.to_path_buf(),
                 beside,
             })
