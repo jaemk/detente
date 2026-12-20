@@ -15,6 +15,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A review summary is no longer cleared when its box is opened again, nor a reply when another thread is replied to, its thread is collapsed, or the review is discarded. Both count as unsent text when a tab or window closes. An agent's `submit_review` with a body leaves the summary box as it is.
 - Discarding the pending review and closing a pull request ask to confirm first.
+- Lines typed or pasted into a file with CRLF line endings are saved with CRLF, not a lone LF.
 - A file that is binary, not UTF-8, or cannot be read no longer opens as an empty editable tab that fails to save. Its tab names it and says why, with its size and buttons for GitHub and the file tree. Opening one from the file tree that fails says why in the window.
 
 ## [0.11.0] - 2026-12-19
