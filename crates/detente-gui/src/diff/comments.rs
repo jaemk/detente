@@ -301,6 +301,7 @@ impl DiffView {
     /// What is open on the pull request's comments.
     fn open_comments(&self) -> Open<'_> {
         Open {
+            page: self.pull.as_ref().map_or("", |pull| &pull.url),
             editing: (self.pr.editing.as_ref()).map(|(id, panel)| (id.as_str(), *panel)),
             edit: &self.pr.edit,
             saving: self.sending,

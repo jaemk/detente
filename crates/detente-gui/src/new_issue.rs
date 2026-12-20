@@ -7,7 +7,7 @@ use detente_core::git::Repo;
 use detente_core::github::{IssueTarget, Repository};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*};
 
@@ -479,6 +479,13 @@ impl Workspace {
                 .children(list)
         });
         let ready = !form.sending && !form.loading && form.target.is_some();
+        // What `#N` in the preview links from.
+        let page = form
+            .repository
+            .as_ref()
+            .map_or_else(String::new, |repository| {
+                format!("https://github.com/{repository}/issues/new")
+            });
         v_flex()
             .gap_2()
             .child(header)
@@ -486,7 +493,9 @@ impl Workspace {
             .children(choose)
             .children(asked)
             .child(Input::new(&form.title).disabled(form.sending))
-            .child(Textarea::new(&form.body).disabled(form.sending))
+            .child(
+                crate::comments::markdown_box("new-issue", &form.body, page).disabled(form.sending),
+            )
             .children(labels)
             .child(
                 h_flex()

@@ -295,7 +295,9 @@ comment; an edit not saved is kept for the issue while the window is open
 ## REVIEW-5 Conversation panel
 
 While reading code, a side panel lists the top-level comments and reviews, newest first, and
-can be collapsed. Selecting a review thread there jumps to its line.
+can be collapsed. Selecting a review thread there jumps to its line. Every Markdown box for
+GitHub (comments, replies, edits, the review summary, and descriptions) has Write and Preview,
+the preview drawn as comments are; a box emptied or closed is in Write again.
 
 Built: the panel lists the review threads (where, the first author and comment line, its state:
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the

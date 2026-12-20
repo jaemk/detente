@@ -7,7 +7,7 @@ use detente_core::github::{
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px,
@@ -74,6 +74,7 @@ impl ShownIssue {
     /// What is open on its comments.
     fn open_comments(&self) -> Open<'_> {
         Open {
+            page: self.issue.as_ref().map_or("", |issue| &issue.url),
             editing: self.editing.as_deref().map(|id| (id, true)),
             edit: &self.edit,
             saving: self.saving,
@@ -1325,7 +1326,8 @@ impl Workspace {
                     .small()
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_issue_edit(cx)));
-                v_flex().gap_2().child(Textarea::new(body)).child(
+                let body = comments::markdown_box("issue-body", body, &*issue.url);
+                v_flex().gap_2().child(body).child(
                     h_flex()
                         .gap_2()
                         .items_center()
@@ -1413,7 +1415,11 @@ impl Workspace {
                         .filter(|(at, _)| *at == issue.id)
                         .map(|(_, error)| div().text_xs().text_color(danger).child(error.clone())),
                 )
-                .child(Textarea::new(&shown.reply))
+                .child(comments::markdown_box(
+                    "issue-reply",
+                    &shown.reply,
+                    &*issue.url,
+                ))
                 .child(self.issue_actions(shown, open, cx));
         } else if shown.loading {
             body = body.child(

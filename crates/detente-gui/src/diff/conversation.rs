@@ -4,7 +4,6 @@
 use detente_core::github::{Check, Event, PullRequest};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::Textarea;
 use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
 };
@@ -839,14 +838,16 @@ impl DiffView {
                     &pull.url,
                 ));
             }
-            card.child(Textarea::new(&self.pr.pull_description).disabled(self.pr.acting))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .children(edit_buttons.into_iter().flatten())
-                        .child(crate::chrome::send_hint(cx)),
-                )
+            let description = &self.pr.pull_description;
+            let description = crate::comments::markdown_box("description", description, &*pull.url)
+                .disabled(self.pr.acting);
+            card.child(description).child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .children(edit_buttons.into_iter().flatten())
+                    .child(crate::chrome::send_hint(cx)),
+            )
         });
         let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
             let state = pull.checks_state.clone().unwrap_or("none".into());
@@ -1161,7 +1162,11 @@ impl DiffView {
                         .p_2()
                         .border_t_1()
                         .border_color(border)
-                        .child(Textarea::new(&self.pr.comment))
+                        .child(crate::comments::markdown_box(
+                            "comment",
+                            &self.pr.comment,
+                            &*pull.url,
+                        ))
                         .child(
                             h_flex()
                                 .gap_2()
