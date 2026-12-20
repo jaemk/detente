@@ -200,9 +200,10 @@ actions!(
         MoveTabToNextPane,
         /// Move the focused pane's shown tab to the previous pane.
         MoveTabToPreviousPane,
-        /// Go to the next change of a diff, across files (WORKSP-8).
+        /// Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file,
+        /// of its changes from HEAD (WORKSP-3).
         NextChange,
-        /// Go to the previous change of a diff, across files.
+        /// Go to the previous change.
         PreviousChange,
         /// Go to a pull request's next unresolved thread, across files (REVIEW-5).
         NextComment,
@@ -417,6 +418,13 @@ pub struct ShowCommit {
     pub path: std::path::PathBuf,
 }
 
+/// Show what changed in file `path` of the work tree since `HEAD`, in a diff tab.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ShowFileChanges {
+    pub path: std::path::PathBuf,
+}
+
 /// Show `path` in the system's file manager.
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = detente, no_json, no_register)]
@@ -564,6 +572,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         ),
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-f12", PeekDefinition, Some(CODE_CONTEXT)),
+        // Alt and the arrows are the editor's, to move lines.
+        KeyBinding::new("f7", NextChange, Some(CODE_CONTEXT)),
+        KeyBinding::new("shift-f7", PreviousChange, Some(CODE_CONTEXT)),
         KeyBinding::new(
             secondary("cmd-shift-m", "ctrl-shift-m"),
             Problems,

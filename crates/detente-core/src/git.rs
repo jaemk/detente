@@ -631,6 +631,18 @@ impl Repo {
         Ok(PathBuf::from(String::from_utf8_lossy(&out).trim()))
     }
 
+    /// The absolute path of the log of where `HEAD` has been (this work tree's), which grows
+    /// each time it moves.
+    pub fn head_log_path(&self) -> Result<PathBuf, Error> {
+        let out = self.git(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "logs/HEAD",
+        ])?;
+        Ok(PathBuf::from(String::from_utf8_lossy(&out).trim_end()))
+    }
+
     /// Marks `path` resolved by staging its work tree contents.
     pub fn add(&self, path: &Path) -> Result<(), Error> {
         // The path as it is, not a pattern: `[id].tsx` is not `i.tsx` or `d.tsx`.

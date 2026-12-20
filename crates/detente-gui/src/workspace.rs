@@ -2030,6 +2030,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_file_diff(Some(rev), path, window, cx);
+    }
+
+    /// Shows what changed in file `path` in a diff tab, read off the UI thread: in commit
+    /// `rev`, from its first parent, or in the work tree, from `HEAD`, when `None`.
+    pub fn show_file_diff(
+        &mut self,
+        rev: Option<String>,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(repo) = self.shown_repo(cx) else {
             self.tell("no repository is shown", cx);
             return;
@@ -2037,8 +2049,11 @@ impl Workspace {
         let read = repo.clone();
         let scope = path.clone();
         let reading = cx.background_spawn(async move {
-            let base = read.parent_or_empty(&rev);
-            let diff = crate::diff::Read::new(&read, &base, Some(&rev), Some(&scope))?;
+            let base = match &rev {
+                Some(rev) => read.parent_or_empty(rev),
+                None => "HEAD".to_owned(),
+            };
+            let diff = crate::diff::Read::new(&read, &base, rev.as_deref(), Some(&scope))?;
             Ok::<_, String>((base, rev, diff))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -2046,7 +2061,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 let opened = read.and_then(|(base, rev, read)| {
                     let scope = Some(path);
-                    this.open_diff_read(repo, scope, base, Some(rev), Some(read), None, window, cx)
+                    this.open_diff_read(repo, scope, base, rev, Some(read), None, window, cx)
                 });
                 if let Err(error) = opened {
                     this.tell(error, cx);
@@ -4366,6 +4381,11 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::BlameBefore, window, cx| {
                     this.blame_before(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, shown: &crate::ShowFileChanges, window, cx| {
+                    this.show_file_diff(None, shown.path.clone(), window, cx);
                 }),
             )
             .on_action(cx.listener(|this, shown: &crate::ShowCommit, window, cx| {

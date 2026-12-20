@@ -253,6 +253,63 @@ pub enum Change {
     Added,
 }
 
+/// What a change did to the lines of the new version it is marked beside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkKind {
+    Added,
+    Changed,
+    Removed,
+}
+
+/// A change of a [`Diff`], as marked beside the lines of its new version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineMark {
+    /// The new version's lines, from 0: empty for lines only removed, at the line that now
+    /// follows where they were.
+    pub lines: Range<usize>,
+    /// The old version's lines it replaces or removes, from 0.
+    pub old: Range<usize>,
+    pub kind: MarkKind,
+}
+
+/// The changes of `diff`, a line diff, by the lines of its new version, in order.
+pub fn marks(diff: &Diff) -> Vec<LineMark> {
+    let (mut old, mut new) = (0, 0);
+    let mut marks = Vec::new();
+    // Where the run of removed and added rows being read began.
+    let mut run: Option<(usize, usize)> = None;
+    // A row past the end closes the last run.
+    for row in diff.rows.iter().map(Some).chain([None]) {
+        match row {
+            Some(Row::Removed { .. }) => {
+                run.get_or_insert((old, new));
+                old += 1;
+            }
+            Some(Row::Added { .. }) => {
+                run.get_or_insert((old, new));
+                new += 1;
+            }
+            Some(Row::Same { .. }) | None => {
+                if let Some((was, at)) = run.take() {
+                    let kind = match (old > was, new > at) {
+                        (true, true) => MarkKind::Changed,
+                        (false, _) => MarkKind::Added,
+                        (true, false) => MarkKind::Removed,
+                    };
+                    marks.push(LineMark {
+                        lines: at..new,
+                        old: was..old,
+                        kind,
+                    });
+                }
+                old += 1;
+                new += 1;
+            }
+        }
+    }
+    marks
+}
+
 /// Two versions of a text as a unified diff.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Diff {
@@ -541,6 +598,27 @@ fn tokens(line: &str) -> Vec<(Range<usize>, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_name_the_new_lines_each_change_is_beside() {
+        let mark = |lines, old, kind| LineMark { lines, old, kind };
+        let old = "a\nb\nc\nd\ne\nf\n";
+        let new = "top\na\nB\nc\ne\nf\n";
+        assert_eq!(
+            marks(&Diff::lines(old, new)),
+            [
+                mark(0..1, 0..0, MarkKind::Added),
+                mark(2..3, 1..2, MarkKind::Changed),
+                mark(4..4, 3..4, MarkKind::Removed),
+            ]
+        );
+        assert_eq!(
+            marks(&Diff::lines("a\nb\n", "a\n")),
+            [mark(1..1, 1..2, MarkKind::Removed)],
+            "at the end"
+        );
+        assert_eq!(marks(&Diff::lines("a\n", "a\n")), []);
+    }
 
     #[test]
     fn changes_no_line_shows_are_named() {

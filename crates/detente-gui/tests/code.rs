@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use detente_core::diff::MarkKind;
 use detente_core::git::Repo;
 use detente_core::navigate::Location;
 use detente_gui::code::{self, CodeView};
@@ -3057,4 +3058,85 @@ fn vim_keeps_crlf_line_breaks(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("g g shift-j");
     cx.run_until_parked();
     assert_eq!(text(&view, cx), "abx y\r\n\r\n", "joined without the `\\r`");
+}
+
+/// Each mark's kind and the lines it is beside.
+fn marks(
+    view: &Entity<CodeView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(MarkKind, std::ops::Range<usize>)> {
+    view.read_with(cx, |v, _| {
+        (v.line_marks().iter())
+            .map(|mark| (mark.kind, mark.lines.clone()))
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn lines_changed_since_head_are_marked_and_stepped_through(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    std::fs::write(d.join("notes.txt"), "a\nb\nc\nd\ne\nf\ng\nh\n").unwrap();
+    git(d, &["add", "notes.txt"]);
+    git(d, &["commit", "-qm", "notes"]);
+    std::fs::write(d.join("notes.txt"), "a\nB\nc\nnew\nd\ne\ng\nh\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("notes.txt", 0, 0));
+    let changed = (MarkKind::Changed, 1..2);
+    let added = (MarkKind::Added, 3..4);
+    let removed = (MarkKind::Removed, 6..6);
+    assert_eq!(marks(&view, cx), [changed, added, removed]);
+
+    let line =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.location.line, v.status.clone()));
+    for to in [1, 3, 6] {
+        cx.simulate_keystrokes("f7");
+        assert_eq!(line(cx), (to, String::new()));
+    }
+    cx.simulate_keystrokes("f7");
+    assert_eq!(line(cx), (6, "no next change".into()));
+    cx.simulate_keystrokes("shift-f7");
+    assert_eq!(line(cx).0, 3);
+    view.read_with(cx, |v, _| assert!(v.back.is_empty(), "not jumps"));
+
+    // Clicking a mark shows what was there before.
+    let bounds = view
+        .read_with(cx, |v, cx| v.mark_bounds(0, cx))
+        .expect("drawn");
+    cx.simulate_click(bounds.center(), Default::default());
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.change_peek()), Some(0));
+    assert!(cx.debug_bounds("change-peek").is_some());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(view.read_with(cx, |v, _| v.change_peek()), None);
+
+    // Typing is compared once it settles.
+    cx.simulate_keystrokes("shift-f7 shift-f7");
+    cx.run_until_parked();
+    assert_eq!(line(cx).0, 1);
+    cx.simulate_keystrokes("up");
+    cx.simulate_input("x");
+    let settle = |cx: &mut VisualTestContext, ms| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    assert_eq!(marks(&view, cx).len(), 3, "not yet");
+    assert_eq!(marks(&view, cx)[0], (MarkKind::Changed, 1..2));
+    settle(cx, 300);
+    assert_eq!(marks(&view, cx)[0], (MarkKind::Changed, 0..2));
+
+    // Once `HEAD` moves the text is compared with its new one, unsaved edits and all.
+    git(d, &["commit", "-qam", "more"]);
+    settle(cx, 2_000);
+    assert_eq!(marks(&view, cx), [(MarkKind::Changed, 0..1)]);
+}
+
+#[gpui::test]
+fn a_file_not_in_head_has_no_marks(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    std::fs::write(dir.path().join("fresh.txt"), "a\nb\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("fresh.txt", 0, 0));
+    assert_eq!(marks(&view, cx), []);
+    cx.simulate_keystrokes("f7");
+    view.read_with(cx, |v, _| assert_eq!(v.status, "no changes from HEAD"));
 }
