@@ -1416,6 +1416,7 @@ impl DiffView {
         }
         self.reveal_selected(cx);
         self.load_images(window, cx);
+        self.find_arrived(window, cx);
         window.set_window_title(&self.title());
         cx.notify();
     }
