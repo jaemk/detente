@@ -24,6 +24,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Update branch in a pull request's Actions merges its base into its branch on GitHub. `Client::update_branch`, `PullRequest::can_update_branch`, and `PullAction::UpdateBranch` are new.
 - Format Document (`secondary-shift-i`) lays out a work tree file with its language server's formatter. `Client::format` and `formats`, `CodeView::format_document`, and `FormatDocument` are new.
 - Vim mode opens files with `:e`, `:sp`, and `:vs`, and `:e` alone reads the file from disk again. `vim::Ex::Edit` and `Ex::Split` are new, and `OpenFromTree` has `down` and `at`.
 - Vim mode folds with `zc`, `zo`, `za`, `zM`, and `zR`, and a motion, search, or jump into a closed fold opens it. `CodeView::vim_fold`, `vim::Fold`, and `CloseFold`, `OpenFold`, `ToggleFold`, `CloseAllFolds`, and `OpenAllFolds` are new.

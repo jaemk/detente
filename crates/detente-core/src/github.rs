@@ -1163,6 +1163,10 @@ pub struct PullRequest {
     /// they were not read.
     #[serde(default)]
     pub merge_methods: Vec<MergeMethod>,
+    /// Whether the viewer can bring the head branch up to date with the base: it is behind,
+    /// and they can push to it.
+    #[serde(default)]
+    pub can_update_branch: bool,
 }
 
 impl PullRequest {
@@ -1198,6 +1202,7 @@ impl PullRequest {
             updated_at: None,
             merge_state: None,
             merge_methods: Vec::new(),
+            can_update_branch: false,
         }
     }
 }
@@ -1498,7 +1503,7 @@ fn pull_query() -> String {
   repository(owner: $owner, name: $name) {{
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
     pullRequest(number: $number) {{
-      id number title body url isDraft updatedAt viewerDidAuthor {MERGE_FIELDS}
+      id number title body url isDraft updatedAt viewerDidAuthor viewerCanUpdateBranch {MERGE_FIELDS}
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
       headRepository {{ nameWithOwner }}
@@ -2201,6 +2206,16 @@ impl Client {
         self.graphql(query, variables).map(drop)
     }
 
+    /// Brings the head branch of the pull request with node id `pull` up to date by merging
+    /// its base into it, when its head is still `head`.
+    pub fn update_branch(&mut self, pull: &str, head: &str) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $head: GitObjectID) { \
+             updatePullRequestBranch(input: {pullRequestId: $pull, expectedHeadOid: $head, \
+             updateMethod: MERGE}) { clientMutationId } }";
+        self.graphql(query, json!({ "pull": pull, "head": head }))
+            .map(drop)
+    }
+
     /// Closes the pull request with node id `pull`, or reopens it.
     pub fn set_open(&mut self, pull: &str, open: bool) -> Result<(), String> {
         let mutation = if open {
@@ -2449,6 +2464,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         updated_at: node["updatedAt"].as_str().map(str::to_owned),
         merge_state: merge_state(node),
         merge_methods: Vec::new(),
+        can_update_branch: node["viewerCanUpdateBranch"].as_bool() == Some(true),
     })
 }
 
@@ -3202,6 +3218,7 @@ mod tests {
             done("reopenPullRequest"),
             done("markPullRequestReadyForReview"),
             done("requestReviews"),
+            done("updatePullRequestBranch"),
             json!({"errors": [{"message": "Head branch was modified"}]}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
@@ -3210,6 +3227,7 @@ mod tests {
         assert_eq!(client.set_open("PR_1", true), Ok(()));
         assert_eq!(client.ready_for_review("PR_1"), Ok(()));
         assert_eq!(client.request_review("PR_1", "U_bob"), Ok(()));
+        assert_eq!(client.update_branch("PR_1", "abc"), Ok(()));
         assert_eq!(
             client.merge("PR_1", MergeMethod::Rebase, "old"),
             Err("Head branch was modified".into())
@@ -3229,7 +3247,8 @@ mod tests {
             sent[4]["variables"],
             json!({"pull": "PR_1", "user": "U_bob"})
         );
-        assert_eq!(sent[5]["variables"]["method"], "REBASE");
+        assert_eq!(sent[5]["variables"], json!({"pull": "PR_1", "head": "abc"}));
+        assert_eq!(sent[6]["variables"]["method"], "REBASE");
     }
 
     #[test]
@@ -4069,6 +4088,7 @@ mod tests {
             updated_at: None,
             merge_state: None,
             merge_methods: Vec::new(),
+            can_update_branch: false,
         }
     }
 

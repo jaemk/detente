@@ -88,6 +88,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         updated_at: None,
         merge_state: None,
         merge_methods: Vec::new(),
+        can_update_branch: false,
     }
 }
 
@@ -1276,6 +1277,76 @@ fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
     vcx.simulate_click(chip.center(), gpui::Modifiers::none());
     assert!(vcx.update(|_, cx| diff.read(cx).pr.actions_open));
     assert!(vcx.debug_bounds("merge-note").is_some());
+}
+
+#[gpui::test]
+fn a_branch_behind_its_base_is_updated_on_github(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(body.clone());
+                }
+                Ok(json!({"data": {}}))
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.merge_state = Some(MergeState::Behind);
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    vcx.run_until_parked();
+
+    let button = vcx.debug_bounds("update-branch").unwrap();
+    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let body = sent.lock().unwrap().last().unwrap().clone();
+    let query = body["query"].as_str().unwrap();
+    assert!(query.contains("updatePullRequestBranch"), "{query}");
+    assert!(query.contains("updateMethod: MERGE"), "{query}");
+    assert_eq!(body["variables"], json!({"pull": "PR_12", "head": head}));
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    assert_eq!(
+        notice.as_deref(),
+        Some("the pull request was brought up to date with its base")
+    );
+
+    // Not offered, and refused, when the branch has what its base has.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().merge_state = Some(MergeState::Clean);
+            d.show_actions(true, cx);
+        })
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("update-branch").is_none());
+    let refused = vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull_action(PullAction::UpdateBranch, window, cx)
+        })
+    });
+    assert_eq!(refused, Err("the branch cannot be updated".into()));
 }
 
 #[gpui::test]
