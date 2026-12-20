@@ -1821,16 +1821,25 @@ impl Workspace {
     /// Lists the commits that changed the shown code view's file in the palette (NAVIGA-12),
     /// read off the UI thread; choosing one shows what it changed in the file.
     pub fn file_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(View::Code(code)) = self.active_view().cloned() else {
-            self.tell("file history is of a file shown in a code view", cx);
+        let shown = match self.active_view() {
+            Some(View::Code(code)) => {
+                let code = code.read(cx);
+                let path = code.location.path.clone();
+                Some((code.repo().clone(), code.rev.clone(), path))
+            }
+            Some(View::Diff(diff)) => {
+                let diff = diff.read(cx);
+                let path = diff.path().to_path_buf();
+                Some((diff.repo().clone(), diff.rev.clone(), path))
+            }
+            _ => None,
+        };
+        // A diff with nothing changed has an empty path.
+        let Some((repo, rev, path)) = shown.filter(|(_, _, path)| !path.as_os_str().is_empty())
+        else {
+            self.tell("no file is shown", cx);
             return;
         };
-        let code = code.read(cx);
-        let (repo, rev, path) = (
-            code.repo().clone(),
-            code.rev.clone(),
-            code.location.path.clone(),
-        );
         let asked = path.clone();
         let reading =
             cx.background_spawn(async move { repo.file_log(rev.as_deref(), &asked, 200) });
@@ -2606,6 +2615,7 @@ impl Workspace {
             .into_iter()
             .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == view)?)))
             .ok_or(format!("no view {view}"))?;
+        let visited = self.visited.clone();
         let Some(p) = self.pane_mut(pane) else {
             return Err(format!("no view {view}"));
         };
@@ -2624,9 +2634,17 @@ impl Workspace {
                 }
             });
         }
+        let was_shown = index == p.active;
         p.tabs.remove(index);
-        if index < p.active || p.active >= p.tabs.len() {
-            p.active = p.active.saturating_sub(1);
+        // Closing the shown tab goes back to the pane's tab used last, else to its neighbor.
+        let used = was_shown
+            .then(|| (visited.iter().rev()).find_map(|id| p.tabs.iter().position(|t| t.id == *id)));
+        match used.flatten() {
+            Some(used) => p.active = used,
+            None if index < p.active || p.active >= p.tabs.len() => {
+                p.active = p.active.saturating_sub(1);
+            }
+            None => {}
         }
         let emptied = p.tabs.is_empty();
         self.opened_at.remove(&view);
@@ -2697,8 +2715,13 @@ impl Workspace {
         let Some(p) = self.pane_mut(focused) else {
             return;
         };
-        if p.tabs.len() < 2 {
-            return;
+        match p.tabs.len() {
+            0 => return,
+            1 => {
+                self.tell("the pane has one tab; open another to split", cx);
+                return;
+            }
+            _ => {}
         }
         let tab = p.tabs.remove(p.active);
         p.active = p.active.min(p.tabs.len() - 1);
@@ -3590,7 +3613,8 @@ impl Render for Workspace {
         };
         let open = conversation.is_some();
         let mut sections: Vec<(SideTab, AnyElement)> = [
-            self.question_panel(cx).map(|p| (SideTab::Question, p)),
+            self.question_panel(window, cx)
+                .map(|p| (SideTab::Question, p)),
             self.proposal_panel(cx).map(|p| (SideTab::Patch, p)),
             self.tour_panel(cx).map(|p| (SideTab::Tour, p)),
             self.finding_panel(cx).map(|p| (SideTab::Findings, p)),

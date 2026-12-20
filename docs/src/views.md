@@ -18,7 +18,7 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 - **Rename**: in the work tree, `f2` (Edit > Rename Symbol..., or the right-click menu) asks for a new name for the identifier at the cursor, starting with the old one; enter renames it everywhere the language server finds it. The shown file's edits can be undone at once; other files with unsaved edits in the view get them there, and the rest are written.
 - **Code actions**: in the work tree, `secondary-.` (Edit > Code Actions..., or the right-click menu) lists the fixes and refactorings the language server offers at the cursor or for the selection, its preferred fixes first; enter makes one. Actions that run a command in the server are not listed.
 - **Blame**: View > Blame (or the right-click menu) shows the date and author of the commit each line last changed in, left of the text; lines you changed say `not committed`. Hover one for the commit's hash and subject, and click it to see what that commit changed in the file. Go > Blame Before Line's Commit opens the file as it was before the commit of the cursor's line, blamed.
-- **File history**: View > File History... lists the commits that changed the file, newest first, following renames. Choose one to see what it changed in the file.
+- **File history**: View > File History... lists the commits that changed the file of a code view or diff, newest first, following renames. Choose one to see what it changed in the file.
 - **Problems**: `secondary-shift-m` (View > Problems) lists every error and warning the work tree's language servers reported, by file; enter goes to one.
 - **Peek definition**: `alt-f12` shows the definition below the cursor's line without leaving the file. Up and down show the other definitions, enter goes there, escape closes it.
 - **Outline**: `secondary-shift-o` (View > Outline) lists the file's declarations (`fn`, `struct`, `impl`, `class`, `def`, `func`, ...) nested by indentation, starting at the one the cursor is in. Type to filter by name; enter goes there.
@@ -99,7 +99,7 @@ Typing the start of a key sequence (`secondary-k`, or in vim mode `g`, `ctrl-w`,
 | Move tab to next or previous pane | `secondary-k shift-right`, `secondary-k shift-left` |
 | New window | `secondary-shift-n` |
 
-Drag a tab onto another tab to put it before that one, or onto a pane to put it last. A middle click closes a tab, and a right-click offers Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree. Closing a tab with unsaved edits offers to save or discard them, and one with text written for GitHub and not sent asks whether to discard it. A window also asks about what was written for the agent and has not reached it. Hovering one shows its full path and revision, and tabs of files with the same name show their directories.
+Drag a tab onto another tab to put it before that one, or onto a pane to put it last. Closing the shown tab shows the pane's tab used last. A middle click closes a tab, and a right-click offers Close, Close Others, Close to the Right, Close All, and for a file, Copy Path, Copy Relative Path, and Reveal in File Tree. Closing a tab with unsaved edits offers to save or discard them, and one with text written for GitHub and not sent asks whether to discard it. A window also asks about what was written for the agent and has not reached it. Hovering one shows its full path and revision, and tabs of files with the same name show their directories.
 
 ## File tree
 

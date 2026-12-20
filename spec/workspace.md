@@ -51,9 +51,10 @@ without one it reuses a tab showing the file in any pane, else opens in the focu
 (`crates/detente-gui/tests/workspace.rs`).
 
 Tabs close by their `x`, a key, or the command `close`; a view with unsaved edits is not closed.
-Closing a pane's last tab closes the pane, unless it is the only one, and a split left with one
-child gives way to it. Splitting moves the focused pane's shown tab into a new pane beside it,
-or into the parent split when that runs the same way; a pane of one tab does not split. Keys,
+Closing the shown tab shows the pane's tab used last, else its neighbor. Closing a pane's last
+tab closes the pane, unless it is the only one, and a split left with one child gives way to
+it. Splitting moves the focused pane's shown tab into a new pane beside it,
+or into the parent split when that runs the same way; a pane of one tab does not split, and says so. Keys,
 in the `Workspace` key context:
 
 | Action | Keys |

@@ -220,6 +220,10 @@ fn questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
     let mark = vcx
         .debug_bounds("option-mark-1")
         .expect("the second option's radio");
+    assert!(
+        vcx.debug_bounds("option-keys-1").is_some(),
+        "the key that chooses it is shown"
+    );
     vcx.simulate_click(mark.center(), gpui::Modifiers::none());
     assert_eq!(
         vcx.update(|_, cx| ws.read(cx).questions[0].chosen.clone()),

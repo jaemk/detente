@@ -1929,6 +1929,53 @@ fn back_and_forward_go_through_the_views_shown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_the_shown_tab_shows_the_one_used_last(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", Some("HEAD"), None)).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).shown());
+    let close = |cx: &mut VisualTestContext, view| {
+        cx.update(|window, cx| workspace.update(cx, |ws, cx| ws.close(view, window, cx)))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let notice = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).notice.clone());
+
+    vcx.update(|window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let pane = ws.panes()[0].id;
+            ws.activate(pane, 0, window, cx);
+            ws.activate(pane, 1, window, cx);
+        })
+    });
+    assert_eq!(shown(vcx), Some(2));
+    close(vcx, 2);
+    assert_eq!(shown(vcx), Some(1), "used last, not the neighbor");
+
+    // A pane of one tab does not split, and says so.
+    close(vcx, 3);
+    vcx.dispatch_action(detente_gui::SplitRight);
+    assert_eq!(
+        notice(vcx).as_deref(),
+        Some("the pane has one tab; open another to split")
+    );
+    assert_eq!(vcx.update(|_, cx| workspace.read(cx).panes().len()), 1);
+
+    close(vcx, 1);
+    vcx.dispatch_action(detente_gui::FileHistory);
+    assert_eq!(notice(vcx).as_deref(), Some("no file is shown"));
+}
+
+#[gpui::test]
 fn tabs_move_between_panes_and_within_one(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
@@ -3896,6 +3943,18 @@ fn blame_and_file_history_show_the_commits_of_a_file(cx: &mut TestAppContext) {
     let (base, _, _, files) = shown_diff(vcx);
     assert!(detente_core::history::is_empty_tree(&base));
     assert_eq!(files, [PathBuf::from("a.rs")]);
+
+    // A diff has the history of the file it shows, as of its revision.
+    vcx.dispatch_action(detente_gui::FileHistory);
+    vcx.run_until_parked();
+    let titles = vcx.update(|_, cx| {
+        let palette = ws.read(cx).palette.as_ref().expect("listed");
+        (palette.entries.iter())
+            .map(|e| e.title.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(titles.len(), 1);
+    assert!(titles[0].ends_with(" one"));
 }
 
 #[gpui::test]

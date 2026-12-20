@@ -233,7 +233,8 @@ that commit. An uncommitted line, and a line from the commit that added the file
 instead.
 
 View > File History... (`FileHistory`, and the context menu) lists in the palette the commits
-of the shown revision that changed the file, newest first and following renames
+of the shown revision that changed the shown file (a code view's, or the one a diff shows;
+elsewhere it says that no file is shown), newest first and following renames
 (`Repo::file_log`: `git log --follow`, at most 200), each as its short hash and subject with its
 date, author, and the file's path then when it differed. Choosing one shows a diff tab of what
 it changed in the file: from its first parent, or from the empty tree for a first commit

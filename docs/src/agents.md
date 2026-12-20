@@ -105,7 +105,7 @@ The agent runs it in the background (in Claude Code, Bash with `run_in_backgroun
 
 ## Questions
 
-`ask` shows a question in the side panel with options, single or multiple choice, and optional free text. An option can carry an anchor (a place, a diff, or a patch), and choosing it shows the anchor. `alt-1` to `alt-9` choose options and `secondary-enter` answers.
+`ask` shows a question in the side panel with options, single or multiple choice, and optional free text. An option can carry an anchor (a place, a diff, or a patch), and choosing it shows the anchor. `alt-1` to `alt-9`, shown beside the options, choose them and `secondary-enter` answers.
 
 ![A question in the side panel with two options, each with its place, and a text box](images/question.png)
 
