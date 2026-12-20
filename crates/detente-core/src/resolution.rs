@@ -467,23 +467,51 @@ impl Session {
         })
     }
 
+    fn all_cursors(&self) -> impl DoubleEndedIterator<Item = Cursor> + '_ {
+        self.files.iter().enumerate().flat_map(|(file, f)| {
+            f.conflicts()
+                .map(move |region| Cursor { file, region })
+                .collect::<Vec<_>>()
+        })
+    }
+
     /// The first open conflict after `from` (from the start when `None`), wrapping around.
     pub fn next_open(&self, from: Option<Cursor>) -> Option<Cursor> {
-        let first = self.open_cursors().next();
-        match from {
-            None => first,
-            Some(from) => self.open_cursors().find(|c| *c > from).or(first),
-        }
+        after(|| self.open_cursors(), from)
     }
 
     /// The last open conflict before `from` (from the end when `None`), wrapping around.
     pub fn previous_open(&self, from: Option<Cursor>) -> Option<Cursor> {
-        let last = self.open_cursors().next_back();
-        match from {
-            None => last,
-            Some(from) => self.open_cursors().rev().find(|c| *c < from).or(last),
-        }
+        before(|| self.open_cursors(), from)
     }
+
+    /// As [`Session::next_open`], stepping through every conflict, settled ones too.
+    pub fn next_any(&self, from: Option<Cursor>) -> Option<Cursor> {
+        after(|| self.all_cursors(), from)
+    }
+
+    /// As [`Session::previous_open`], stepping through every conflict, settled ones too.
+    pub fn previous_any(&self, from: Option<Cursor>) -> Option<Cursor> {
+        before(|| self.all_cursors(), from)
+    }
+}
+
+/// The first of `cursors` after `from`, else the first.
+fn after<I: Iterator<Item = Cursor>>(
+    cursors: impl Fn() -> I,
+    from: Option<Cursor>,
+) -> Option<Cursor> {
+    let next = from.and_then(|from| cursors().find(|c| *c > from));
+    next.or_else(|| cursors().next())
+}
+
+/// The last of `cursors` before `from`, else the last.
+fn before<I: DoubleEndedIterator<Item = Cursor>>(
+    cursors: impl Fn() -> I,
+    from: Option<Cursor>,
+) -> Option<Cursor> {
+    let previous = from.and_then(|from| cursors().rev().find(|c| *c < from));
+    previous.or_else(|| cursors().next_back())
 }
 
 #[cfg(test)]
@@ -645,6 +673,13 @@ mod tests {
         }
         assert_eq!(s.next_open(None), None);
         assert_eq!(s.previous_open(at(0, 0)), None);
+        // Settled ones are still stepped through.
+        assert_eq!(s.next_any(None), at(0, 0));
+        assert_eq!(s.next_any(at(0, 2)), at(1, 0));
+        assert_eq!(s.next_any(at(1, 2)), at(0, 0), "wraps to the start");
+        assert_eq!(s.previous_any(None), at(1, 2));
+        assert_eq!(s.previous_any(at(1, 0)), at(0, 2));
+        assert_eq!(s.previous_any(at(0, 0)), at(1, 2), "wraps to the end");
     }
 
     #[test]

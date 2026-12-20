@@ -29,6 +29,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reopen Closed Tab (`ReopenTab`, `secondary-shift-t`) shows the tab closed last again, where it was. `Workspace::reopen`, `Workspace::reopen_closed`, `Workspace::closed`, and the `reopen` module are new.
 - The tab strip scrolls to the shown tab, and a pull request's tab menu has Copy Link, Copy Number, and Copy Branch.
 - A tab dropped on the right or bottom quarter of a pane's view splits the pane there. `Workspace::split_off` does it.
+- The conflict view undoes its last choice (`UndoChoice`, `secondary-z`), the magic wand's run as one, and steps through settled conflicts too (`NextAnyConflict`, `PreviousAnyConflict`, `shift-n` and `shift-p`). `Session::next_any` and `previous_any`, and `ConflictView::undo`, `next_any`, and `previous_any` are new.
 
 ### Fixed
 

@@ -61,8 +61,11 @@ theirs changed, same on both sides), the magic wand, or the choice taken or edit
 
 Next/previous conflict moves through the open conflicts across all files, wrapping around. For
 the current conflict: accept ours, accept theirs, accept both (ours first or theirs first),
-accept base, or edit the result directly. Each choice is undoable, and a settled conflict
-(including one the magic wand settled) can be reopened.
+accept base, or edit the result directly. A settled conflict (including one the magic wand
+settled) can be reopened. NextAnyConflict and PreviousAnyConflict step through every conflict,
+settled ones too. UndoChoice gives the conflicts of the last choice the states they had before
+it, the magic wand's run counting as one choice, and goes to the first of them; it keeps the
+choices made since the files were last read, and there is no redo.
 
 The model is `resolution::Session` (files, regions, `State`, `Choice`, `next_open`/
 `previous_open`), tested in `crates/detente-core/src/resolution.rs`. The view is
@@ -83,6 +86,8 @@ that conflict current and take the side, as the toolbar does.
 | MagicWand | secondary-shift-m |
 | NextConflict | f7, alt-down |
 | PreviousConflict | shift-f7, alt-up |
+| NextAnyConflict / PreviousAnyConflict | shift-n / shift-p |
+| UndoChoice | secondary-z |
 | AcceptOurs / AcceptTheirs | alt-left / alt-right |
 | AcceptOursThenTheirs / AcceptTheirsThenOurs | alt-shift-left / alt-shift-right |
 | AcceptBase | alt-b |

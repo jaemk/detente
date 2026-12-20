@@ -292,6 +292,38 @@ fn wand_then_step_and_accept_with_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn choices_are_undone_and_settled_conflicts_stepped_to(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    let open_count = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.session.open_count());
+    let cursor = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.cursor);
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    cx.dispatch_action(MagicWand);
+    cx.simulate_keystrokes("alt-right");
+    cx.simulate_keystrokes("alt-left");
+    assert_eq!(open_count(cx), 0);
+
+    // Settled conflicts are stepped to from a settled one.
+    cx.simulate_keystrokes("shift-n");
+    assert_eq!(cursor(cx), at(0, 0));
+    cx.simulate_keystrokes("shift-p");
+    assert_eq!(cursor(cx), at(1, 2), "wraps");
+
+    cx.simulate_keystrokes(undo);
+    assert_eq!((open_count(cx), cursor(cx)), (1, at(1, 2)));
+    cx.simulate_keystrokes(undo);
+    assert_eq!((open_count(cx), cursor(cx)), (2, at(0, 2)));
+    // The wand's run is one step.
+    cx.simulate_keystrokes(undo);
+    assert_eq!((open_count(cx), cursor(cx)), (4, at(0, 0)));
+    cx.simulate_keystrokes(undo);
+    view.read_with(cx, |v, _| assert_eq!(v.status, "nothing to undo"));
+}
+
+#[gpui::test]
 fn selecting_files_and_regions(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     view.update(cx, |v, _| {
