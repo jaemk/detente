@@ -811,7 +811,7 @@ impl Workspace {
             .children(switch)
             .child(
                 h_flex()
-                    .justify_between()
+                    .relative()
                     .px_2()
                     .pt_1()
                     .text_sm()
@@ -867,7 +867,12 @@ impl Workspace {
                     .child(
                         h_flex()
                             .gap_1()
-                            // Shown while the mouse is over the tree, so the header stays quiet.
+                            // Shown while the mouse is over the tree, so the header stays quiet,
+                            // and over it, so the branch has the whole width.
+                            .absolute()
+                            .top_1()
+                            .right_0()
+                            .bg(sidebar)
                             .opacity(0.)
                             .group_hover("file-tree", |s| s.opacity(1.))
                             .child(

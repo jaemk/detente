@@ -980,8 +980,9 @@ pub enum Outcome {
         error: Option<String>,
     },
     /// The unmerged files of repository `repo` in its conflict tab: the operation in
-    /// progress, how many conflicts are open, each text file's conflicts, the files that are
-    /// not text, the window's status line, and whether a step is running.
+    /// progress, how many conflicts are open (a file that is not text counting as one), each
+    /// text file's conflicts, the files that are not text, the window's status line, and
+    /// whether a step is running.
     Conflicts {
         repo: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -17,6 +17,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A file that is not a text conflict counts as one left in the conflict view's tab, list, and status, and in `get_conflicts`, which said all were resolved. `Session::left` gives the count.
+- The file tree's branch is no longer cut short by the heading's hidden buttons.
 - A file deleted while open is marked deleted, in its header and tab, instead of looking unchanged, and saving it creates its directory again. `CodeView::gone` says whether it is.
 - A review summary is no longer cleared when its box is opened again, nor a reply when another thread is replied to, its thread is collapsed, or the review is discarded. Both count as unsent text when a tab or window closes. An agent's `submit_review` with a body leaves the summary box as it is.
 - Discarding the pending review and closing a pull request ask to confirm first.

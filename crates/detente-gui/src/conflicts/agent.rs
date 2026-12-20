@@ -91,7 +91,7 @@ impl ConflictView {
                 .map(|repo| repo.root().to_path_buf())
                 .unwrap_or_default(),
             operation: self.operation.map(|operation| operation.to_string()),
-            open: self.session.open_count(),
+            open: self.session.left(),
             files,
             other,
             status: self.status.clone(),
