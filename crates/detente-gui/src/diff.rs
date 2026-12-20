@@ -378,6 +378,8 @@ pub struct DiffView {
     pub items: Vec<Item>,
     /// The index in `items` of each row, or of the fold it is in.
     item_of_row: Vec<usize>,
+    /// How many of the first `items` are about the whole file.
+    file_items: usize,
     /// Rows of the shown diff that are not folded though away from any change.
     unfolded: Vec<Range<usize>>,
     /// The file `reload` lists again, with the cursor's line in its old and new versions: shown
@@ -412,7 +414,7 @@ pub struct DiffView {
     dragged: bool,
     /// Lines highlighted while a tour step shows them (AGENT-5).
     pub marks: Vec<Mark>,
-    /// The rows the new comment box is on.
+    /// The rows the new comment box is on; empty for a comment on the whole file.
     pub drafting: Option<Range<usize>>,
     draft: Entity<TextareaState>,
     /// What the last change sent to GitHub did, when it is worth saying.
@@ -760,6 +762,7 @@ impl DiffView {
             cursor: 0,
             items: Vec::new(),
             item_of_row: Vec::new(),
+            file_items: 0,
             lines: ListState::new(0, ListAlignment::Top, px(400.)),
             highlighter: SyntaxHighlighter::new("text"),
             focus: cx.focus_handle(),
@@ -946,6 +949,7 @@ impl DiffView {
     fn lay_out_from_top(&mut self) {
         let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut outdated = Vec::new();
+        let mut on_file = Vec::new();
         self.pr.thread_rows.clear();
         for (i, rows) in self.threads() {
             match rows {
@@ -953,12 +957,23 @@ impl DiffView {
                     self.pr.thread_rows.push((rows.start, i));
                     after.entry(rows.end - 1).or_default().push(i);
                 }
+                None if self.pull.as_ref().is_some_and(|p| p.threads[i].file) => on_file.push(i),
                 None => outdated.push(i),
             }
         }
         self.items.clear();
         self.item_of_row.clear();
-        let draft_after = self.drafting.as_ref().map(|rows| rows.end - 1);
+        // What is on the whole file comes first.
+        if !on_file.is_empty() {
+            self.items.push(Item::Threads(on_file));
+        }
+        if self.drafting.as_ref().is_some_and(Range::is_empty) {
+            self.items.push(Item::Draft);
+        }
+        self.file_items = self.items.len();
+        let draft_after = (self.drafting.as_ref())
+            .filter(|rows| !rows.is_empty())
+            .map(|rows| rows.end - 1);
         // Each note goes under the row of its last line, or the last row when it has none.
         let mut noted: HashMap<usize, Vec<u64>> = HashMap::new();
         for note in self.notes() {
@@ -3667,6 +3682,17 @@ impl Render for DiffView {
                     this.report(result, cx);
                 }))
         });
+        let comment_on_file = (self.pull.is_some() && self.pr.full_range.is_none()).then(|| {
+            Button::new("comment-file")
+                .debug_selector(|| "comment-file".into())
+                .ghost()
+                .xsmall()
+                .label("Comment on file")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let result = this.open_file_draft(window, cx);
+                    this.report(result, cx);
+                }))
+        });
         let view = cx.entity().downgrade();
         let rows = list(self.lines.clone(), move |i, _, cx| {
             view.upgrade().map_or_else(
@@ -3691,6 +3717,16 @@ impl Render for DiffView {
                     .child(rows),
             )
             .child(self.ruler(cx));
+        // With no lines listed, what is about the whole file shows above what is there instead.
+        let lines_listed = self.images().is_none() && self.folded().is_none();
+        let on_file = (!lines_listed && self.file_items > 0).then(|| {
+            let items: Vec<AnyElement> = (0..self.file_items).map(|i| self.item(i, cx)).collect();
+            v_flex()
+                .id("on-file")
+                .max_h(gpui::relative(0.6))
+                .overflow_y_scroll()
+                .children(items)
+        });
         let body = if let Some(images) = self.images() {
             self.draw_images(images, window, cx)
         } else if let Some(why) = self.folded() {
@@ -3718,6 +3754,15 @@ impl Render for DiffView {
                 .into_any_element()
         } else {
             body.into_any_element()
+        };
+        let body = match on_file {
+            Some(on_file) => v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(on_file)
+                .child(body)
+                .into_any_element(),
+            None => body,
         };
         let searching = cx.theme().info;
         // The side panels give way before the diff is too narrow to read.
@@ -3759,6 +3804,7 @@ impl Render for DiffView {
                     )
                     .child(div().flex_1())
                     .children(changes)
+                    .children(comment_on_file)
                     .child({
                         let message = (self.commit.as_ref())
                             .filter(|_| self.label.is_none())

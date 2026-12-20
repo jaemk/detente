@@ -264,6 +264,7 @@ fn thread(path: &str, side: Side, line: Option<u64>, body: &str) -> ReviewThread
         original_line: Some(1),
         resolved: false,
         outdated: line.is_none(),
+        file: false,
         comments: vec![ReviewComment {
             id: format!("C_{body}"),
             author: Some("me".into()),
@@ -3028,10 +3029,10 @@ fn new_comments_are_on_the_side_of_their_last_line() {
         Row::Added { new: 3 },
     ];
     let new = |rows: &[Row]| new_thread("a.rs", rows, "b").unwrap();
-    let thread = |side, line, start_line| NewThread {
+    let thread = |side, line: u64, start_line| NewThread {
         path: "a.rs".into(),
         side,
-        line,
+        line: Some(line),
         start_line,
         body: "b".into(),
     };
@@ -3482,9 +3483,12 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
                     json!({"errors": [{"message": "no"}]})
                 } else if query.contains("addPullRequestReviewThread") {
                     json!({"data": {"addPullRequestReviewThread": {"thread": {
-                        "id": "T_added", "path": vars["path"], "diffSide": vars["side"],
+                        "id": "T_added", "path": vars["path"],
+                        // GitHub names a side for every thread, a file's among them.
+                        "diffSide": vars["side"].as_str().unwrap_or("RIGHT"),
                         "line": vars["line"], "startLine": vars["startLine"],
                         "originalLine": vars["line"], "isResolved": false, "isOutdated": false,
+                        "subjectType": if vars["line"].is_null() { "FILE" } else { "LINE" },
                         "comments": {"nodes": [{"id": "C_p", "author": {"login": "me"},
                             "body": vars["body"], "createdAt": "2026-12-06T00:00:00Z",
                             "url": "u", "state": "PENDING"}]}}}}})
@@ -3631,7 +3635,18 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
         run(vcx, Command::ReviewFindings),
         Err("no accepted findings are on the pull request's files".into())
     );
+    // One without lines is a comment on its whole file.
+    let mut on_file = finding("b.rs", 1, 1);
+    on_file.place.lines = None;
+    let findings = vec![on_file];
+    run(vcx, Command::AddFindings { findings }).unwrap();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.triage(8, Triage::Accepted, cx)))
+        .unwrap();
+    assert_eq!(review(vcx), Ok(vec![8]));
+    assert_eq!(state(vcx).0, [1, 2, 8]);
     let sent = sent.lock().unwrap();
+    let query = sent.last().unwrap()["query"].as_str().unwrap();
+    assert!(query.contains("subjectType: FILE"), "{query}");
     let calls: Vec<Value> = sent
         .iter()
         .map(|body| {
@@ -3659,6 +3674,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
             json!(["b.rs", 1, 2, "RIGHT", "**about b.rs**\n\n**why**"]),
             json!(["a.rs", null, 9, "RIGHT", "**about a.rs**\n\n**why**"]),
             json!(["a.rs", null, 9, "RIGHT", "**about a.rs**\n\n**why**"]),
+            json!(["b.rs", null, null, null, "**about b.rs**\n\n**why**"]),
         ]
     );
     assert_eq!(sent[0]["variables"], json!({"pull": "PR_12"}));
@@ -4010,6 +4026,114 @@ fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_comment_on_a_whole_file_shows_above_it(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                let (query, vars) = (body["query"].as_str().unwrap(), &body["variables"]);
+                Ok(if query.contains("addPullRequestReviewThread") {
+                    json!({"data": {"addPullRequestReviewThread": {"thread": {
+                        "id": "T_added", "path": vars["path"], "diffSide": "RIGHT",
+                        "line": null, "startLine": null, "originalLine": null,
+                        "isResolved": false, "isOutdated": false, "subjectType": "FILE",
+                        "comments": {"nodes": [{"id": "C_p", "author": {"login": "me"},
+                            "body": vars["body"], "createdAt": "2026-12-06T00:00:00Z",
+                            "url": "u", "state": "PENDING"}]}}}}})
+                } else if query.contains("submitPullRequestReview") {
+                    json!({"data": {"submitPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
+                } else {
+                    json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, _, base_tip) = forked(d);
+    // The branch also adds a binary file, which has no lines.
+    git(d, &["checkout", "-q", "fix"]);
+    std::fs::write(d.join("data.bin"), b"\0\x01\x02").unwrap();
+    git(d, &["add", "data.bin"]);
+    git(d, &["commit", "-qm", "data"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "main"]);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.files.push(PullFile {
+        path: "data.bin".into(),
+        additions: 0,
+        deletions: 0,
+        viewed: Viewed::Unviewed,
+    });
+    let mut on_file = thread("a.rs", Side::Right, None, "all of it");
+    (on_file.file, on_file.outdated, on_file.original_line) = (true, false, None);
+    pull.threads = vec![thread("a.rs", Side::Left, None, "outdated"), on_file];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let items = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).items.clone());
+    let shown = items(vcx);
+    assert_eq!(
+        shown.first(),
+        Some(&Item::Threads(vec![1])),
+        "above the file"
+    );
+    assert_eq!(shown.last(), Some(&Item::Outdated(vec![0])));
+    // The list of threads has it before the file's lines.
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).threads_order()), [1, 0]);
+
+    // A binary file takes a comment too, with no lines and nothing to suggest.
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.show_file(Path::new("data.bin"), None, window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    assert_eq!(items(vcx), []);
+    let button = vcx.debug_bounds("comment-file").unwrap().center();
+    vcx.simulate_click(button, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(items(vcx), [Item::Draft]);
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            assert_eq!(d.drafting, Some(0..0));
+            assert_eq!(d.suggest(window, cx), Err("no lines are selected".into()));
+            d.set_draft_text("too big", window, cx);
+            d.post_draft(false, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let sent = sent.lock().unwrap();
+    let posted = sent
+        .iter()
+        .find(|b| (b["query"].as_str().unwrap()).contains("addPullRequestReviewThread"))
+        .unwrap();
+    assert!((posted["query"].as_str().unwrap()).contains("subjectType: FILE"));
+    assert_eq!(
+        posted["variables"],
+        json!({"review": "PRR_1", "path": "data.bin", "body": "too big"})
+    );
+    assert_eq!(items(vcx), [Item::Threads(vec![2])]);
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).drafting.clone()), None);
+}
+
+#[gpui::test]
 fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
     use detente_core::command::{Lines, ReviewComment};
 
@@ -4044,7 +4168,7 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
     let (fork, head, base_tip) = forked(d);
     let comment = |path: &Path, start, end, body: &str| ReviewComment {
         path: path.to_path_buf(),
-        lines: Lines { start, end },
+        lines: Some(Lines { start, end }),
         body: body.into(),
     };
     let add = |pull, comments| Command::AddReviewComments { pull, comments };

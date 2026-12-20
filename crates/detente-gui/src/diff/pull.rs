@@ -583,8 +583,9 @@ impl DiffView {
             .map(|(i, t)| (i, self.thread_rows(t)))
             .collect();
         threads.sort_by_key(|(i, rows)| {
-            let original = pull.threads[*i].original_line;
-            (rows.is_none(), rows.as_ref().map(|r| r.start), original)
+            let thread = &pull.threads[*i];
+            let start = rows.as_ref().map(|r| r.start);
+            (!thread.file, rows.is_none(), start, thread.original_line)
         });
         threads
     }
@@ -1536,6 +1537,7 @@ impl DiffView {
                 }
                 (Some(start), Some(end)) if start != end => format!("{side}lines {start}-{end}"),
                 (_, Some(end)) => format!("{side}line {end}"),
+                (_, None) if thread.file => "on the file".into(),
                 (_, None) => format!("was {side}line {}", line(thread.original_line)),
             };
             let (success, fg) = (theme.success, theme.foreground);

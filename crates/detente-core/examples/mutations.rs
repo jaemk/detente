@@ -10,7 +10,7 @@ fn main() -> Result<(), String> {
     let new = NewThread {
         path: "a.rs".into(),
         side: Side::Right,
-        line: 2,
+        line: Some(2),
         start_line: Some(1),
         body: "probe".into(),
     };

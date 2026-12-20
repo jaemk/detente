@@ -220,12 +220,19 @@ impl DiffView {
             self.lay_out();
         }
         self.show_thread(index, window, cx);
-        // An outdated thread has no line: it shows after the last.
-        let outdated = self
-            .items
-            .iter()
-            .position(|item| matches!(item, Item::Outdated(threads) if threads.contains(&index)));
-        if let Some(item) = outdated {
+        // A thread with no line shows after the last (outdated), or before the first (on the
+        // file).
+        let item = (self.items.iter()).position(|item| match item {
+            Item::Outdated(threads) => threads.contains(&index),
+            Item::Threads(threads) => {
+                let on_file = (self.pull.as_ref())
+                    .and_then(|p| p.threads.get(index))
+                    .is_some_and(|t| t.file);
+                on_file && threads.contains(&index)
+            }
+            _ => false,
+        });
+        if let Some(item) = item {
             self.reveal_item_later(item, window);
         }
         self.pr.at_thread = (self.pull.as_ref())
@@ -258,7 +265,9 @@ impl DiffView {
             let thread = &pull.threads[i];
             match thread.path.as_str().cmp(shown) {
                 std::cmp::Ordering::Equal => {
-                    (self.thread_rows(thread)).is_some_and(|rows| rows.start < self.cursor)
+                    // One on the whole file is above every line.
+                    thread.file
+                        || (self.thread_rows(thread)).is_some_and(|rows| rows.start < self.cursor)
                 }
                 side => side.is_lt(),
             }
@@ -664,7 +673,7 @@ impl DiffView {
         order.sort_by_key(|&i| {
             let thread = &pull.threads[i];
             let line = thread.line.or(thread.original_line);
-            (&thread.path, thread.line.is_none(), line)
+            (&thread.path, thread.line.is_none() && !thread.file, line)
         });
         order
     }
