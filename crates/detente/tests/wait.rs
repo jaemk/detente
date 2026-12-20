@@ -55,6 +55,8 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     status: ProposalStatus::Pending,
                     error: None,
                     edited: None,
+                    note: None,
+                    files: None,
                 }),
                 Cmd::CountMessages => Ok(Outcome::MessageCount {
                     window: 5,

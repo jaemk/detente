@@ -1350,6 +1350,114 @@ diff --git a/a.rs b/a.rs
 }
 
 #[gpui::test]
+fn patch_files_are_chosen_and_rejections_say_why(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,4 +1,4 @@
+ one
+-two
++TWO
+ three
+ four
+diff --git a/b.rs b/b.rs
+--- a/b.rs
++++ b/b.rs
+@@ -1 +1 @@
+-b
++B
+";
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: patch.into(),
+        title: None,
+    };
+    run(cx, Target::Focused, propose.clone()).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let at = vcx.debug_bounds(selector).expect(selector).center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+    let get = |vcx: &mut VisualTestContext, proposal| match run(
+        vcx,
+        Target::Focused,
+        Command::GetProposal { proposal },
+    ) {
+        Ok(Outcome::Proposal {
+            status,
+            note,
+            files,
+            ..
+        }) => (status, note, files),
+        other => panic!("{other:?}"),
+    };
+
+    // Accepting applies the files left checked.
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.choose_patch_file(1, Path::new("a.rs"), false, cx)?;
+            ws.choose_patch_file(1, Path::new("b.rs"), false, cx)
+        })
+    })
+    .unwrap();
+    let accepted = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.decide(1, ProposalStatus::Accepted, window, cx)
+        })
+    });
+    assert_eq!(accepted, Err("no files of proposal 1 are chosen".into()));
+    vcx.update(|_, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.choose_patch_file(1, Path::new("b.rs"), true, cx)
+        })
+    })
+    .unwrap();
+    click(vcx, "accept-patch");
+    assert_eq!(
+        (read("a.rs"), read("b.rs")),
+        ("one\ntwo\nthree\nfour\n".into(), "B\n".into())
+    );
+    assert_eq!(
+        get(vcx, 1),
+        (ProposalStatus::Accepted, None, Some(vec!["b.rs".into()]))
+    );
+    // Undo takes back the same ones.
+    click(vcx, "undo-patch");
+    assert_eq!(read("b.rs"), "b\n");
+
+    // Reject asks why first, and Enter rejects with it.
+    run(vcx, Target::Focused, propose.clone()).unwrap();
+    click(vcx, "reject-patch");
+    assert_eq!(get(vcx, 2).0, ProposalStatus::Pending);
+    click(vcx, "keep-patch");
+    assert_eq!(vcx.debug_bounds("keep-patch"), None);
+    click(vcx, "reject-patch");
+    vcx.simulate_input("not like this");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        get(vcx, 2),
+        (ProposalStatus::Rejected, Some("not like this".into()), None)
+    );
+
+    // Pressed again with nothing written, it rejects without one.
+    run(vcx, Target::Focused, propose).unwrap();
+    click(vcx, "reject-patch");
+    click(vcx, "reject-patch");
+    assert_eq!(get(vcx, 3), (ProposalStatus::Rejected, None, None));
+}
+
+#[gpui::test]
 fn a_patch_being_applied_refuses_another_decision(cx: &mut TestAppContext) {
     use detente_core::command::ProposalStatus;
     cx.update(detente_gui::init);

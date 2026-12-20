@@ -1,11 +1,15 @@
 //! Patches an agent proposes (AGENT-7): each shown as a diff of the work tree before and after
-//! it, with a side panel to accept (applying it with `git apply`) or reject it.
+//! it, with a side panel to accept (applying it, or the files of it chosen, with `git apply`) or
+//! reject it, saying why.
+
+use std::path::{Path, PathBuf};
 
 use detente_core::command::{Message, Outcome, ProposalStatus};
 use detente_core::git::Repo;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::checkbox::Checkbox;
+use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
@@ -20,8 +24,14 @@ pub struct Proposing {
     pub title: Option<String>,
     /// The diff view showing it, closed once it is decided.
     pub view: u64,
-    /// How many files it changes.
-    pub files: usize,
+    /// The files it changes, a renamed one by its new name.
+    pub paths: Vec<PathBuf>,
+    /// The files of it to apply, or applied, when not all of them.
+    pub files: Option<Vec<PathBuf>>,
+    /// What the user said rejecting it.
+    pub note: Option<String>,
+    /// The box for that, while Reject is asking.
+    pub rejecting: Option<Entity<InputState>>,
     pub status: ProposalStatus,
     /// Why accepting it last failed, or the last edit was refused.
     pub error: Option<String>,
@@ -35,12 +45,12 @@ pub struct Proposing {
     pub deciding: bool,
 }
 
-/// What proposing a patch reads from git: the trees before and after it, how many files it
-/// changes, and their diff.
+/// What proposing a patch reads from git: the trees before and after it, the files it changes,
+/// and their diff.
 pub struct Patched {
     base: String,
     proposed: String,
-    files: usize,
+    paths: Vec<PathBuf>,
     read: crate::diff::Read,
 }
 
@@ -54,12 +64,12 @@ impl Patched {
         if base == proposed {
             return Err("the patch changes nothing".into());
         }
-        let files = repo.patch_paths(patch).map_err(|e| e.to_string())?.len();
+        let paths = repo.patch_paths(patch).map_err(|e| e.to_string())?;
         let read = crate::diff::Read::new(repo, &base, Some(&proposed), None)?;
         Ok(Self {
             base,
             proposed,
-            files,
+            paths,
             read,
         })
     }
@@ -81,6 +91,8 @@ pub struct Taken {
     pub repo: Repo,
     /// What was applied, with the user's edits.
     pub patch: String,
+    /// The files of it applied, when not all of them.
+    pub files: Option<Vec<PathBuf>>,
     pub title: Option<String>,
     /// Whether it is being taken back.
     pub undoing: bool,
@@ -109,7 +121,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(u64, u64), String> {
-        let files = patched.files;
+        let paths = patched.paths.clone();
         let view = self.proposal_diff(&repo, title.as_deref(), patched, window, cx)?;
         let id = self.next_proposal;
         self.next_proposal += 1;
@@ -119,7 +131,10 @@ impl Workspace {
             patch,
             title,
             view,
-            files,
+            paths,
+            files: None,
+            note: None,
+            rejecting: None,
             status: ProposalStatus::Pending,
             error: None,
             edited: false,
@@ -240,6 +255,8 @@ impl Workspace {
             status: p.status,
             error: p.error.clone(),
             edited: p.edited.then(|| p.patch.clone()),
+            note: p.note.clone(),
+            files: (p.files.clone()).filter(|_| p.status == ProposalStatus::Accepted),
         })
     }
 
@@ -260,6 +277,7 @@ impl Workspace {
         }
         let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
         p.cancelling = false;
+        p.rejecting = None;
         p.editor = open.then(|| {
             let patch = p.patch.clone();
             let editor = cx.new(|cx| TextareaState::new(window, cx).rows(16));
@@ -336,7 +354,10 @@ impl Workspace {
             p.patch = patch;
             p.edited = true;
         }
-        p.files = patched.files;
+        if p.paths != patched.paths {
+            p.paths = patched.paths;
+            p.files = None;
+        }
         p.error = None;
         p.cancelling = false;
         let same = p.editor.as_ref().map(|e| e.read(cx).value().to_string()) == typed;
@@ -375,9 +396,14 @@ impl Workspace {
         if status != ProposalStatus::Accepted {
             return self.settle(id, status, window, cx);
         }
+        if p.files.as_ref().is_some_and(Vec::is_empty) {
+            return Err(format!("no files of proposal {id} are chosen"));
+        }
         p.deciding = true;
-        let (repo, patch) = (p.repo.clone(), p.patch.clone());
-        let applying = cx.background_spawn(async move { repo.apply_patch(&patch) });
+        p.rejecting = None;
+        let (repo, patch, files) = (p.repo.clone(), p.patch.clone(), p.files.clone());
+        let applying =
+            cx.background_spawn(async move { repo.apply_patch(&patch, files.as_deref()) });
         cx.spawn_in(window, async move |this, cx| {
             let applied = applying.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -401,6 +427,118 @@ impl Workspace {
         self.proposal(id)
     }
 
+    /// Reject: asks for a note first, and rejects with it, which may be empty, when asked
+    /// again.
+    pub fn reject_proposal(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let p = self.proposing(id)?;
+        if p.status != ProposalStatus::Pending || p.rejecting.is_some() || p.deciding {
+            return self
+                .decide(id, ProposalStatus::Rejected, window, cx)
+                .map(drop);
+        }
+        let note = cx.new(|cx| InputState::new(window, cx).placeholder("Why (optional)"));
+        cx.subscribe_in(
+            &note,
+            window,
+            move |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event
+                    && let Err(error) = this.reject_proposal(id, window, cx)
+                {
+                    this.tell(error, cx);
+                }
+            },
+        )
+        .detach();
+        note.update(cx, |note, cx| note.focus(window, cx));
+        self.proposing(id)?.rejecting = Some(note);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Closes the box Reject opened on proposal `id`, leaving it pending.
+    fn keep_proposal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(p) = self.proposing(id) else {
+            return;
+        };
+        let typing = p.rejecting.take().is_some_and(|e| {
+            use gpui::Focusable;
+            e.focus_handle(cx).is_focused(window)
+        });
+        if typing {
+            self.focus_shown(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Chooses whether accepting proposal `id` applies its file `path`.
+    pub fn choose_patch_file(
+        &mut self,
+        id: u64,
+        path: &Path,
+        chosen: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let p = self.proposing(id)?;
+        if p.status != ProposalStatus::Pending {
+            return Err(format!("proposal {id} is decided"));
+        }
+        if p.deciding {
+            return Err(busy(id));
+        }
+        let before = p.files.take().unwrap_or_else(|| p.paths.clone());
+        let files: Vec<PathBuf> = (p.paths.iter())
+            .filter(|of| match of.as_path() == path {
+                true => chosen,
+                false => before.contains(of),
+            })
+            .cloned()
+            .collect();
+        p.files = (files.len() < p.paths.len()).then_some(files);
+        cx.notify();
+        Ok(())
+    }
+
+    /// A checkbox for each file of a proposal that changes more than one.
+    fn patch_files(&self, p: &Proposing, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if p.paths.len() < 2 {
+            return None;
+        }
+        let id = p.id;
+        let rows = p.paths.iter().enumerate().map(|(i, path)| {
+            let chosen = p.files.as_ref().is_none_or(|files| files.contains(path));
+            let name = path.display().to_string();
+            let path = path.clone();
+            div()
+                .debug_selector(move || format!("patch-file-{i}"))
+                .text_xs()
+                .child(
+                    Checkbox::new(("patch-file", i))
+                        .label(name)
+                        .checked(chosen)
+                        .disabled(p.deciding)
+                        .on_click(cx.listener(move |this, chosen: &bool, _, cx| {
+                            if let Err(error) = this.choose_patch_file(id, &path, *chosen, cx) {
+                                this.tell(error, cx);
+                            }
+                        })),
+                )
+        });
+        Some(
+            v_flex()
+                .id("patch-files")
+                .max_h_40()
+                .overflow_y_scroll()
+                .gap_1()
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     /// Records pending proposal `id` as decided, once an accepted one is applied, and closes its
     /// diff view and editing box.
     fn settle(
@@ -413,17 +551,29 @@ impl Workspace {
         let p = self.proposing(id)?;
         p.status = status;
         p.error = None;
+        let rejecting = p.rejecting.take();
+        if status == ProposalStatus::Rejected
+            && let Some(note) = &rejecting
+        {
+            let note = note.read(cx).value().trim().to_owned();
+            p.note = (!note.is_empty()).then_some(note);
+        }
         if status == ProposalStatus::Accepted {
             self.taken = Some(Taken {
                 id,
                 repo: p.repo.clone(),
                 patch: p.patch.clone(),
+                files: p.files.clone(),
                 title: p.title.clone(),
                 undoing: false,
             });
         }
         let p = self.proposing(id)?;
-        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
+        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx))
+            || rejecting.is_some_and(|e| {
+                use gpui::Focusable;
+                e.focus_handle(cx).is_focused(window)
+            });
         let view = p.view;
         if self.tabs().any(|t| t.id == view)
             && let Err(error) = self.close(view, window, cx)
@@ -451,8 +601,9 @@ impl Workspace {
         }
         taken.undoing = true;
         let (id, repo, patch) = (taken.id, taken.repo.clone(), taken.patch.clone());
-        let title = taken.title.clone();
-        let reverted = cx.background_spawn(async move { repo.revert_patch(&patch) });
+        let (title, files) = (taken.title.clone(), taken.files.clone());
+        let reverted =
+            cx.background_spawn(async move { repo.revert_patch(&patch, files.as_deref()) });
         cx.spawn(async move |this, cx| {
             let result = reverted.await;
             let _ = this.update(cx, |this, cx| {
@@ -587,8 +738,11 @@ impl Workspace {
         let at = waiting().position(|p| p.id == id).unwrap_or_default();
         let previous = cx.listener(|this, _, _, cx| this.step_proposal(-1, cx));
         let next = cx.listener(|this, _, _, cx| this.step_proposal(1, cx));
-        let files = match p.files {
+        let all = p.paths.len();
+        let chosen = p.files.as_ref().map_or(all, Vec::len);
+        let files = match all {
             1 => "1 file".to_string(),
+            n if chosen < n => format!("{chosen} of {n} files"),
             n => format!("{n} files"),
         };
         let accept = cx.listener(move |this, _, window, cx| {
@@ -597,10 +751,12 @@ impl Workspace {
             }
         });
         let reject = cx.listener(move |this, _, window, cx| {
-            if let Err(error) = this.decide(id, ProposalStatus::Rejected, window, cx) {
+            if let Err(error) = this.reject_proposal(id, window, cx) {
                 this.tell(error, cx);
             }
         });
+        let rejecting = p.rejecting.clone();
+        let asking = rejecting.is_some();
         let (edited, deciding) = (p.edited, p.deciding);
         if let Some(editor) = p.editor.clone() {
             let save = cx.listener(move |this, _, window, cx| {
@@ -717,11 +873,13 @@ impl Workspace {
                 } else {
                     files
                 }))
+                .children(self.patch_files(p, cx))
                 .children(
                     p.error
                         .clone()
                         .map(|e| div().text_xs().text_color(danger).child(e)),
                 )
+                .children(rejecting.map(|note| Input::new(&note).small()))
                 .child(
                     h_flex()
                         .gap_2()
@@ -729,7 +887,8 @@ impl Workspace {
                             Button::new("accept-patch")
                                 .primary()
                                 .label("Accept")
-                                .disabled(deciding)
+                                .disabled(deciding || chosen == 0)
+                                .debug_selector(|| "accept-patch".into())
                                 .on_click(accept),
                         )
                         .child(
@@ -737,8 +896,20 @@ impl Workspace {
                                 .ghost()
                                 .label("Reject")
                                 .disabled(deciding)
+                                .debug_selector(|| "reject-patch".into())
                                 .on_click(reject),
                         )
+                        .when(asking, |row| {
+                            row.child(
+                                Button::new("keep-patch")
+                                    .ghost()
+                                    .label("Not yet")
+                                    .debug_selector(|| "keep-patch".into())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.keep_proposal(id, window, cx)
+                                    })),
+                            )
+                        })
                         .child(
                             Button::new("edit-patch")
                                 .ghost()

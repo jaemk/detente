@@ -127,7 +127,7 @@ With a pull request shown, "Add N chosen to the review" adds the ticked ones on 
 
 ## Patches
 
-`propose_patch` shows a unified diff in a tab without applying it. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first. The patch you accepted last has Undo in the side panel, which takes its changes out of the work tree again and tells the agent. With several patches pending, `<` and `>` in the panel step between them.
+`propose_patch` shows a unified diff in a tab without applying it. Accept applies it with `git apply`, Reject drops it, and Edit lets you change it first. A patch of several files has a checkbox for each: Accept applies the ticked ones. Reject asks why first; type a reason for the agent or not, then press Enter or Reject again. The patch you accepted last has Undo in the side panel, which takes its changes out of the work tree again and tells the agent. With several patches pending, `<` and `>` in the panel step between them.
 
 ![A proposed patch as a diff, with Accept, Reject, Edit, and Show in the side panel](images/patch.png)
 
