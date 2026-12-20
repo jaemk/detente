@@ -95,7 +95,7 @@ pub struct PullViewState {
     /// The base waiting to be confirmed.
     pub rebasing: Option<String>,
     /// The labels or users listed to add.
-    pub(super) picking: Option<super::people::Picking>,
+    pub(super) picking: Option<crate::picker::Picking>,
     /// Whether closing the pull request waits to be confirmed.
     pub closing: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.

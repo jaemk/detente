@@ -39,6 +39,8 @@ fn commit(dir: &Path, message: &str) {
 #[derive(Default)]
 struct Fake {
     created: Vec<Value>,
+    /// The variables of each write adding to the pull request opened.
+    added: Vec<Value>,
     refuse: Option<String>,
 }
 
@@ -81,12 +83,29 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
                         return Err(why.clone());
                     }
                     state.created.push(body["variables"].clone());
+                    let pull = json!({"number": 12, "id": "PR_12"});
+                    return Ok(json!({"data": {"createPullRequest": {"pullRequest": pull}}}));
+                }
+                if query.contains("addAssigneesToAssignable") {
+                    return Err("not allowed".into());
+                }
+                if query.contains("addLabelsToLabelable") || query.contains("requestReviews") {
+                    state.added.push(body["variables"].clone());
+                    return Ok(json!({"data": {}}));
+                }
+                if query.contains("assignableUsers") {
                     return Ok(
-                        json!({"data": {"createPullRequest": {"pullRequest": {"number": 12}}}}),
+                        json!({"data": {"repository": {"assignableUsers": {"nodes": [
+                        {"id": "U_me", "login": "Me"}, {"id": "U_al", "login": "al"}]}}}}),
                     );
                 }
+                if query.contains("orderBy: {field: NAME") {
+                    return Ok(json!({"data": {"repository": {"labels": {"nodes": [
+                        {"id": "L_1", "name": "bug"}]}}}}));
+                }
                 if query.contains("pullRequestTemplates") {
-                    return Ok(json!({"data": {"repository": {"id": "R_1",
+                    return Ok(json!({"data": {"viewer": {"login": "me"},
+                        "repository": {"id": "R_1",
                         "defaultBranchRef": {"name": "main"}, "pullRequestTemplates": [],
                         "pullRequests": {"nodes": []}}}}));
                 }
@@ -286,6 +305,41 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
     assert!(github.lock().unwrap().created.is_empty());
     set_title(vcx, "Fix the thing");
 
+    // Reviewers, assignees, and labels are chosen in the form; the author is not offered as
+    // reviewer, and one taken back is not added.
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"));
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+        vcx.run_until_parked();
+    };
+    click(vcx, "add-reviewer");
+    assert_eq!(vcx.debug_bounds("pick-U_me"), None);
+    click(vcx, "pick-U_al");
+    assert_eq!(vcx.debug_bounds("pick-U_al"), None, "chosen");
+    click(vcx, "add-assignee");
+    click(vcx, "pick-U_me");
+    click(vcx, "add-label");
+    click(vcx, "pick-L_1");
+    let chosen = vcx.update(|_, cx| {
+        let chosen = form(&ws, cx).chosen_people.clone();
+        let names = |all: &[(String, String)]| all.iter().map(|c| c.1.clone()).collect::<Vec<_>>();
+        (
+            names(&chosen.reviewers),
+            names(&chosen.assignees),
+            names(&chosen.labels),
+        )
+    });
+    assert_eq!(
+        chosen,
+        (strings(&["al"]), strings(&["Me"]), strings(&["bug"]))
+    );
+    click(vcx, "unpick-L_1");
+    assert!(vcx.update(|_, cx| form(&ws, cx).chosen_people.labels.is_empty()));
+    click(vcx, "pick-L_1");
+
     // Opened: the branch is on GitHub, and the pull request shows in a tab.
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_new_pull_draft(true, cx)));
     vcx.run_until_parked();
@@ -300,6 +354,19 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
             json!({"repository": "R_1", "base": "next", "head": "fix", "title": "Fix the thing",
             "body": "- fix it\n- test it\n- more", "draft": true})
         ]
+    );
+    // Each kind is added whatever the others did; the pull request stands.
+    assert_eq!(
+        github.lock().unwrap().added,
+        [
+            json!({"to": "PR_12", "labels": ["L_1"]}),
+            json!({"pull": "PR_12", "user": "U_al"}),
+        ]
+    );
+    let told = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(
+        told.as_deref(),
+        Some("Opened pull request #12, but could not add the assignees: not allowed")
     );
     assert_eq!(creating(vcx), Some(false));
     assert!(!unsaved(vcx));

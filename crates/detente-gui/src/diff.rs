@@ -52,13 +52,14 @@ mod range;
 mod review;
 mod tree;
 
+pub use crate::picker::Pick;
 pub use actions::{PullAction, checkout_branch};
 pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};
 pub use images::{ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies};
-pub use people::{PeopleChange, Pick};
+pub use people::PeopleChange;
 pub use pull::PullViewState;
 pub use review::new_thread;
 pub use tree::ListRow;
