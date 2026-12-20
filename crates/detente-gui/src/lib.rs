@@ -119,6 +119,12 @@ actions!(
         GoForward,
         /// List the references to the identifier at the cursor (NAVIGA-2).
         FindReferences,
+        /// List where the identifier at the cursor is implemented (NAVIGA-2).
+        GoToImplementation,
+        /// List where the type of the identifier at the cursor is defined (NAVIGA-2).
+        GoToTypeDefinition,
+        /// List the callers of the function at the cursor (NAVIGA-2).
+        ShowCallers,
         /// Show the definition of the identifier at the cursor below its line, without leaving the
         /// view (NAVIGA-4).
         PeekDefinition,
@@ -573,6 +579,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             Some(CODE_EDITOR_CONTEXT),
         ),
         KeyBinding::new("shift-f12", FindReferences, Some(CODE_CONTEXT)),
+        KeyBinding::new("ctrl-f12", GoToImplementation, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-f12", PeekDefinition, Some(CODE_CONTEXT)),
         // Alt and the arrows are the editor's, to move lines.
         KeyBinding::new("f7", NextChange, Some(CODE_CONTEXT)),
@@ -649,6 +656,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-r", "ctrl-r"), RefreshPull, d),
         KeyBinding::new("f12", OpenInCode, d),
         KeyBinding::new("shift-f12", FindReferences, d),
+        KeyBinding::new("ctrl-f12", GoToImplementation, d),
         KeyBinding::new("left", CaretLeft, d),
         KeyBinding::new("right", CaretRight, d),
         KeyBinding::new("alt-s", ToggleSplit, d),
@@ -1038,6 +1046,9 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Go to Symbol...", GoToSymbol),
                 MenuItem::action("Peek Definition", PeekDefinition),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Go to Implementation", GoToImplementation),
+                MenuItem::action("Go to Type Definition", GoToTypeDefinition),
+                MenuItem::action("Show Callers", ShowCallers),
                 MenuItem::action("Show Hover", ShowHover),
                 MenuItem::action("Open in Code", OpenInCode),
                 MenuItem::action("Open in GitHub", OpenInGitHub),

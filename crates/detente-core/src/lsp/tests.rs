@@ -401,6 +401,62 @@ fn code_actions_are_the_edits_offered_with_the_diagnostics_there() {
 }
 
 #[test]
+fn implementations_type_definitions_and_callers_are_asked() {
+    let dir = work_tree();
+    let root = dir.path().to_owned();
+    let b = root.join("b.rs");
+    let (client, log) = fake(&root, "utf-16", move |method, _| {
+        let item = json!({
+            "name": "caller", "kind": 12, "uri": file_uri(&b),
+            "range": place(&b, 0, 0)["range"], "selectionRange": place(&b, 0, 0)["range"],
+        });
+        match method {
+            "textDocument/implementation" => Some(json!([place(&b, 1, 13)])),
+            "textDocument/typeDefinition" => Some(place(&b, 0, 0)),
+            "textDocument/prepareCallHierarchy" => Some(json!([item])),
+            "callHierarchy/incomingCalls" => Some(json!([
+                {"from": item, "fromRanges": [place(&b, 1, 13)["range"]]},
+                {"from": item, "fromRanges": []},
+            ])),
+            _ => None,
+        }
+    });
+    let at = at_target();
+    let a_rs = Path::new("a.rs");
+    let in_b = |line, column| Location {
+        path: "b.rs".into(),
+        line,
+        column,
+    };
+    let (found, outside) = client.implementations(a_rs, A, at, WAIT).unwrap();
+    assert_eq!((found, outside), (vec![in_b(1, 12)], None));
+    let (found, _) = client.type_definitions(a_rs, A, at, WAIT).unwrap();
+    assert_eq!(found, [in_b(0, 0)]);
+    // A caller's first call of it, else where the caller is.
+    let callers = client.callers(a_rs, A, at, WAIT).unwrap();
+    assert_eq!(callers, [in_b(0, 0), in_b(1, 12)]);
+    let asked = &received(&log, "callHierarchy/incomingCalls")[0]["params"];
+    assert_eq!(asked["item"]["name"], "caller");
+}
+
+#[test]
+fn a_server_that_does_not_support_a_question_is_not_asked_it() {
+    let dir = work_tree();
+    let (client, log) = fake(dir.path(), "utf-16", |method, _| {
+        (method == "initialize").then(|| json!({"capabilities": {"implementationProvider": false}}))
+    });
+    let a_rs = Path::new("a.rs");
+    let unsupported = "the language server does not support this";
+    let error = client.implementations(a_rs, A, 0, WAIT).unwrap_err();
+    assert_eq!(error, unsupported);
+    let error = client.type_definitions(a_rs, A, 0, WAIT).unwrap_err();
+    assert_eq!(error, unsupported);
+    assert_eq!(client.callers(a_rs, A, 0, WAIT).unwrap_err(), unsupported);
+    assert!(received(&log, "textDocument/implementation").is_empty());
+    assert!(received(&log, "textDocument/prepareCallHierarchy").is_empty());
+}
+
+#[test]
 fn a_server_is_given_its_settings_and_asks_for_them_by_section() {
     let dir = work_tree();
     let settings = json!({"a": {"check": {"command": "clippy"}}});

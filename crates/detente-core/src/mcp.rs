@@ -405,6 +405,9 @@ impl<'a> Server<'a> {
             "definition" => self.symbol(args, command::SymbolAsk::Definition),
             "references" => self.symbol(args, command::SymbolAsk::References),
             "hover" => self.symbol(args, command::SymbolAsk::Hover),
+            "implementations" => self.symbol(args, command::SymbolAsk::Implementations),
+            "type_definition" => self.symbol(args, command::SymbolAsk::TypeDefinition),
+            "callers" => self.symbol(args, command::SymbolAsk::Callers),
             "diagnostics" => self.diagnostics(args),
             "list_issues" => self.list_issues(args),
             "get_issue" => self.get_issue(args),
@@ -685,6 +688,9 @@ impl<'a> Server<'a> {
             command::SymbolAsk::Definition => "definition",
             command::SymbolAsk::References => "references",
             command::SymbolAsk::Hover => "hover",
+            command::SymbolAsk::Implementations => "implementations",
+            command::SymbolAsk::TypeDefinition => "type_definition",
+            command::SymbolAsk::Callers => "callers",
         };
         let (repo, path) = self.file_of(args, tool)?;
         let line = int(args, "line")?.ok_or(format!("{tool} needs a line"))?;
@@ -1610,6 +1616,9 @@ pub fn tools() -> Value {
         ("definition", "Go to a definition", "Where the symbol at a place in a file is defined, in the work tree."),
         ("references", "Find references", "Where the symbol at a place in a file is referenced in the work tree, its declaration included."),
         ("hover", "Read a hover", "What the language server says about the symbol at a place in a file (its type, signature, and documentation), as Markdown; none when it says nothing."),
+        ("implementations", "Find implementations", "Where the trait, interface, or method at a place in a file is implemented in the work tree."),
+        ("type_definition", "Go to a type definition", "Where the type of the symbol at a place in a file is defined, in the work tree."),
+        ("callers", "Find callers", "Where the function at a place in a file is called in the work tree: each caller's first call."),
     ]
     .map(|(name, title, does)| {
         json!({
@@ -2053,13 +2062,23 @@ pub fn tools() -> Value {
         .iter()
         .position(|t| t["name"] == "list_pull_requests")
         .map_or(all.len(), |i| i + 1);
-    let [definition, references, hover] = language;
+    let [
+        definition,
+        references,
+        hover,
+        implementations,
+        type_definition,
+        callers,
+    ] = language;
     all.splice(
         at..at,
         [
             definition,
             references,
             hover,
+            implementations,
+            type_definition,
+            callers,
             diagnostics,
             list_issues,
             get_issue,
@@ -2680,6 +2699,9 @@ mod tests {
                 "definition",
                 "references",
                 "hover",
+                "implementations",
+                "type_definition",
+                "callers",
                 "diagnostics",
                 "list_issues",
                 "get_issue",

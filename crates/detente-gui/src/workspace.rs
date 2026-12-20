@@ -1651,7 +1651,16 @@ impl Workspace {
             let d = diff.read(cx);
             (d.repo().clone(), d.path().to_path_buf())
         };
-        let (rev, name, references) = (event.rev.clone(), event.name.clone(), event.references);
+        let (rev, name, wanted_ask) = (event.rev.clone(), event.name.clone(), event.ask);
+        // What no search finds is asked only where a server answers: the work tree.
+        if !wanted_ask.searched() && event.at.is_none() {
+            diff.update(cx, |diff, cx| {
+                let what = wanted_ask.of();
+                diff.status = Some(format!("{what} a name are found in the work tree only"));
+                cx.notify();
+            });
+            return;
+        }
         let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
         // The work tree's language server answers first (NAVIGA-8).
         let asked = event.at.clone().and_then(|(path, line, byte)| {
@@ -1660,26 +1669,32 @@ impl Workspace {
             Some((client, repo.root().join(&path), path, line, byte))
         });
         let found = cx.background_spawn(async move {
-            if let Some((client, file, path, line, byte)) = asked
-                && let Ok(text) = std::fs::read_to_string(&file)
-            {
+            let at = asked.and_then(|(client, file, path, line, byte)| {
+                let text = std::fs::read_to_string(&file).ok()?;
                 let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
-                let ask = match references {
-                    true => crate::lsp::Ask::References,
-                    false => crate::lsp::Ask::Definitions,
+                Some((client, path, text, start + byte))
+            });
+            if !wanted_ask.searched() {
+                let (client, path, text, byte) = match at {
+                    Some((client, path, text, byte)) => (Some(client), path, text, byte),
+                    None => (None, std::path::PathBuf::new(), String::new(), 0),
                 };
+                let found = crate::lsp::ask_server(client, wanted_ask, &path, &text, byte)?;
+                let read = crate::code::read_outside(&found);
+                return Ok((false, found, read));
+            }
+            if let Some((client, path, text, byte)) = at {
                 // An empty answer from the server: defined outside the work tree only.
-                if let Some(found) = crate::lsp::ask(Some(client), ask, &path, &text, start + byte)
-                {
+                if let Some(found) = crate::lsp::ask(Some(client), wanted_ask, &path, &text, byte) {
                     let read = crate::code::read_outside(&found);
                     return Ok((found.is_empty(), found, read));
                 }
             }
-            let found = match references {
-                true => search.references(wanted.as_deref(), &query),
-                false => search.definitions(wanted.as_deref(), &query),
+            let found = match wanted_ask {
+                crate::lsp::Ask::References => search.references(wanted.as_deref(), &query),
+                _ => search.definitions(wanted.as_deref(), &query),
             };
-            found.map(|found| (false, found, None))
+            (found.map(|found| (false, found, None))).map_err(|e| e.to_string())
         });
         let asked = diff.update(cx, |diff, cx| {
             diff.searching = Some(name.clone());
@@ -1709,11 +1724,14 @@ impl Workspace {
                 let shown = rev
                     .as_deref()
                     .map_or("the work tree".into(), crate::short_rev);
+                // Definitions are gone to; the rest are listed.
+                let listed = wanted_ask != crate::lsp::Ask::Definitions;
+                let what = wanted_ask.of();
                 let status = match found {
-                    Err(error) => error.to_string(),
+                    Err(error) => error,
                     Ok((true, ..)) => format!("{name} is defined outside the work tree"),
-                    Ok((_, found, _)) if found.is_empty() && references => {
-                        format!("no references to {name} in {shown}")
+                    Ok((_, found, _)) if found.is_empty() && listed => {
+                        format!("no {what} {name} in {shown}")
                     }
                     Ok((_, found, _)) if found.is_empty() => {
                         format!("no definition of {name} in {shown}")
@@ -1721,8 +1739,8 @@ impl Workspace {
                     Ok((_, mut found, read)) => {
                         found.sort_by_key(|l| l.path != here);
                         let status = match found.as_slice() {
-                            many if references => {
-                                format!("{name}: {} references in {shown}", many.len())
+                            many if listed => {
+                                format!("{name}: {} {} in {shown}", many.len(), wanted_ask.noun())
                             }
                             [to] => {
                                 format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1)
@@ -1736,15 +1754,14 @@ impl Workspace {
                             let text = read.filter(|(path, _)| *path == to.path).map(|r| r.1);
                             match this.show_text(repo, rev, to, text, None, window, cx) {
                                 Ok(view) => {
-                                    if found.len() > 1
+                                    if (found.len() > 1 || listed)
                                         && let Some(code) = this.view(view).cloned()
                                     {
                                         code.update(cx, |code, cx| {
                                             let count = found.len();
                                             code.choose(found, window, cx);
-                                            if references {
-                                                code.status =
-                                                    format!("{count} references to {name}");
+                                            if listed {
+                                                code.status = format!("{count} {what} {name}");
                                                 code.choices_title = code.status.clone();
                                             }
                                         });

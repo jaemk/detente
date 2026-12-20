@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, SystemTime};
 
-use lsp_types::{GotoDefinitionResponse, Hover, PublishDiagnosticsParams, Uri};
+use lsp_types::{
+    CallHierarchyIncomingCall, GotoDefinitionResponse, Hover, PublishDiagnosticsParams, Uri,
+};
 use serde_json::{Value, json};
 
 use crate::git::{self, Repo};
@@ -445,6 +447,8 @@ pub struct Client {
     canonical_root: PathBuf,
     /// Whether positions count UTF-8 bytes; else UTF-16 code units, the protocol's default.
     utf8: bool,
+    /// What the server said it can do.
+    capabilities: Value,
     /// The version and text hash of each file opened in the server, by path in the work tree.
     documents: Mutex<HashMap<PathBuf, (i32, u64)>>,
     /// The server's process, ended when the client is dropped.
@@ -536,6 +540,7 @@ impl Client {
             root: root.to_owned(),
             canonical_root: root.canonicalize().unwrap_or_else(|_| root.to_owned()),
             utf8: false,
+            capabilities: Value::Null,
             documents: Mutex::default(),
             child: Mutex::new(child),
         };
@@ -550,6 +555,9 @@ impl Client {
                 "textDocument": {
                     "synchronization": {"dynamicRegistration": false, "didSave": true},
                     "definition": {"linkSupport": true},
+                    "typeDefinition": {"linkSupport": true},
+                    "implementation": {"linkSupport": true},
+                    "callHierarchy": {},
                     "references": {},
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
                     "publishDiagnostics": {"tagSupport": {"valueSet": [1, 2]}},
@@ -583,6 +591,7 @@ impl Client {
             .pointer("/capabilities/positionEncoding")
             .and_then(Value::as_str)
             == Some("utf-8");
+        client.capabilities = result["capabilities"].clone();
         client.notify("initialized", json!({}))?;
         if !settings.is_null() {
             let changed = json!({"settings": settings});
@@ -876,8 +885,91 @@ impl Client {
         offset: usize,
         timeout: Duration,
     ) -> Result<(Vec<Location>, Option<Vec<Location>>), String> {
+        self.go_to("textDocument/definition", path, text, offset, timeout)
+    }
+
+    /// An error unless the server said it provides `capability`.
+    fn supports(&self, capability: &str) -> Result<(), String> {
+        match self.capabilities.get(capability) {
+            None | Some(Value::Null | Value::Bool(false)) => {
+                Err("the language server does not support this".into())
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// The implementations of the symbol at byte `offset` of `path` (holding `text`), as
+    /// [`Client::definitions_and_outside`] gives definitions.
+    pub fn implementations(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<(Vec<Location>, Option<Vec<Location>>), String> {
+        self.supports("implementationProvider")?;
+        self.go_to("textDocument/implementation", path, text, offset, timeout)
+    }
+
+    /// Where the type of the symbol at byte `offset` of `path` (holding `text`) is defined, as
+    /// [`Client::definitions_and_outside`] gives definitions.
+    pub fn type_definitions(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<(Vec<Location>, Option<Vec<Location>>), String> {
+        self.supports("typeDefinitionProvider")?;
+        self.go_to("textDocument/typeDefinition", path, text, offset, timeout)
+    }
+
+    /// Where the function at byte `offset` of `path` (holding `text`) is called in the work
+    /// tree: each caller's first call of it, by path and position.
+    pub fn callers(
+        &self,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<Vec<Location>, String> {
+        self.supports("callHierarchyProvider")?;
         let params = self.at(path, text, offset)?;
-        let answer = self.call("textDocument/definition", params, timeout)?;
+        let items = self.call("textDocument/prepareCallHierarchy", params, timeout)?;
+        let Some(item) = items.as_array().and_then(|items| items.first()) else {
+            return Ok(Vec::new());
+        };
+        let params = json!({"item": item});
+        let answer = self.call("callHierarchy/incomingCalls", params, timeout)?;
+        let calls: Option<Vec<CallHierarchyIncomingCall>> =
+            serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        let targets = calls
+            .unwrap_or_default()
+            .into_iter()
+            .map(|call| {
+                let first = call.from_ranges.first();
+                let at = first.map_or(call.from.selection_range.start, |range| range.start);
+                (call.from.uri, at)
+            })
+            .collect();
+        let mut found = self.locations(path, text, targets);
+        found.sort();
+        found.dedup();
+        Ok(found)
+    }
+
+    /// The places the server answers `method`, one of the go to requests, with: those in the
+    /// work tree, and, when it named any outside it, those of them that are files.
+    fn go_to(
+        &self,
+        method: &str,
+        path: &Path,
+        text: &str,
+        offset: usize,
+        timeout: Duration,
+    ) -> Result<(Vec<Location>, Option<Vec<Location>>), String> {
+        let params = self.at(path, text, offset)?;
+        let answer = self.call(method, params, timeout)?;
         let answer: Option<GotoDefinitionResponse> =
             serde_json::from_value(answer).map_err(|e| e.to_string())?;
         let targets = match answer {

@@ -31,6 +31,7 @@ use gpui::{
 };
 
 use crate::activity::{Did, UserDid};
+use crate::lsp::Ask;
 use crate::{
     ClearSelection, CopyRows, ExtendDown, ExtendUp, LineDown, LineUp, MarkViewedAndNext,
     NewComment, NextChange, NextFile, PageDown, PageUp, PreviousChange, PreviousFile, RefreshPull,
@@ -259,14 +260,15 @@ pub struct RowProblem {
     pub source: Option<String>,
 }
 
-/// Asks the window to show the definitions of `name`, or with `references` the references to
-/// it, in revision `rev` (the work tree when `None`): emitted on secondary-click of an
-/// identifier in a row, and by `OpenInCode` and `FindReferences` at the caret (REVIEW-8).
+/// Asks the window to show what `ask` finds of `name` (its definitions, references, and so
+/// on) in revision `rev` (the work tree when `None`): emitted on secondary-click of an
+/// identifier in a row, and by `OpenInCode`, `FindReferences`, `GoToImplementation`,
+/// `GoToTypeDefinition`, and `ShowCallers` at the caret (REVIEW-8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenDefinition {
     pub rev: Option<String>,
     pub name: String,
-    pub references: bool,
+    pub ask: Ask,
     /// Where the identifier is in the work tree's file, for its language server: the path, the
     /// 0-based line, and the byte in the line; `None` in other revisions.
     pub at: Option<(PathBuf, usize, usize)>,
@@ -2106,7 +2108,7 @@ impl DiffView {
         at: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        self.ask_definitions(row, name, at, false, cx);
+        self.ask_definitions(row, name, at, Ask::Definitions, cx);
     }
 
     fn ask_definitions(
@@ -2114,7 +2116,7 @@ impl DiffView {
         row: usize,
         name: String,
         at: Option<usize>,
-        references: bool,
+        ask: Ask,
         cx: &mut Context<Self>,
     ) {
         let rev = match self.diff.rows.get(row) {
@@ -2122,12 +2124,7 @@ impl DiffView {
             _ => self.rev.clone(),
         };
         let at = at.and_then(|at| self.work_tree_place(row, at));
-        cx.emit(OpenDefinition {
-            rev,
-            name,
-            references,
-            at,
-        });
+        cx.emit(OpenDefinition { rev, name, ask, at });
     }
 
     /// Gives the work tree's language server the shown file when no view opened it there, and
@@ -2303,13 +2300,19 @@ impl DiffView {
     /// Asks for the references to the identifier at the caret, in the revision the cursor's
     /// row is from (REVIEW-8).
     pub fn find_references(&mut self, cx: &mut Context<Self>) {
+        self.find(Ask::References, cx);
+    }
+
+    /// Asks for what `ask` finds of the identifier at the caret, in the revision the cursor's
+    /// row is from.
+    pub fn find(&mut self, ask: Ask, cx: &mut Context<Self>) {
         let Some(name) = self.caret_word() else {
             self.status = Some("no identifier at the caret".into());
             cx.notify();
             return;
         };
         let at = self.caret_start();
-        self.ask_definitions(self.cursor, name, at, true, cx);
+        self.ask_definitions(self.cursor, name, at, ask, cx);
     }
 
     /// Asks the window to show the cursor's line in a code view: of the old version, at the
@@ -3906,6 +3909,15 @@ impl Render for DiffView {
             .on_action(
                 cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::GoToImplementation, _, cx| {
+                this.find(Ask::Implementations, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::GoToTypeDefinition, _, cx| {
+                this.find(Ask::TypeDefinitions, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::ShowCallers, _, cx| {
+                this.find(Ask::Callers, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::CaretLeft, _, cx| this.move_caret(true, cx)))
             .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
             .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))

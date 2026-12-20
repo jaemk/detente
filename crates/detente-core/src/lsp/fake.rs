@@ -30,7 +30,8 @@ impl Received {
 }
 
 /// Connects a client for the work tree at `root` to a fake server on pipes, its positions in
-/// `encoding` (`utf-8` or `utf-16`). The fake answers `initialize`, asks the client for its
+/// `encoding` (`utf-8` or `utf-16`). The fake answers `initialize` (with what `answer` gives
+/// for it, when that names `capabilities`), asks the client for its
 /// configuration once initialized, and answers other requests with `answer` given the method
 /// and parameters, or not at all when it gives `None`; `exit` or a closed pipe ends it. It
 /// gives `answer` the client's notifications too: an answer to one that names a `method` is
@@ -72,10 +73,19 @@ pub fn configured(
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
                 match (method, message.get("id").cloned()) {
                     ("exit", _) => break,
-                    ("initialize", Some(id)) => send(json!({
-                        "jsonrpc": "2.0", "id": id,
-                        "result": {"capabilities": {"positionEncoding": encoding}},
-                    })),
+                    ("initialize", Some(id)) => {
+                        let result = answer(method, &params)
+                            .filter(|result| result.get("capabilities").is_some())
+                            .unwrap_or_else(|| {
+                                json!({"capabilities": {
+                                    "positionEncoding": encoding,
+                                    "implementationProvider": true,
+                                    "typeDefinitionProvider": true,
+                                    "callHierarchyProvider": true,
+                                }})
+                            });
+                        send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+                    }
                     ("initialized", None) => send(json!({
                         "jsonrpc": "2.0", "id": "config", "method": "workspace/configuration",
                         "params": {"items": [{"section": "a"}, {"section": "b"}]},

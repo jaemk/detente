@@ -550,6 +550,10 @@ pub enum SymbolAsk {
     Definition,
     References,
     Hover,
+    Implementations,
+    TypeDefinition,
+    /// Where the function is called.
+    Callers,
 }
 
 /// A place in a work tree file: its path from the repository root, and its line and column
