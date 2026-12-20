@@ -67,10 +67,12 @@ thread): its state as a chip, number and title, labels, and assignees, its descr
 comment as Markdown in a card headed by the author's avatar, name, and date, and a box whose Comment (or secondary-enter) posts a comment and adds it
 below once GitHub has it. A comment written and not posted is kept for the issue while the window
 is open (`Workspace::issue_drafts`) and given back when it is shown again, and the window asks
-before closing or quitting with one. Close issue (Reopen issue when closed) changes its state, each label
+before closing or quitting with one. Comment is disabled while the box is blank. The description and
+each comment have Quote, which adds them to the box quoted, and reactions. Close issue asks why,
+Close as completed or Close as not planned (Not yet drops it), and Reopen issue opens it again; each label
 is a pill whose x removes it, and Label lists the repository's other labels as pills (the first 100,
 by name) to add one; each change is made off the UI thread and then the issue is read again,
-and a failure shows in the panel (`Client::set_issue_open`, `Client::repo_labels`,
+and a failure shows in the panel (`Client::close_issue`, `Client::reopen_issue`, `Client::repo_labels`,
 `Client::set_labels`). Issues (a back arrow) goes back to the list, Refresh reads it again, and GitHub
 opens it in the browser (`crates/detente-gui/src/issue.rs`). The list opens on the tab shown
 last while the app runs (`LastTab`); secondary-alt-o (ListIssues, Review > Issues) opens it on

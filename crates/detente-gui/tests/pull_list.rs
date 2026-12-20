@@ -5,7 +5,7 @@ use std::process::Command as Std;
 use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
-use detente_core::github::{Client, Event, Item, Open, PullSummary, Reviews};
+use detente_core::github::{Client, CloseReason, Event, Item, Open, PullSummary, Reviews};
 use detente_gui::diff::GitHub;
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
@@ -1443,6 +1443,9 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                 let mut issue_state = changes.lock().unwrap();
                 if query.contains("closeIssue") || query.contains("reopenIssue") {
                     assert_eq!(body["variables"]["issue"], "I_7");
+                    if query.contains("closeIssue") {
+                        assert_eq!(body["variables"]["reason"], "NOT_PLANNED");
+                    }
                     issue_state.0 = if query.contains("closeIssue") {
                         "CLOSED"
                     } else {
@@ -1481,6 +1484,9 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                              "createdAt": "2026-12-02T00:00:00Z", "author": {"login": "bob"},
                              "body": "Same here", "url": "c1"}]},
                     }}}}));
+                }
+                if query.contains("addReaction") {
+                    return Ok(json!({"data": {}}));
                 }
                 if query.contains("addComment") {
                     assert_eq!(body["variables"]["pull"], "I_7");
@@ -1743,7 +1749,9 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
             vec!["bug".into(), "ui".into()]
         )
     );
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_issue_open(false, cx)));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.ask_issue_close(true, cx)));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.end_issue(CloseReason::NotPlanned, cx)));
     vcx.run_until_parked();
     assert_eq!(state(vcx).0, "closed");
     let row = vcx.update(|_, cx| {
@@ -1756,7 +1764,7 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         (7, "closed".into(), 1),
         "the search row follows the issue as read again"
     );
-    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.set_issue_open(true, cx)));
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.reopen_issue(cx)));
     vcx.run_until_parked();
     assert_eq!(state(vcx).0, "open");
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.toggle_issue_label("ui", cx)));
@@ -1771,6 +1779,34 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         list.issue.as_ref().unwrap().error.clone()
     });
     assert_eq!(error.as_deref(), Some("no label nope in the repository"));
+
+    // The description is reacted to and quoted as a comment is.
+    let quoted = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.react_to_issue_comment("I_7", "heart", window, cx);
+            ws.quote_in_issue("It **crashes**", window, cx);
+        });
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let reply = list.issue.as_ref().unwrap().reply.clone();
+        let quoted = reply.read(cx).value().to_string();
+        reply.update(cx, |state, cx| state.set_value("", window, cx));
+        quoted
+    });
+    assert_eq!(quoted, "> It **crashes**\n\n");
+    vcx.run_until_parked();
+    let reactions = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        let shown = list.issue.as_ref().unwrap();
+        let reactions = &shown.issue.as_ref().unwrap().reactions;
+        (
+            reactions
+                .iter()
+                .map(|r| r.content.clone())
+                .collect::<Vec<_>>(),
+            shown.comment_error.clone(),
+        )
+    });
+    assert_eq!(reactions, (vec!["heart".to_owned()], None));
 
     // A comment written and not posted counts as unsaved, and is kept for the issue.
     let reply = |vcx: &mut VisualTestContext| {

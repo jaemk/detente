@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `Client::set_issue_open` is `Client::close_issue` and `Client::reopen_issue`, and `Workspace::set_issue_open` is `Workspace::end_issue` and `Workspace::reopen_issue`. An issue's Comment button is disabled while the box is blank.
 - `Client::merge` takes the commit message, and `DiffView::ask_merge` takes a window.
 - An activity entry whose view was closed opens it again when selected or stepped to,
   instead of being dimmed as gone.
@@ -25,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Close issue asks whether to close as completed or as not planned, and an issue's description takes reactions. The description and each comment have Quote. `Issue::reactions`, `github::CloseReason`, `Workspace::end_issue`, `Workspace::ask_issue_close`, and `Workspace::quote_in_issue` are new.
 - The new pull request form adds reviewers, assignees, and labels, set once it is opened (`new_pull::Chosen`, `Workspace::pick_for_new_pull`). `Client::create_pull` returns the number and node id, and `PullTarget` has the `viewer`.
 - The conversation of a pull request you can edit adds and removes its assignees and labels, and requests reviews. `Person`, `PullRequest::assignees`, `Label::id`, `Client::assignable_users`, `Client::set_assignees`, `Pick`, `PeopleChange`, and `DiffView::pick` and `change_people` are new.
 - A pull request's title, description, and base can be changed, when GitHub lets you edit it. `PullRequest::can_edit`, `Client::update_pull`, `Repo::remote_branches`, `ChooseBase`, `SetPullBase`, and `DiffView::edit_pull`, `save_pull_edit`, `choose_base`, `ask_base`, `change_base` are new.

@@ -537,6 +537,13 @@ pub enum Open {
     All,
 }
 
+/// Why an issue is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseReason {
+    Completed,
+    NotPlanned,
+}
+
 /// The results of a search: those read, and how many matched in all.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Items {
@@ -1097,6 +1104,9 @@ pub struct Issue {
     pub assignees: Vec<String>,
     /// When it was opened (RFC 3339).
     pub created_at: String,
+    /// The reactions to its description.
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
     /// Its comments, oldest first, as `Event::Comment` timeline items.
     pub comments: Vec<TimelineItem>,
 }
@@ -1944,13 +1954,23 @@ impl Client {
         Ok(Items { items, total, next })
     }
 
-    /// Closes the issue with node id `issue`, or reopens it.
-    pub fn set_issue_open(&mut self, issue: &str, open: bool) -> Result<(), String> {
-        let mutation = if open { "reopenIssue" } else { "closeIssue" };
-        let query = format!(
-            "mutation($issue: ID!) {{ {mutation}(input: {{issueId: $issue}}) {{ clientMutationId }} }}"
-        );
-        self.graphql(&query, json!({ "issue": issue })).map(drop)
+    /// Closes the issue with node id `issue` for `reason`.
+    pub fn close_issue(&mut self, issue: &str, reason: CloseReason) -> Result<(), String> {
+        let query = "mutation($issue: ID!, $reason: IssueClosedStateReason!) { \
+             closeIssue(input: {issueId: $issue, stateReason: $reason}) { clientMutationId } }";
+        let reason = match reason {
+            CloseReason::Completed => "COMPLETED",
+            CloseReason::NotPlanned => "NOT_PLANNED",
+        };
+        self.graphql(query, json!({ "issue": issue, "reason": reason }))
+            .map(drop)
+    }
+
+    /// Reopens the issue with node id `issue`.
+    pub fn reopen_issue(&mut self, issue: &str) -> Result<(), String> {
+        let query =
+            "mutation($issue: ID!) { reopenIssue(input: {issueId: $issue}) { clientMutationId } }";
+        self.graphql(query, json!({ "issue": issue })).map(drop)
     }
 
     /// The labels of `repository` as (node id, name), by name: all of them, a page at a time.
@@ -2039,6 +2059,7 @@ impl Client {
         let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
              repository(owner: $owner, name: $name) { issue(number: $number) { \
              id number title body url state createdAt author { login ... on User { name } } \
+             reactionGroups { content viewerHasReacted reactors { totalCount } } \
              labels(first: 100) { nodes { id name } } assignees(first: 10) { nodes { login } } \
              comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
                __typename id createdAt author { login ... on User { name } } body url \
@@ -2076,6 +2097,7 @@ impl Client {
             label_ids: names(&node["labels"], "id"),
             assignees: names(&node["assignees"], "login"),
             created_at: node["createdAt"].as_str().unwrap_or_default().to_owned(),
+            reactions: timeline::reactions(node),
             comments: Vec::new(),
         };
         let mut comments = node["comments"].clone();
@@ -4223,8 +4245,8 @@ mod tests {
             owner: "o".into(),
             name: "n".into(),
         };
-        client.set_issue_open("I_1", false).unwrap();
-        client.set_issue_open("I_1", true).unwrap();
+        client.close_issue("I_1", CloseReason::NotPlanned).unwrap();
+        client.reopen_issue("I_1").unwrap();
         assert_eq!(
             client.repo_labels(&repository).unwrap(),
             [
@@ -4236,7 +4258,8 @@ mod tests {
         client.set_labels("I_1", &["L2".into()], false).unwrap();
         let sent = sent.lock().unwrap();
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
-        assert!(query(0).contains("closeIssue(input: {issueId: $issue})"));
+        assert!(query(0).contains("closeIssue(input: {issueId: $issue, stateReason: $reason})"));
+        assert_eq!(sent[0]["variables"]["reason"], "NOT_PLANNED");
         assert!(query(1).contains("reopenIssue("));
         assert_eq!(sent[2]["variables"]["after"], Value::Null);
         assert_eq!(sent[3]["variables"]["after"], "l1", "the next page");
