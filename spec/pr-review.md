@@ -265,8 +265,12 @@ to review adds it. The comment shows as a new thread once GitHub has it. Pending
 marked `pending`. The header's Review (with the count pending) opens a summary box with
 Comment, Approve, Request changes, and Discard (with a review pending): submitting starts a
 review when there is none, then clears the pending marks; discarding deletes the review and
-drops its comments, and threads left empty. Discard and the actions' Close ask to confirm
-first. Once a comment, reply, or review is sent, its box closes and the diff has the focus
+drops its comments, and threads left empty. `secondary-enter` in the summary submits it as
+Comment. What GitHub refuses is not offered, and is refused without being sent, to
+`submit_review` too: Comment with no summary and no pending comments, and Approve or Request
+changes on the viewer's own pull request (`PullRequest::viewer_is_author`; test:
+`a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments` in
+`crates/detente-gui/tests/pulls.rs`). Discard and the actions' Close ask to confirm first. Once a comment, reply, or review is sent, its box closes and the diff has the focus
 again.
 
 Text not sent is kept: the summary while its box is closed, and each thread's reply while

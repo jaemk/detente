@@ -994,6 +994,9 @@ pub struct PullRequest {
     pub draft: bool,
     /// The author's login; `None` for a deleted account.
     pub author: Option<String>,
+    /// Whether the viewer is its author, who GitHub does not let approve it or request changes.
+    #[serde(default)]
+    pub viewer_is_author: bool,
     pub base_ref: String,
     pub head_ref: String,
     pub base_oid: String,
@@ -1063,6 +1066,7 @@ impl PullRequest {
             threads: Vec::new(),
             pending_review: None,
             reviewed_oid: None,
+            viewer_is_author: false,
             labels: Vec::new(),
             reviewers: Vec::new(),
             checks_state: None,
@@ -1371,7 +1375,7 @@ fn pull_query() -> String {
   repository(owner: $owner, name: $name) {{
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
     pullRequest(number: $number) {{
-      id number title body url isDraft updatedAt {MERGE_FIELDS}
+      id number title body url isDraft updatedAt viewerDidAuthor {MERGE_FIELDS}
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
       headRepository {{ nameWithOwner }}
@@ -2248,6 +2252,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         threads: Vec::new(),
         pending_review: None,
         reviewed_oid: None,
+        viewer_is_author: node["viewerDidAuthor"].as_bool() == Some(true),
         labels: timeline::labels(node),
         reviewers: timeline::reviewers(node),
         checks_state: None,
@@ -2631,6 +2636,7 @@ mod tests {
             })
         };
         let mut first = node(vec![file("a.rs", "VIEWED")], Some("c1"));
+        first["data"]["repository"]["pullRequest"]["viewerDidAuthor"] = json!(true);
         first["data"]["repository"]["pullRequest"]["reviewThreads"] = json!({
             "pageInfo": {"hasNextPage": true, "endCursor": "t1"},
             "nodes": [thread("T1", "RIGHT", Some(9))],
@@ -2707,6 +2713,7 @@ mod tests {
         assert!(!pull.threads[0].comments[0].pending);
         assert_eq!(pull.pending_review.as_deref(), Some("R_1"));
         assert_eq!(pull.reviewed_oid.as_deref(), Some("r1"));
+        assert!(pull.viewer_is_author);
         let sent = sent.lock().unwrap();
         assert_eq!(sent[0]["variables"]["after"], Value::Null);
         assert_eq!(sent[0]["variables"]["threads"], true);
@@ -3807,6 +3814,7 @@ mod tests {
             threads: Vec::new(),
             pending_review: None,
             reviewed_oid: None,
+            viewer_is_author: false,
             labels: Vec::new(),
             reviewers: Vec::new(),
             checks_state: None,
