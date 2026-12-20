@@ -125,10 +125,7 @@ fn place(page: &str) -> Option<(Repository, Option<u64>)> {
     let owner = parts.next().filter(|part| !part.is_empty())?;
     let name = parts.next().filter(|part| !part.is_empty())?;
     let number = parts.nth(1).and_then(|part| part.parse().ok());
-    let repository = Repository {
-        owner: owner.into(),
-        name: name.into(),
-    };
+    let repository = Repository::new(owner, name);
     Some((repository, number))
 }
 
@@ -431,10 +428,7 @@ mod tests {
 
     #[test]
     fn a_page_names_its_repository_and_number() {
-        let repository = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let repository = Repository::new("o", "n");
         assert_eq!(
             place("https://github.com/o/n/pull/7"),
             Some((repository.clone(), Some(7)))

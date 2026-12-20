@@ -400,10 +400,7 @@ mod tests {
         put(&path, viewed("o/other", 1)).unwrap();
         let numbers = |repository: &str| -> Vec<u64> {
             let (owner, name) = repository.split_once('/').unwrap();
-            let repository = Repository {
-                owner: owner.into(),
-                name: name.into(),
-            };
+            let repository = Repository::new(owner, name);
             of(&path, &repository).iter().map(|p| p.number).collect()
         };
         assert_eq!(numbers("o/n"), [1, 2], "viewed again moves it first");
@@ -411,16 +408,7 @@ mod tests {
         // GitHub's names ignore case: a remote may spell them otherwise.
         put(&path, viewed("O/N", 2)).unwrap();
         assert_eq!(numbers("O/n"), [2, 1]);
-        assert!(
-            Repository {
-                owner: "Ann".into(),
-                name: "Tool".into()
-            }
-            .same(&Repository {
-                owner: "ann".into(),
-                name: "TOOL".into()
-            })
-        );
+        assert!(Repository::new("Ann", "Tool").same(&Repository::new("ann", "TOOL")));
 
         for number in 10..70 {
             put(&path, viewed("o/n", number)).unwrap();
@@ -440,10 +428,7 @@ mod tests {
             0,
             "written before the time was kept"
         );
-        let repository = Repository {
-            owner: "o".into(),
-            name: "n".into(),
-        };
+        let repository = Repository::new("o", "n");
         record(&path, &PullRequest::unread(repository, 5)).unwrap();
         assert!(load(&path)[0].viewed_at > 1_700_000_000);
 
@@ -507,10 +492,7 @@ mod tests {
                         tabs: vec![SavedTab {
                             what: Reopen::Pull {
                                 root: root.into(),
-                                repository: Repository {
-                                    owner: "o".into(),
-                                    name: "n".into(),
-                                },
+                                repository: Repository::new("o", "n"),
                                 number: 7,
                             },
                             title: "#7 T".into(),
