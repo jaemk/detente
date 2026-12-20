@@ -383,6 +383,11 @@ more, and the cursor goes to the first at or after it, with the bar saying which
 FindNext and FindPrevious step from the cursor. Escape (in the bar, or in the rows with nothing
 selected) closes the bar and its fills; FindNext and FindPrevious still step through what it had.
 In vim mode `/` opens it and `n` and `N` step (`crates/detente-gui/tests/diff.rs`).
+In a diff of several files the bar has All files, kept while the diff is open: every file's
+rows are searched off the UI thread (binary, and generated and large ones not shown on request,
+left out), the bar says which match of how many in how many files, and stepping past a file's
+last or first match goes into the next or previous file with one. Other text stops the search
+running.
 
 A tour step's highlights mark the new version's lines in a diff as `highlight` does (AGENT-5).
 `highlight` and `annotate` on a diff view mark lines of the new version of the file it shows:

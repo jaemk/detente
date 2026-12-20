@@ -1,5 +1,10 @@
 //! Find in a diff (WORKSP-8): a bar above the rows takes the text, every match in the shown
-//! file's rows is filled, and enter, F3, or `n` in vim mode go to the next.
+//! file's rows is filled, and enter, F3, or `n` in vim mode go to the next. With "All files",
+//! the other files are searched off the UI thread, and stepping goes on into them.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gpui::component::Selectable;
 
 use super::*;
 
@@ -13,11 +18,31 @@ pub struct FindState {
     pub found: Vec<(usize, Range<usize>)>,
     /// The index in `found` of the match last gone to.
     pub at: Option<usize>,
+    /// Whether all the diff's files are searched.
+    pub all: bool,
+    /// With `all`, how many matches each file with any has.
+    counts: HashMap<PathBuf, usize>,
+    /// What `counts` are of.
+    searched: Option<Searched>,
+    /// Set to stop the search being run; `None` when none is.
+    searching: Option<Arc<AtomicBool>>,
+    /// The file being shown to go into, and whether to its first match (1) or its last (-1).
+    then: Option<(usize, isize)>,
+}
+
+/// What a search of all files looked for, and where.
+#[derive(PartialEq)]
+struct Searched {
+    query: String,
+    base: String,
+    rev: Option<String>,
+    ignore_whitespace: bool,
+    files: Vec<Changed>,
 }
 
 impl FindState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<DiffView>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in this file"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
         cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             match event {
                 InputEvent::Change => {
@@ -36,6 +61,11 @@ impl FindState {
             open: false,
             found: Vec::new(),
             at: None,
+            all: false,
+            counts: HashMap::new(),
+            searched: None,
+            searching: None,
+            then: None,
         }
     }
 }
@@ -91,7 +121,7 @@ impl DiffView {
     }
 
     /// Finds the bar's text in the shown file's rows again.
-    pub(super) fn find_matches(&mut self, cx: &App) {
+    pub(super) fn find_matches(&mut self, cx: &mut Context<Self>) {
         let query = self.find_query(cx);
         self.find.found = (self.diff.spans.iter().enumerate())
             .flat_map(|(row, span)| {
@@ -100,34 +130,165 @@ impl DiffView {
             })
             .collect();
         self.find.at = None;
+        if self.find.all {
+            self.search_all(cx);
+        }
+    }
+
+    /// Searches all the files, or only the shown one.
+    pub fn set_find_all(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.find.all = all;
+        self.find_matches(cx);
+        self.find_step(0, window, cx);
+        cx.notify();
+    }
+
+    /// Counts the matches in every file off the UI thread, unless they are counted or being
+    /// counted for this text and these files. Binary files, and generated and large ones not
+    /// shown on request, are left out. A search for other text stops the one running.
+    fn search_all(&mut self, cx: &mut Context<Self>) {
+        let searched = Searched {
+            query: self.find_query(cx),
+            base: self.base.clone(),
+            rev: self.rev.clone(),
+            ignore_whitespace: self.ignore_whitespace,
+            files: self.files.clone(),
+        };
+        if self.find.searched.as_ref() == Some(&searched) {
+            return;
+        }
+        if let Some(running) = self.find.searching.take() {
+            running.store(true, Ordering::Relaxed);
+        }
+        self.find.counts.clear();
+        let query = searched.query.clone();
+        self.find.searched = Some(searched);
+        if query.is_empty() {
+            return;
+        }
+        let files: Vec<_> = (self.files.iter())
+            .filter(|file| !self.folds_unseen(file))
+            .map(|file| (file.path.clone(), file.from.clone(), self.compute_for(file)))
+            .collect();
+        let (repo, base, rev) = (self.repo.clone(), self.base.clone(), self.rev.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        self.find.searching = Some(stop.clone());
+        let stopped = stop.clone();
+        let counting = cx.background_spawn(async move {
+            let mut counts = HashMap::new();
+            for (path, from, how) in files {
+                if stopped.load(Ordering::Relaxed) {
+                    break;
+                }
+                let diff = compute(&repo, &path, from.as_deref(), &base, rev.as_deref(), how);
+                let Ok(Some(diff)) = diff else {
+                    continue;
+                };
+                let lines = diff.spans.iter().map(|span| &diff.text[span.clone()]);
+                let count: usize = lines.map(|line| find_in(line, &query).len()).sum();
+                if count > 0 {
+                    counts.insert(path, count);
+                }
+            }
+            counts
+        });
+        cx.spawn(async move |this, cx| {
+            let counts = counting.await;
+            let _ = this.update(cx, |this, cx| {
+                let current = this.find.searching.as_ref();
+                if current.is_some_and(|c| Arc::ptr_eq(c, &stop)) {
+                    this.find.searching = None;
+                    this.find.counts = counts;
+                    this.status = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// How many matches file `index` has: the shown one's as its rows have them.
+    fn matches_in(&self, index: usize) -> usize {
+        if index == self.selected {
+            return self.find.found.len();
+        }
+        let path = self.files.get(index).map(|f| &f.path);
+        path.and_then(|p| self.find.counts.get(p))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The next file after the shown one (`by` 1) or before it (-1), around the list, with a
+    /// match.
+    fn file_with_match(&self, by: isize) -> Option<usize> {
+        let count = self.files.len();
+        let step = if by < 0 { count.saturating_sub(1) } else { 1 };
+        (1..count)
+            .map(|n| (self.selected + n * step) % count)
+            .find(|&i| self.matches_in(i) > 0)
     }
 
     /// Goes to the match after the cursor's place (`by` 1), before it (-1), or at or after it
-    /// (0), wrapping at the file's ends; says when there is none.
+    /// (0), wrapping at the file's ends, or with all files searched going on into the next or
+    /// previous file with a match; says when there is none.
     pub fn find_step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.find_query(cx).is_empty() {
             self.status = Some("nothing to find".into());
             cx.notify();
             return;
         }
-        if self.find.found.is_empty() {
+        let here = (self.cursor, self.caret.unwrap_or(0));
+        let at = |&(row, ref r): &(usize, Range<usize>)| (row, r.start);
+        let found = &self.find.found;
+        let ahead = match by {
+            ..0 => found.iter().rposition(|m| at(m) < here),
+            0 => found.iter().position(|m| at(m) >= here),
+            _ => found.iter().position(|m| at(m) > here),
+        };
+        // Past the file's last match that way: on into another file.
+        if ahead.is_none() && by != 0 && self.find.all {
+            if self.find.searching.is_some() {
+                self.status = Some("still searching the other files".into());
+                cx.notify();
+                return;
+            }
+            // One being shown already takes the step.
+            if self.find.then.is_some() && self.loading.is_some() {
+                return;
+            }
+            if let Some(index) = self.file_with_match(by) {
+                self.find.then = Some((index, by));
+                self.select_later(index, false, window, cx);
+                return;
+            }
+        }
+        let count = self.find.found.len();
+        if count == 0 {
             self.find.at = None;
-            self.status = Some(format!("\"{}\" is not in this file", self.find_query(cx)));
+            let within = match self.find.all {
+                true => "any file",
+                false => "this file",
+            };
+            self.status = Some(format!("\"{}\" is not in {within}", self.find_query(cx)));
             cx.notify();
             return;
         }
-        let here = (self.cursor, self.caret.unwrap_or(0));
-        let at = |&(row, ref r): &(usize, Range<usize>)| (row, r.start);
+        let wrapped = if by < 0 { count - 1 } else { 0 };
+        self.go_to_match(ahead.unwrap_or(wrapped), window, cx);
+    }
+
+    /// Takes the step into the file now shown, when one was waiting for it.
+    pub(super) fn find_arrived(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = self.find.then.take();
         let count = self.find.found.len();
-        let found = &self.find.found;
-        let i = match by {
-            ..0 => found
-                .iter()
-                .rposition(|m| at(m) < here)
-                .unwrap_or(count - 1),
-            0 => found.iter().position(|m| at(m) >= here).unwrap_or(0),
-            _ => found.iter().position(|m| at(m) > here).unwrap_or(0),
-        };
+        if let Some((_, by)) = waiting.filter(|&(index, _)| index == self.selected && count > 0) {
+            let i = if by < 0 { count - 1 } else { 0 };
+            self.go_to_match(i, window, cx);
+        }
+    }
+
+    /// Goes to match `i` of the shown file.
+    fn go_to_match(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (row, range) = self.find.found[i].clone();
         self.move_to(row, window, cx);
         self.caret = Some(range.start);
@@ -152,6 +313,36 @@ impl DiffView {
             .collect()
     }
 
+    /// Where the match gone to is among the matches, and how many there are.
+    pub fn find_place(&self, cx: &App) -> String {
+        if self.find_query(cx).is_empty() {
+            return String::new();
+        }
+        let (before, total, files) = match self.find.all {
+            true => {
+                let counts: Vec<_> = (0..self.files.len()).map(|i| self.matches_in(i)).collect();
+                let before = counts.iter().take(self.selected).sum();
+                let files = counts.iter().filter(|&&n| n > 0).count();
+                (before, counts.iter().sum(), Some(files))
+            }
+            false => (0, self.find.found.len(), None),
+        };
+        if self.find.all && self.find.searching.is_some() {
+            return "searching...".into();
+        }
+        let among = match files {
+            Some(1) => " in 1 file".to_owned(),
+            Some(files) => format!(" in {files} files"),
+            None => String::new(),
+        };
+        match (self.find.at, total) {
+            (_, 0) => "no matches".into(),
+            (Some(i), total) => format!("{} of {total}{among}", before + i + 1),
+            (None, 1) => format!("1 match{among}"),
+            (None, total) => format!("{total} matches{among}"),
+        }
+    }
+
     /// The find bar: the box, the place among the matches, and buttons to step and close.
     pub(super) fn find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.find.open {
@@ -159,14 +350,7 @@ impl DiffView {
         }
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
-        let count = self.find.found.len();
-        let place = match (self.find.at, count) {
-            (_, 0) if self.find_query(cx).is_empty() => String::new(),
-            (_, 0) => "no matches".into(),
-            (Some(i), count) => format!("{} of {count}", i + 1),
-            (None, 1) => "1 match".into(),
-            (None, count) => format!("{count} matches"),
-        };
+        let place = self.find_place(cx);
         let context = Some(crate::DIFF_CONTEXT);
         Some(
             h_flex()
@@ -201,6 +385,20 @@ impl DiffView {
                         .tooltip_with_action("Next match", &crate::FindNext, context)
                         .on_click(cx.listener(|this, _, window, cx| this.find_step(1, window, cx))),
                 )
+                .when(self.files.len() > 1, |d| {
+                    let all = self.find.all;
+                    d.child(
+                        Button::new("find-all-files")
+                            .debug_selector(|| "find-all-files".into())
+                            .ghost()
+                            .xsmall()
+                            .label("All files")
+                            .selected(all)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_find_all(!all, window, cx)
+                            })),
+                    )
+                })
                 .child(div().flex_1())
                 .child(
                     Button::new("find-close")

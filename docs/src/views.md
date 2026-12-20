@@ -65,7 +65,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 - Right-click a row to comment on it, copy it, or open it in a code view or on GitHub, and an identifier to go to its definition or find its references. In the selection, the menu is for all of it.
 - The `+` beside a row's line number comments on the selection, or on that row: for the agent in a local diff, on GitHub in a pull request.
 - `f7` and `shift-f7` step through changes, `f8` and `shift-f8` through files, and in a pull request `f6` and `shift-f6` through unresolved comments. The arrows over the diff step through changes too, around which one the cursor is in.
-- `secondary-f` finds text in the shown file, filling each match. `enter` or `f3` goes to the next, `shift-enter` or `shift-f3` to the previous; in vim mode, `/`, `n`, and `N`. The search ignores case unless it has an uppercase letter.
+- `secondary-f` finds text in the shown file, filling each match. `enter` or `f3` goes to the next, `shift-enter` or `shift-f3` to the previous; in vim mode, `/`, `n`, and `N`. The search ignores case unless it has an uppercase letter. All files in the bar searches every file of the diff, and stepping goes on from file to file.
 - `alt-h` highlights the selected lines as yours. Your highlights are marked with a dot in the gutter, and an agent's with its number.
 - `f12` goes to the definition of the identifier at the caret (moved with left and right) in the row's revision; with the caret on none, it shows the cursor's line in a code view at that revision. `shift-f12` lists the references to the identifier at the caret.
 - A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.

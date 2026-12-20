@@ -22,6 +22,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Find in a diff can search all its files, stepping from file to file (`DiffView::set_find_all`, `DiffView::find_place`).
 - Files of a work tree diff can be marked viewed, as a pull request's are; a file changed since shows as not viewed.
 - The `draft_pull_request` tool fills the New Pull Request form for the user to edit and open (`Command::DraftPull`, `Outcome::Drafted`).
 - The `get_pull_request` tool reads a pull request (description, state, reviewers, labels, checks, files, review threads, and conversation) without opening it.

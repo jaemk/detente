@@ -1551,6 +1551,59 @@ fn text_is_found_in_the_shown_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_is_found_in_all_the_files_of_a_diff(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // a.rs gains "four"; a generated file is not searched.
+    std::fs::write(d.join("b.rs"), "five\nfour\n").unwrap();
+    std::fs::write(d.join("c.rs"), "none\n").unwrap();
+    std::fs::write(d.join("d.min.js"), "four five\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let at = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            (view.path().to_owned(), view.find_place(cx))
+        })
+    };
+    let is = |path: &str, place: &str| (path.into(), place.to_owned());
+
+    vcx.simulate_keystrokes(&format!("{}-f", detente_gui::SECONDARY));
+    vcx.simulate_input("four");
+    assert_eq!(at(vcx), is("a.rs", "1 of 1"));
+    let all = vcx.debug_bounds("find-all-files").expect("the toggle");
+    vcx.simulate_click(all.center(), gpui::Modifiers::none());
+    assert_eq!(at(vcx), is("a.rs", "1 of 2 in 2 files"));
+
+    // Past a file's last match, the next file with one; around the list, both ways.
+    vcx.update(|window, cx| view.update(cx, |view, cx| view.find_step(1, window, cx)));
+    assert_eq!(at(vcx), is("b.rs", "2 of 2 in 2 files"));
+    vcx.update(|window, cx| view.update(cx, |view, cx| view.find_step(1, window, cx)));
+    assert_eq!(at(vcx), is("a.rs", "1 of 2 in 2 files"));
+    vcx.update(|window, cx| view.update(cx, |view, cx| view.find_step(-1, window, cx)));
+    assert_eq!(at(vcx), is("b.rs", "2 of 2 in 2 files"));
+
+    // Text the shown file lacks is gone to in another; text in none is said to be.
+    vcx.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
+    vcx.simulate_input("none");
+    assert_eq!(at(vcx), is("b.rs", "1 match in 1 file"));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(at(vcx), is("c.rs", "1 of 1 in 1 file"));
+    vcx.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
+    vcx.simulate_input("absent");
+    assert_eq!(at(vcx), is("c.rs", "no matches"));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let status = vcx.update(|_, cx| view.read(cx).status.clone());
+    assert_eq!(status.as_deref(), Some("\"absent\" is not in any file"));
+}
+
+#[gpui::test]
 fn definitions_open_from_the_revision_of_the_row(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();
