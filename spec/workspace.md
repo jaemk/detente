@@ -301,7 +301,9 @@ the UI thread (ARCH-5). A diff can also show a proposed patch that is not applie
 
 Built: the command `open_diff`: the files changed from `base` to `rev`, or to the work tree
 (untracked files included, ignored ones not), within a file or directory or the whole
-repository; `base` defaults to the parent of `rev`, or `HEAD`, and nothing changed is refused.
+repository; `base` defaults to the parent of `rev`, or `HEAD`, and nothing changed is refused. A root
+commit, and the work tree before the first commit, are compared with the empty tree
+(`Repo::empty_tree`), shown as `nothing`.
 The tab lists the changed files (added, modified, deleted, renamed; a file git finds
 renamed is one entry diffed against its old path, headed `old -> new`) in a virtualized list in the window's left column (WORKSP-13; `DiffView::file_list`) while the tab shows, beside the selected file's diff, with every line of both
 versions (`detente_core::diff`, patience line diff) as virtualized rows: each row's line numbers

@@ -81,6 +81,36 @@ fn a_root_commit_is_compared_with_nothing(cx: &mut TestAppContext) {
     assert_eq!(text, "one\ntwo\nthree");
 }
 
+#[gpui::test]
+fn a_repository_without_commits_is_compared_with_nothing(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("staged.rs"), "one\n").unwrap();
+    git(d, &["add", "staged.rs"]);
+    std::fs::write(d.join("untracked.rs"), "two\n").unwrap();
+    // Asked by name or not, the base is nothing.
+    assert_eq!(run(cx, diff(d, "", Some("HEAD"), None)), opened(1));
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|_, cx| {
+        let d = view.read(cx);
+        let files: Vec<_> = d.files.iter().map(|f| (f.path.clone(), f.status)).collect();
+        assert_eq!(
+            files,
+            [
+                ("staged.rs".into(), Status::Added),
+                ("untracked.rs".into(), Status::Added)
+            ]
+        );
+        assert!(d.title().contains("nothing..work tree"), "{}", d.title());
+    });
+}
+
 fn diff(repo: &Path, path: &str, base: Option<&str>, rev: Option<&str>) -> Command {
     Command::OpenDiff {
         repo: repo.to_path_buf(),
