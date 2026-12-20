@@ -2156,25 +2156,90 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// The lines of the first `suggestion` block in comment `body`, each ending in a line break.
-pub fn suggestion(body: &str) -> Option<String> {
+/// A part of a comment's body: its text, or the lines of a `suggestion` block, each ending in
+/// a line break.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodyPart {
+    Text(String),
+    Suggestion(String),
+}
+
+/// The backticks `line` starts with, after any indent, and what follows them.
+fn fence(line: &str) -> (usize, &str) {
+    let line = line.trim_start();
+    let rest = line.trim_start_matches('`');
+    (line.len() - rest.len(), rest)
+}
+
+/// Comment `body` in order, split at its `suggestion` blocks. A block's fence is three backticks
+/// or more, and one at least as long closes it; a block left open is text, as is one inside
+/// another code block.
+pub fn body_parts(body: &str) -> Vec<BodyPart> {
+    let mut parts = Vec::new();
+    let mut text = String::new();
+    // The length of the fence of the code block the lines are in, when it is not a suggestion.
+    let mut code = 0;
     let mut lines = body.split_inclusive('\n');
-    lines.find(|line| {
-        line.trim_start()
-            .strip_prefix("```suggestion")
-            .is_some_and(|rest| rest.trim().is_empty())
-    })?;
-    let mut suggested = String::new();
+    while let Some(line) = lines.next() {
+        let (ticks, rest) = fence(line);
+        if code > 0 {
+            if ticks >= code && rest.trim().is_empty() {
+                code = 0;
+            }
+        } else if ticks >= 3 && rest.trim_end() == "suggestion" {
+            let mut after = lines.clone();
+            if let Some(suggested) = block(&mut after, ticks) {
+                if !text.is_empty() {
+                    parts.push(BodyPart::Text(std::mem::take(&mut text)));
+                }
+                parts.push(BodyPart::Suggestion(suggested));
+                lines = after;
+                continue;
+            }
+        } else if ticks >= 3 && !rest.contains('`') {
+            code = ticks;
+        }
+        text.push_str(line);
+    }
+    if !text.is_empty() {
+        parts.push(BodyPart::Text(text));
+    }
+    parts
+}
+
+/// The lines up to the fence closing one of `ticks` backticks, when `lines` has it.
+fn block<'a>(lines: &mut impl Iterator<Item = &'a str>, ticks: usize) -> Option<String> {
+    let mut inside = String::new();
     for line in lines {
-        if line.trim_start().starts_with("```") {
-            return Some(suggested);
+        let (closing, rest) = fence(line);
+        if closing >= ticks && rest.trim().is_empty() {
+            return Some(inside);
         }
         // Comments written on GitHub's site end their lines in CRLF.
-        let line = line.trim_end_matches(['\r', '\n']);
-        suggested.push_str(line);
-        suggested.push('\n');
+        inside.push_str(line.trim_end_matches(['\r', '\n']));
+        inside.push('\n');
     }
     None
+}
+
+/// The lines of the first `suggestion` block in comment `body`, each ending in a line break.
+pub fn suggestion(body: &str) -> Option<String> {
+    body_parts(body).into_iter().find_map(|part| match part {
+        BodyPart::Suggestion(lines) => Some(lines),
+        BodyPart::Text(_) => None,
+    })
+}
+
+/// A `suggestion` block replacing lines with `text`, fenced by more backticks than any run in
+/// it.
+pub fn suggestion_block(text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    let end = match text.is_empty() || text.ends_with('\n') {
+        true => "",
+        false => "\n",
+    };
+    format!("{fence}suggestion\n{text}{end}{fence}\n")
 }
 
 /// `text` with lines `start` to `end` (1-based, inclusive) replaced by `replacement` (lines
@@ -3850,6 +3915,23 @@ mod tests {
         assert_eq!(suggestion("```suggestion\n```"), Some(String::new()));
         assert_eq!(suggestion("```rust\nx\n```"), None);
         assert_eq!(suggestion("```suggestion\nunclosed"), None);
+        // Lines holding fences of their own, and a block quoted inside another.
+        for text in ["```\nx\n```\n", "````rust\n", "a ``` b\n", ""] {
+            let block = suggestion_block(text);
+            assert_eq!(
+                body_parts(&format!("a\n{block}b")),
+                [
+                    BodyPart::Text("a\n".into()),
+                    BodyPart::Suggestion(text.into()),
+                    BodyPart::Text("b".into()),
+                ],
+                "{block}"
+            );
+        }
+        assert_eq!(suggestion_block("x"), "```suggestion\nx\n```\n");
+        assert_eq!(suggestion_block("````"), "`````suggestion\n````\n`````\n");
+        let quoted = "````\n```suggestion\nx\n```\n````\n";
+        assert_eq!(body_parts(quoted), [BodyPart::Text(quoted.into())]);
 
         let text = "one\ntwo\nthree\n";
         assert_eq!(

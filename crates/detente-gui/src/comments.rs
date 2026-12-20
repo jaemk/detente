@@ -121,12 +121,14 @@ fn on_click<V: Comments>(
     })
 }
 
-/// Comment `id`'s body: `body`, or the box editing it while that is open here.
+/// Comment `id`'s body: `body`, or the box editing it while that is open here, with `extra`
+/// beside its buttons.
 pub(crate) fn body<V: Comments>(
     open: &Open,
     id: &str,
     panel: bool,
     body: AnyElement,
+    extra: Option<Button>,
     cx: &Context<V>,
 ) -> AnyElement {
     if open.editing != Some((id, panel)) {
@@ -152,6 +154,7 @@ pub(crate) fn body<V: Comments>(
                 .items_center()
                 .child(save)
                 .child(cancel)
+                .children(extra)
                 .child(crate::chrome::send_hint(cx)),
         )
         .into_any_element()

@@ -784,13 +784,11 @@ impl DiffView {
     /// the thread is on the new lines only (not starting on removed ones), current, and not
     /// resolved.
     pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
-        let pull = self.pull.as_ref().filter(|p| p.state == PullState::Open)?;
+        let pull = self.pull.as_ref()?;
         let thread = pull.threads.get(index)?;
-        let new_only = thread.side == Side::Right && thread.start_side.is_none();
-        if !new_only || thread.outdated || thread.resolved {
+        if !review::takes_suggestion(pull.state, thread) {
             return None;
         }
-        thread.line?;
         github::suggestion(&thread.comments.get(comment)?.body)
     }
 
@@ -1479,21 +1477,17 @@ impl DiffView {
                             v_flex()
                                 .pl(px(26.))
                                 .gap_1()
-                                .child(
-                                    self.comment_body(
-                                        &comment.id,
-                                        false,
-                                        crate::chrome::web_links(
-                                            TextView::markdown(
-                                                ("thread-comment", i * 1000 + j),
-                                                review::shown_body(&comment.body),
-                                            ),
-                                            self.pull.as_ref().map(|p| p.url.clone()),
-                                        )
-                                        .into_any_element(),
+                                .child(self.comment_body(
+                                    &comment.id,
+                                    false,
+                                    self.drawn_body(
+                                        &format!("thread-comment-{i}-{j}"),
+                                        i,
+                                        &comment.body,
                                         cx,
                                     ),
-                                )
+                                    cx,
+                                ))
                                 .children(commit)
                                 .child(self.comment_footer(
                                     &comment.id,
@@ -1656,6 +1650,18 @@ impl DiffView {
         } else {
             h_flex().flex_wrap().gap_2().child(now).child(review)
         };
+        let suggest = self.lines_to_suggest_on(i).is_ok().then(|| {
+            Button::new(("suggest-reply", i))
+                .ghost()
+                .small()
+                .label("Suggest")
+                .tooltip("Add a suggested change of these lines")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let result = this.suggest_in_reply(window, cx);
+                    this.report(result, cx);
+                }))
+        });
         v_flex()
             .gap_2()
             .child(Textarea::new(&self.pr.reply))
@@ -1663,6 +1669,7 @@ impl DiffView {
                 buttons
                     .items_center()
                     .child(cancel)
+                    .children(suggest)
                     .child(resolve)
                     .child(crate::chrome::send_hint(cx)),
             )
