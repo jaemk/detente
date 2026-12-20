@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
 ### Changed
 
 - A pull request of over 100 files, or with a long timeline, is read in about half the time: its
