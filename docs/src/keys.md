@@ -66,6 +66,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
 | `f2` | `Rename` | Ask for a new name for the identifier at the cursor and rename it everywhere the file's language server finds it (NAVIGA-11). |
 | `secondary-.` | `CodeActions` | List the edits the file's language server offers at the cursor or for the selection, such as quick fixes, in a picker; picking one makes it (NAVIGA-11). |
+| `secondary-shift-i` | `FormatDocument` | Lay out the shown work tree file as its language server's formatter does (NAVIGA-11). |
 | `secondary-s` | `Save` | Write the shown file to the work tree (NAVIGA-9). |
 | `alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
 | `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file (NAVIGA-3). |

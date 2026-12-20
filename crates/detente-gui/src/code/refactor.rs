@@ -1,5 +1,5 @@
-//! Rename and code actions from the work tree's language servers (NAVIGA-11): their edits are
-//! made in the shown text (undone as one edit), in the unsaved edits of a file navigated away
+//! Rename, code actions, and formatting from the work tree's language servers (NAVIGA-11):
+//! their edits are made in the shown text (undone as one edit), in the unsaved edits of a file navigated away
 //! from, else in the work tree's file, written.
 
 use std::ops::Range;
@@ -10,6 +10,7 @@ use detente_core::navigate::Location;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{Sizable, h_flex};
 use gpui::{AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window, div};
+use lsp_types::TextEdit;
 
 use super::CodeView;
 
@@ -27,6 +28,83 @@ impl CodeView {
             input.focus(window, cx);
         });
         cx.notify();
+    }
+
+    /// Lays out the shown work tree file as its language server's formatter does
+    /// (`FormatDocument`), as one edit, not saved.
+    pub fn format_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (client, path, text, _) = self.at_cursor(cx);
+        let client = match client {
+            _ if self.read_only().is_some() => {
+                self.status = "formatting is for the work tree".into();
+                cx.notify();
+                return;
+            }
+            Some(client) => client,
+            None => {
+                self.status = "formatting needs the file's language server running".into();
+                cx.notify();
+                return;
+            }
+        };
+        if !client.formats() {
+            let program = self.server_state().map(|(program, _)| program.to_owned());
+            let program = program.unwrap_or_else(|| "the language server".into());
+            self.status = format!("{program} does not format");
+            cx.notify();
+            return;
+        }
+        let asked = (client.clone(), path.clone(), text.clone());
+        let found = cx.background_spawn(async move {
+            let (client, path, text) = asked;
+            client.format(&path, &text, crate::lsp::WAIT)
+        });
+        self.status = "formatting...".into();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.status = match found {
+                    Ok(_) if !this.still_shows(&path, &text, cx) => {
+                        "the file changed while formatting; format again".into()
+                    }
+                    Ok(edits) => match this.apply_format(&client, path, edits, window, cx) {
+                        Ok(true) => "formatted".into(),
+                        Ok(false) => "already formatted".into(),
+                        Err(error) => error,
+                    },
+                    Err(error) => error,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Makes a formatter's `edits` of the shown file `path`, the cursor keeping its line.
+    /// False when they change nothing.
+    fn apply_format(
+        &mut self,
+        client: &Client,
+        path: PathBuf,
+        edits: Vec<TextEdit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, String> {
+        let before = self.editor.read(cx).text().to_string();
+        if client.apply(&before, &edits)? == before {
+            return Ok(false);
+        }
+        let cursor = self.editor.read(cx).cursor();
+        let at = self.editor.read(cx).cursor_position();
+        // A formatter may replace much more than it changes, with the cursor in it.
+        let inside = (client.byte_edits(&before, &edits)?.iter())
+            .any(|(range, _)| range.start < cursor && cursor < range.end);
+        self.apply_file_edits(client, &[FileEdit { path, edits }], window, cx)?;
+        if inside {
+            super::place_cursor(&self.editor, at, cx);
+        }
+        Ok(true)
     }
 
     /// The identifier at the cursor, when the shown file is of the work tree and its server

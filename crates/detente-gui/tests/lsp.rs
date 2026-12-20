@@ -14,6 +14,7 @@ use detente_core::lsp::fake::{self, Received};
 use detente_core::lsp::{Client, Servers, State, file_uri};
 use detente_core::navigate::Location;
 use detente_core::settings::{Lsp, Settings};
+use detente_gui::FormatDocument;
 use detente_gui::GoToSymbol;
 use detente_gui::code::{self, CodeView};
 use detente_gui::diff::RowProblem;
@@ -319,6 +320,94 @@ fn renames_and_code_actions_edit_the_text_and_the_work_tree(cx: &mut TestAppCont
         assert!(!v.renaming);
         assert_eq!(v.status, "rename is for the work tree");
     });
+}
+
+#[gpui::test]
+fn formatting_edits_the_text_in_one_step(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    // What the formatter does: 0 adds and reindents lines, 1 nothing, 2 replaces the text.
+    let formatted = Arc::new(Mutex::new(0));
+    let done = formatted.clone();
+    let (servers, started) = fakes(move |_, method| match method {
+        "initialize" => json!({"capabilities": {"documentFormattingProvider": true}}),
+        "textDocument/formatting" => match *done.lock().unwrap() {
+            0 => json!([text_edit(0, 0, 0, "// Runs.\n"), text_edit(1, 0, 4, "  ")]),
+            1 => json!([]),
+            _ => json!([{
+                "range": {"start": {"line": 0, "character": 0},
+                          "end": {"line": 3, "character": 0}},
+                "newText": "fn main() {\n\thelper();\n}\n",
+            }]),
+        },
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo.clone(), None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let state = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let editor = v.editor.read(cx);
+            let at = editor.cursor_position();
+            let text = editor.text().to_string();
+            (text, (at.line, at.character), v.status.clone())
+        })
+    };
+    cx.dispatch_action(FormatDocument);
+    cx.run_until_parked();
+    let (text, cursor, status) = state(cx);
+    assert_eq!(text, "// Runs.\nfn main() {\n  helper();\n}\n");
+    assert_eq!((cursor, status.as_str()), ((2, 4), "formatted"));
+    let received = started.lock().unwrap()[0].clone();
+    assert_eq!(
+        received.method("textDocument/formatting")[0]["params"]["options"],
+        json!({"tabSize": 4, "insertSpaces": true})
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("main.rs")).unwrap(),
+        "fn main() {\n    helper();\n}\n",
+        "not saved"
+    );
+    *formatted.lock().unwrap() = 1;
+    cx.dispatch_action(FormatDocument);
+    cx.run_until_parked();
+    assert_eq!(state(cx).2, "already formatted");
+    cx.simulate_keystrokes(&format!("{}-z", detente_gui::SECONDARY));
+    assert_eq!(state(cx).0, "fn main() {\n    helper();\n}\n");
+
+    // With the cursor in what is replaced, it stays on its line.
+    *formatted.lock().unwrap() = 2;
+    view.update_in(cx, |v, window, cx| {
+        v.navigate(at("main.rs", 1, 6), window, cx)
+    });
+    cx.dispatch_action(FormatDocument);
+    cx.run_until_parked();
+    let (text, cursor, _) = state(cx);
+    assert_eq!(text, "fn main() {\n\thelper();\n}\n");
+    assert_eq!(cursor, (1, 6));
+
+    // Other revisions are not formatted.
+    let (view, cx) = open(cx, &servers, repo, Some("HEAD"), at("main.rs", 1, 6));
+    cx.dispatch_action(FormatDocument);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "formatting is for the work tree");
+    });
+}
+
+#[gpui::test]
+fn a_server_without_a_formatter_says_so(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|_, _| Value::Null);
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    cx.dispatch_action(FormatDocument);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "rust-analyzer does not format");
+    });
+    let received = started.lock().unwrap()[0].clone();
+    assert!(received.method("textDocument/formatting").is_empty());
 }
 
 #[gpui::test]

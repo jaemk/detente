@@ -146,6 +146,9 @@ actions!(
         /// List the edits the file's language server offers at the cursor or for the selection,
         /// such as quick fixes, in a picker; picking one makes it (NAVIGA-11).
         CodeActions,
+        /// Lay out the shown work tree file as its language server's formatter does
+        /// (NAVIGA-11). It is not saved.
+        FormatDocument,
         /// Show beside the shown file's lines the date and author of the commit each last
         /// changed in, or stop showing them; clicking one shows that commit (NAVIGA-12).
         ToggleBlame,
@@ -631,6 +634,11 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             CodeActions,
             Some(CODE_EDITOR_CONTEXT),
         ),
+        KeyBinding::new(
+            secondary("cmd-shift-i", "ctrl-shift-i"),
+            FormatDocument,
+            Some(CODE_CONTEXT),
+        ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-z", ToggleWrap, Some(CODE_CONTEXT)),
         KeyBinding::new("ctrl-g", GoToLine, Some(CODE_CONTEXT)),
@@ -1007,6 +1015,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Rename Symbol...", Rename),
                 MenuItem::action("Code Actions...", CodeActions),
+                MenuItem::action("Format Document", FormatDocument),
             ],
         ),
         menu(

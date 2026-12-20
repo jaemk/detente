@@ -562,6 +562,7 @@ impl Client {
                     "hover": {"contentFormat": ["markdown", "plaintext"]},
                     "publishDiagnostics": {"tagSupport": {"valueSet": [1, 2]}},
                     "rename": {},
+                    "formatting": {"dynamicRegistration": false},
                     "codeAction": {
                         "codeActionLiteralSupport": {"codeActionKind": {"valueSet": [
                             "", "quickfix", "refactor", "refactor.extract", "refactor.inline",
@@ -1055,6 +1056,34 @@ impl Client {
         let edit: Option<lsp_types::WorkspaceEdit> =
             serde_json::from_value(answer).map_err(|e| e.to_string())?;
         edit.map_or(Ok(Vec::new()), |edit| self.file_edits(edit))
+    }
+
+    /// Whether the server said it formats documents.
+    pub fn formats(&self) -> bool {
+        self.supports("documentFormattingProvider").is_ok()
+    }
+
+    /// The edits laying out `path` (holding `text`) as the server's formatter does, told the
+    /// file's own indentation ([`crate::vim::indent_unit`]; a tab stop of 4 for tabs). An
+    /// error when the server does not format.
+    pub fn format(
+        &self,
+        path: &Path,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<Vec<lsp_types::TextEdit>, String> {
+        self.supports("documentFormattingProvider")?;
+        self.sync(path, text)?;
+        let unit = crate::vim::indent_unit(text);
+        let spaces = unit.starts_with(' ');
+        let params = json!({
+            "textDocument": {"uri": file_uri(&self.root.join(path))},
+            "options": {"tabSize": if spaces { unit.len() } else { 4 }, "insertSpaces": spaces},
+        });
+        let answer = self.call("textDocument/formatting", params, timeout)?;
+        let edits: Option<Vec<lsp_types::TextEdit>> =
+            serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        Ok(edits.unwrap_or_default())
     }
 
     /// The code actions the server offers for bytes `range` of `path` (holding `text`), with
