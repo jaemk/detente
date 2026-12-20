@@ -2,7 +2,7 @@
 //! it, marking a draft ready for review, requesting a review again, checking its branch out in
 //! the work tree (REVIEW-8), and resolving its conflicts there (REVIEW-10).
 
-use detente_core::github::{MergeMessage, MergeMethod, MergeState, PullRequest, PullState};
+use detente_core::github::{Check, MergeMessage, MergeMethod, MergeState, PullRequest, PullState};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -26,6 +26,20 @@ pub enum PullAction {
     DisableAutoMerge,
     /// Makes it a draft again.
     Draft,
+    /// Starts the failed jobs of its GitHub Actions runs again.
+    RerunFailed,
+}
+
+/// The workflow runs of `checks` that failed, each once.
+pub(super) fn failed_runs(checks: &[Check]) -> Vec<u64> {
+    let failed = ["failure", "cancelled", "timed_out", "startup_failure"];
+    let mut runs: Vec<u64> = (checks.iter())
+        .filter(|check| failed.contains(&check.state.as_str()))
+        .filter_map(|check| check.run)
+        .collect();
+    runs.sort_unstable();
+    runs.dedup();
+    runs
 }
 
 impl PullAction {
@@ -42,6 +56,7 @@ impl PullAction {
             PullAction::AutoMerge(_) => "set to merge when it is ready",
             PullAction::DisableAutoMerge => "taken off auto-merge",
             PullAction::Draft => "converted to a draft",
+            PullAction::RerunFailed => "asked to run its failed checks again",
         }
     }
 
@@ -56,6 +71,7 @@ impl PullAction {
             PullAction::AutoMerge(_) => "turn on auto-merge",
             PullAction::DisableAutoMerge => "turn off auto-merge",
             PullAction::Draft => "convert it to a draft",
+            PullAction::RerunFailed => "run the failed checks again",
         }
     }
 }
@@ -325,7 +341,12 @@ impl DiffView {
         if self.pr.acting {
             return Err("a change to the pull request is being sent".into());
         }
+        let runs = failed_runs(&pull.checks);
+        if action == PullAction::RerunFailed && runs.is_empty() {
+            return Err("no failed check can be run again".into());
+        }
         let allowed = match (action, pull.state) {
+            (PullAction::RerunFailed, _) => true,
             (PullAction::Merge(_), PullState::Open) => !pull.draft,
             (PullAction::Close, PullState::Open) => true,
             (PullAction::Reopen, PullState::Closed) => true,
@@ -375,6 +396,7 @@ impl DiffView {
         let merge = matches!(action, PullAction::Merge(_));
         let delete = pull.head_ref_id.clone();
         let delete = delete.filter(|_| merge && self.pr.delete_branch);
+        let repository = pull.repository.clone();
         // A merge GitHub makes later deletes no branch.
         let kept_later = matches!(action, PullAction::AutoMerge(_)) && self.pr.delete_branch;
         self.pr.acting = true;
@@ -400,6 +422,11 @@ impl DiffView {
                 }
                 PullAction::DisableAutoMerge => client.disable_auto_merge(&id)?,
                 PullAction::Draft => client.convert_to_draft(&id)?,
+                PullAction::RerunFailed => {
+                    for run in runs {
+                        client.rerun_failed_jobs(&repository, run)?;
+                    }
+                }
             }
             // The merge stands whether or not the branch goes.
             Ok::<_, String>(delete.and_then(|branch| client.delete_ref(&branch).err()))

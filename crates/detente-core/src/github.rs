@@ -2259,6 +2259,13 @@ impl Client {
         Ok(plain_log(&String::from_utf8_lossy(&log)))
     }
 
+    /// Starts the failed jobs of GitHub Actions workflow run `run` again.
+    pub fn rerun_failed_jobs(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
+        let Repository { owner, name } = repository;
+        let path = format!("/repos/{owner}/{name}/actions/runs/{run}/rerun-failed-jobs");
+        self.rest(RestMethod::Post(None), &path).map(drop)
+    }
+
     /// The labels of `repository` as (node id, name), by name: all of them, a page at a time.
     pub fn repo_labels(
         &mut self,
@@ -5069,6 +5076,25 @@ mod tests {
             ),
             (&json!("o"), &json!("x"))
         );
+    }
+
+    #[test]
+    fn a_run_s_failed_jobs_are_started_again() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let client = Client::new(transport(Vec::new(), Arc::default()));
+        let mut client = client.with_rest(Box::new(move |method, path| {
+            seen.lock().unwrap().push((method, path.to_owned()));
+            Ok(Vec::new())
+        }));
+        let repository = Repository {
+            owner: "o".into(),
+            name: "r".into(),
+        };
+        client.rerun_failed_jobs(&repository, 9).unwrap();
+        let sent = asked.lock().unwrap().clone();
+        let path = "/repos/o/r/actions/runs/9/rerun-failed-jobs".to_owned();
+        assert_eq!(sent, [(RestMethod::Post(None), path)]);
     }
 
     #[test]
