@@ -2135,26 +2135,58 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
 #[gpui::test]
 fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
-    // GitHub refuses the first commit and makes the next one.
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    // The commit GitHub makes of the first suggestion, already here to be read.
+    git(d, &["checkout", "-q", "fix"]);
+    std::fs::write(d.join("a.rs"), "TWO\n").unwrap();
+    git(d, &["commit", "-qam", "Apply suggestion from code review"]);
+    let committed = git(d, &["rev-parse", "HEAD"]);
+    git(d, &["checkout", "-q", "main"]);
+    // As read after that commit, with another suggestion.
+    let again = "Again:\n```suggestion\nTHREE\n```\n";
+    let files = json!({"pageInfo": {"hasNextPage": false}, "nodes": [
+        {"path": "a.rs", "additions": 1, "deletions": 1, "viewerViewedState": "UNVIEWED"}]});
+    let comment = json!({"id": "C_again", "author": {"login": "me"}, "body": again,
+        "createdAt": "2026-12-06T00:00:00Z", "url": "u"});
+    let threads = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{
+        "id": "T_again", "path": "a.rs", "diffSide": "RIGHT", "line": 1, "startLine": null,
+        "originalLine": 1, "isResolved": false, "isOutdated": false,
+        "comments": {"nodes": [comment]}}]});
+    let reread = json!({"data": {"repository": {"pullRequest": {
+        "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "https://github.com/o/n/pull/12",
+        "state": "OPEN", "isDraft": false, "author": null,
+        "baseRefName": "main", "headRefName": "fix",
+        "baseRefOid": base_tip, "headRefOid": committed,
+        "headRepository": {"nameWithOwner": "ann/n"},
+        "additions": 1, "deletions": 1,
+        "files": files, "reviewThreads": threads,
+    }}}});
+    // GitHub refuses the first commit and makes the next ones.
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
+    let first = committed.clone();
     cx.update(|cx| {
         cx.set_global(GitHub(Arc::new(move || {
-            let record = record.clone();
+            let (record, reread, first) = (record.clone(), reread.clone(), first.clone());
             Ok(Client::new(Box::new(move |body: Value| {
+                if !body["query"]
+                    .as_str()
+                    .unwrap()
+                    .contains("createCommitOnBranch")
+                {
+                    return Ok(reread.clone());
+                }
                 let mut sent = record.lock().unwrap();
                 sent.push(body);
-                Ok(if sent.len() == 1 {
-                    json!({"errors": [{"message": "moved"}]})
-                } else {
-                    json!({"data": {"createCommitOnBranch": {"commit": {"oid": "abcdef0123"}}}})
+                Ok(match sent.len() {
+                    1 => json!({"errors": [{"message": "moved"}]}),
+                    _ => json!({"data": {"createCommitOnBranch": {"commit": {"oid": first}}}}),
                 })
             })))
         })))
     });
-    let dir = tempfile::tempdir().unwrap();
-    let d = dir.path();
-    let (fork, head, base_tip) = forked(d);
     let mut pull = pull(&base_tip, &head, "Fix");
     let suggest = "Better:\n```suggestion\nTWO\n```\n";
     // From a removed line to an added one: what to replace is not lines of the new file.
@@ -2188,7 +2220,8 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
         "only new lines take one"
     );
     let commit = |vcx: &mut VisualTestContext, i| {
-        let result = vcx.update(|_, cx| diff.update(cx, |d, cx| d.commit_suggestion(i, 0, cx)));
+        let result =
+            vcx.update(|window, cx| diff.update(cx, |d, cx| d.commit_suggestion(i, 0, window, cx)));
         vcx.run_until_parked();
         result
     };
@@ -2239,23 +2272,16 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
         )
     );
     commit(vcx, 0).unwrap();
-    assert_eq!(
-        state(vcx),
-        (
-            Some(Some("abcdef0123".into())),
-            Some(
-                "committed the suggestion as abcdef0; open the pull request again to see it".into()
-            ),
-            None
-        )
-    );
-    assert_eq!(
-        commit(vcx, 0),
-        Err("a suggestion was committed: open the pull request again to commit another".into())
-    );
+    // The pull request is read again, at the new head.
+    let short = format!("committed the suggestion as {}", &committed[..7]);
+    assert_eq!(state(vcx), (None, Some(short), None));
+    let read = vcx.update(|_, cx| diff.read(cx).pull.clone().unwrap());
+    assert_eq!(read.head_oid, committed);
+    // Another suggestion goes on top of the commit just made.
+    commit(vcx, 0).unwrap();
 
     let sent = sent.lock().unwrap();
-    assert_eq!(sent.len(), 2);
+    assert_eq!(sent.len(), 3);
     assert_eq!(
         sent[1]["variables"]["input"],
         json!({
@@ -2264,6 +2290,10 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
             "message": {"headline": "Apply suggestion from code review"},
             "fileChanges": {"additions": [{"path": "a.rs", "contents": "VFdPCg=="}]},
         })
+    );
+    assert_eq!(
+        sent[2]["variables"]["input"]["expectedHeadOid"],
+        json!(committed)
     );
 }
 

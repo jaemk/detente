@@ -197,10 +197,12 @@ a thread resolved here collapses, and one being replied to shows in full. New co
 REVIEW-6; the new comment box's Suggest adds the new lines it is on in a `suggestion` block
 (refused when the last line is removed), and comments show such blocks headed "Suggested
 change". A comment with a suggestion on a current, unresolved thread on the new lines has
-Commit suggestion, which replaces the thread's lines with it in the file at the head shown and
-commits that to the head branch on GitHub, expecting that head (so it fails if the branch has
-moved); the notice names the commit, and another suggestion waits until the pull request is
-opened again (`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/github.rs`).
+Commit suggestion, under the thread's lines and in the conversation, which replaces the thread's
+lines with it in the file at the head shown and commits that to the head branch on GitHub,
+expecting that head (so it fails if the branch has moved). The pull request is then read again
+(or, while a reply or comment box is open, once it closes) and the notice names the commit.
+Another suggestion can be committed once that read has the new head
+(`crates/detente-gui/tests/pulls.rs`, `crates/detente-core/src/github.rs`).
 
 Comments of threads and top-level comments show their reactions (an emoji and a count, marked
 when the user is one of them), each a button adding the user's reaction or taking it away, and
