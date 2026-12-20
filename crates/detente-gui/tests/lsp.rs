@@ -364,11 +364,13 @@ fn without_an_answer_or_in_other_revisions_names_are_searched(cx: &mut TestAppCo
 fn a_definition_only_outside_the_work_tree_is_not_searched_for(cx: &mut TestAppContext) {
     let (_dir, repo) = repo();
     let root: PathBuf = repo.root().to_owned();
-    // The server knows `helper` from a library; the work tree has another of that name.
-    let library = tempfile::tempdir().unwrap();
-    let outside = library.path().join("lib.rs");
-    let (servers, _) = fakes(move |_, method| match method {
-        "textDocument/definition" => json!([place(&outside, 0, 0)]),
+    // The server knows `helper` from a library, in no file of its own; the work tree has
+    // another of that name.
+    let (servers, _) = fakes(|_, method| match method {
+        "textDocument/definition" => {
+            let at = json!({"line": 0, "character": 0});
+            json!([{"uri": "jdt://contents/Lib.class", "range": {"start": at, "end": at}}])
+        }
         _ => Value::Null,
     });
     let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
@@ -382,6 +384,72 @@ fn a_definition_only_outside_the_work_tree_is_not_searched_for(cx: &mut TestAppC
             "not the work tree's helper"
         );
         assert_eq!(v.status, "helper is defined outside the work tree");
+    });
+}
+
+#[gpui::test]
+fn a_definition_in_a_library_opens_read_only(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let library = tempfile::tempdir().unwrap();
+    let outside = library.path().join("dep.rs");
+    let source = "pub fn helper() {}\n\npub fn helped() {\n    helper();\n}\n";
+    std::fs::write(&outside, source).unwrap();
+    let there = outside.clone();
+    let (servers, _) = fakes(move |_, method| match method {
+        "textDocument/definition" => json!([place(&there, 0, 7)]),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    let text = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.editor.read(cx).text().to_string())
+    };
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.outside(), Some(outside.as_path()), "{}", v.status);
+        assert_eq!((v.location.line, v.location.column), (0, 7));
+        assert_eq!(v.title(), "detente: dep.rs (read-only)");
+        assert!(!v.modified(cx));
+    });
+    assert_eq!(text(cx), source);
+
+    // Typing does nothing, and saving and blame say why.
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(text(cx), source);
+    cx.dispatch_action(detente_gui::Save);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.status, "a file outside the repository is read-only");
+    });
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), source);
+    cx.dispatch_action(detente_gui::ToggleBlame);
+    view.read_with(cx, |v, _| {
+        assert!(!v.blaming);
+        assert_eq!(v.status, "a file outside the repository has no blame");
+    });
+
+    // Its server is asked about it too.
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(at(outside.to_str().unwrap(), 3, 6), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.dispatch_action(GoToDefinition);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.location.line, v.location.column), (0, 7));
+    });
+
+    for _ in 0..3 {
+        cx.dispatch_action(detente_gui::GoBack);
+        cx.run_until_parked();
+    }
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.outside(), None);
+        assert_eq!(v.location, at("main.rs", 1, 6), "back where it was asked");
     });
 }
 

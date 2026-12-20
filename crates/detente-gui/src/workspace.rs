@@ -1265,6 +1265,9 @@ impl Workspace {
     pub fn github_link(&self, cx: &gpui::App) -> Result<detente_core::github::Permalink, String> {
         let selected = self.selection(None, cx)?;
         let view = &selected.view;
+        if view.path.is_absolute() {
+            return Err(outside_repository(&view.path));
+        }
         let rev = match self.only_old_lines_selected(cx) {
             true => view.base.as_deref(),
             false => view.rev.as_deref(),
@@ -1642,14 +1645,15 @@ impl Workspace {
                 // An empty answer from the server: defined outside the work tree only.
                 if let Some(found) = crate::lsp::ask(Some(client), ask, &path, &text, start + byte)
                 {
-                    return Ok((found.is_empty(), found));
+                    let read = crate::code::read_outside(&found);
+                    return Ok((found.is_empty(), found, read));
                 }
             }
             let found = match references {
                 true => search.references(wanted.as_deref(), &query),
                 false => search.definitions(wanted.as_deref(), &query),
             };
-            found.map(|found| (false, found))
+            found.map(|found| (false, found, None))
         });
         let asked = diff.update(cx, |diff, cx| {
             diff.searching = Some(name.clone());
@@ -1681,14 +1685,14 @@ impl Workspace {
                     .map_or("the work tree".into(), crate::short_rev);
                 let status = match found {
                     Err(error) => error.to_string(),
-                    Ok((true, _)) => format!("{name} is defined outside the work tree"),
-                    Ok((_, found)) if found.is_empty() && references => {
+                    Ok((true, ..)) => format!("{name} is defined outside the work tree"),
+                    Ok((_, found, _)) if found.is_empty() && references => {
                         format!("no references to {name} in {shown}")
                     }
-                    Ok((_, found)) if found.is_empty() => {
+                    Ok((_, found, _)) if found.is_empty() => {
                         format!("no definition of {name} in {shown}")
                     }
-                    Ok((_, mut found)) => {
+                    Ok((_, mut found, read)) => {
                         found.sort_by_key(|l| l.path != here);
                         let status = match found.as_slice() {
                             many if references => {
@@ -1702,7 +1706,9 @@ impl Workspace {
                         if moved {
                             format!("{status} (not opened: the focus moved)")
                         } else {
-                            match this.show(repo, rev, found[0].clone(), None, window, cx) {
+                            let to = found[0].clone();
+                            let text = read.filter(|(path, _)| *path == to.path).map(|r| r.1);
+                            match this.show_text(repo, rev, to, text, None, window, cx) {
                                 Ok(view) => {
                                     if found.len() > 1
                                         && let Some(code) = this.view(view).cloned()
@@ -1899,6 +1905,10 @@ impl Workspace {
             self.tell("no file is shown", cx);
             return;
         };
+        if path.is_absolute() {
+            self.tell(outside_repository(&path), cx);
+            return;
+        }
         let asked = path.clone();
         let reading =
             cx.background_spawn(async move { repo.file_log(rev.as_deref(), &asked, 200) });
@@ -1958,6 +1968,10 @@ impl Workspace {
             view.rev.clone(),
             view.location.path.clone(),
         );
+        if path.is_absolute() {
+            self.tell(outside_repository(&path), cx);
+            return;
+        }
         let editor = view.editor.read(cx);
         let line = editor.cursor_position().line as usize;
         // Unsaved edits move the lines, so the work tree's blame is of the text shown.
@@ -3495,6 +3509,11 @@ fn split_side(
 const TAB_HEIGHT: f32 = 30.;
 
 /// The icon a tab shows: its file's kind for a code view, else a pull request's or a diff's.
+/// Why git, GitHub, and history have nothing on `path`, a library's file.
+fn outside_repository(path: &std::path::Path) -> String {
+    format!("{} is outside the repository", path.display())
+}
+
 fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
     match view {
         View::Code(code) => {

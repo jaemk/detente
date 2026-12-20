@@ -117,10 +117,15 @@ impl DefinitionProvider for Definitions {
         let query = name.clone();
         // An empty answer from the server: defined outside the work tree only.
         let search = cx.background_spawn(async move {
-            match crate::lsp::ask(client, Ask::Definitions, &file, &text, offset) {
+            let found = match crate::lsp::ask(client, Ask::Definitions, &file, &text, offset) {
                 Some(found) => Ok((found.is_empty(), found)),
                 None => repo.definitions(rev.as_deref(), &query).map(|f| (false, f)),
-            }
+            };
+            let read = match &found {
+                Ok((_, found)) => read_outside(found),
+                Err(_) => None,
+            };
+            (found, read)
         });
         let shared = self.found.clone();
         let view = self.view.clone();
@@ -136,12 +141,13 @@ impl DefinitionProvider for Definitions {
                     view.search_id
                 })
                 .unwrap_or_default();
-            let found = search.await;
+            let (found, read) = search.await;
             let current = view
                 .update(cx, |view, cx| {
                     let current = view.search_id == id;
                     if current {
                         view.searching = None;
+                        view.read_ahead = read;
                         match &found {
                             Ok((true, _)) => {
                                 view.status = format!("{name} is defined outside the work tree")
@@ -174,6 +180,13 @@ impl DefinitionProvider for Definitions {
             links.map_err(anyhow::Error::msg)
         })
     }
+}
+
+/// The text of the first of `found` when it is outside the work tree, to show without reading
+/// it on the UI thread. Blocks.
+pub(crate) fn read_outside(found: &[Location]) -> Option<(PathBuf, String)> {
+    let path = &found.first().filter(|to| to.path.is_absolute())?.path;
+    Some((path.clone(), std::fs::read_to_string(path).ok()?))
 }
 
 /// `found` as links, in order.
@@ -812,7 +825,9 @@ impl CodeView {
     /// Gives the work tree's language server the shown text when it changed, and shows the
     /// diagnostics it last published for the file when they are new (NAVIGA-10).
     pub fn check_diagnostics(&mut self, cx: &mut Context<Self>) {
-        if self.unreadable.is_some() {
+        // A library's problems are not the user's, and its server has it once it is asked about
+        // a symbol there.
+        if self.unreadable.is_some() || self.outside().is_some() {
             return;
         }
         let path = self.shown.borrow().clone();
@@ -2481,8 +2496,27 @@ impl CodeView {
         &self.repo
     }
 
+    /// The shown file when it is outside the work tree, such as a library's: it is read-only,
+    /// with no saving, blame, history, or GitHub link (NAVIGA-1).
+    pub fn outside(&self) -> Option<&Path> {
+        Some(self.location.path.as_path()).filter(|path| path.is_absolute())
+    }
+
+    /// Why the shown file cannot be edited, when it cannot.
+    pub(crate) fn read_only(&self) -> Option<&'static str> {
+        match &self.rev {
+            Some(_) => Some("a revision's file is read-only"),
+            None => self
+                .outside()
+                .map(|_| "a file outside the repository is read-only"),
+        }
+    }
+
     /// The window title for the view.
     pub fn title(&self) -> String {
+        if let Some(name) = self.outside().and_then(Path::file_name) {
+            return format!("detente: {} (read-only)", name.to_string_lossy());
+        }
         let rev = self
             .rev
             .as_deref()
@@ -2556,7 +2590,7 @@ impl CodeView {
     /// Whether the shown file has unsaved edits. Only the work tree is editable.
     pub fn modified(&self, cx: &App) -> bool {
         // The rope is compared in place: this runs on every frame.
-        self.rev.is_none()
+        self.read_only().is_none()
             && !self.scratch
             && self.unreadable.is_none()
             && *self.editor.read(cx).text() != self.saved.as_str()
@@ -2576,6 +2610,10 @@ impl CodeView {
         }
         if self.rev.is_some() {
             self.status = "only the work tree can be saved".into();
+            return;
+        }
+        if let Some(why) = self.read_only() {
+            self.status = why.into();
             return;
         }
         let overwrite = self.overwrite.clone();
@@ -2713,7 +2751,7 @@ impl CodeView {
     /// one with unsaved edits keeps them and says so once, and saving asks before overwriting
     /// (NAVIGA-9). Returns whether the text was reloaded.
     pub fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.rev.is_some() {
+        if self.read_only().is_some() {
             return false;
         }
         let path = self.shown.borrow().clone();
@@ -2867,7 +2905,7 @@ impl CodeView {
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;
                     self.decorate(cx);
-                    if self.rev.is_none() {
+                    if self.rev.is_none() && to.path.is_relative() {
                         crate::lsp::start(self.repo.root(), &to.path, cx);
                     }
                     self.refresh_blame(cx);
@@ -2966,7 +3004,9 @@ impl CodeView {
             let path = path.clone();
             async move {
                 let size = repo.size(rev.as_deref(), &path);
-                let link = repo.permalink(rev.as_deref(), &path, None).ok();
+                let link = (path.is_relative())
+                    .then(|| repo.permalink(rev.as_deref(), &path, None).ok())
+                    .flatten();
                 let bytes = format
                     .filter(|_| size.is_some_and(|size| size <= picture::LIMIT))
                     .and_then(|format| {
@@ -3070,18 +3110,20 @@ impl CodeView {
                             .label("Open in GitHub")
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     }))
-                    .child(
-                        Button::new("unreadable-reveal")
-                            .small()
-                            .label("Show in Tree")
-                            .on_click(move |_, window, cx| {
-                                let reveal = crate::RevealPath {
-                                    path: path.clone(),
-                                    dir: false,
-                                };
-                                window.dispatch_action(Box::new(reveal), cx);
-                            }),
-                    ),
+                    .when(path.is_relative(), |buttons| {
+                        buttons.child(
+                            Button::new("unreadable-reveal")
+                                .small()
+                                .label("Show in Tree")
+                                .on_click(move |_, window, cx| {
+                                    let reveal = crate::RevealPath {
+                                        path: path.clone(),
+                                        dir: false,
+                                    };
+                                    window.dispatch_action(Box::new(reveal), cx);
+                                }),
+                        )
+                    }),
             )
     }
 
@@ -3416,6 +3458,8 @@ impl Render for CodeView {
         self.vim_sync(cx);
         let normal = self.vim_normal(cx);
         let block = self.vim_block(cx);
+        let read_only = self.read_only().is_some();
+        let outside = self.outside().is_some();
         let relative = crate::settings::settings(cx).relative_line_numbers;
         // The numbers are painted over the editor's own when they are not its own.
         let painted = relative || self.first_line > 0;
@@ -3488,10 +3532,10 @@ impl Render for CodeView {
             })
             .h(gpui::relative(1.0))
             // In vim's normal mode keys are commands, not text.
-            .readonly(self.rev.is_some() || normal)
+            .readonly(read_only || normal)
             .context_menu({
                 let editor = self.editor.clone();
-                let work_tree = self.rev.is_none() && !scratch;
+                let work_tree = !read_only && !scratch;
                 move |menu, _, cx| {
                     let can = editor.read(cx).context_menu_capabilities();
                     let menu = gpui::component::input::default_context_menu(menu, can);
@@ -3502,7 +3546,7 @@ impl Render for CodeView {
                             .menu("Code Actions...", Box::new(crate::CodeActions)),
                         false => menu,
                     };
-                    match scratch {
+                    match scratch || outside {
                         true => menu,
                         false => menu
                             .separator()
@@ -3696,11 +3740,21 @@ impl CodeView {
             .px_3()
             .border_b_1()
             .border_color(border)
-            .child(crate::chrome::breadcrumb(
-                self.repo.root(),
-                &self.location.path,
-                cx,
-            ))
+            .map(|header| match self.outside() {
+                // Not in the tree, so named in full with nothing to click.
+                Some(path) => header.child(
+                    div()
+                        .debug_selector(|| "outside-path".into())
+                        .min_w_0()
+                        .truncate()
+                        .child(path.display().to_string()),
+                ),
+                None => header.child(crate::chrome::breadcrumb(
+                    self.repo.root(),
+                    &self.location.path,
+                    cx,
+                )),
+            })
             .when(modified, |d| {
                 d.child(
                     div()
@@ -3736,9 +3790,13 @@ impl CodeView {
                 d.child(crate::chrome::chip("deleted", cx.theme().danger))
             })
             .child(crate::chrome::chip(
-                self.rev
-                    .as_deref()
-                    .map_or("work tree".into(), crate::short_rev),
+                match self.outside() {
+                    Some(_) => "read-only".into(),
+                    None => self
+                        .rev
+                        .as_deref()
+                        .map_or("work tree".into(), crate::short_rev),
+                },
                 muted,
             ))
     }

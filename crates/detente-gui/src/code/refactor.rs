@@ -32,7 +32,7 @@ impl CodeView {
     /// The identifier at the cursor, when the shown file is of the work tree and its server
     /// runs; else says why not in the status bar, for `what`.
     fn can_ask_server(&mut self, what: &str, cx: &mut Context<Self>) -> Option<String> {
-        if self.rev.is_some() {
+        if self.read_only().is_some() {
             self.status = format!("{what} is for the work tree");
         } else if self.at_cursor(cx).0.is_none() {
             self.status = format!("{what} needs the file's language server running");
@@ -116,7 +116,7 @@ impl CodeView {
     /// picker (`CodeActions`); picking one makes its edits.
     pub fn code_actions_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (client, path, text, _) = self.at_cursor(cx);
-        if self.rev.is_some() || client.is_none() {
+        if self.read_only().is_some() || client.is_none() {
             self.can_ask_server("code actions", cx);
             return;
         }

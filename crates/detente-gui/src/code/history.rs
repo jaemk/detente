@@ -64,6 +64,11 @@ pub fn date(time: i64) -> String {
 impl CodeView {
     /// Shows blame beside the text, or stops showing it (`ToggleBlame`).
     pub fn toggle_blame(&mut self, cx: &mut Context<Self>) {
+        if self.outside().is_some() {
+            self.status = "a file outside the repository has no blame".into();
+            cx.notify();
+            return;
+        }
         self.blaming = !self.blaming;
         match self.blaming {
             true => self.refresh_blame(cx),
@@ -75,7 +80,7 @@ impl CodeView {
     /// Blames the shown text again, off the UI thread, when blame is shown and the text or
     /// file changed since it was last blamed.
     pub(super) fn refresh_blame(&mut self, cx: &mut Context<Self>) {
-        if !self.blaming || self.blame_running || self.scratch {
+        if !self.blaming || self.blame_running || self.scratch || self.outside().is_some() {
             return;
         }
         let path = self.shown.borrow().clone();

@@ -1481,8 +1481,8 @@ impl CodeView {
         if self.vim.visual.is_some() {
             return;
         }
-        if self.rev.is_some() {
-            self.status = "a revision's file is read-only".into();
+        if let Some(why) = self.read_only() {
+            self.status = why.into();
             cx.notify();
             return;
         }
@@ -1671,9 +1671,9 @@ impl CodeView {
         self.vim_sync(cx);
         let count = self.vim.count.take();
         let waiting = self.vim.operator.take();
-        if self.rev.is_some() && operator.edits() {
+        if let Some(why) = self.read_only().filter(|_| operator.edits()) {
             self.vim.visual = None;
-            self.status = "a revision's file is read-only".into();
+            self.status = why.into();
             cx.notify();
             return;
         }
@@ -1869,8 +1869,8 @@ impl CodeView {
     pub fn vim_toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vim.operator = None;
         let count = self.vim.count.take();
-        if self.rev.is_some() {
-            self.status = "a revision's file is read-only".into();
+        if let Some(why) = self.read_only() {
+            self.status = why.into();
             cx.notify();
             return;
         }
@@ -1990,9 +1990,9 @@ impl CodeView {
         self.vim_sync(cx);
         let count = self.vim.count.take().unwrap_or(1).max(1);
         let name = self.vim.register.take();
-        if self.rev.is_some() {
+        if let Some(why) = self.read_only() {
             self.vim.visual = None;
-            self.status = "a revision's file is read-only".into();
+            self.status = why.into();
             cx.notify();
             return;
         }
@@ -2978,10 +2978,10 @@ impl CodeView {
 
     /// Whether the view's file can be edited; else says it is read-only, in normal mode.
     fn vim_editable(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.rev.is_some() {
+        if let Some(why) = self.read_only() {
             self.vim.count = None;
             self.vim.visual = None;
-            self.status = "a revision's file is read-only".into();
+            self.status = why.into();
             cx.notify();
             return false;
         }
