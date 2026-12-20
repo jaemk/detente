@@ -254,8 +254,8 @@ impl Workspace {
         owner: Owner,
         cx: &mut Context<Self>,
     ) {
-        let reopen =
-            (self.tabs().find(|tab| tab.id == view)).and_then(|tab| Reopen::of(&tab.view, cx));
+        let reopen = (self.tabs().find(|tab| tab.id == view))
+            .and_then(|tab| crate::reopen::of(&tab.view, cx));
         self.activity.push(Activity {
             view,
             path,

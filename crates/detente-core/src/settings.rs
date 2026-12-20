@@ -168,6 +168,8 @@ pub struct Settings {
     /// Whether code views number lines by their distance from the cursor's line, which shows
     /// its own number (WORKSP-3).
     pub relative_line_numbers: bool,
+    /// Whether opening a repository shows again the tabs its window had (WORKSP-1).
+    pub restore_tabs: bool,
     /// The display server to connect to on Linux, read when the app starts.
     pub display: DisplayChoice,
     /// The app's socket (ARCH-6), an absolute path or one under `~/`; empty: the default
@@ -200,6 +202,7 @@ impl Default for Settings {
             notify: Notify::default(),
             vim: false,
             relative_line_numbers: false,
+            restore_tabs: true,
             display: DisplayChoice::Auto,
             socket: String::new(),
             github: GitHub::default(),

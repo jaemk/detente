@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use detente_core::command::{self, Answer, Direction, Layout, Lines, Owner, Style, ViewInfo};
 use detente_core::git::Repo;
-use detente_core::github::PullRequest;
+use detente_core::github::{PullRequest, Repository};
 use detente_core::navigate::Location;
 use gpui::assets::IconName;
 use gpui::component::Icon;
@@ -26,6 +26,8 @@ use crate::guard::Loss;
 use crate::issue::{IssueTab, ShownIssue};
 use crate::notify::{Subject, notify};
 use crate::questions::Asked;
+use crate::reopen::Reopen;
+use crate::restore::Waiting;
 use crate::tours::Touring;
 use crate::{
     AcceptFinding, CloseTab, DismissFinding, GoBack, GoForward, MessageAgent, MoveTabToNextPane,
@@ -105,12 +107,15 @@ pub enum View {
     Diff(Entity<DiffView>),
     Conflicts(Entity<ConflictView>),
     Issue(Entity<IssueTab>),
+    /// A tab kept from the last run and not read yet (WORKSP-1).
+    Waiting(Entity<Waiting>),
 }
 
 impl View {
     /// What takes the keyboard when the view is shown: the code view's editor, or the diff.
     pub fn focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
         match self {
+            View::Waiting(v) => v.read(cx).focus.clone(),
             View::Code(v) => v.read(cx).editor.focus_handle(cx),
             View::Diff(v) => v.focus_handle(cx),
             View::Conflicts(v) => v.read(cx).focus_handle(),
@@ -124,6 +129,7 @@ impl View {
             View::Diff(v) => v.read(cx).title(),
             View::Conflicts(v) => v.read(cx).title(),
             View::Issue(v) => v.read(cx).title.clone(),
+            View::Waiting(v) => v.read(cx).title.clone(),
         }
     }
 
@@ -132,7 +138,7 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).in_front.set(front),
             View::Diff(v) => v.read(cx).in_front.set(front),
-            View::Conflicts(_) | View::Issue(_) => {}
+            View::Conflicts(_) | View::Issue(_) | View::Waiting(_) => {}
         }
     }
 
@@ -149,7 +155,7 @@ impl View {
             View::Diff(v) => v.read(cx).has_unsent(cx),
             View::Conflicts(v) => v.read(cx).has_unwritten(),
             // What is written on an issue is kept when its tab closes.
-            View::Issue(_) => false,
+            View::Issue(_) | View::Waiting(_) => false,
         }
     }
 
@@ -185,6 +191,7 @@ impl View {
             View::Diff(v) => v.clone().into_any_element(),
             View::Conflicts(v) => v.clone().into_any_element(),
             View::Issue(v) => v.clone().into_any_element(),
+            View::Waiting(v) => v.clone().into_any_element(),
         }
     }
 }
@@ -203,7 +210,7 @@ pub struct Pane {
 }
 
 impl Pane {
-    fn new(id: u64, tabs: Vec<Tab>, active: usize) -> Self {
+    pub(crate) fn new(id: u64, tabs: Vec<Tab>, active: usize) -> Self {
         Pane {
             id,
             tabs,
@@ -386,6 +393,8 @@ pub struct Workspace {
     pub pending: Option<crate::follow::Pending>,
     /// The command palette, while open.
     pub palette: Option<crate::palette::Palette>,
+    /// The repository this window keeps its tabs for (WORKSP-1).
+    pub(crate) kept: Option<crate::restore::Kept>,
     /// The settings error the user dismissed: its bar shows again when the error changes.
     pub dismissed_settings_error: Option<String>,
     /// The keys that can follow the start of a sequence typed, while one is (`g`, `ctrl-w`).
@@ -490,6 +499,7 @@ impl Workspace {
             held: false,
             pending: None,
             palette: None,
+            kept: None,
             dismissed_settings_error: None,
             key_hint: None,
             pending_keys: None,
@@ -943,7 +953,7 @@ impl Workspace {
         out
     }
 
-    fn pane_mut(&mut self, id: u64) -> Option<&mut Pane> {
+    pub(crate) fn pane_mut(&mut self, id: u64) -> Option<&mut Pane> {
         fn walk(node: &mut Node, id: u64) -> Option<&mut Pane> {
             match node {
                 Node::Pane(pane) => (pane.id == id).then_some(pane),
@@ -1262,6 +1272,7 @@ impl Workspace {
         let code = match &tab.view {
             View::Code(code) => code,
             View::Issue(_) => return Err(format!("view {} shows an issue", tab.id)),
+            View::Waiting(_) => return Err(format!("view {} is not read yet", tab.id)),
             View::Conflicts(_) => {
                 return Err(format!(
                     "view {} shows conflicts; read them with get_conflicts",
@@ -1338,7 +1349,7 @@ impl Workspace {
                 let lines = match &tab.view {
                     View::Code(code) => code.read(cx).visible_lines(cx),
                     View::Diff(diff) => diff.read(cx).visible_lines(),
-                    View::Conflicts(_) | View::Issue(_) => None,
+                    View::Conflicts(_) | View::Issue(_) | View::Waiting(_) => None,
                 };
                 Some(command::Visible {
                     pane: pane.id,
@@ -1393,6 +1404,7 @@ impl Workspace {
             (_, None, None) => Err("scroll takes lines or a path".into()),
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
             (View::Issue(_), _, _) => Err(format!("view {view} shows an issue")),
+            (View::Waiting(_), _, _) => Err(format!("view {view} is not read yet; focus it first")),
             (View::Conflicts(_), _, _) => Err(format!(
                 "view {view} shows conflicts; go to one with resolve_conflict"
             )),
@@ -2273,10 +2285,20 @@ impl Workspace {
                     Some(read) => read,
                     None => crate::diff::Read::new(&repo, &base, rev.as_deref(), scope.as_deref())?,
                 };
+                let asked = Reopen::Diff {
+                    root: repo.root().to_path_buf(),
+                    scope: scope.clone(),
+                    base: base.clone(),
+                    rev: rev.clone(),
+                };
                 let view =
                     cx.new(|cx| DiffView::with_read(repo, scope, base, rev, read, window, cx));
                 self.follow_diff(&view, window, cx);
-                self.add_tab(target, View::Diff(view))?
+                let view = View::Diff(view);
+                match self.fill_waiting(pane, cx, |what| *what == asked, &view) {
+                    Some(filled) => filled,
+                    None => self.add_tab(target, view)?,
+                }
             }
         };
         self.activate(pane, index, window, cx);
@@ -2298,7 +2320,12 @@ impl Workspace {
     }
 
     /// Follows diff view `view`: what it asks for, and what the user does in it.
-    fn follow_diff(&self, view: &Entity<DiffView>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn follow_diff(
+        &self,
+        view: &Entity<DiffView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.observe(view, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(view, window, Self::open_file_of_diff)
             .detach();
@@ -2408,6 +2435,7 @@ impl Workspace {
                 crate::diff::keep_copy(&pull, &base, cx);
                 // The conversation opens on the description when there is one.
                 let described = !pull.body.trim().is_empty();
+                let (repository, number) = (pull.repository.clone(), pull.number);
                 let view = cx.new(|cx| {
                     let mut view = DiffView::with_read(repo, None, base, rev, read, window, cx);
                     view.set_pull(pull, window, cx);
@@ -2415,7 +2443,11 @@ impl Workspace {
                     view
                 });
                 self.follow_diff(&view, window, cx);
-                self.add_tab(target, View::Diff(view))?
+                let view = View::Diff(view);
+                match self.fill_waiting(pane, cx, is_pull(&repository, number), &view) {
+                    Some(filled) => filled,
+                    None => self.add_tab(target, view)?,
+                }
             }
         };
         self.activate(pane, index, window, cx);
@@ -2450,9 +2482,14 @@ impl Workspace {
             }
             None => {
                 let target = self.target_pane(None)?;
+                let (repository, number) = (pull.repository.clone(), pull.number);
                 let view = cx.new(|cx| DiffView::for_pull(repo, pull, base, window, cx));
                 self.follow_diff(&view, window, cx);
-                self.add_tab(target, View::Diff(view))?
+                let view = View::Diff(view);
+                match self.fill_waiting(None, cx, is_pull(&repository, number), &view) {
+                    Some(filled) => filled,
+                    None => self.add_tab(target, view)?,
+                }
             }
         };
         self.activate(pane, index, window, cx);
@@ -2949,6 +2986,7 @@ impl Workspace {
             return Err(match p.tabs[index].view {
                 // It is never modified.
                 View::Issue(_) => format!("view {view} shows an issue"),
+                View::Waiting(_) => format!("view {view} is not read yet"),
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
                 View::Conflicts(_) => {
@@ -2959,7 +2997,7 @@ impl Workspace {
             });
         }
         let was_shown = index == p.active;
-        let what = crate::reopen::Reopen::of(&p.tabs[index].view, cx);
+        let what = crate::reopen::of(&p.tabs[index].view, cx);
         p.tabs.remove(index);
         // Closing the shown tab goes back to the pane's tab used last, else to its neighbor.
         let used = was_shown
@@ -3031,9 +3069,36 @@ impl Workspace {
         }
     }
 
-    fn split_id(&mut self) -> u64 {
+    pub(crate) fn split_id(&mut self) -> u64 {
         self.next_split += 1;
         self.next_split - 1
+    }
+
+    pub(crate) fn take_pane_id(&mut self) -> u64 {
+        self.next_pane += 1;
+        self.next_pane - 1
+    }
+
+    pub(crate) fn take_view_id(&mut self) -> u64 {
+        self.next_view += 1;
+        self.next_view - 1
+    }
+
+    /// Puts `view` in the tab waiting to show what `matches`, if one is (in pane `pane`, when
+    /// given): its pane, index, and id.
+    fn fill_waiting(
+        &mut self,
+        pane: Option<u64>,
+        cx: &gpui::App,
+        matches: impl Fn(&Reopen) -> bool,
+        view: &View,
+    ) -> Option<(u64, usize, u64)> {
+        let (pane, index, id, _) = self.find_tab(pane, cx, |tab, cx| match tab {
+            View::Waiting(waiting) => matches(&waiting.read(cx).what),
+            _ => false,
+        })?;
+        self.pane_mut(pane)?.tabs[index].view = view.clone();
+        Some((pane, index, id))
     }
 
     /// Moves the focused pane's shown tab into a new pane beside it: to the right for
@@ -3699,6 +3764,15 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
         View::Diff(_) => IconName::GitCompare,
         View::Conflicts(_) => IconName::GitMerge,
         View::Issue(_) => IconName::CircleDot,
+        View::Waiting(waiting) => match &waiting.read(cx).what {
+            Reopen::Code { path, .. } => {
+                let name = path.file_name().map(|n| n.to_string_lossy());
+                crate::tree::file_icon(&name.unwrap_or_default())
+            }
+            Reopen::Diff { .. } => IconName::GitCompare,
+            Reopen::Pull { .. } => IconName::GitPullRequest,
+            Reopen::Issue { .. } => IconName::CircleDot,
+        },
     }
 }
 
@@ -3796,6 +3870,36 @@ impl Workspace {
     pub(crate) fn info(&self, tab: &Tab, cx: &gpui::App) -> ViewInfo {
         let agent = self.agent_views.contains(&tab.id);
         match &tab.view {
+            View::Waiting(waiting) => {
+                let (repo, path, rev, base) = match &waiting.read(cx).what {
+                    Reopen::Code {
+                        root, rev, path, ..
+                    } => (root, path.clone(), rev.clone(), None),
+                    Reopen::Diff {
+                        root,
+                        scope,
+                        base,
+                        rev,
+                    } => (
+                        root,
+                        scope.clone().unwrap_or_default(),
+                        rev.clone(),
+                        Some(base.clone()),
+                    ),
+                    Reopen::Pull { root, .. } => (root, Default::default(), None, None),
+                    Reopen::Issue { root, number } => {
+                        (root, format!("issue #{number}").into(), None, None)
+                    }
+                };
+                ViewInfo {
+                    view: tab.id,
+                    repo: repo.clone(),
+                    path,
+                    rev,
+                    base,
+                    agent,
+                }
+            }
             View::Code(view) => {
                 let view = view.read(cx);
                 ViewInfo {
@@ -4060,6 +4164,15 @@ fn label(view: &View, cx: &gpui::App) -> String {
         }
         View::Conflicts(view) => view.read(cx).label(),
         View::Issue(view) => crate::truncate(&view.read(cx).title, 40),
+        View::Waiting(view) => view.read(cx).title.clone(),
+    }
+}
+
+/// Whether what a tab waits to show is pull request `number` of `repository`.
+fn is_pull(repository: &Repository, number: u64) -> impl Fn(&Reopen) -> bool {
+    move |what| {
+        matches!(what, Reopen::Pull { repository: r, number: n, .. }
+            if r.same(repository) && *n == number)
     }
 }
 
@@ -4068,6 +4181,7 @@ impl Render for Workspace {
         // Views title the window with their own title as they change; the session's label
         // goes back in front.
         self.refresh_title(window, cx);
+        self.keep_tabs(cx);
         let theme = cx.theme();
         let (bg, fg, border, sidebar) = (
             theme.background,

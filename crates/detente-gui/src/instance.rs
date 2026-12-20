@@ -1435,6 +1435,16 @@ fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow,
     }
 }
 
+/// The open windows' workspaces.
+pub(crate) fn workspaces(cx: &App) -> Vec<Entity<Workspace>> {
+    let windows = cx.try_global::<Instance>().map(|i| i.windows.iter());
+    windows
+        .into_iter()
+        .flatten()
+        .map(|w| w.workspace.clone())
+        .collect()
+}
+
 /// Continues window ids from those of the app's last run, kept in `file`.
 pub fn continue_window_ids(file: std::path::PathBuf, cx: &mut App) {
     let last = detente_core::recent::load_window(&file);
@@ -1508,7 +1518,13 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
         let closes = (cx.default_global::<Instance>().closes.is_none()).then(|| {
             cx.on_window_closed(|cx, closed| {
                 let instance = cx.default_global::<Instance>();
+                let shown = (instance.windows.iter())
+                    .find(|w| w.handle.window_id() == closed)
+                    .map(|w| w.workspace.clone());
                 instance.windows.retain(|w| w.handle.window_id() != closed);
+                if let Some(workspace) = shown {
+                    workspace.read(cx).write_tabs_now(cx);
+                }
             })
         });
         let instance = cx.default_global::<Instance>();

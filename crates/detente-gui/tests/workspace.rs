@@ -3334,6 +3334,134 @@ fn a_repository_opens_on_its_changes_else_a_file(cx: &mut TestAppContext) {
     assert!(notice.unwrap().ends_with("has no files"));
 }
 
+/// Each pane of the window opened last: what its tabs show, and the shown one.
+fn panes_shown(cx: &mut TestAppContext) -> Vec<(Vec<String>, usize)> {
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let w = cx.global::<Instance>().windows.last().unwrap().clone();
+        let ws = w.workspace.read(cx);
+        ws.panes()
+            .iter()
+            .map(|pane| {
+                let tabs = pane.tabs.iter().map(|tab| {
+                    let kind = match &tab.view {
+                        View::Code(_) => "code",
+                        View::Diff(_) => "diff",
+                        View::Waiting(_) => "waiting",
+                        _ => "other",
+                    };
+                    let path = ws.views(cx).into_iter().find(|v| v.view == tab.id);
+                    format!("{kind} {}", path.unwrap().path.display())
+                });
+                (tabs.collect(), pane.active)
+            })
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn a_repository_opens_on_the_tabs_it_had(cx: &mut TestAppContext) {
+    let state = tempfile::tempdir().unwrap();
+    let kept = state.path().join("tabs");
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::restore::init_at(kept.clone(), cx);
+    });
+    let dir = repo();
+    let d = dir.path();
+    let repo = detente_core::git::Repo::discover(d).unwrap();
+    let saved = || detente_core::recent::load_tabs(&kept, repo.root());
+    let open_folder = |cx: &mut TestAppContext, file: Option<PathBuf>| {
+        let opening = cx.update(|cx| detente_gui::start::open_window(repo.clone(), file, cx));
+        cx.foreground_executor().block_test(opening).unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| cx.global::<Instance>().windows.last().unwrap().clone())
+    };
+    let close = |cx: &mut TestAppContext, window: &instance::WorkspaceWindow| {
+        window
+            .handle
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+    };
+
+    // A window opened on a file keeps nothing.
+    let window = open_folder(cx, Some("b.rs".into()));
+    close(cx, &window);
+    assert_eq!(saved(), None);
+
+    // One opened on the folder writes its tabs shortly after they change.
+    let window = open_folder(cx, None);
+    let id = window.workspace.read_with(cx, |ws, _| ws.id);
+    run(cx, Target::Window(id), open(d, "b.rs", None, None)).unwrap();
+    run(
+        cx,
+        Target::Window(id),
+        open(d, "a.rs", None, Some(lines(3, 3))),
+    )
+    .unwrap();
+    window
+        .handle
+        .update(cx, |_, w, cx| {
+            window.workspace.update(cx, |ws, cx| {
+                ws.split(Direction::Row, w, cx);
+            })
+        })
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    let had = panes_shown(cx);
+    assert_eq!(had[0].1, 1);
+    assert_eq!(had[0].0[1], "code b.rs");
+    assert_eq!(had[1], (vec!["code a.rs".to_owned()], 0));
+    assert!(saved().is_some());
+    close(cx, &window);
+
+    // Opening the folder again shows them: the diff behind is not read until it is shown.
+    let window = open_folder(cx, None);
+    let again = panes_shown(cx);
+    assert!(again[0].0[0].starts_with("waiting"), "{again:?}");
+    assert_eq!(
+        (&again[0].0[1], again[0].1, &again[1]),
+        (&had[0].0[1], 1, &had[1])
+    );
+    let (line, focused) = window.workspace.read_with(cx, |ws, cx| {
+        let code = ws.panes()[1].tabs[0].view.code().unwrap().read(cx);
+        (code.editor.read(cx).cursor_position().line, ws.focused)
+    });
+    let right = window.workspace.read_with(cx, |ws, _| ws.panes()[1].id);
+    assert_eq!((line, focused), (2, right));
+    window
+        .handle
+        .update(cx, |_, w, cx| {
+            window.workspace.update(cx, |ws, cx| {
+                let left = ws.panes()[0].id;
+                ws.activate(left, 0, w, cx);
+            })
+        })
+        .unwrap();
+    assert!(panes_shown(cx)[0].0[0].starts_with("diff"));
+    close(cx, &window);
+
+    // A file gone since is left out.
+    std::fs::remove_file(d.join("b.rs")).unwrap();
+    let window = open_folder(cx, None);
+    let left = panes_shown(cx);
+    assert_eq!(left[0].0.len(), 1, "{left:?}");
+    assert_eq!(left[1], had[1]);
+    close(cx, &window);
+
+    // Turned off, the folder opens as it did without them.
+    cx.update(|cx| {
+        let mut settings = detente_gui::settings::settings(cx);
+        settings.restore_tabs = false;
+        detente_gui::settings::set(settings, cx);
+    });
+    open_folder(cx, None);
+    assert_eq!(panes_shown(cx).len(), 1);
+}
+
 #[gpui::test]
 fn tabs_are_switched_with_keys(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);

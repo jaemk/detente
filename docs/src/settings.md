@@ -10,6 +10,7 @@ raise = true         # false: the agent's windows ask for attention instead of c
 follow_agent = true  # false: the agent's moves wait while you are using the window
 vim = false          # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's
+restore_tabs = true  # false: a repository opens on its changes, not the tabs it had
 display = "auto"     # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""          # the app's socket, e.g. "~/.detente/detente.sock"; "": the default place
 leader = "\\"         # the key <leader> stands for in [keys], e.g. "space"
