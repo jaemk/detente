@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `Repo::apply_patch` and `Repo::revert_patch` take the files to apply, `None` for all. `proposals::Proposing::files` is the files chosen, with the patch's in `paths`.
 - Continue in the conflict view shows the commit's message to edit first; Continue again, or `secondary-enter`, commits with it. An agent's continue is unchanged. `ConflictView::continue_with_message` and `ConflictView::message` are the view's; `Repo::operation_message` and `Repo::set_operation_message` read and replace the message git prepared.
 - Marking a file resolved goes to the next open conflict. Skip, Abort, overwriting an edited file, and saving a conflict marker ask with Confirm and Not yet buttons in the conflict view's toolbar. `ConflictView::not_yet` drops the question.
 - Committing a suggestion reads the pull request again, and the conversation panel has Commit suggestion too. `DiffView::commit_suggestion` takes the window.
@@ -21,6 +22,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A proposed patch of several files has a checkbox for each, and Accept applies the ticked ones. Reject asks for a note first. The outcome carries them as `files` and `note`. `Workspace::choose_patch_file` and `Workspace::reject_proposal` are new.
 - Findings sent to the agent to fix are marked sent and unticked (`FindingState.sent`). Findings can be removed, one or all dismissed, and agents have `remove_findings` (`Command::RemoveFindings`). `Workspace::remove_findings` is new.
 - A tour's step number opens the list of its steps with what was made of each, and every step has End tour.
 - Messages the agent has not read are listed in the side panel, with Edit and Remove, and `<` and `>` step between several open questions or pending patches. `Workspace::remove_message`, `Workspace::edit_message`, `Workspace::step_question`, `Workspace::shown_proposal`, `Workspace::step_proposal`, and `diff::DiffView::forget_agent_note` are new.

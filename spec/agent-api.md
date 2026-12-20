@@ -182,7 +182,8 @@ command and MCP tool `review_findings` do the same and return the findings being
 ## AGENT-7 Proposed patches
 
 `propose_patch` shows a unified diff as a diff view without applying it. The user accepts,
-rejects, or edits it; an accepted patch is applied with `git apply`. Waiting works as in
+rejects, or edits it; an accepted patch is applied with `git apply`, or only the files of it the
+user chose. Waiting works as in
 AGENT-4; the result is the outcome and the patch as applied.
 
 Built: the commands `propose_patch`, `get_proposal`, and `cancel_proposal`, and the MCP tools
@@ -191,7 +192,11 @@ checked with `git apply --check` and diffed from the work tree before it to afte
 written through a temporary index, so nothing changes) in a tab named after the patch's title.
 The side panel shows one pending patch, the oldest at first, with buttons stepping to the others
 when several are pending: its title, how many files it changes, and Accept,
-Reject, and Show; Accept applies it, and if that fails it stays pending with the error. Checking,
+Reject, and Show; Accept applies it, and if that fails it stays pending with the error. A patch of several files
+lists them with checkboxes, all ticked; Accept applies the ticked ones
+(`git apply --include`), is disabled with none, and the result names them in `files` when not
+all. Reject opens a box for a note; Enter, or Reject again, rejects with what it holds, which
+may be nothing, and the result carries it as `note`. Checking,
 reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
 that would decide a patch being applied is refused. The
 result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
@@ -202,7 +207,7 @@ error when it fails), shows it in the diff view, and from then on the result car
 `edited`, which Accept applies. A question's options can show patches too (AGENT-4).
 
 The patch accepted last stays in the panel, with Undo and a button dismissing it, until the next
-is accepted. Undo applies it in reverse (`git apply --reverse`), changing nothing when that does
+is accepted. Undo applies it, the same files of it, in reverse (`git apply --reverse`), changing nothing when that does
 not apply, and then queues a message for the agent (AGENT-9) saying it was taken back; the
 proposal's status stays `accepted`.
 

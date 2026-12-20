@@ -140,7 +140,8 @@ The pending result repeats this in its `next` field.
   result has the user's reaction to each step. The user can end a tour early: `step` is the one
   shown when it ended, and a step without a reaction may not have been seen.
 - `propose_patch`: a unified diff against the work tree, as `git diff` prints it. The user
-  accepts (detente applies it), edits, or rejects it. Do not apply it yourself as well. They
+  accepts (detente applies it), edits, or rejects it. Do not apply it yourself as well. `files`
+  in the result means they applied only those, and `note` says why they rejected it. They
   can take an accepted one back; a `get_messages` note then says its changes are gone.
 
 ## Findings and pull request reviews

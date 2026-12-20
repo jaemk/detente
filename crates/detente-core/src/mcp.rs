@@ -1906,7 +1906,7 @@ pub fn tools() -> Value {
         {
             "name": "propose_patch",
             "title": "Propose a patch",
-            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited). Fails when the patch does not apply to the work tree.",
+            "description": "Show a unified diff (as git diff prints it, against the work tree) to the user as a diff view without applying it, with Accept and Reject in the window's side panel. Accepting applies it with git apply. Returns at once with status pending, the proposal id, and `wait`: a shell command that exits when the user accepts or rejects it, printing the result as JSON. Run `wait` as a background shell command, never in the foreground and without polling, so the user can keep talking to you and you are told when they are done; if they answer in the chat instead, call cancel_patch. With timeout_seconds the call itself waits that long first, which blocks the chat. Statuses: accepted, rejected, cancelled, pending; error says why applying it failed (the user may try again); edited is the patch as the user edited it before deciding, when they did (an accepted patch was applied as edited); files lists the files of an accepted patch the user chose to apply, when not all of them (the others were not changed); note is what they said rejecting it. Fails when the patch does not apply to the work tree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2203,6 +2203,8 @@ mod tests {
                         },
                         error: None,
                         edited: None,
+                        note: None,
+                        files: None,
                     })
                 }
                 (_, Command::CancelProposal { proposal }) => Ok(Outcome::Proposal {
@@ -2210,6 +2212,8 @@ mod tests {
                     status: command::ProposalStatus::Cancelled,
                     error: None,
                     edited: None,
+                    note: None,
+                    files: None,
                 }),
                 (target, Command::Tour { .. } | Command::TourFindings) => {
                     Ok(Outcome::TourStarted {
