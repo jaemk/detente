@@ -9,6 +9,7 @@ use detente_core::git::Repo;
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity, Global, Window};
 
 use crate::activity::Did;
+use crate::notify::{Subject, notify};
 use crate::workspace::{Link, Workspace};
 
 /// A workspace window.
@@ -781,36 +782,46 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
         Command::Ask { question } => {
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
-            let question = target
+            let text = first_line(&question.text);
+            let (question, in_front) = target
                 .handle
                 .update(cx, |_, window, cx| {
+                    let in_front = window.is_window_active();
                     bring_forward(window, cx);
-                    workspace.update(cx, |ws, cx| {
+                    let asked = workspace.update(cx, |ws, cx| {
                         ws.moving(window, cx, |ws, window, cx| ws.ask(question, window, cx))
-                    })
+                    });
+                    asked.map(|asked| (asked, in_front))
                 })
                 .map_err(|e| e.to_string())??;
+            let id = target.workspace.read(cx).id;
+            agent_asks(in_front, id, Subject::Question(question), &text, cx);
             Ok(Outcome::Asked {
-                window: target.workspace.read(cx).id,
+                window: id,
                 question,
             })
         }
         Command::Tour { steps } => {
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
-            let tour = target
+            let text = steps
+                .first()
+                .map(|s| first_line(&s.note))
+                .unwrap_or_default();
+            let (tour, in_front) = target
                 .handle
                 .update(cx, |_, window, cx| {
+                    let in_front = window.is_window_active();
                     bring_forward(window, cx);
-                    workspace.update(cx, |ws, cx| {
+                    let started = workspace.update(cx, |ws, cx| {
                         ws.moving(window, cx, |ws, window, cx| ws.tour(steps, window, cx))
-                    })
+                    });
+                    started.map(|tour| (tour, in_front))
                 })
                 .map_err(|e| e.to_string())??;
-            Ok(Outcome::TourStarted {
-                window: target.workspace.read(cx).id,
-                tour,
-            })
+            let id = target.workspace.read(cx).id;
+            agent_asks(in_front, id, Subject::Tour(tour), &text, cx);
+            Ok(Outcome::TourStarted { window: id, tour })
         }
         Command::TourFindings => {
             let target = window(request.target, false, cx)?;
@@ -1084,19 +1095,24 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             };
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
-            let (proposal, view) = target
+            let text = first_line(title.as_deref().unwrap_or("a patch to accept or reject"));
+            let ((proposal, view), in_front) = target
                 .handle
                 .update(cx, |_, window, cx| {
+                    let in_front = window.is_window_active();
                     bring_forward(window, cx);
-                    workspace.update(cx, |ws, cx| {
+                    let proposed = workspace.update(cx, |ws, cx| {
                         ws.moving(window, cx, |ws, window, cx| {
                             ws.propose(repo, patch, title, *patched, window, cx)
                         })
-                    })
+                    });
+                    proposed.map(|proposed| (proposed, in_front))
                 })
                 .map_err(|e| e.to_string())??;
+            let id = target.workspace.read(cx).id;
+            agent_asks(in_front, id, Subject::Patch(proposal), &text, cx);
             Ok(Outcome::Proposed {
-                window: target.workspace.read(cx).id,
+                window: id,
                 proposal,
                 view,
             })
@@ -1190,6 +1206,23 @@ fn named_windows(name: &str, cx: &App) -> Vec<WorkspaceWindow> {
         })
         .cloned()
         .collect()
+}
+
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or_default().to_string()
+}
+
+/// Notifies that the agent put `subject` in window `window`, which was `in_front` before it
+/// was asked to come forward.
+fn agent_asks(in_front: bool, window: u64, subject: Subject, text: &str, cx: &mut App) {
+    notify(
+        in_front,
+        window,
+        subject,
+        "detente: the agent asks",
+        text,
+        cx,
+    );
 }
 
 /// Brings `window` to the foreground and returns true, or, when the settings turn raising off,

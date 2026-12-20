@@ -113,6 +113,11 @@ unless the diff is limited to some commits, a reply or new comment box is open, 
 being sent, when the header says it changed and it is read once that ends, or on Refresh
 (`DiffView::polled`).
 
+In the background, while the checks of the pull request in front run and `notify.checks` is on,
+it is asked every fifth of those times. Checks seen to pass or fail send a notification
+(WORKSP-7); the pull request is not read again until its window is active, or the notification is
+clicked (`crates/detente-gui/tests/pulls.rs`).
+
 The header's Actions opens a row under it with what the pull request's state allows: Squash
 and merge, Merge commit, and Rebase and merge for an open one that is not a draft, those its
 repository allows (`PullRequest::merge_methods`), the one the user merged by last first, each

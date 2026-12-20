@@ -12,9 +12,10 @@ use detente_core::github::{
     ReviewEvent, ReviewThread, Reviewer, Side, TimelineItem, Viewed,
 };
 use detente_core::resolution::{Choice, State};
+use detente_core::settings::Settings;
 use detente_gui::diff::{GitHub, Item, PeopleChange, PullAction, new_thread};
 use detente_gui::instance::Instance;
-use gpui::{Focusable, TestAppContext, VisualTestContext};
+use gpui::{Focusable, SystemNotificationResponse, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -2110,6 +2111,103 @@ fn agents_read_reply_to_and_resolve_threads(cx: &mut TestAppContext) {
             "resolve #12 a.rs:1"
         ]
     );
+}
+
+#[gpui::test]
+fn checks_that_finish_in_the_background_are_notified(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // How many times the pull request's status was asked. Anything else is offline, so a read
+    // of the whole pull request shows as a failed refresh.
+    let asked = Arc::new(Mutex::new(0));
+    let counted = asked.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let counted = counted.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if !query.contains("updatedAt state mergeable") {
+                    return Err("offline".into());
+                }
+                *counted.lock().unwrap() += 1;
+                Ok(
+                    json!({"data": {"node": {"updatedAt": "T1", "commits": {"nodes": [
+                        {"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}
+                    ]}}}}),
+                )
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.checks_state = Some("pending".into());
+    pull.updated_at = Some("T1".into());
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let id = vcx.update(|_, cx| w.workspace.read(cx).id);
+    vcx.deactivate_window();
+    // Each tick of the loop that checks for changes.
+    let ticks = |vcx: &mut VisualTestContext, ticks: u32| {
+        for _ in 0..ticks {
+            (vcx.executor()).advance_clock(std::time::Duration::from_secs(60));
+            vcx.run_until_parked();
+        }
+    };
+
+    ticks(vcx, 4);
+    assert_eq!(*asked.lock().unwrap(), 0, "not asked at the rate in front");
+    ticks(vcx, 1);
+    assert_eq!(*asked.lock().unwrap(), 1);
+    let shown = vcx.cx.shown_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].tag, format!("window-{id}/pull-12"));
+    assert_eq!(shown[0].title, "detente: checks passed");
+    assert_eq!(shown[0].body, "#12 Fix");
+    vcx.update(|_, cx| {
+        let d = diff.read(cx);
+        assert_eq!(d.pr.sync_error, None, "not read in the background");
+        assert_eq!(d.pr.updated_seen.as_deref(), Some("T1"));
+    });
+    // Once said, it is not asked about again in the background.
+    ticks(vcx, 10);
+    assert_eq!(*asked.lock().unwrap(), 1);
+    assert_eq!(vcx.cx.shown_system_notifications().len(), 1);
+
+    // Clicking it activates the window and reads the pull request.
+    vcx.cx
+        .simulate_system_notification_response(SystemNotificationResponse {
+            tag: shown[0].tag.clone(),
+            action_id: None,
+        });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        assert!(window.is_window_active());
+        let error = diff.read(cx).pr.sync_error.clone().unwrap_or_default();
+        assert!(error.starts_with("could not refresh"), "{error}");
+    });
+
+    // Turned off, the background asks nothing.
+    vcx.update(|_, cx| {
+        let settings = Settings::parse("[notify]\nchecks = false").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    let before = *asked.lock().unwrap();
+    vcx.deactivate_window();
+    ticks(vcx, 10);
+    assert_eq!(*asked.lock().unwrap(), before);
 }
 
 #[gpui::test]

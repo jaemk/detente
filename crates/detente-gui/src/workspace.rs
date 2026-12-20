@@ -20,10 +20,11 @@ use gpui::{
 
 use crate::code::CodeView;
 use crate::conflicts::ConflictView;
-use crate::diff::DiffView;
+use crate::diff::{ChecksFinished, DiffView};
 use crate::findings::Found;
 use crate::guard::Loss;
 use crate::issue::{IssueTab, ShownIssue};
+use crate::notify::{Subject, notify};
 use crate::questions::Asked;
 use crate::tours::Touring;
 use crate::{
@@ -1532,6 +1533,54 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Notifies that the checks of `diff`'s pull request finished.
+    fn notify_checks(
+        &mut self,
+        _: &Entity<DiffView>,
+        done: &ChecksFinished,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = match done.passed {
+            true => "detente: checks passed",
+            false => "detente: checks failed",
+        };
+        let body = format!("#{} {}", done.number, done.title);
+        let subject = Subject::Pull(done.number);
+        let active = window.is_window_active();
+        notify(active, self.id, subject, title, &body, cx);
+    }
+
+    /// Shows what a clicked notification is about. A pull request whose checks finished is read.
+    pub(crate) fn show_notified(
+        &mut self,
+        subject: Subject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side = match subject {
+            Subject::Question(_) => SideTab::Question,
+            Subject::Tour(_) => SideTab::Tour,
+            Subject::Patch(_) => SideTab::Patch,
+            Subject::Pull(number) => {
+                let shows = |view: &View, cx: &gpui::App| {
+                    let pull = view.diff().and_then(|v| v.read(cx).pull.as_ref());
+                    pull.is_some_and(|p| p.number == number)
+                };
+                if let Some((pane, index, _, view)) = self.find_tab(None, cx, shows) {
+                    self.activate(pane, index, window, cx);
+                    if let Some(diff) = view.diff() {
+                        diff.update(cx, |diff, cx| diff.read_finished_checks(window, cx));
+                    }
+                }
+                return;
+            }
+        };
+        self.side_hidden = false;
+        self.side_shown = true;
+        self.show_side_tab(side, cx);
+    }
+
     /// Lists what the user did in diff view `diff` in the activity list (WORKSP-10).
     fn record_user_did(
         &mut self,
@@ -2252,6 +2301,7 @@ impl Workspace {
             .detach();
         cx.subscribe_in(view, window, Self::record_user_did)
             .detach();
+        cx.subscribe_in(view, window, Self::notify_checks).detach();
         cx.subscribe_in(view, window, Self::queue_for_agent)
             .detach();
         cx.subscribe_in(view, window, Self::show_pull_conflicts)

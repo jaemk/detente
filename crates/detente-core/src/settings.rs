@@ -131,6 +131,25 @@ pub struct DiffSettings {
     pub side_by_side: bool,
 }
 
+/// Desktop notifications, sent when the window they are about is not active (WORKSP-7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notify {
+    /// A question, tour, or patch from the agent.
+    pub agent: bool,
+    /// The checks of the pull request in front finished.
+    pub checks: bool,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Notify {
+            agent: true,
+            checks: true,
+        }
+    }
+}
+
 /// The settings. A key missing from the file has its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -142,6 +161,8 @@ pub struct Settings {
     /// Whether an agent's moves take effect while the user is using the window (WORKSP-7).
     /// When not, they wait for the user to go to them.
     pub follow_agent: bool,
+    /// Desktop notifications.
+    pub notify: Notify,
     /// Whether code views are modal, with vim's keys (WORKSP-12).
     pub vim: bool,
     /// Whether code views number lines by their distance from the cursor's line, which shows
@@ -176,6 +197,7 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             raise: true,
             follow_agent: true,
+            notify: Notify::default(),
             vim: false,
             relative_line_numbers: false,
             display: DisplayChoice::Auto,
@@ -842,6 +864,9 @@ mod tests {
                 .unwrap()
                 .follow_agent
         );
+        assert!(settings.notify.agent && settings.notify.checks);
+        let notify = Settings::parse("[notify]\nchecks = false").unwrap().notify;
+        assert!(notify.agent && !notify.checks);
         assert!(!settings.relative_line_numbers);
         assert!(
             Settings::parse("relative_line_numbers = true")

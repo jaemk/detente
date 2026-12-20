@@ -19,6 +19,10 @@
 # code_family = ""     # the code's font; "": the system's monospace font
 # code_size = 13
 
+[notify]               # desktop notifications about a window that is not active
+# agent = true         # a question, tour, or patch from the agent
+# checks = true        # the checks of the pull request in front finished
+
 [diff]
 # side_by_side = false  # true: diffs open with the old and new versions side by side
 

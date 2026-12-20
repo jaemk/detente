@@ -20,6 +20,10 @@ size = 13
 code_family = ""     # the code's font; "": the system's monospace font
 code_size = 13
 
+[notify]             # desktop notifications about a window that is not active
+agent = true         # a question, tour, or patch from the agent
+checks = true        # the checks of the pull request in front finished
+
 [diff]
 side_by_side = false # true: diffs open with the old and new versions side by side
 
@@ -123,6 +127,12 @@ Showing a work tree file starts its language's server (see [Code and diff views]
 
 - `raise = false`: an agent's `raise` marks the window as wanting attention (the urgency hint or dock bounce) without taking focus.
 - `follow_agent = false`: while a key or button was pressed in the window in the last 5 seconds, the agent's opens, focus changes, and scrolls are held. A bar at the top says where it moved. `alt-g` goes there.
+
+## Notifications
+
+A window that is not active sends a desktop notification when the agent asks a question, starts a tour, or proposes a patch in it, and when the checks of the pull request in front pass or fail. Clicking one activates the window and shows what it is about. `[notify]` turns either kind off.
+
+While checks run, a window in the background asks GitHub about them every 5 minutes, and reads the pull request again once it is active. On Linux notifications go through the desktop's notification service. On macOS they need the app to run from an app bundle.
 
 ## Line numbers
 
