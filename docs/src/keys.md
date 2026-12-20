@@ -271,6 +271,11 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `z z` | `vim::ScrollCursorCenter` | Scroll the cursor's line to the middle of the view (`zz`). |
 | `z t` | `vim::ScrollCursorTop` | Scroll the cursor's line to the top of the view (`zt`). |
 | `z b` | `vim::ScrollCursorBottom` | Scroll the cursor's line to the bottom of the view (`zb`). |
+| `z c` | `vim::CloseFold` | Close the fold around the cursor (`zc`). |
+| `z o` | `vim::OpenFold` | Open the fold at the cursor (`zo`). |
+| `z a` | `vim::ToggleFold` | Open or close the fold around the cursor (`za`). |
+| `z shift-m` | `vim::CloseAllFolds` | Close every fold (`zM`). |
+| `z shift-r` | `vim::OpenAllFolds` | Open every fold (`zR`). |
 | `0` | `vim::LineStart` | Move to the line's start, or add a 0 to the count (`0`). |
 | `^` | `vim::FirstNonBlank` | Move to the line's first character that is not blank (`^`). |
 | `$` | `vim::LineEnd` | Move to the line's end (`$`). |

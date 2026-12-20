@@ -24,6 +24,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Vim mode folds with `zc`, `zo`, `za`, `zM`, and `zR`, and a motion, search, or jump into a closed fold opens it. `CodeView::vim_fold`, `vim::Fold`, and `CloseFold`, `OpenFold`, `ToggleFold`, `CloseAllFolds`, and `OpenAllFolds` are new.
 - Vim mode fills the last search's matches until `:noh`, and `:s`'s pattern becomes the last search. `CodeView::vim_matches` is new.
 - Go to Implementation (`ctrl-f12`), Go to Type Definition, and Show Callers list what the language server finds, and agents have `implementations`, `type_definition`, and `callers`. `Client::implementations`, `type_definitions`, and `callers`, `SymbolAsk::Implementations`, `TypeDefinition`, and `Callers`, `lsp::Ask`, `lsp::ask_server`, `CodeView::find`, `DiffView::find`, and the three actions are new; `OpenDefinition::references` is replaced by `ask`.
 - `[lsp.settings.NAME]` configures a language's server, `lsp.dont_ask` and Don't Ask Again stop offering a server, and Cancel ends a running install. `Lsp::settings`, `Lsp::dont_ask`, `Choice::DontAsk`, `lsp::cancel_install`, and `fake::configured` are new; `lsp::Starter`, `Client::spawn`, and `Client::connect` take the settings.

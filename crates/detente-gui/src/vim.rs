@@ -324,6 +324,16 @@ actions!(
         ScrollCursorTop,
         /// Scroll the cursor's line to the bottom of the view (`zb`).
         ScrollCursorBottom,
+        /// Close the fold around the cursor (`zc`).
+        CloseFold,
+        /// Open the fold at the cursor (`zo`).
+        OpenFold,
+        /// Open or close the fold around the cursor (`za`).
+        ToggleFold,
+        /// Close every fold (`zM`).
+        CloseAllFolds,
+        /// Open every fold (`zR`).
+        OpenAllFolds,
         /// Select the last visual selection again (`gv`).
         ReselectVisual,
         /// The paragraph's lines (`ip`).
@@ -392,6 +402,11 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("z z", ScrollCursorCenter, normal),
         KeyBinding::new("z t", ScrollCursorTop, normal),
         KeyBinding::new("z b", ScrollCursorBottom, normal),
+        KeyBinding::new("z c", CloseFold, normal),
+        KeyBinding::new("z o", OpenFold, normal),
+        KeyBinding::new("z a", ToggleFold, normal),
+        KeyBinding::new("z shift-m", CloseAllFolds, normal),
+        KeyBinding::new("z shift-r", OpenAllFolds, normal),
         KeyBinding::new("g v", ReselectVisual, Some(PLAIN_NORMAL)),
         KeyBinding::new("0", LineStart, normal),
         KeyBinding::new("^", FirstNonBlank, normal),
@@ -651,6 +666,16 @@ pub(crate) struct Matched {
     pub search: (String, bool),
     /// The rows searched, in a large file.
     pub rows: Option<std::ops::Range<usize>>,
+}
+
+/// What a fold key does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    Close,
+    Open,
+    Toggle,
+    CloseAll,
+    OpenAll,
 }
 
 /// Marks by [`CodeView::mark_key`].
@@ -1377,6 +1402,60 @@ impl CodeView {
         self.vim_move(motion, window, cx);
     }
 
+    /// Closes or opens folds (`zc zo za zM zR`): the innermost around the cursor, or all of
+    /// them. Closing leaves the cursor on the line left showing.
+    pub fn vim_fold(&mut self, fold: Fold, window: &mut Window, cx: &mut Context<Self>) {
+        self.vim.count = None;
+        self.vim.operator = None;
+        let editor = self.editor.read(cx);
+        let line = editor.cursor_position().line as usize;
+        // By first line, so the outermost first.
+        let mut around: Vec<usize> = (editor.fold_candidates().iter())
+            .filter(|c| c.start_line <= line && line < c.end_line)
+            .map(|c| c.start_line)
+            .collect();
+        around.sort_unstable();
+        let start = match fold {
+            Fold::CloseAll => around.first(),
+            _ => around.last(),
+        }
+        .copied();
+        if start.is_none() && !matches!(fold, Fold::CloseAll | Fold::OpenAll) {
+            self.status = "no fold here".into();
+            cx.notify();
+            return;
+        }
+        let closed = self.editor.update(cx, |state, cx| match (fold, start) {
+            (Fold::CloseAll, _) => {
+                state.fold_all(cx);
+                true
+            }
+            (Fold::OpenAll, _) => {
+                state.unfold_all(cx);
+                false
+            }
+            (Fold::Close, Some(start)) => state.set_folded(start, true, cx),
+            (Fold::Open, Some(start)) => {
+                state.set_folded(start, false, cx);
+                false
+            }
+            // Opening what hides the line after the first says it was closed.
+            (Fold::Toggle, Some(start)) => {
+                !state.unfold_at(Position::new(start as u32 + 1, 0), cx)
+                    && state.set_folded(start, true, cx)
+            }
+            _ => false,
+        });
+        if let Some(start) = start.filter(|start| closed && *start != line) {
+            let (text, _) = self.vim_at(cx);
+            let before: usize = text.split_inclusive('\n').take(start).map(str::len).sum();
+            let indent =
+                text[before..].len() - text[before..].trim_start_matches([' ', '\t']).len();
+            self.vim_go(&text, before + indent, window, cx);
+        }
+        cx.notify();
+    }
+
     /// Puts the cursor at byte `to` of `text`, the editor's.
     fn vim_go(&mut self, text: &str, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         let before = &text[..to.min(text.len())];
@@ -1385,6 +1464,8 @@ impl CodeView {
         // The editor's columns are in characters.
         let character = before[start..].chars().count();
         let at = Position::new(line as u32, character as u32);
+        // A motion or search landing in a closed fold opens it.
+        self.editor.update(cx, |state, cx| state.unfold_at(at, cx));
         if let Some(visual) = self.vim.visual.as_mut().filter(|v| v.block) {
             visual.head = to;
             self.vim.last_visual = Some(*visual);
@@ -3555,6 +3636,21 @@ pub(crate) fn handlers(element: gpui::Div, cx: &mut Context<CodeView>) -> gpui::
         }))
         .on_action(cx.listener(|this, _: &ScrollCursorBottom, _, cx| {
             this.vim_scroll_cursor(std::cmp::Ordering::Greater, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseFold, window, cx| {
+            this.vim_fold(Fold::Close, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OpenFold, window, cx| {
+            this.vim_fold(Fold::Open, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ToggleFold, window, cx| {
+            this.vim_fold(Fold::Toggle, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseAllFolds, window, cx| {
+            this.vim_fold(Fold::CloseAll, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OpenAllFolds, window, cx| {
+            this.vim_fold(Fold::OpenAll, window, cx);
         }))
         .on_action(cx.listener(|this, _: &ExCommand, window, cx| {
             this.vim_ex_start(window, cx);
