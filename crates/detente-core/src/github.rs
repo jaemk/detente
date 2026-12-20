@@ -886,6 +886,20 @@ pub fn delete_token() -> Result<bool, String> {
 /// Sends a GraphQL request body and returns the response body.
 pub type Transport = dyn FnMut(Value) -> Result<Value, String> + Send;
 
+/// A request to GitHub's REST API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestMethod {
+    Get,
+    /// With a JSON body, or none.
+    Post(Option<Value>),
+}
+
+/// Sends a REST request to a path of the API (`/repos/...`) and returns the body answered.
+pub type RestTransport = dyn FnMut(RestMethod, &str) -> Result<Vec<u8>, String> + Send;
+
+/// The most a REST answer is read, in bytes: a job's log can be long.
+const REST_LIMIT: u64 = 20 << 20;
+
 /// The transport to `api.github.com` authenticated with `token`.
 pub fn http(token: String) -> Box<Transport> {
     let agent = agent();
@@ -963,47 +977,113 @@ fn send(agent: &ureq::Agent, token: &str, body: &Value) -> Result<Value, Refused
         .send_json(body)
         .map_err(|e| failed(format!("could not reach GitHub: {e}")))?;
     let status = response.status();
-    let header = |name: &str| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-    };
-    let (retry_after, remaining, reset) = (
-        header("retry-after"),
-        header("x-ratelimit-remaining"),
-        header("x-ratelimit-reset"),
-    );
+    let limits = Limits::of(response.headers());
     let mut value: Value = response
         .body_mut()
         .read_json()
         .map_err(|e| failed(format!("GitHub answered {status} with no JSON: {e}")))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    if status.is_success() {
-        // A spent GraphQL limit is an error in a 200 answer.
-        note_rate_limit(
-            &mut value,
-            rate_limit_wait(429, retry_after, remaining, reset, now),
-        );
-    }
     if !status.is_success() {
         let message = value["message"].as_str().unwrap_or("no message");
-        let mut said = format!("GitHub answered {status}: {message}");
-        let wait = rate_limit_wait(status.as_u16(), retry_after, remaining, reset, now);
-        let refused = status.as_u16() == 401 || status.as_u16() == 403 && wait.is_none();
-        if let Some(wait) = wait {
-            said.push_str(&format!("; rate limited, try again in {}", minutes(wait)));
-        }
-        return Err(Refused {
-            message: said,
-            unauthorized: status.as_u16() == 401,
-            refused,
-        });
+        return Err(limits.refusal(status.as_u16(), format!("{status}: {message}")));
     }
+    // A spent GraphQL limit is an error in a 200 answer.
+    note_rate_limit(&mut value, limits.wait(429));
     Ok(value)
+}
+
+/// What a response's headers say of the rate limit.
+struct Limits {
+    retry_after: Option<u64>,
+    remaining: Option<u64>,
+    reset: Option<u64>,
+}
+
+impl Limits {
+    fn of(headers: &ureq::http::HeaderMap) -> Limits {
+        let header = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
+        Limits {
+            retry_after: header("retry-after"),
+            remaining: header("x-ratelimit-remaining"),
+            reset: header("x-ratelimit-reset"),
+        }
+    }
+
+    /// [`rate_limit_wait`] of a response with `status`, from now.
+    fn wait(&self, status: u16) -> Option<u64> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        rate_limit_wait(status, self.retry_after, self.remaining, self.reset, now)
+    }
+
+    /// The refusal of a response with `status`, which `answered` describes.
+    fn refusal(&self, status: u16, answered: String) -> Refused {
+        let mut message = format!("GitHub answered {answered}");
+        let wait = self.wait(status);
+        if let Some(wait) = wait {
+            message.push_str(&format!("; rate limited, try again in {}", minutes(wait)));
+        }
+        Refused {
+            message,
+            unauthorized: status == 401,
+            refused: status == 401 || status == 403 && wait.is_none(),
+        }
+    }
+}
+
+/// `request` with the headers of a REST request authenticated with `token`.
+fn rest_headers<B>(request: ureq::RequestBuilder<B>, token: &str) -> ureq::RequestBuilder<B> {
+    request
+        .header("Authorization", &format!("bearer {token}"))
+        .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+}
+
+/// A REST request. A redirect is followed without the token: a job's log is on another host.
+fn send_rest(
+    agent: &ureq::Agent,
+    token: &str,
+    method: &RestMethod,
+    path: &str,
+) -> Result<Vec<u8>, Refused> {
+    let failed = |message: String| Refused {
+        message,
+        unauthorized: false,
+        refused: false,
+    };
+    let url = format!("https://api.github.com{path}");
+    let sent = match method {
+        RestMethod::Get => rest_headers(agent.get(&url), token).call(),
+        RestMethod::Post(body) => {
+            let request = rest_headers(agent.post(&url), token);
+            match body {
+                Some(body) => request.send_json(body),
+                None => request.send_empty(),
+            }
+        }
+    };
+    let mut response = sent.map_err(|e| failed(format!("could not reach GitHub: {e}")))?;
+    let status = response.status();
+    let limits = Limits::of(response.headers());
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(REST_LIMIT)
+        .read_to_vec()
+        .map_err(|e| failed(format!("GitHub's answer ({status}) was not read: {e}")));
+    if !status.is_success() {
+        let value: Option<Value> = (body.ok()).and_then(|b| serde_json::from_slice(&b).ok());
+        let message = (value.as_ref()).and_then(|v| v["message"].as_str());
+        let message = message.unwrap_or("no message");
+        return Err(limits.refusal(status.as_u16(), format!("{status}: {message}")));
+    }
+    body
 }
 
 /// How many seconds to wait when a response with `status` and these headers says the rate
@@ -1083,22 +1163,31 @@ impl Connection {
     /// A client sending over this connection.
     pub fn client(self: &std::sync::Arc<Self>) -> Result<Client, String> {
         let token = self.token()?;
-        let connection = self.clone();
-        Ok(Client::new(Box::new(move |body| {
-            send(&connection.agent, &token, &body).map_err(|refused| {
-                if refused.unauthorized {
-                    // Read the token again next time: it may have been replaced.
-                    *connection.token.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                }
-                refused.message
-            })
+        let (connection, rest) = (self.clone(), self.clone());
+        let rest_token = token.clone();
+        let graphql = Box::new(move |body: Value| {
+            send(&connection.agent, &token, &body).map_err(|why| connection.refused(why))
+        });
+        let client = Client::new(graphql);
+        Ok(client.with_rest(Box::new(move |method, path| {
+            send_rest(&rest.agent, &rest_token, &method, path).map_err(|why| rest.refused(why))
         })))
+    }
+
+    /// What `why` says, dropping the kept token when GitHub does not know it.
+    fn refused(&self, why: Refused) -> String {
+        if why.unauthorized {
+            // Read the token again next time: it may have been replaced.
+            *self.token.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        why.message
     }
 }
 
-/// A GraphQL client.
+/// A GitHub client: GraphQL, and REST for what GraphQL lacks.
 pub struct Client {
     transport: Box<Transport>,
+    rest: Option<Box<RestTransport>>,
 }
 
 /// The state of a pull request.
@@ -1698,7 +1787,23 @@ fn threads_query() -> String {
 
 impl Client {
     pub fn new(transport: Box<Transport>) -> Client {
-        Client { transport }
+        Client {
+            transport,
+            rest: None,
+        }
+    }
+
+    /// The client with `rest` for its REST requests.
+    pub fn with_rest(mut self, rest: Box<RestTransport>) -> Client {
+        self.rest = Some(rest);
+        self
+    }
+
+    /// Sends `method` to `path` of the REST API and returns the body answered, read up to
+    /// 20 MB.
+    pub fn rest(&mut self, method: RestMethod, path: &str) -> Result<Vec<u8>, String> {
+        let rest = self.rest.as_mut().ok_or("this client has no REST API")?;
+        rest(method, path)
     }
 
     /// Runs `query` with `variables`, returning its `data`, or its errors joined.
