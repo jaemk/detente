@@ -42,6 +42,7 @@ mod comments;
 mod conversation;
 mod find;
 mod images;
+mod local_viewed;
 mod opening;
 mod pull;
 mod range;
@@ -408,6 +409,8 @@ pub struct DiffView {
     on_right: bool,
     /// The tree's directories whose files are hidden.
     pub collapsed_dirs: HashSet<PathBuf>,
+    /// The files of a work tree diff marked viewed ([`local_viewed`]).
+    viewed_marks: local_viewed::Marks,
     /// Comments sent to the agent that it has not read yet.
     pub for_agent: Vec<AgentNote>,
     /// The find bar and what it found in the shown file.
@@ -705,6 +708,7 @@ impl DiffView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let viewed_marks = local_viewed::marks(repo.root(), &base, cx);
         let commit = rev
             .as_deref()
             .filter(|rev| detente_core::git::is_parent_of(&base, rev))
@@ -768,6 +772,7 @@ impl DiffView {
             lsp_opened: None,
             images: None,
             images_read: 0,
+            viewed_marks,
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
             declarations: Vec::new(),
@@ -1163,14 +1168,17 @@ impl DiffView {
         self.checking = true;
         let (repo, base, scope) = (self.repo.clone(), self.base.clone(), self.scope.clone());
         let shown = self.path().to_path_buf();
+        let marked = self.marked_viewed();
         let read = cx.background_spawn(async move {
             let files = changed(&repo, &base, None, scope.as_deref());
-            (files, stamp(&repo.root().join(&shown)), shown)
+            let found = local_viewed::compare(repo.root(), marked);
+            (files, stamp(&repo.root().join(&shown)), shown, found)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (files, stamp, shown) = read.await;
+            let (files, stamp, shown, found) = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.checking = false;
+                this.took_marked(found, cx);
                 this.took_work_tree(files, stamp, &shown, window, cx);
             });
         })
@@ -3998,7 +4006,7 @@ impl DiffView {
                                 })
                             }),
                     )
-                    .when(self.pull.is_some(), |d| {
+                    .when(self.pull.is_some() || self.local(), |d| {
                         d.child(
                             Button::new("unviewed-only")
                                 .ghost()

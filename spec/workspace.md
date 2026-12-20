@@ -337,6 +337,11 @@ thread, and when the list or the shown file's size or time changed it shows the 
 diffs the shown file again, keeping the cursor's line and the folds opened
 (`DiffView::check_work_tree`); when nothing is changed any more it says so once and keeps the
 diff. `get_layout` reports a diff view's `base` and shown file (`crates/detente-gui/tests/diff.rs`).
+Its files are marked viewed as a pull request's are (REVIEW-3): a check per file, the count over
+the list, only the files not viewed, and marking the shown one and going on. A mark keeps a hash
+of the file's text then (`diff/local_viewed.rs`): each check of the work tree compares the marked
+files whose size or time changed, off the UI thread, and one with another text shows as changed
+since viewed. The marks are kept by repository and base for the app's run, not on disk.
 Keys, in the `Diff` key context:
 
 | Action | Keys |
@@ -347,7 +352,7 @@ Keys, in the `Diff` key context:
 | PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
 | NextComment / PreviousComment (a pull request's unresolved threads, across files and around, REVIEW-5) | f6 / shift-f6 |
 | NextFile / PreviousFile | f8 / shift-f8 |
-| ToggleViewed (a pull request's shown file, REVIEW-3) | alt-v |
+| ToggleViewed (the shown file of a pull request or work tree diff, REVIEW-3) | alt-v |
 | MarkViewedAndNext (then the next file not viewed, REVIEW-3) | alt-shift-v |
 | RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
 | ToggleSidePanel (hide the side panel to a strip, or show it, WORKSP-10) | secondary-alt-b |
