@@ -28,6 +28,17 @@ pub struct Proposing {
     pub edited: bool,
     /// The box editing the patch, while it is open.
     pub editor: Option<Entity<TextareaState>>,
+    /// Whether Cancel is asking before it drops the box's edits.
+    pub cancelling: bool,
+}
+
+impl Proposing {
+    /// Whether the box editing the patch holds a change not saved.
+    pub(crate) fn has_unsaved_edit(&self, cx: &gpui::App) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|e| e.read(cx).value().as_str() != self.patch)
+    }
 }
 
 /// Whether the box editing a patch has the focus.
@@ -69,6 +80,7 @@ impl Workspace {
             error: None,
             edited: false,
             editor: None,
+            cancelling: false,
         });
         cx.notify();
         Ok((id, view))
@@ -154,6 +166,7 @@ impl Workspace {
             return Err(format!("proposal {id} is decided"));
         }
         let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
+        p.cancelling = false;
         p.editor = open.then(|| {
             let patch = p.patch.clone();
             let editor = cx.new(|cx| TextareaState::new(window, cx).rows(16));
@@ -208,6 +221,7 @@ impl Workspace {
         }
         p.files = files;
         p.error = None;
+        p.cancelling = false;
         let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
         let view = p.view;
         if typing {
@@ -307,9 +321,24 @@ impl Workspace {
                     this.tell(error, cx);
                 }
             });
+            // Dropping an edited box asks first.
             let cancel = cx.listener(move |this, _, window, cx| {
+                if let Some(p) = this.proposals.iter_mut().find(|p| p.id == id)
+                    && !p.cancelling
+                    && p.has_unsaved_edit(cx)
+                {
+                    p.cancelling = true;
+                    cx.notify();
+                    return;
+                }
                 if let Err(error) = this.edit_proposal(id, false, window, cx) {
                     this.tell(error, cx);
+                }
+            });
+            let keep = cx.listener(move |this, _, _, cx| {
+                if let Some(p) = this.proposals.iter_mut().find(|p| p.id == id) {
+                    p.cancelling = false;
+                    cx.notify();
                 }
             });
             return Some(
@@ -334,12 +363,30 @@ impl Workspace {
                                     .label("Save")
                                     .on_click(save),
                             )
-                            .child(
-                                Button::new("cancel-patch-edit")
-                                    .ghost()
-                                    .label("Cancel")
-                                    .on_click(cancel),
-                            ),
+                            .map(|row| {
+                                if !p.cancelling {
+                                    return row.child(
+                                        Button::new("cancel-patch-edit")
+                                            .ghost()
+                                            .label("Cancel")
+                                            .debug_selector(|| "cancel-patch-edit".into())
+                                            .on_click(cancel),
+                                    );
+                                }
+                                row.child(
+                                    Button::new("confirm-cancel-patch-edit")
+                                        .danger()
+                                        .label("Confirm: drop edits")
+                                        .debug_selector(|| "confirm-cancel-patch-edit".into())
+                                        .on_click(cancel),
+                                )
+                                .child(
+                                    Button::new("keep-patch-edit")
+                                        .ghost()
+                                        .label("Not yet")
+                                        .on_click(keep),
+                                )
+                            }),
                     )
                     .into_any_element(),
             );

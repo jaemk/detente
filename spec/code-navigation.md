@@ -177,8 +177,10 @@ find (secondary-f), and replace (cmd-shift-f or ctrl-h). Secondary-s writes the 
 and the header marks a file with unsaved edits as modified. Navigating to another file keeps
 the unsaved text and restores it on return; it is only written by saving, and its tab is not
 closed. Saving a file that changed on disk since it was read keeps the disk contents and says
-so; saving again overwrites them. Closing a window, or quitting, while a tab has unsaved edits
-asks first (Discard or Cancel; `crates/detente-gui/src/guard.rs`). A work tree file changed on
+so; saving again overwrites them. Closing a tab or window, or quitting, while files have unsaved
+edits asks first: Save, Discard, or Cancel (`crates/detente-gui/src/guard.rs`). Save writes the
+shown files and those navigated away from (`CodeView::save_all`); one changed on disk since it
+was read is not written over, and the window or tab stays. A work tree file changed on
 disk meanwhile (an agent's edit, a checkout) is checked for every second: without unsaved edits
 it is reloaded with the cursor kept; with them the edits stay, and the status says so once
 (`CodeView::check_disk`). A file that is not shown as text (WORKSP-3) cannot be edited or

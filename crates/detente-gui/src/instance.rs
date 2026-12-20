@@ -1315,10 +1315,17 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 })
                 .detach();
                 let this = cx.entity().downgrade();
-                crate::guard::watch(window, cx, move |cx| {
-                    this.read_with(cx, |ws, cx| ws.has_unsaved(cx))
-                        .unwrap_or(false)
-                });
+                let saving = this.clone();
+                crate::guard::watch(
+                    window,
+                    cx,
+                    move |cx| this.read_with(cx, |ws, cx| ws.loss(cx)).unwrap_or_default(),
+                    move |window, cx| {
+                        saving
+                            .update(cx, |ws, cx| ws.save_all(window, cx))
+                            .unwrap_or(Ok(()))
+                    },
+                );
                 workspace
             },
         );
