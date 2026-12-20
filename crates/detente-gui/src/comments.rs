@@ -70,6 +70,30 @@ pub(crate) fn flip(reactions: &mut Vec<Reaction>, content: &str, add: bool) {
     }
 }
 
+/// `text`, what a comment box holds, with `body` quoted after it (each line after `> `), then
+/// a blank line.
+pub(crate) fn quoting(text: &str, body: &str) -> String {
+    let quoted: String = body
+        .trim_end()
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                ">\n".to_owned()
+            } else {
+                format!("> {line}\n")
+            }
+        })
+        .collect();
+    let gap = if text.is_empty() || text.ends_with("\n\n") {
+        ""
+    } else if text.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    format!("{text}{gap}{quoted}\n")
+}
+
 /// What the buttons on a comment ask for, naming it by node id.
 #[derive(Clone)]
 pub(crate) enum Act {

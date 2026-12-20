@@ -1,11 +1,11 @@
 //! An issue read in the list panel (REVIEW-1): its description and comments as Markdown, and a
 //! box to comment, so it needs no browser.
 
-use detente_core::github::{self, CommentKind, Event, Issue, Reaction, TimelineItem};
+use detente_core::github::{self, CloseReason, CommentKind, Event, Issue, Reaction, TimelineItem};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
-use gpui::component::{ActiveTheme, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 
 use std::path::{Path, PathBuf};
@@ -33,6 +33,8 @@ pub struct ShownIssue {
     pub picking: bool,
     /// Whether the issue is being closed, reopened, or labeled.
     pub changing: bool,
+    /// Whether why to close it is asked.
+    pub closing: bool,
     /// Counts reads, so a read another one replaced is dropped.
     pub read_id: u64,
     /// Comments posted while it was read: the read may be from before them.
@@ -63,9 +65,19 @@ impl ShownIssue {
         }
     }
 
-    /// Comment `id`.
+    /// Comment `id`, or the description when `id` is the issue's, which is only reacted to.
     fn comment(&mut self, id: &str) -> Option<Found<'_>> {
-        comments::find(&mut self.issue.as_mut()?.comments, id)
+        let issue = self.issue.as_mut()?;
+        if issue.id != id {
+            return comments::find(&mut issue.comments, id);
+        }
+        Some(Found {
+            kind: CommentKind::Issue,
+            body: &mut issue.body,
+            reactions: &mut issue.reactions,
+            can_edit: false,
+            can_delete: false,
+        })
     }
 
     /// The comment being edited and the text in its box, while that is not the comment's.
@@ -174,6 +186,7 @@ impl Workspace {
             repo_labels: Vec::new(),
             picking: false,
             changing: false,
+            closing: false,
             read_id: 0,
             posted: Vec::new(),
             editing,
@@ -257,9 +270,38 @@ impl Workspace {
         .detach();
     }
 
-    /// Closes the shown issue, or reopens it, then reads it again.
-    pub fn set_issue_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.change_issue(cx, move |client, id| client.set_issue_open(id, open));
+    /// Asks why to close the shown issue, or stops asking.
+    pub fn ask_issue_close(&mut self, ask: bool, cx: &mut Context<Self>) {
+        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+            shown.closing = ask;
+        }
+        cx.notify();
+    }
+
+    /// Closes the shown issue for `reason`, then reads it again.
+    pub fn end_issue(&mut self, reason: CloseReason, cx: &mut Context<Self>) {
+        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+            shown.closing = false;
+        }
+        self.change_issue(cx, move |client, id| client.close_issue(id, reason));
+    }
+
+    /// Reopens the shown issue, then reads it again.
+    pub fn reopen_issue(&mut self, cx: &mut Context<Self>) {
+        self.change_issue(cx, |client, id| client.reopen_issue(id));
+    }
+
+    /// Adds `body` to the shown issue's comment box quoted, and focuses the box.
+    pub fn quote_in_issue(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.pull_list.as_ref().and_then(|l| l.issue.as_ref()) else {
+            return;
+        };
+        shown.reply.update(cx, |state, cx| {
+            let text = comments::quoting(&state.value(), body);
+            state.set_value(text, window, cx);
+            state.focus(window, cx);
+        });
+        cx.notify();
     }
 
     /// Lists the labels to add to the shown issue, or hides them.
@@ -787,7 +829,39 @@ impl Workspace {
             let markdown = |id: (&'static str, usize), text: String| {
                 crate::chrome::github_markdown(id, &text, &issue.url).into_any_element()
             };
+            let labels = self.issue_labels(shown, issue, cx);
             let open_comments = shown.open_comments();
+            let quote = |id: &str, body: &str| {
+                let body = body.to_owned();
+                Button::new(gpui::ElementId::Name(format!("quote-{id}").into()))
+                    .ghost()
+                    .xsmall()
+                    .label("Quote")
+                    .tooltip("Quote it in your comment")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.quote_in_issue(&body, window, cx)
+                    }))
+            };
+            let description = v_flex()
+                .gap_1()
+                .child(markdown(
+                    ("issue-body", issue.number as usize),
+                    if issue.body.is_empty() {
+                        "_No description._".into()
+                    } else {
+                        issue.body.clone()
+                    },
+                ))
+                .child(comments::footer(
+                    &open_comments,
+                    &issue.id,
+                    false,
+                    false,
+                    &issue.reactions,
+                    true,
+                    (!issue.body.trim().is_empty()).then(|| quote(&issue.id, &issue.body)),
+                    cx,
+                ));
             body = body
                 .child(
                     h_flex()
@@ -803,18 +877,11 @@ impl Workspace {
                         ),
                 )
                 .children(about)
-                .child(self.issue_labels(shown, issue, cx))
+                .child(labels)
                 .child(card(
                     author,
                     format!("opened {}", date(&issue.created_at)),
-                    markdown(
-                        ("issue-body", issue.number as usize),
-                        if issue.body.is_empty() {
-                            "_No description._".into()
-                        } else {
-                            issue.body.clone()
-                        },
-                    ),
+                    description.into_any_element(),
                 ))
                 .children(issue.comments.iter().enumerate().filter_map(|(i, item)| {
                     let Event::Comment {
@@ -830,6 +897,7 @@ impl Workspace {
                     };
                     let who = item.actor.clone().unwrap_or("someone".into());
                     let text = markdown(("issue-comment", i), body.clone());
+                    let quote = quote(id, body);
                     let error = (shown.comment_error.as_ref())
                         .filter(|(at, _)| at == id)
                         .map(|(_, error)| error.clone());
@@ -843,46 +911,19 @@ impl Workspace {
                             *can_delete,
                             reactions,
                             true,
-                            None,
+                            Some(quote),
                             cx,
                         ))
                         .children(error.map(|e| div().text_xs().text_color(danger).child(e)));
                     Some(card(who, date(&item.at), shown.into_any_element()))
                 }))
+                .children(
+                    (shown.comment_error.as_ref())
+                        .filter(|(at, _)| *at == issue.id)
+                        .map(|(_, error)| div().text_xs().text_color(danger).child(error.clone())),
+                )
                 .child(Textarea::new(&shown.reply))
-                .child({
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            Button::new("issue-state")
-                                .small()
-                                .ghost()
-                                .icon(if open {
-                                    IconName::CircleX
-                                } else {
-                                    IconName::CircleDot
-                                })
-                                .label(match (shown.changing, open) {
-                                    (true, _) => "Changing",
-                                    (false, true) => "Close issue",
-                                    (false, false) => "Reopen issue",
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_issue_open(!open, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("issue-comment")
-                                .small()
-                                .primary()
-                                .label(if shown.posting { "Posting" } else { "Comment" })
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.post_issue_comment(window, cx)
-                                })),
-                        )
-                        .child(crate::chrome::send_hint(cx))
-                });
+                .child(self.issue_actions(shown, open, cx));
         } else if shown.loading {
             body = body.child(
                 div()
@@ -902,6 +943,65 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// The buttons under the shown issue's comment box: closing or reopening it, and posting.
+    fn issue_actions(&self, shown: &ShownIssue, open: bool, cx: &Context<Self>) -> AnyElement {
+        let row = h_flex().flex_wrap().justify_end().gap_2();
+        if shown.closing && open {
+            let end = |id: &'static str, label: &'static str, reason: CloseReason| {
+                Button::new(id)
+                    .small()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.end_issue(reason, cx)))
+            };
+            let not_yet = Button::new("issue-not-yet")
+                .small()
+                .ghost()
+                .label("Not yet")
+                .on_click(cx.listener(|this, _, _, cx| this.ask_issue_close(false, cx)));
+            return row
+                .child(end(
+                    "issue-completed",
+                    "Close as completed",
+                    CloseReason::Completed,
+                ))
+                .child(end(
+                    "issue-not-planned",
+                    "Close as not planned",
+                    CloseReason::NotPlanned,
+                ))
+                .child(not_yet)
+                .into_any_element();
+        }
+        let blank = shown.reply.read(cx).value().trim().is_empty();
+        let state = Button::new("issue-state")
+            .small()
+            .ghost()
+            .icon(if open {
+                IconName::CircleX
+            } else {
+                IconName::CircleDot
+            })
+            .label(match (shown.changing, open) {
+                (true, _) => "Changing",
+                (false, true) => "Close issue",
+                (false, false) => "Reopen issue",
+            })
+            .on_click(cx.listener(move |this, _, _, cx| match open {
+                true => this.ask_issue_close(true, cx),
+                false => this.reopen_issue(cx),
+            }));
+        let comment = Button::new("issue-comment")
+            .small()
+            .primary()
+            .label(if shown.posting { "Posting" } else { "Comment" })
+            .disabled(blank || shown.posting)
+            .on_click(cx.listener(|this, _, window, cx| this.post_issue_comment(window, cx)));
+        row.child(state)
+            .child(comment)
+            .child(crate::chrome::send_hint(cx))
+            .into_any_element()
+    }
+
     /// The shown issue's labels, each a button that removes it, then `+ Label`, which lists
     /// the repository's other labels to add.
     fn issue_labels(

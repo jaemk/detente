@@ -135,26 +135,8 @@ impl DiffView {
     /// Adds `body` to the comment box quoted (each line after `> `), then a blank line, and
     /// focuses the box.
     pub fn quote(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let quoted: String = body
-            .trim_end()
-            .lines()
-            .map(|line| {
-                if line.is_empty() {
-                    ">\n".to_owned()
-                } else {
-                    format!("> {line}\n")
-                }
-            })
-            .collect();
-        let text = self.comment_text(cx);
-        let gap = if text.is_empty() || text.ends_with("\n\n") {
-            ""
-        } else if text.ends_with('\n') {
-            "\n"
-        } else {
-            "\n\n"
-        };
-        self.set_comment_text(&format!("{text}{gap}{quoted}\n"), window, cx);
+        let text = crate::comments::quoting(&self.comment_text(cx), body);
+        self.set_comment_text(&text, window, cx);
         self.pr
             .comment
             .update(cx, |state, cx| state.focus(window, cx));
