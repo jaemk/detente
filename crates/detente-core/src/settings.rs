@@ -84,6 +84,11 @@ pub struct Lsp {
     /// The command of each language's server, by the language's name, in place of its
     /// default ([`crate::lsp::LANGUAGES`]); an empty command starts none.
     pub servers: BTreeMap<String, Vec<String>>,
+    /// What each language's server is configured with, by the language's name: a table,
+    /// given to it as JSON.
+    pub settings: BTreeMap<String, serde_json::Value>,
+    /// The programs of servers not installed that are not offered to be installed.
+    pub dont_ask: Vec<String>,
 }
 
 impl Default for Lsp {
@@ -91,20 +96,27 @@ impl Default for Lsp {
         Lsp {
             enabled: true,
             servers: BTreeMap::new(),
+            settings: BTreeMap::new(),
+            dont_ask: Vec::new(),
         }
     }
 }
 
 impl Lsp {
     fn check(&self) -> Result<(), String> {
-        for name in self.servers.keys() {
+        let servers = self.servers.keys().map(|name| ("lsp.servers", name));
+        let settings = self.settings.keys().map(|name| ("lsp.settings", name));
+        for (table, name) in servers.chain(settings) {
             if !crate::lsp::LANGUAGES.iter().any(|l| l.name == name) {
                 let known: Vec<&str> = crate::lsp::LANGUAGES.iter().map(|l| l.name).collect();
                 return Err(format!(
-                    "lsp.servers: unknown language `{name}`; one of {}",
+                    "{table}: unknown language `{name}`; one of {}",
                     known.join(", ")
                 ));
             }
+        }
+        if let Some((name, _)) = self.settings.iter().find(|(_, v)| !v.is_object()) {
+            return Err(format!("lsp.settings.{name} is not a table"));
         }
         Ok(())
     }
@@ -510,6 +522,8 @@ pub enum Choice {
     CodeFamily(String),
     /// [`Font::code_size`].
     CodeSize(u16),
+    /// A program added to [`Lsp::dont_ask`].
+    DontAsk(String),
 }
 
 /// `text` with the sample's commented `theme` line in effect, so a theme is written there and
@@ -580,6 +594,14 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
         Choice::Size(size) => (font, "size", i64::from(*size).into()),
         Choice::CodeFamily(family) => (font, "code_family", family.into()),
         Choice::CodeSize(size) => (font, "code_size", i64::from(*size).into()),
+        Choice::DontAsk(program) => {
+            let mut programs = Settings::parse(&text).map_err(unread)?.lsp.dont_ask;
+            if !programs.contains(program) {
+                programs.push(program.clone());
+            }
+            let programs = toml_edit::Array::from_iter(programs);
+            (&["lsp"], "dont_ask", programs.into())
+        }
     };
     let table = table_at(&mut file, table)?;
     // Changed in place, so the comments over the key and after its value stay.
@@ -771,6 +793,7 @@ mod tests {
                 keys: BTreeMap::new(),
                 lsp: Lsp {
                     servers: BTreeMap::new(),
+                    settings: BTreeMap::new(),
                     ..all.lsp.clone()
                 },
                 ..all.clone()
@@ -793,6 +816,7 @@ mod tests {
             .chain(names(&|| serde_json::to_value(&defaults.github).unwrap()))
             .chain(names(&|| serde_json::to_value(&defaults.diff).unwrap()))
         {
+            // Each language's settings are a table of their own.
             let shown = SAMPLE.lines().any(|line| {
                 line.starts_with(&format!("# {key} = ")) || line.starts_with(&format!("[{key}"))
             });
@@ -831,6 +855,41 @@ mod tests {
         let error = Settings::parse("rasie = false").unwrap_err();
         assert!(error.contains("rasie"), "{error}");
         assert!(Settings::parse("theme = \"blue\"").is_err());
+    }
+
+    #[test]
+    fn server_settings_are_tables_read_as_json() {
+        let text = "[lsp.settings.rust]\nrust-analyzer.check.command = \"clippy\"\n";
+        let lsp = Settings::parse(text).unwrap().lsp;
+        assert_eq!(
+            lsp.settings["rust"],
+            serde_json::json!({"rust-analyzer": {"check": {"command": "clippy"}}})
+        );
+        let error = Settings::parse("[lsp.settings.rsut]\n").unwrap_err();
+        assert!(error.contains("unknown language `rsut`"), "{error}");
+        let error = Settings::parse("[lsp.settings]\nrust = 1\n").unwrap_err();
+        assert!(
+            error.contains("lsp.settings.rust is not a table"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_server_not_to_be_offered_is_added_to_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[lsp]\nenabled = true # on\n").unwrap();
+        for program in ["gopls", "pylsp", "gopls"] {
+            write_choice(&path, &Choice::DontAsk(program.into())).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[lsp]\nenabled = true # on\ndont_ask = [\"gopls\", \"pylsp\"]\n"
+        );
+        // A file started from the sample takes it too.
+        std::fs::remove_file(&path).unwrap();
+        write_choice(&path, &Choice::DontAsk("gopls".into())).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().lsp.dont_ask, ["gopls"]);
     }
 
     #[test]

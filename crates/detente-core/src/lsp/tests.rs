@@ -401,6 +401,30 @@ fn code_actions_are_the_edits_offered_with_the_diagnostics_there() {
 }
 
 #[test]
+fn a_server_is_given_its_settings_and_asks_for_them_by_section() {
+    let dir = work_tree();
+    let settings = json!({"a": {"check": {"command": "clippy"}}});
+    let (client, log) =
+        fake::configured(dir.path(), "utf-16", &settings, |_, _| Some(Value::Null)).unwrap();
+    client.hover(Path::new("a.rs"), A, 0, WAIT).unwrap();
+    let answered = || log.all().into_iter().find(|m| m["id"] == "config");
+    let deadline = std::time::Instant::now() + WAIT;
+    while answered().is_none() {
+        assert!(std::time::Instant::now() < deadline, "not answered");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The fake asks for the sections `a` and `b`; the second is not set.
+    let answer = answered().unwrap();
+    assert_eq!(answer["result"], json!([settings["a"], null]));
+    assert_eq!(at_section(&settings, "a.check.command"), json!("clippy"));
+    assert_eq!(at_section(&settings, "a.check.args"), Value::Null);
+    let initialize = &received(&log, "initialize")[0]["params"];
+    assert_eq!(initialize["initializationOptions"], settings);
+    let changed = &received(&log, "workspace/didChangeConfiguration")[0]["params"];
+    assert_eq!(changed["settings"], settings);
+}
+
+#[test]
 fn requests_from_the_server_are_answered() {
     let dir = work_tree();
     let (client, log) = fake(dir.path(), "utf-16", |_, _| Some(Value::Null));
@@ -638,7 +662,7 @@ fn servers_start_once_from_the_settings_and_remember_failures() {
     let starts = started.clone();
     let servers = Servers::with_starter(
         settings::Lsp::default(),
-        Box::new(move |command: &[String], root: &Path| {
+        Box::new(move |command: &[String], root: &Path, _: &Value| {
             starts.lock().unwrap().push(command.to_vec());
             if command[0] == "missing" {
                 return Err("could not start missing".into());
@@ -713,7 +737,7 @@ fn a_server_says_what_it_is_busy_with_and_can_be_removed() {
     let progress = |token: &str, value: Value| json!({"method": "$/progress", "params": {"token": token, "value": value}});
     let servers = Servers::with_starter(
         settings::Lsp::default(),
-        Box::new(move |command: &[String], root: &Path| {
+        Box::new(move |command: &[String], root: &Path, _: &Value| {
             if command[0] == "gopls" {
                 return Err("could not start gopls".into());
             }
@@ -785,7 +809,7 @@ fn servers_start_in_the_background_once() {
     let counted = starts.clone();
     let servers = Arc::new(Servers::with_starter(
         settings::Lsp::default(),
-        Box::new(move |command: &[String], root: &Path| {
+        Box::new(move |command: &[String], root: &Path, _: &Value| {
             counted.fetch_add(1, Ordering::SeqCst);
             // Each start waits to be let go.
             wait.lock().unwrap().recv().unwrap();

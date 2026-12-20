@@ -571,6 +571,10 @@ read_ahead = true # false: pull requests asking for review are read only when op
 
 [lsp]             # language servers (NAVIGA-8)
 enabled = true    # false: none; definitions and references are searched for by name
+dont_ask = []     # programs not installed that are not offered to install (ARCH-4)
+
+[lsp.settings.rust]  # the language server's configuration, a table passed as JSON
+rust-analyzer.check.command = "clippy"
 
 [lsp.servers]     # by language (`detente_core::lsp::LANGUAGES`) in place of its default
 rust = ["rust-analyzer"]

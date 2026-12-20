@@ -34,10 +34,16 @@
 
 [lsp]
 # enabled = true        # false: start no servers
+# dont_ask = []         # servers not installed that are not offered: ["gopls"]
 
 [lsp.servers]
 # rust = ["rust-analyzer"]
 # python = []           # an empty command: no server for the language
+
+## What a language's server is configured with, in the names its documentation uses.
+
+# [lsp.settings.rust]
+# rust-analyzer.check.command = "clippy"
 
 ## Colors in place of a theme's, each #rgb, #rrggbb, or #rrggbbaa.
 

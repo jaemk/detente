@@ -747,7 +747,8 @@ impl Workspace {
     }
 
     /// The bar offering to install a language server that is not installed (ARCH-4): the
-    /// command that installs it, with buttons to run it, copy it, or not install it.
+    /// command that installs it, with buttons to run it, cancel it, copy it, or not install
+    /// it, this run or ever.
     fn missing_server_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         use crate::lsp::Install;
         let missing = crate::lsp::first_missing(cx)?;
@@ -770,6 +771,7 @@ impl Workspace {
             ),
         };
         let command = missing.command.clone();
+        let program_to_skip = program.clone();
         let asking = missing.state == Install::Asking;
         let busy = missing.state == Install::Installing;
         Some(
@@ -799,6 +801,30 @@ impl Workspace {
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(shown.clone()))
                         })
+                }))
+                .children(busy.then(|| {
+                    let command = command.clone();
+                    Button::new("cancel-install")
+                        .small()
+                        .ghost()
+                        .label("Cancel")
+                        .debug_selector(|| "cancel-install".into())
+                        .on_click(move |_, _, cx| crate::lsp::cancel_install(&command, cx))
+                }))
+                .children((!busy).then(|| {
+                    Button::new("dont-ask-install")
+                        .small()
+                        .ghost()
+                        .label("Don't Ask Again")
+                        .tooltip("Adds it to lsp.dont_ask in the settings")
+                        .debug_selector(|| "dont-ask-install".into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let choice =
+                                detente_core::settings::Choice::DontAsk(program_to_skip.clone());
+                            if let Err(error) = crate::settings::choose(&choice, cx) {
+                                this.tell(error, cx);
+                            }
+                        }))
                 }))
                 .children((!busy).then(|| {
                     Button::new("dismiss-install")

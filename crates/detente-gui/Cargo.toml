@@ -15,6 +15,7 @@ detente-core = { workspace = true }
 # GPUI Kit: gpui-pre, its platform, gpui-base, and gpui-component, under one name.
 gpui = { package = "gpui-kit", version = "=0.13.0" }
 log = "0.4.35"
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 # Not used directly: turns on the tree-sitter grammars of `language_for` (WORKSP-11), which
 # gpui-kit does not forward.
 gpui-component = { version = "=0.13.0", features = [

@@ -50,7 +50,7 @@ Showing a work tree file starts its language's server for the work tree, if it i
 | TypeScript, JavaScript | `typescript-language-server --stdio` | `npm install -g typescript-language-server typescript` |
 | C, C++ | `clangd` | the system's package manager |
 
-When a server is not installed, a bar over the window says how to install it. Install runs the command and starts the server when it finishes; Copy Command copies it to run yourself; the close button stops asking until detente restarts. To stop asking for a language, set its command to `[]` in `[lsp.servers]`.
+When a server is not installed, a bar over the window says how to install it. Install runs the command and starts the server when it finishes, and Cancel ends the command while it runs; Copy Command copies it to run yourself; Don't Ask Again adds the program to `lsp.dont_ask` in the settings; the close button stops asking until detente restarts. To run no server for a language, set its command to `[]` in `[lsp.servers]`.
 
 The server runs until the app quits and sees unsaved edits. It is told of files that change on disk (a commit, a checkout, an agent's edit) before it is asked, when the app's window is focused, and every few seconds while it is. While it starts or indexes, or when it finds nothing within 5 seconds, definitions and references are searched for by name. In a diff of the work tree, identifiers in rows of the work tree's file ask the server too. Other revisions are always searched by name. `[lsp]` in the settings turns servers off or names other commands (see [Settings](settings.md)).
 
