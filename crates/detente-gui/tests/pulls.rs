@@ -407,6 +407,16 @@ fn review_threads_show_beside_their_lines(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn unresolved_comments_are_stepped_through_across_files(cx: &mut TestAppContext) {
+    step_through_unresolved_comments(false, cx);
+}
+
+#[gpui::test]
+fn unresolved_comments_are_stepped_through_across_files_among_all_files(cx: &mut TestAppContext) {
+    step_through_unresolved_comments(true, cx);
+}
+
+/// With every file in one scroll, or one at a time.
+fn step_through_unresolved_comments(all: bool, cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
@@ -431,6 +441,10 @@ fn unresolved_comments_are_stepped_through_across_files(cx: &mut TestAppContext)
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    if all {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_all_files(window, cx)));
+        vcx.run_until_parked();
+    }
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(2, window, cx)))
         .unwrap();
     let mut press = |keys: &str| {
@@ -4175,6 +4189,16 @@ fn tour_steps_show_files_of_the_pull_request(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_comment_on_a_whole_file_shows_above_it(cx: &mut TestAppContext) {
+    comment_on_whole_files(false, cx);
+}
+
+#[gpui::test]
+fn a_comment_on_a_whole_file_shows_above_it_among_all_files(cx: &mut TestAppContext) {
+    comment_on_whole_files(true, cx);
+}
+
+/// With every file in one scroll, or one at a time.
+fn comment_on_whole_files(all: bool, cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
@@ -4234,6 +4258,10 @@ fn a_comment_on_a_whole_file_shows_above_it(cx: &mut TestAppContext) {
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    if all {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_all_files(window, cx)));
+        vcx.run_until_parked();
+    }
     let items = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).items.clone());
     let shown = items(vcx);
     assert_eq!(
@@ -4245,16 +4273,23 @@ fn a_comment_on_a_whole_file_shows_above_it(cx: &mut TestAppContext) {
     // The list of threads has it before the file's lines.
     assert_eq!(vcx.update(|_, cx| diff.read(cx).threads_order()), [1, 0]);
 
-    // A binary file takes a comment too, with no lines and nothing to suggest.
-    vcx.update(|window, cx| {
-        diff.update(cx, |d, cx| {
-            d.show_file(Path::new("data.bin"), None, window, cx)
+    // A binary file takes a comment too, with no lines and nothing to suggest. Among all files,
+    // its header's button goes to it.
+    if !all {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.show_file(Path::new("data.bin"), None, window, cx)
+            })
         })
-    })
-    .unwrap();
-    vcx.run_until_parked();
-    assert_eq!(items(vcx), []);
-    let button = vcx.debug_bounds("comment-file").unwrap().center();
+        .unwrap();
+        vcx.run_until_parked();
+        assert_eq!(items(vcx), []);
+    }
+    let name = match all {
+        true => "comment-file-2",
+        false => "comment-file",
+    };
+    let button = vcx.debug_bounds(name).unwrap().center();
     vcx.simulate_click(button, gpui::Modifiers::none());
     vcx.run_until_parked();
     assert_eq!(items(vcx), [Item::Draft]);

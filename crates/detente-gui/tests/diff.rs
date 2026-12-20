@@ -2387,3 +2387,255 @@ fn filter_words_match_paths_extensions_and_exclusions() {
     assert!(m("! *.rs", "a.rs"), "a bare ! is ignored");
     assert!(m("*", "a.rs"), "a bare * matches all");
 }
+
+/// The view of a diff of `d`'s work tree with every file in one scroll.
+fn all_files<'a>(
+    d: &Path,
+    cx: &'a mut TestAppContext,
+) -> (
+    gpui::Entity<detente_gui::diff::DiffView>,
+    &'a mut VisualTestContext,
+) {
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("alt-a");
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| view.read(cx).all_files()));
+    (view, vcx)
+}
+
+/// A third of the way along the item `name` drawn.
+fn within(vcx: &mut VisualTestContext, name: &'static str) -> gpui::Point<gpui::Pixels> {
+    let bounds = vcx.debug_bounds(name).expect(name);
+    gpui::point(bounds.left() + bounds.size.width / 3., bounds.center().y)
+}
+
+fn wheel(vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, by: f32) {
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(by))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn every_file_of_a_diff_shows_in_one_scroll(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "five\nsix\n").unwrap();
+    std::fs::write(d.join("c.rs"), "seven\n").unwrap();
+    std::fs::write(d.join("d.min.js"), "gen\n").unwrap();
+    std::fs::write(d.join("e.bin"), b"\0\x01").unwrap();
+    let (view, vcx) = all_files(d, cx);
+    let at = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.path().to_str().unwrap().to_owned(),
+                view.selected_rows().start,
+            )
+        })
+    };
+    let is = |path: &str, row: usize| (path.to_owned(), row);
+    let none = gpui::Modifiers::none();
+
+    // Each file has a header and its rows (a.rs: one, TWO, three, +four), or a card.
+    assert_eq!(at(vcx), is("a.rs", 3));
+    for name in [
+        "file-header-0",
+        "file-0-item-4",
+        "file-header-1",
+        "file-1-item-2",
+        "file-header-2",
+        "file-2-item-1",
+        "file-header-3",
+        "file-3-item-1",
+        "file-header-4",
+        "file-4-item-1",
+    ] {
+        assert!(vcx.debug_bounds(name).is_some(), "{name}");
+    }
+    assert!(vcx.debug_bounds("file-1-item-3").is_none());
+    assert!(vcx.debug_bounds("file-4-item-2").is_none());
+
+    // A press in another file's row goes there, and a drag selects there.
+    let row = within(vcx, "file-1-item-2");
+    vcx.simulate_click(row, none);
+    assert_eq!(at(vcx), is("b.rs", 1));
+    let number = |vcx: &mut VisualTestContext, name| {
+        let bounds = vcx.debug_bounds(name).expect(name);
+        gpui::point(bounds.left() + gpui::px(20.), bounds.center().y)
+    };
+    let (from, to) = (number(vcx, "file-1-item-1"), number(vcx, "file-1-item-2"));
+    let left = gpui::MouseButton::Left;
+    vcx.simulate_mouse_down(from, left, none);
+    vcx.simulate_mouse_move(to, Some(left), none);
+    // Over another file's row the selection stays as it is.
+    let other = number(vcx, "file-2-item-1");
+    vcx.simulate_mouse_move(other, Some(left), none);
+    vcx.simulate_mouse_up(other, left, none);
+    let text = vcx.update(|_, cx| view.read(cx).selected_text());
+    assert_eq!(text, "five\nsix\n");
+    assert_eq!(at(vcx).0, "b.rs");
+
+    // Down past the file's end goes on into the next, and up back into the last.
+    vcx.simulate_click(row, none);
+    vcx.simulate_keystrokes("down");
+    assert_eq!(at(vcx), is("c.rs", 0));
+    vcx.simulate_keystrokes("up");
+    assert_eq!(at(vcx).0, "b.rs");
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(at(vcx), is("c.rs", 0));
+
+    // A generated file's diff shows once asked for, among the others.
+    let show = vcx.debug_bounds("show-folded").expect("Show diff").center();
+    vcx.simulate_click(show, none);
+    assert_eq!(at(vcx).0, "d.min.js");
+    assert!(vcx.debug_bounds("show-folded").is_none());
+    assert!(vcx.debug_bounds("file-3-item-1").is_some());
+
+    // A header goes to its file.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.select_later(0, false, window, cx)));
+    vcx.run_until_parked();
+    let header = within(vcx, "file-header-1");
+    vcx.simulate_click(header, none);
+    assert_eq!(at(vcx), is("b.rs", 0));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.select_later(0, false, window, cx)));
+    assert_eq!(at(vcx), is("a.rs", 3));
+
+    // A file edited on disk is read again, shown or not.
+    std::fs::write(d.join("b.rs"), "five\nsix\nsix and a half\n").unwrap();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("file-1-item-3").is_some());
+    assert_eq!(at(vcx), is("a.rs", 3));
+
+    // A binary file an agent asks for a line of stays a card.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_file(Path::new("e.bin"), Some(0), window, cx)
+        })
+    })
+    .unwrap();
+    assert_eq!(at(vcx), is("e.bin", 0));
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.select_later(0, false, window, cx)));
+    assert_eq!(at(vcx), is("a.rs", 3));
+
+    // The filter leaves files out of the scroll too, but not the shown one.
+    vcx.update(|window, cx| {
+        let filter = view.read(cx).filter.clone();
+        filter.update(cx, |input, cx| input.set_value("c.rs", window, cx));
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("file-header-1").is_none());
+    assert!(vcx.debug_bounds("file-header-0").is_some());
+    assert!(vcx.debug_bounds("file-2-item-1").is_some());
+
+    // One file at a time again, the same one.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.toggle_all_files(window, cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("file-header-0").is_none());
+    assert!(vcx.debug_bounds("row-3").is_some());
+    assert_eq!(at(vcx), is("a.rs", 3));
+}
+
+#[gpui::test]
+fn text_is_found_across_the_files_in_one_scroll(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("b.rs"), "five\nfour\n").unwrap();
+    let (view, vcx) = all_files(d, cx);
+    vcx.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
+    vcx.simulate_input("four");
+    let at = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.path().to_owned(),
+                view.selected_rows().start,
+                view.find_place(cx),
+            )
+        })
+    };
+    assert_eq!(at(vcx), ("a.rs".into(), 3, "1 of 2 in 2 files".into()));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(at(vcx), ("b.rs".into(), 1, "2 of 2 in 2 files".into()));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(at(vcx), ("a.rs".into(), 3, "1 of 2 in 2 files".into()));
+}
+
+#[gpui::test]
+fn only_files_near_the_view_of_a_long_scroll_are_diffed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let text: String = (0..40).map(|n| format!("line {n}\n")).collect();
+    for n in 0..320 {
+        std::fs::write(d.join(format!("f{n:03}.rs")), &text).unwrap();
+    }
+    let (view, vcx) = all_files(d, cx);
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            let path = view.path().to_str().unwrap().to_owned();
+            (path, view.files_kept(), view.files.len())
+        })
+    };
+    let (path, kept, files) = state(vcx);
+    assert_eq!((path.as_str(), files), ("a.rs", 321));
+    assert!((1..10).contains(&kept), "{kept}");
+
+    // The wheel takes the shown file along: the one at the top, whose header stays there.
+    let over = within(vcx, "file-0-item-2");
+    wheel(vcx, over, -400.);
+    assert_eq!(state(vcx).0, "f000.rs");
+    assert!(vcx.debug_bounds("top-header").is_some());
+    for _ in 0..40 {
+        wheel(vcx, over, -300.);
+    }
+    let path = state(vcx).0;
+    assert!(path.as_str() > "f005.rs", "{path}");
+
+    // Up from a file gone to far down are the ends of those before it.
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.select_later(200, false, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(state(vcx).0, "f199.rs");
+    assert!(vcx.debug_bounds("file-200-item-1").is_some());
+    wheel(vcx, over, 100.);
+    assert_eq!(state(vcx).0, "f198.rs");
+    assert!(vcx.debug_bounds("file-199-item-40").is_some());
+    wheel(vcx, over, 100.);
+    assert_eq!(state(vcx).0, "f198.rs");
+}
+
+#[gpui::test]
+fn a_long_scroll_keeps_at_most_a_hundred_diffs(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    for n in 0..140 {
+        std::fs::write(d.join(format!("f{n:03}.rs")), "one\n").unwrap();
+    }
+    let (view, vcx) = all_files(d, cx);
+    for index in (0..141).step_by(10) {
+        vcx.update(|window, cx| {
+            view.update(cx, |v, cx| v.select_later(index, false, window, cx));
+        });
+        vcx.run_until_parked();
+    }
+    let (path, kept) = vcx.update(|_, cx| {
+        let view = view.read(cx);
+        (view.path().to_owned(), view.files_kept())
+    });
+    assert_eq!(path, Path::new("f139.rs"));
+    assert!((90..=100).contains(&kept), "{kept}");
+}

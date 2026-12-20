@@ -123,6 +123,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `left` | `CaretLeft` | Move a diff's caret a character left in the cursor's line. |
 | `right` | `CaretRight` | Move a diff's caret a character right in the cursor's line. |
 | `alt-s` | `ToggleSplit` | Show a diff's old and new versions side by side, or unified again (WORKSP-8). |
+| `alt-a` | `ToggleAllFiles` | Show every file of a diff in one scroll, or one file at a time again (WORKSP-8). |
 | `alt-w` | `ToggleWhitespace` | Leave lines that differ only in whitespace out of a diff, or show them again. |
 | `shift-down` | `ExtendDown` | Move a diff's cursor down a line, selecting the lines it passes. |
 | `shift-up` | `ExtendUp` | Move a diff's cursor up a line, selecting the lines it passes. |

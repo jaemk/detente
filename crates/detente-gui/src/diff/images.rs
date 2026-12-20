@@ -63,7 +63,7 @@ fn read(repo: &Repo, rev: Option<&str>, path: &Path, filtered: bool) -> Bytes {
 }
 
 /// Whether `file` is shown as images.
-fn is_image(file: &Changed) -> bool {
+pub(super) fn is_image(file: &Changed) -> bool {
     file.binary && picture::format_of(&file.path).is_some()
 }
 
@@ -87,7 +87,8 @@ impl DiffView {
     pub(super) fn load_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A later call replaces a read still running.
         self.images_read += 1;
-        let file = self.files.get(self.selected).filter(|f| is_image(f));
+        // Among all the files an image is named, not drawn.
+        let file = (self.files.get(self.selected)).filter(|f| self.all.is_none() && is_image(f));
         let Some(file) = file.cloned() else {
             self.release_images(cx);
             return;
