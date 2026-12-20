@@ -2071,6 +2071,21 @@ fn comments_on_a_local_diff_go_to_the_agent(cx: &mut TestAppContext) {
     assert_eq!(selection.text, "four\n");
     let notes = vcx.update(|_, cx| view.read(cx).for_agent.len());
     assert_eq!(notes, 0, "read, it stops showing");
+
+    // One taken back before it is read stops showing too.
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_draft(window, cx).unwrap();
+            v.set_draft_text("never mind", window, cx);
+            v.post_draft(false, window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let taken = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.remove_message(0, "never mind", cx)));
+    assert_eq!(taken.map(|m| m.note), Ok("never mind".into()));
+    let notes = vcx.update(|_, cx| view.read(cx).for_agent.len());
+    assert_eq!(notes, 0);
 }
 
 #[gpui::test]

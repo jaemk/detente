@@ -4639,3 +4639,93 @@ diff --git a/a.rs b/a.rs
     );
     assert!(vcx.debug_bounds("undo-patch").is_none());
 }
+
+#[gpui::test]
+fn waiting_messages_are_changed_or_taken_back(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let write = |vcx: &mut VisualTestContext, note: &str| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.compose_message(window, cx)));
+        vcx.simulate_input(note);
+    };
+    for note in ["first", "second", "third"] {
+        write(vcx, note);
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.send_message(window, cx)))
+            .unwrap();
+    }
+    vcx.run_until_parked();
+    let click = |vcx: &mut VisualTestContext, id| {
+        let button = vcx.debug_bounds(id).unwrap().center();
+        vcx.simulate_click(button, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let notes = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let messages = &ws.read(cx).messages;
+            messages.iter().map(|m| m.note.clone()).collect::<Vec<_>>()
+        })
+    };
+
+    // Removing asks first.
+    click(vcx, "remove-message-0");
+    assert_eq!(notes(vcx), ["first", "second", "third"]);
+    click(vcx, "confirm-remove-message-0");
+    assert_eq!(notes(vcx), ["second", "third"]);
+
+    // Editing moves it back to the box, once the one being written is queued.
+    write(vcx, "half written");
+    vcx.run_until_parked();
+    click(vcx, "edit-message-0");
+    assert_eq!(notes(vcx), ["third", "half written"]);
+    let writing = vcx.update(|_, cx| {
+        let composing = ws.read(cx).composing.as_ref().unwrap();
+        let about = composing.selection.as_ref().map(|s| s.view.path.clone());
+        (composing.note.read(cx).value().to_string(), about)
+    });
+    assert_eq!(writing, ("second".into(), Some(PathBuf::from("a.rs"))));
+
+    let stale = vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.remove_message(0, "second", cx)));
+    assert_eq!(stale, Err("the agent has read that message".into()));
+    assert_eq!(notes(vcx), ["third", "half written"]);
+}
+
+#[gpui::test]
+fn pending_patches_are_stepped_through(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let propose = |line: &str| Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: format!(
+            "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
+             @@ -1,4 +1,4 @@\n one\n-two\n+{line}\n three\n four\n"
+        ),
+        title: Some(line.into()),
+    };
+    run(cx, Target::Focused, propose("TWO")).unwrap();
+    run(cx, Target::Window(1), propose("2")).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| ws.read(cx).shown_proposal().map(|p| p.id))
+    };
+    let click = |vcx: &mut VisualTestContext, id| {
+        let button = vcx.debug_bounds(id).unwrap().center();
+        vcx.simulate_click(button, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    assert_eq!(shown(vcx), Some(1), "the oldest");
+    click(vcx, "next-patch");
+    assert_eq!(shown(vcx), Some(2));
+    click(vcx, "next-patch");
+    assert_eq!(shown(vcx), Some(1), "around the end");
+    click(vcx, "previous-patch");
+    assert_eq!(shown(vcx), Some(2));
+}

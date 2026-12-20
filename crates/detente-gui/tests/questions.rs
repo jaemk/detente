@@ -551,6 +551,41 @@ fn questions_are_answered_with_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_questions_are_stepped_through(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let options = || vec![choice("a", None), choice("b", None)];
+    run(cx, ask(options(), false, false)).unwrap();
+    run(cx, ask(options(), false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let shown =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).open_question().map(|q| q.id));
+    let click = |vcx: &mut VisualTestContext, id| {
+        let button = vcx.debug_bounds(id).unwrap().center();
+        vcx.simulate_click(button, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+
+    assert_eq!(shown(vcx), Some(1), "the oldest");
+    click(vcx, "next-question");
+    assert_eq!(shown(vcx), Some(2));
+    run(vcx, ask(options(), false, false)).unwrap();
+    assert_eq!(shown(vcx), Some(2), "a new one does not change it");
+
+    // The keys act on the one shown.
+    vcx.simulate_keystrokes("alt-2");
+    vcx.simulate_keystrokes(&format!("{}-enter", detente_gui::SECONDARY));
+    vcx.run_until_parked();
+    assert!(matches!(answer(vcx, 2), Ok(Answer::Answered { .. })));
+    assert_eq!(answer(vcx, 1), Ok(Answer::Pending));
+    assert_eq!(shown(vcx), Some(1));
+    click(vcx, "previous-question");
+    assert_eq!(shown(vcx), Some(3), "around the end");
+}
+
+#[gpui::test]
 fn a_question_is_dismissed_by_its_action(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let options = || vec![choice("a", None), choice("b", None)];
