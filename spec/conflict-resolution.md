@@ -136,7 +136,8 @@ and deleted on theirs, only on one side, deleted on both, a binary file, a symbo
 submodule), and Ours and Theirs buttons. A button keeps that side's version as it is (its
 index entry, written to the work tree) or, when that side has none, deletes the file, and stages
 the result at once (`Repo::keep`); a rename/rename conflict is settled one path at a time.
-Continue waits until each has a side kept. An agent keeps a side with `resolve_conflict`
+Continue waits until each has a side kept, and each counts as a conflict left in the view's tab,
+list, status, and `get_conflicts` (`Session::left`). An agent keeps a side with `resolve_conflict`
 (AGENT-8), taking `ours` or `theirs` for the file's one conflict, 0
 (`crates/detente-core/src/git.rs`, `crates/detente-gui/tests/conflicts.rs`).
 

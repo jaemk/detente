@@ -457,7 +457,7 @@ impl ConflictView {
 
     /// The view's tab label: how many conflicts are left, and its repository's name.
     pub fn label(&self) -> String {
-        let left = match self.session.open_count() {
+        let left = match self.session.left() {
             1 => "1 conflict".to_owned(),
             n => format!("{n} conflicts"),
         };
@@ -493,9 +493,9 @@ impl ConflictView {
             })
     }
 
-    /// Open conflicts left, across files.
+    /// Conflicts left, across files ([`Session::left`]).
     pub fn summary(&self) -> String {
-        match self.session.open_count() {
+        match self.session.left() {
             0 => "no conflicts left".into(),
             1 => "1 conflict left".into(),
             n => format!("{n} conflicts left"),
@@ -1083,7 +1083,7 @@ impl ConflictView {
             }
         });
         // Marking is the next step once the shown file has nothing open.
-        let open = self.session.open_count();
+        let open = self.session.left();
         let ready = !self.staged.contains(&self.file)
             && self
                 .session
@@ -1264,7 +1264,7 @@ impl ConflictView {
                         })),
                 )
         };
-        let open_total: usize = self.session.files.iter().map(|f| f.open().count()).sum();
+        let open_total = self.session.left();
         let files = self.session.files.iter().enumerate().map(|(i, f)| {
             let open = f.open().count();
             let state = if self.staged.contains(&i) {

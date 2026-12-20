@@ -1213,6 +1213,11 @@ fn non_text_conflicts_keep_a_side(cx: &mut TestAppContext) {
             "g: changed on our side and deleted on theirs"
         ]
     );
+    // Each counts as a conflict left, though neither is one of text.
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.summary(), "2 conflicts left");
+        assert!(v.label().starts_with("2 conflicts"), "{}", v.label());
+    });
 
     view.update(cx, |v, _| v.keep_side(0, Keep::Ours)).unwrap();
     assert_eq!(status(&view, cx), "kept our version of f");
@@ -1255,6 +1260,17 @@ fn agents_keep_a_side_of_non_text_conflicts(cx: &mut TestAppContext) {
     );
     let refused = run(cx, resolve(1, Some(Take::Ours))).unwrap_err();
     assert_eq!(refused, "g has 1 conflict; there is no conflict 1");
+    let state = run(
+        cx,
+        Do::GetConflicts {
+            repo: d.to_path_buf(),
+        },
+    )
+    .unwrap();
+    let detente_core::command::Outcome::Conflicts { open, .. } = state else {
+        panic!("{state:?}");
+    };
+    assert_eq!(open, 1, "the file that is not text");
     let outcome = run(cx, resolve(0, Some(Take::Theirs))).unwrap();
     let detente_core::command::Outcome::Conflicts { other, status, .. } = outcome else {
         panic!("{outcome:?}");

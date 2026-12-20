@@ -252,7 +252,7 @@ secondary-b (ToggleFileTree) folds the tree to a strip with a button to show it.
 shows a folder icon, open or closed, and a file an icon of its kind (`tree::file_icon`: code,
 shell script, text, JSON, configuration, lock file, image, else a plain file); a guide line runs
 down each level of nesting, rows fill on hover, and the header's buttons show while the mouse is
-over the tree. The tree or its
+over the tree, over the end of its heading, which otherwise has the whole width. The tree or its
 strip is always there: with no view shown in the focused pane it lists the repository of another
 pane's view, else the one it listed last, and before any view is shown it says to open one.
 

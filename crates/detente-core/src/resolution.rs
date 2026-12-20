@@ -448,8 +448,15 @@ impl Session {
         self.files.iter_mut().map(FileResolution::magic_wand).sum()
     }
 
+    /// The conflicts still open in the text files.
     pub fn open_count(&self) -> usize {
         self.files.iter().map(|f| f.open().count()).sum()
+    }
+
+    /// What is left to resolve: the open conflicts, and one for each file that is not a text
+    /// merge.
+    pub fn left(&self) -> usize {
+        self.open_count() + self.other.len()
     }
 
     fn open_cursors(&self) -> impl DoubleEndedIterator<Item = Cursor> + '_ {
