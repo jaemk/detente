@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "detente"
-version = "0.12.0"
+version = "0.12.1-dev"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1725,7 +1725,7 @@ dependencies = [
 
 [[package]]
 name = "detente-core"
-version = "0.12.0"
+version = "0.12.1-dev"
 dependencies = [
  "keyring",
  "lsp-types",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "detente-gui"
-version = "0.12.0"
+version = "0.12.1-dev"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -9919,7 +9919,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.12.0"
+version = "0.12.1-dev"
 dependencies = [
  "assert_cmd",
  "clap",
