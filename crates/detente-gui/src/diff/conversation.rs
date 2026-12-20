@@ -439,6 +439,10 @@ impl DiffView {
                                 cx,
                             ),
                         )
+                        .children(
+                            self.suggestion(i, j)
+                                .map(|_| self.commit_button(i, j, &comment.id, cx)),
+                        )
                         .child(self.comment_footer(
                             &comment.id,
                             comment.can_edit,

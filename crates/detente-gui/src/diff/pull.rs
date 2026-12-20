@@ -797,11 +797,14 @@ impl DiffView {
     /// Commits the suggested change in comment `comment` of thread `index` to the pull
     /// request's head branch on GitHub (REVIEW-4). The file is read at the head shown here and
     /// the commit expects that head, so it fails if the branch has moved since. Once GitHub has
-    /// it, the notice names the commit; when GitHub refuses, the error is shown.
+    /// it, the pull request is read again (or, while something holds that, once it ends) and the
+    /// notice names the commit; when GitHub refuses, the error is shown. Refused while another
+    /// is being sent or has not been read.
     pub fn commit_suggestion(
         &mut self,
         index: usize,
         comment: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let pull = self.pull.as_ref().ok_or("not a pull request")?;
@@ -824,10 +827,18 @@ impl DiffView {
         let suggested = self
             .suggestion(index, comment)
             .ok_or("the comment has no suggestion that can be committed")?;
-        if !self.pr.committed.is_empty() {
-            return Err(
-                "a suggestion was committed: open the pull request again to commit another".into(),
-            );
+        // The next is made on the head this one leaves, which has to be read first.
+        if self.pr.committed.values().any(Option::is_none) {
+            return Err("a suggestion is being committed".into());
+        }
+        if !self.pr.committed.is_empty() && self.pr.refreshing {
+            return Err("the pull request is being read".into());
+        }
+        if !self.pr.committed.is_empty() && self.pr.held {
+            return Err("the last commit has not been read: Refresh reads it".into());
+        }
+        if self.pr.committed.contains_key(&id) {
+            return Err("the suggestion was committed".into());
         }
         let repository = pull
             .head_repository
@@ -860,22 +871,28 @@ impl DiffView {
                 "Apply suggestion from code review",
             )
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(oid) => {
                         let short = oid.get(..7).unwrap_or(&oid).to_owned();
-                        this.notice = Some(format!(
-                            "committed the suggestion as {short}; open the pull request again to see it"
-                        ));
                         this.pr.committed.insert(id, Some(oid));
+                        // The branch moved: what is shown is of the old head.
+                        match this.holds_refresh() {
+                            true => this.pr.held = true,
+                            false => {
+                                let _ = this.refresh_pull(window, cx);
+                            }
+                        }
+                        this.notice = Some(format!("committed the suggestion as {short}"));
                     }
                     Err(error) => {
                         this.pr.committed.remove(&id);
-                        this.pr.sync_error = Some(format!("could not commit the suggestion: {error}"));
+                        this.pr.sync_error =
+                            Some(format!("could not commit the suggestion: {error}"));
                     }
                 }
                 cx.notify();
@@ -1530,7 +1547,7 @@ impl DiffView {
         i: usize,
         j: usize,
         id: &str,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let (label, done) = match self.pr.committed.get(id) {
             Some(Some(_)) => ("Committed", true),
@@ -1544,8 +1561,8 @@ impl DiffView {
                     .small()
                     .label(label)
                     .disabled(done)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let result = this.commit_suggestion(i, j, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let result = this.commit_suggestion(i, j, window, cx);
                         this.report(result, cx);
                     })),
             )
