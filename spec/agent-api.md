@@ -217,6 +217,11 @@ The agent can also run the window's other commands: review snapshots (WORKSP-9),
 resolution (CONFLI-*), continuing or aborting operations (GITOPS-6), and pull request comments
 and reviews (REVIEW-*). Each appears in the activity list (WORKSP-10).
 
+Built: the MCP tools `list_pull_requests` and `list_issues` take `query`, `state`, `limit`, and
+`after`, and then search the repository on GitHub, returning the matches, their total, and where
+the next page starts. `list_pull_requests` with none of them lists the open ones as the app does
+(`crates/detente-core/src/mcp.rs`).
+
 Built: the command `draft_pull` and the MCP tool `draft_pull_request` fill the New Pull Request
 form (REVIEW-9) for the work tree at `repo` with a title, description, base, and draft mark, show
 it, and raise the window as `ask` does, making one when the session has none. A description left

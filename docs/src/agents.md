@@ -92,6 +92,9 @@ Allow that path in the sandbox. For Claude Code, in `~/.claude/settings.json`:
 | `mark_reviewed` | Record a review snapshot of the work tree. |
 | `get_messages` | Read what you sent from the window. |
 
+`list_pull_requests` lists the open pull requests. With `query` or `state` it searches instead, with
+`limit` and `after` to page through the matches.
+
 Paths are absolute, or relative to the server's working directory. Lines are 1-based and inclusive.
 
 ## Asking and waiting
