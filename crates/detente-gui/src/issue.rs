@@ -4,7 +4,7 @@
 use detente_core::github::{self, CloseReason, CommentKind, Event, Issue, Reaction, TimelineItem};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::input::{InputEvent, Textarea, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::comments::{self, Act, Comments, Found, Open, flip};
 use crate::diff::GitHub;
+use crate::picker::{self, Pick, Picking};
 use crate::workspace::Workspace;
 
 /// The issue shown in the list panel.
@@ -35,6 +36,10 @@ pub struct ShownIssue {
     pub changing: bool,
     /// Whether why to close it is asked.
     pub closing: bool,
+    /// The boxes its title and description are edited in, while they are.
+    pub texts: Option<(Entity<InputState>, Entity<TextareaState>)>,
+    /// The list of who can be assigned, while it is open.
+    assigning: Option<Picking>,
     /// Counts reads, so a read another one replaced is dropped.
     pub read_id: u64,
     /// Comments posted while it was read: the read may be from before them.
@@ -78,6 +83,15 @@ impl ShownIssue {
             can_edit: false,
             can_delete: false,
         })
+    }
+
+    /// The title and description in the boxes editing them, while they are not the issue's.
+    fn unsaved_texts(&self, cx: &App) -> Option<(String, String)> {
+        let (title, body) = self.texts.as_ref()?;
+        let issue = self.issue.as_ref()?;
+        let (title, body) = (title.read(cx).value(), body.read(cx).value());
+        let same = title.trim() == issue.title.trim() && body.trim() == issue.body.trim();
+        (!same).then(|| (title.to_string(), body.to_string()))
     }
 
     /// The comment being edited and the text in its box, while that is not the comment's.
@@ -176,6 +190,7 @@ impl Workspace {
             }
         })
         .detach();
+        let texts = self.issue_texts.remove(&key);
         list.issue = Some(ShownIssue {
             number,
             issue: None,
@@ -187,6 +202,8 @@ impl Workspace {
             picking: false,
             changing: false,
             closing: false,
+            texts: None,
+            assigning: None,
             read_id: 0,
             posted: Vec::new(),
             editing,
@@ -197,6 +214,9 @@ impl Workspace {
             comment_error: None,
         });
         self.read_issue(cx);
+        if let Some((title, body)) = texts {
+            self.make_issue_boxes(title, body, window, cx);
+        }
     }
 
     /// Reads the shown issue again, off the UI thread.
@@ -239,6 +259,7 @@ impl Workspace {
                         // The issue's row in the search results shows it as now read.
                         if let Some(row) = this.issue_row(&root, number) {
                             row.state = issue.state.clone();
+                            row.title = issue.title.clone();
                             row.labels = issue.labels.clone();
                         }
                         if let Some(shown) = this.shown_issue(&root, number) {
@@ -289,6 +310,154 @@ impl Workspace {
     /// Reopens the shown issue, then reads it again.
     pub fn reopen_issue(&mut self, cx: &mut Context<Self>) {
         self.change_issue(cx, |client, id| client.reopen_issue(id));
+    }
+
+    /// Puts `title` and `body` in boxes over the shown issue's, to edit them.
+    fn make_issue_boxes(
+        &mut self,
+        title: String,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        let title_box = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder("Title");
+            state.set_value(title, window, cx);
+            state
+        });
+        let body_box = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx)
+                .auto_grow(4, 16)
+                .placeholder("Description, in Markdown");
+            state.set_value(body, window, cx);
+            state
+        });
+        cx.observe(&title_box, |_, _, cx| cx.notify()).detach();
+        cx.observe(&body_box, |_, _, cx| cx.notify()).detach();
+        // secondary-enter in either box saves.
+        let sent = |event: &InputEvent| {
+            matches!(
+                event,
+                InputEvent::PressEnter {
+                    secondary: true,
+                    ..
+                }
+            )
+        };
+        cx.subscribe_in(&title_box, window, move |this, _, event, _, cx| {
+            if sent(event) {
+                this.save_issue_texts(cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&body_box, window, move |this, _, event, _, cx| {
+            if sent(event) {
+                this.save_issue_texts(cx);
+            }
+        })
+        .detach();
+        shown.texts = Some((title_box, body_box));
+        cx.notify();
+    }
+
+    /// Opens boxes editing the shown issue's title and description, when the viewer may.
+    pub fn edit_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
+        let Some(issue) = (shown.filter(|s| s.texts.is_none()))
+            .and_then(|s| s.issue.as_ref())
+            .filter(|i| i.can_edit)
+        else {
+            return;
+        };
+        let (title, body) = (issue.title.clone(), issue.body.clone());
+        self.make_issue_boxes(title, body, window, cx);
+        let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
+        if let Some((title, _)) = shown.and_then(|s| s.texts.clone()) {
+            title.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    /// Closes the boxes editing the shown issue's title and description, dropping their text.
+    pub fn cancel_issue_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+            shown.texts = None;
+        }
+        cx.notify();
+    }
+
+    /// Saves the title and description in the boxes, which close once GitHub has them.
+    pub fn save_issue_texts(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        let Some((title, body)) = &shown.texts else {
+            return;
+        };
+        let title = title.read(cx).value().trim().to_owned();
+        let body = body.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            shown.error = Some("it needs a title".into());
+            cx.notify();
+            return;
+        }
+        self.change_issue_then(
+            cx,
+            move |client, id| client.update_issue(id, &title, &body),
+            |shown| shown.texts = None,
+        );
+    }
+
+    /// Lists who can be assigned to the shown issue, or hides the list.
+    pub fn toggle_assignee_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+            return;
+        };
+        cx.notify();
+        if shown.assigning.take().is_some() || !shown.issue.as_ref().is_some_and(|i| i.can_edit) {
+            return;
+        }
+        let ask = Self::read_assignee_picker;
+        shown.assigning = Some(Picking::new(Pick::Assignee, ask, window, cx));
+        self.read_assignee_picker(cx);
+    }
+
+    /// Reads who the open list offers, off the UI thread.
+    fn read_assignee_picker(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        let (root, repository) = (list.repo.root().to_path_buf(), list.repository.clone());
+        let Some(shown) = list.issue.as_mut() else {
+            return;
+        };
+        let number = shown.number;
+        let (Some(repository), Some(picking)) = (repository, shown.assigning.as_mut()) else {
+            return;
+        };
+        let (read_id, read) = picking.read(repository, cx);
+        cx.spawn(async move |this, cx| {
+            let found = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let shown = this.shown_issue(&root, number);
+                if let Some(picking) = shown.and_then(|s| s.assigning.as_mut()) {
+                    picking.take(read_id, found);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Assigns the user with node id `user` to the shown issue, or takes them off.
+    pub fn assign_issue(&mut self, user: String, add: bool, cx: &mut Context<Self>) {
+        self.change_issue_then(
+            cx,
+            move |client, id| client.set_assignees(id, &[user], add),
+            |shown| shown.assigning = None,
+        );
     }
 
     /// Adds `body` to the shown issue's comment box quoted, and focuses the box.
@@ -350,6 +519,16 @@ impl Workspace {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
     ) {
+        self.change_issue_then(cx, change, |_| {});
+    }
+
+    /// As `change_issue`, running `done` on the shown issue once GitHub has the change.
+    fn change_issue_then(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut github::Client, &str) -> Result<(), String> + Send + 'static,
+        done: impl FnOnce(&mut ShownIssue) + 'static,
+    ) {
         let Some((root, number)) = self.shown_key() else {
             return;
         };
@@ -376,7 +555,10 @@ impl Workspace {
                 };
                 shown.changing = false;
                 match changed {
-                    Ok(()) => this.read_issue(cx),
+                    Ok(()) => {
+                        done(shown);
+                        this.read_issue(cx);
+                    }
                     Err(error) => shown.error = Some(format!("not changed: {error}")),
                 }
                 cx.notify();
@@ -506,6 +688,20 @@ impl Workspace {
         };
         let key = (list.repo.root().to_path_buf(), shown.number);
         let text = shown.reply.read(cx).value().to_string();
+        match shown.unsaved_texts(cx) {
+            Some(texts) => self.issue_texts.insert(key.clone(), texts),
+            // Not read yet: what was given back to the boxes stays kept.
+            None if shown.issue.is_none() && shown.texts.is_some() => {
+                let kept = (shown.texts.as_ref()).map(|(title, body)| {
+                    (
+                        title.read(cx).value().to_string(),
+                        body.read(cx).value().to_string(),
+                    )
+                });
+                kept.and_then(|kept| self.issue_texts.insert(key.clone(), kept))
+            }
+            None => self.issue_texts.remove(&key),
+        };
         match shown.unsaved_edit(cx) {
             Some(edit) => self.issue_edits.insert(key.clone(), edit),
             None => self.issue_edits.remove(&key),
@@ -523,8 +719,11 @@ impl Workspace {
         let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
         !self.issue_drafts.is_empty()
             || !self.issue_edits.is_empty()
+            || !self.issue_texts.is_empty()
             || shown.is_some_and(|s| {
-                !s.reply.read(cx).value().trim().is_empty() || s.unsaved_edit(cx).is_some()
+                !s.reply.read(cx).value().trim().is_empty()
+                    || s.unsaved_edit(cx).is_some()
+                    || s.unsaved_texts(cx).is_some()
             })
     }
 
@@ -786,20 +985,7 @@ impl Workspace {
             let state =
                 crate::chrome::chip(issue.state.clone(), if open { success } else { muted });
             let author = issue.author.clone().unwrap_or("someone".into());
-            let about = (!issue.assignees.is_empty()).then(|| {
-                h_flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("assigned to")
-                    .children(issue.assignees.iter().map(|name| {
-                        h_flex()
-                            .gap_1()
-                            .child(crate::chrome::avatar(name))
-                            .child(div().text_color(fg).child(name.clone()))
-                    }))
-            });
+            let about = self.issue_assignees(shown, issue, cx);
             // Who wrote it and when, over what they wrote.
             let card = |who: String, when: String, shown: AnyElement| {
                 v_flex()
@@ -842,7 +1028,43 @@ impl Workspace {
                         this.quote_in_issue(&body, window, cx)
                     }))
             };
-            let description = v_flex()
+            let edit = (issue.can_edit && shown.texts.is_none()).then(|| {
+                Button::new("issue-edit")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Pencil)
+                    .tooltip("Edit the title and description")
+                    .on_click(cx.listener(|this, _, window, cx| this.edit_issue(window, cx)))
+            });
+            let title = match &shown.texts {
+                Some((title, _)) => Input::new(title).small().into_any_element(),
+                None => div()
+                    .font_semibold()
+                    .child(format!("#{} {}", issue.number, issue.title))
+                    .into_any_element(),
+            };
+            let editing = shown.texts.as_ref().map(|(_, body)| {
+                let save = Button::new("issue-save")
+                    .primary()
+                    .small()
+                    .label(if shown.changing { "Saving..." } else { "Save" })
+                    .disabled(shown.changing)
+                    .on_click(cx.listener(|this, _, _, cx| this.save_issue_texts(cx)));
+                let cancel = Button::new("issue-cancel")
+                    .ghost()
+                    .small()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_issue_edit(cx)));
+                v_flex().gap_2().child(Textarea::new(body)).child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(save)
+                        .child(cancel)
+                        .child(crate::chrome::send_hint(cx)),
+                )
+            });
+            let read = v_flex()
                 .gap_1()
                 .child(markdown(
                     ("issue-body", issue.number as usize),
@@ -862,26 +1084,25 @@ impl Workspace {
                     (!issue.body.trim().is_empty()).then(|| quote(&issue.id, &issue.body)),
                     cx,
                 ));
+            let description = match editing {
+                Some(editing) => editing.into_any_element(),
+                None => read.into_any_element(),
+            };
             body = body
                 .child(
                     h_flex()
                         .items_start()
                         .gap_2()
                         .child(div().pt(px(2.)).child(state))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_semibold()
-                                .child(format!("#{} {}", issue.number, issue.title)),
-                        ),
+                        .child(div().flex_1().min_w_0().child(title))
+                        .children(edit),
                 )
                 .children(about)
                 .child(labels)
                 .child(card(
                     author,
                     format!("opened {}", date(&issue.created_at)),
-                    description.into_any_element(),
+                    description,
                 ))
                 .children(issue.comments.iter().enumerate().filter_map(|(i, item)| {
                     let Event::Comment {
@@ -1000,6 +1221,70 @@ impl Workspace {
             .child(comment)
             .child(crate::chrome::send_hint(cx))
             .into_any_element()
+    }
+
+    /// Who the shown issue is assigned to. One the viewer may edit has them as pills that
+    /// take them off, and a button listing who to add.
+    fn issue_assignees(
+        &self,
+        shown: &ShownIssue,
+        issue: &Issue,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        if issue.assignees.is_empty() && !issue.can_edit {
+            return None;
+        }
+        let assigned = issue.assignees.iter().enumerate().map(|(i, name)| {
+            let id = issue.assignee_ids.get(i).filter(|_| issue.can_edit);
+            let Some(id) = id.cloned() else {
+                return h_flex()
+                    .gap_1()
+                    .child(crate::chrome::avatar(name))
+                    .child(div().text_color(fg).child(name.clone()))
+                    .into_any_element();
+            };
+            let selector = format!("unassign-{id}");
+            picker::pill(("issue-assignee", i), name, IconName::X, "Unassign", cx)
+                .debug_selector(move || selector)
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.assign_issue(id.clone(), false, cx)),
+                )
+                .into_any_element()
+        });
+        let assigned: Vec<AnyElement> = assigned.collect();
+        let add = issue.can_edit.then(|| {
+            let open = shown.assigning.is_some();
+            picker::add_button(Pick::Assignee, open, cx, |this, window, cx| {
+                this.toggle_assignee_picker(window, cx)
+            })
+        });
+        let list = shown.assigning.as_ref().map(|picking| {
+            let applied = |id: &str, _: &str| issue.assignee_ids.iter().any(|a| a == id);
+            picking.list(applied, cx, |this: &mut Self, (id, _), _, cx| {
+                this.assign_issue(id, true, cx)
+            })
+        });
+        let row = h_flex()
+            .flex_wrap()
+            .gap_1()
+            .items_center()
+            .text_xs()
+            .text_color(muted)
+            .child(match assigned.is_empty() {
+                true => "assignees",
+                false => "assigned to",
+            })
+            .children(assigned)
+            .children(add);
+        Some(
+            v_flex()
+                .gap_1()
+                .child(row)
+                .children(list)
+                .into_any_element(),
+        )
     }
 
     /// The shown issue's labels, each a button that removes it, then `+ Label`, which lists

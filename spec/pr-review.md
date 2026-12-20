@@ -69,7 +69,11 @@ below once GitHub has it. A comment written and not posted is kept for the issue
 is open (`Workspace::issue_drafts`) and given back when it is shown again, and the window asks
 before closing or quitting with one. Comment is disabled while the box is blank. The description and
 each comment have Quote, which adds them to the box quoted, and reactions. Close issue asks why,
-Close as completed or Close as not planned (Not yet drops it), and Reopen issue opens it again; each label
+Close as completed or Close as not planned (Not yet drops it), and Reopen issue opens it again. When
+the viewer can edit it, a pencil opens boxes for its title and description (Save or
+secondary-enter, `Client::update_issue`; text not saved is kept for the issue as a comment is,
+`Workspace::issue_texts`), its assignees are pills that take them off, and a button lists who to
+add (`Workspace::toggle_assignee_picker`); each label
 is a pill whose x removes it, and Label lists the repository's other labels as pills (the first 100,
 by name) to add one; each change is made off the UI thread and then the issue is read again,
 and a failure shows in the panel (`Client::close_issue`, `Client::reopen_issue`, `Client::repo_labels`,

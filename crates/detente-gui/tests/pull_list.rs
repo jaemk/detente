@@ -1478,12 +1478,29 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
                         "id": "I_7", "number": 7, "title": "Crash", "body": "It **crashes**",
                         "url": "u7", "state": issue_state.0, "createdAt": "2026-12-01T00:00:00Z",
                         "author": {"login": "ann"}, "labels": {"nodes": labels},
-                        "assignees": {"nodes": []},
+                        "viewerCanUpdate": true,
+                        "assignees": {"nodes": [{"id": "U_bob", "login": "bob"}]},
                         "comments": {"pageInfo": {"hasNextPage": false}, "nodes": [
                             {"__typename": "IssueComment", "id": "IC_1",
                              "createdAt": "2026-12-02T00:00:00Z", "author": {"login": "bob"},
                              "body": "Same here", "url": "c1"}]},
                     }}}}));
+                }
+                if query.contains("updateIssue(") {
+                    let v = &body["variables"];
+                    assert_eq!((&v["title"], &v["body"]), (&json!("Boom"), &json!("Why")));
+                    return Err("no".into());
+                }
+                if query.contains("AssigneesToAssignable")
+                    || query.contains("AssigneesFromAssignable")
+                {
+                    return Err(format!("{} {}", body["variables"]["users"][0], "refused"));
+                }
+                if query.contains("assignableUsers") {
+                    return Ok(
+                        json!({"data": {"repository": {"assignableUsers": {"nodes": [
+                        {"id": "U_cat", "login": "cat"}]}}}}),
+                    );
                 }
                 if query.contains("addReaction") {
                     return Ok(json!({"data": {}}));
@@ -1807,6 +1824,64 @@ fn all_pull_requests_and_issues_are_searched_and_filtered(cx: &mut TestAppContex
         )
     });
     assert_eq!(reactions, (vec!["heart".to_owned()], None));
+
+    // The title and description are edited in boxes, which a refusal leaves as they were,
+    // and which are kept for the issue.
+    let boxes = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            list.issue.as_ref().unwrap().texts.clone()
+        })
+    };
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_issue(window, cx)));
+    let (title, description) = boxes(vcx).expect("the boxes");
+    assert!(!vcx.update(|_, cx| ws.read(cx).has_unsaved(cx)));
+    vcx.update(|window, cx| {
+        title.update(cx, |state, cx| state.set_value("Boom", window, cx));
+        description.update(cx, |state, cx| state.set_value("Why", window, cx));
+        ws.update(cx, |ws, cx| ws.save_issue_texts(cx));
+    });
+    vcx.run_until_parked();
+    let error = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            list.issue.as_ref().unwrap().error.clone()
+        })
+    };
+    assert_eq!(error(vcx).as_deref(), Some("not changed: no"));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.close_issue(window, cx)));
+    assert!(vcx.update(|_, cx| ws.read(cx).has_unsaved(cx)));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_issue(7, window, cx)));
+    vcx.run_until_parked();
+    let (title, _) = boxes(vcx).expect("given back");
+    assert_eq!(
+        vcx.update(|_, cx| title.read(cx).value().to_string()),
+        "Boom"
+    );
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.cancel_issue_edit(cx)));
+    assert!(boxes(vcx).is_none());
+    assert!(!vcx.update(|_, cx| ws.read(cx).has_unsaved(cx)));
+
+    // Assignees are taken off and added.
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    click(vcx, "unassign-U_bob");
+    assert_eq!(
+        error(vcx).as_deref(),
+        Some("not changed: \"U_bob\" refused")
+    );
+    click(vcx, "add-assignee");
+    click(vcx, "pick-U_cat");
+    assert_eq!(
+        error(vcx).as_deref(),
+        Some("not changed: \"U_cat\" refused")
+    );
 
     // A comment written and not posted counts as unsaved, and is kept for the issue.
     let reply = |vcx: &mut VisualTestContext| {
