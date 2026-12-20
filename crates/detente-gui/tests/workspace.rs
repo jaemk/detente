@@ -4119,3 +4119,43 @@ diff --git a/b.rs b/b.rs
     vcx.simulate_input("because");
     assert!(lost(vcx));
 }
+
+#[gpui::test]
+fn the_file_tree_lists_files_made_and_removed_since(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    // A repository inside the work tree is marked, and never listed.
+    std::fs::create_dir(d.join("nested")).unwrap();
+    git(&d.join("nested"), &["init", "-q"]);
+    std::fs::write(d.join("nested/n.rs"), "n\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    // The marks are read again once old, as the window draws.
+    let rows = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.executor()
+            .advance_clock(detente_gui::tree::MARKS_EVERY + std::time::Duration::from_millis(1));
+        for _ in 0..2 {
+            vcx.update(|_, cx| ws.update(cx, |_, cx| cx.notify()));
+            vcx.run_until_parked();
+        }
+        vcx.update(|_, cx| {
+            let rows = ws.read(cx).tree.rows();
+            rows.iter().map(|r| r.name.clone()).collect()
+        })
+    };
+    assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
+
+    std::fs::write(d.join("made.rs"), "m\n").unwrap();
+    assert_eq!(rows(vcx), ["a.rs", "b.rs", "made.rs"]);
+    std::fs::remove_file(d.join("made.rs")).unwrap();
+    assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
+
+    // A tracked file deleted stays, marked, until the deletion is committed.
+    std::fs::remove_file(d.join("b.rs")).unwrap();
+    assert_eq!(rows(vcx), ["a.rs", "b.rs"]);
+    git(d, &["commit", "-qam", "drop b"]);
+    assert_eq!(rows(vcx), ["a.rs"]);
+}

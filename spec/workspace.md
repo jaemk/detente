@@ -268,7 +268,9 @@ and the operation in progress (`tree::Checkout`), or the commit when detached. T
 marks are listed off the UI thread, the tree keeping its rows until they
 arrive, when another repository or revision is shown and on Refresh; the marks are also read
 again, off the UI thread, when the window draws and they are older than 3 seconds
-(`MARKS_EVERY`), so saves and staging show; a revision has none. Deleted files are listed with
+(`MARKS_EVERY`), so saves and staging show; a revision has none. Marks that name a file not
+listed, or no longer name one that was untracked or deleted, list the files again, the open
+directories kept. Deleted files are listed with
 their `D` mark, and clicking one shows its diff from `HEAD`. Secondary-shift-e (`FocusFileTree`)
 gives the tree the keys with its cursor on the shown file: up and down move, right opens a
 directory and then goes into it, left goes out to the directory holding the row and then closes
