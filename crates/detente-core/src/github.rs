@@ -18,7 +18,7 @@ mod timeline;
 
 pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use references::link_references;
-pub use timeline::{Check, Event, Label, Reviewer, TimelineItem};
+pub use timeline::{Check, Event, Label, Person, Reviewer, TimelineItem};
 
 /// A repository on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1188,6 +1188,8 @@ pub struct PullRequest {
     /// Whether the viewer can change its title, description, and base.
     #[serde(default)]
     pub can_edit: bool,
+    #[serde(default)]
+    pub assignees: Vec<Person>,
 }
 
 /// A merge GitHub is to make once a pull request's requirements are met.
@@ -1255,6 +1257,7 @@ impl PullRequest {
             can_enable_auto_merge: false,
             can_disable_auto_merge: false,
             can_edit: false,
+            assignees: Vec::new(),
         }
     }
 }
@@ -1983,6 +1986,38 @@ impl Client {
         }
     }
 
+    /// The users who can be assigned in `repository` whose login or name matches `typed`, the
+    /// first 100 of them.
+    pub fn assignable_users(
+        &mut self,
+        repository: &Repository,
+        typed: &str,
+    ) -> Result<Vec<Person>, String> {
+        let query = "query($owner: String!, $name: String!, $query: String) { \
+             repository(owner: $owner, name: $name) { \
+             assignableUsers(first: 100, query: $query) { nodes { id login } } } }";
+        let variables =
+            json!({ "owner": repository.owner, "name": repository.name, "query": typed });
+        let data = self.graphql(query, variables)?;
+        Ok(timeline::people(&data["repository"]["assignableUsers"]))
+    }
+
+    /// Assigns the users with node ids `users` to the issue or pull request with node id `to`,
+    /// or unassigns them.
+    pub fn set_assignees(&mut self, to: &str, users: &[String], add: bool) -> Result<(), String> {
+        let mutation = if add {
+            "addAssigneesToAssignable"
+        } else {
+            "removeAssigneesFromAssignable"
+        };
+        let query = format!(
+            "mutation($to: ID!, $users: [ID!]!) {{ \
+             {mutation}(input: {{assignableId: $to, assigneeIds: $users}}) {{ clientMutationId }} }}"
+        );
+        self.graphql(&query, json!({ "to": to, "users": users }))
+            .map(drop)
+    }
+
     /// Adds the labels with node ids `labels` to the issue or pull request with node id `to`,
     /// or removes them.
     pub fn set_labels(&mut self, to: &str, labels: &[String], add: bool) -> Result<(), String> {
@@ -2605,6 +2640,7 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         can_enable_auto_merge: node["viewerCanEnableAutoMerge"].as_bool() == Some(true),
         can_disable_auto_merge: node["viewerCanDisableAutoMerge"].as_bool() == Some(true),
         can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
+        assignees: timeline::people(&node["assignees"]),
     })
 }
 
@@ -3424,6 +3460,10 @@ mod tests {
             done("disablePullRequestAutoMerge"),
             done("convertPullRequestToDraft"),
             done("updatePullRequest"),
+            done("addAssigneesToAssignable"),
+            done("removeAssigneesFromAssignable"),
+            json!({"data": {"repository": {"assignableUsers": {"nodes": [
+                {"id": "U_cy", "login": "cy"}]}}}}),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         assert_eq!(
@@ -3455,6 +3495,14 @@ mod tests {
             client.update_pull("PR_1", Some("New"), None, Some("next")),
             Ok(())
         );
+        let users = ["U_cy".to_owned()];
+        assert_eq!(client.set_assignees("PR_1", &users, true), Ok(()));
+        assert_eq!(client.set_assignees("PR_1", &users, false), Ok(()));
+        let cy = Person {
+            id: "U_cy".into(),
+            login: "cy".into(),
+        };
+        assert_eq!(client.assignable_users(&repository(), "c"), Ok(vec![cy]));
         let sent = sent.lock().unwrap();
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
         assert!(query(0).contains("mergePullRequest(input"));
@@ -3491,6 +3539,16 @@ mod tests {
         assert_eq!(
             sent[12]["variables"],
             json!({"pull": "PR_1", "title": "New", "base": "next"})
+        );
+        assert!(query(13).contains("addAssigneesToAssignable(input"));
+        assert!(query(14).contains("removeAssigneesFromAssignable(input"));
+        assert_eq!(
+            sent[14]["variables"],
+            json!({"to": "PR_1", "users": ["U_cy"]})
+        );
+        assert_eq!(
+            sent[15]["variables"],
+            json!({"owner": "o", "name": "n", "query": "c"})
         );
     }
 
@@ -3713,7 +3771,7 @@ mod tests {
             "headRepository": {"nameWithOwner": "ann/n"},
             "additions": 1, "deletions": 1,
             "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
-            "labels": {"nodes": [{"name": "bug", "color": "d73a4a"}]},
+            "labels": {"nodes": [{"id": "L1", "name": "bug", "color": "d73a4a"}]},
             "latestReviews": {"nodes": [
                 {"author": {"login": "bob", "id": "U_bob"}, "state": "CHANGES_REQUESTED"},
                 {"author": {"login": "cy", "id": "U_cy"}, "state": "COMMENTED"},
@@ -3738,6 +3796,8 @@ mod tests {
                 {"__typename": "SomethingNew", "createdAt": at},
                 {"__typename": "LabeledEvent", "createdAt": at, "actor": actor, "label": {"name": "bug"}}]},
         }}}});
+        first["data"]["repository"]["pullRequest"]["assignees"] =
+            json!({"nodes": [{"id": "U_cy", "login": "cy"}]});
         // Set apart: the macro nests too deep with them in it.
         first["data"]["repository"]["pullRequest"]["latestOpinionatedReviews"] = json!({"nodes": [
             {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED"},
@@ -3757,10 +3817,13 @@ mod tests {
         assert_eq!(
             pull.labels,
             [Label {
+                id: "L1".into(),
                 name: "bug".into(),
                 color: "d73a4a".into()
             }]
         );
+        let assignees: Vec<&str> = pull.assignees.iter().map(|a| &*a.login).collect();
+        assert_eq!(assignees, ["cy"]);
         let reviewer = |name: &str, state: Option<&str>, user: Option<&str>| Reviewer {
             name: name.into(),
             state: state.map(Into::into),
@@ -4339,6 +4402,7 @@ mod tests {
             can_enable_auto_merge: false,
             can_disable_auto_merge: false,
             can_edit: false,
+            assignees: Vec::new(),
         }
     }
 

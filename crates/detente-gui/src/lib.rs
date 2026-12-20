@@ -32,6 +32,7 @@ pub mod menu_bar;
 pub mod messages;
 pub mod new_pull;
 pub mod palette;
+mod picker;
 pub mod picture;
 pub mod proposals;
 pub mod pulls;

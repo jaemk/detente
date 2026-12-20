@@ -94,6 +94,8 @@ pub struct PullViewState {
     pub pull_description: Entity<TextareaState>,
     /// The base waiting to be confirmed.
     pub rebasing: Option<String>,
+    /// The labels or users listed to add.
+    pub(super) picking: Option<super::people::Picking>,
     /// Whether closing the pull request waits to be confirmed.
     pub closing: bool,
     /// Whether a merge, close, reopen, or ready for review is being sent.
@@ -169,6 +171,7 @@ impl PullViewState {
                     .placeholder("Description, in Markdown")
             }),
             rebasing: None,
+            picking: None,
             closing: false,
             acting: false,
             unpushed: None,

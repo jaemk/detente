@@ -5,8 +5,8 @@ use detente_core::github::{self, CommentKind, Event, Issue, Reaction, TimelineIt
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
-use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Entity, Hsla, SharedString, Window, div, prelude::*, px};
+use gpui::component::{ActiveTheme, Selectable, Sizable, StyledExt, h_flex, v_flex};
+use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 
 use std::path::{Path, PathBuf};
 
@@ -910,29 +910,12 @@ impl Workspace {
         issue: &Issue,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let (muted, fg, hover): (Hsla, Hsla, Hsla) =
-            (theme.muted_foreground, theme.foreground, theme.list_hover);
+        let muted = cx.theme().muted_foreground;
         // A label as a pill that adds or removes it, with `icon` after its name.
         let pill = |id: (&'static str, usize), name: &String, icon: IconName, tip: &'static str| {
-            let shown_name = SharedString::from(name.clone());
-            let name = name.clone();
-            h_flex()
-                .id(id)
-                .gap_1()
-                .px(px(6.))
-                .rounded_sm()
-                .text_xs()
-                .bg(muted.opacity(0.15))
-                .text_color(fg)
-                .cursor_pointer()
-                .hover(move |d| d.bg(hover))
-                .child(shown_name)
-                .child(Icon::new(icon).xsmall().text_color(muted))
-                .tooltip(move |window, cx| {
-                    gpui::component::tooltip::Tooltip::new(tip).build(window, cx)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_issue_label(&name, cx)))
+            let label = name.clone();
+            crate::picker::pill(id, name, icon, tip, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_issue_label(&label, cx)))
         };
         let applied: Vec<_> = issue
             .labels

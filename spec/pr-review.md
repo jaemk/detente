@@ -136,6 +136,13 @@ a timeline of events oldest first: commits, force-pushes (with a link to the ran
 reviews, top-level comments, review requests, label and state changes. Top-level comments can be
 replied to from the timeline.
 
+When the viewer can edit the pull request, the reviewers, assignees, and labels cards each show,
+with a button that lists what can be added, narrowed by what is typed: the users who can be
+assigned (`Client::assignable_users`), less the author and those already asked for reviewers, and
+the repository's labels. Choosing one adds it (`Client::set_labels`, `Client::set_assignees`,
+`Client::request_review`); an assignee's pill and a label's x remove them. The pull request is
+then read again. Teams are not offered, and a review request cannot be withdrawn here.
+
 Built: the state and branches in the pull request's header (REVIEW-1). The
 labels, reviewers (latest review state, or requested), the head commit's checks, and every page
 of the timeline (commits, force-pushes, submitted reviews, comments, review requests, labels,
