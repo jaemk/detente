@@ -22,6 +22,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The `get_pull_request` tool reads a pull request (description, state, reviewers, labels, checks, files, review threads, and conversation) without opening it.
 - A proposed patch of several files has a checkbox for each, and Accept applies the ticked ones. Reject asks for a note first. The outcome carries them as `files` and `note`. `Workspace::choose_patch_file` and `Workspace::reject_proposal` are new.
 - Findings sent to the agent to fix are marked sent and unticked (`FindingState.sent`). Findings can be removed, one or all dismissed, and agents have `remove_findings` (`Command::RemoveFindings`). `Workspace::remove_findings` is new.
 - A tour's step number opens the list of its steps with what was made of each, and every step has End tour.

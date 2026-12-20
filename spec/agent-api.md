@@ -22,7 +22,7 @@ reconnecting when the connection drops (a request the dropped connection could n
 sent again on the new one; one it sent is an error, since the app may have run it); the session window, made by the first `open`,
 `open_diff`, `open_pr`, `ask`, `tour`, or `add_findings` and replaced when the user closed it;
 the tools `open`, `open_diff` (WORKSP-8), `open_pr` and `list_pull_requests` (REVIEW-1),
-`list_issues`, `get_issue`, and `get_checks` (GitHub reads that open nothing), `definition`,
+`list_issues`, `get_issue`, `get_checks`, and `get_pull_request` (GitHub reads that open nothing), `definition`,
 `references`, `hover`, and `diagnostics` (commands `symbol` and `diagnostics`, answered off the
 UI thread by `detente_gui::lsp::answer` from the language server the app runs for the file,
 started when it is not running, with a code view's text when one shows the file; a file no view

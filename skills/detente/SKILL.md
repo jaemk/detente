@@ -100,6 +100,8 @@ bar the user can follow. Do not repeat the call.
   optional): the app's language server, with the user's unsaved edits.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
   GitHub.
+- `get_pull_request` (`number` or `url`): a pull request's description, files, checks, review
+  threads, and conversation, without opening it.
 
 ## Ask, tour, and propose
 
