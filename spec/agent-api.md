@@ -102,7 +102,7 @@ Built: the commands `ask`, `get_answer`, and `cancel_question`, and the MCP tool
 window shows the oldest open question in a side panel: its text (Markdown), its options, each
 after a radio, or a checkbox for a multiple choice question (clicking anywhere on one chooses it and
 shows its anchor, a location as for `open`), a text box for a question with `free_text`, and
-Answer and Dismiss buttons. Answers are `answered` (option indexes and labels in option order,
+Answer and Dismiss buttons (also the DismissQuestion action). Answers are `answered` (option indexes and labels in option order,
 and the text), `dismissed` by the user, `cancelled` by the agent, or `pending`
 (`crates/detente-gui/tests/questions.rs`, `crates/detente-core/src/mcp.rs`). An option's anchor
 is a place as for a tour step (AGENT-5): with `diff`, choosing it shows the file's changes at

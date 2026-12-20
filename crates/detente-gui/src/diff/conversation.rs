@@ -298,6 +298,44 @@ impl DiffView {
         self.report(result, cx);
     }
 
+    /// The thread the cursor is on: the first of those whose lines hold it, else the one last
+    /// gone to while the cursor is still where that left it, as for one with no line.
+    fn thread_at_cursor(&self) -> Result<usize, String> {
+        let on_line = (self.threads().into_iter())
+            .find(|(_, rows)| rows.as_ref().is_some_and(|r| r.contains(&self.cursor)))
+            .map(|(index, _)| index);
+        let gone_to = || {
+            let (id, path, cursor) = self.pr.at_thread.as_ref()?;
+            let there = path == self.path() && *cursor == self.cursor;
+            there.then(|| self.thread_index(id).ok()).flatten()
+        };
+        on_line
+            .or_else(gone_to)
+            .ok_or("no thread at the cursor".into())
+    }
+
+    /// Opens the reply box of the thread at the cursor, showing a resolved one in full
+    /// (REVIEW-5).
+    pub fn reply_at_cursor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let index = self.thread_at_cursor()?;
+        if self.collapsed(index) {
+            self.toggle_thread(index, cx)?;
+        }
+        self.open_reply(Some(index), window, cx)
+    }
+
+    /// Resolves the thread at the cursor, or unresolves a resolved one (REVIEW-5).
+    pub fn resolve_at_cursor(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let index = self.thread_at_cursor()?;
+        let thread = self.pull.as_ref().and_then(|p| p.threads.get(index));
+        let resolved = thread.is_some_and(|t| t.resolved);
+        self.set_resolved(index, !resolved, cx)
+    }
+
     /// Opens thread `index` in the conversation panel's list, with its comments and replies,
     /// or closes it there (REVIEW-5).
     pub fn toggle_panel_thread(

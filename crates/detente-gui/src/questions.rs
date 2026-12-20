@@ -233,8 +233,8 @@ impl Workspace {
         Ok(())
     }
 
-    /// The open question's key bindings on `root`: alt-1 to alt-9 choose an option, and
-    /// secondary-enter answers.
+    /// The open question's actions on `root`: alt-1 to alt-9 choose an option,
+    /// secondary-enter answers, and DismissQuestion dismisses it.
     pub(crate) fn question_keys(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         use crate::{
             AnswerQuestion, ChooseOption1, ChooseOption2, ChooseOption3, ChooseOption4,
@@ -251,6 +251,19 @@ impl Workspace {
             ChooseOption4 => 3, ChooseOption5 => 4, ChooseOption6 => 5, ChooseOption7 => 6,
             ChooseOption8 => 7, ChooseOption9 => 8)
         .on_action(cx.listener(|this, _: &AnswerQuestion, window, cx| this.submit_open(window, cx)))
+        .on_action(cx.listener(|this, _: &crate::DismissQuestion, window, cx| {
+            if let Some(id) = this.open_question().map(|q| q.id) {
+                this.dismiss_and_refocus(id, window, cx);
+            }
+        }))
+    }
+
+    /// Dismisses question `id` for the user, who goes on with the next one or the view.
+    fn dismiss_and_refocus(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        match self.dismiss(id, cx) {
+            Ok(_) => self.focus_after_question(window, cx),
+            Err(error) => self.tell(error, cx),
+        }
     }
 
     /// Where question `id` stands.
@@ -491,9 +504,8 @@ impl Workspace {
                                 })),
                         )
                         .child(Button::new("dismiss").ghost().label("Dismiss").on_click(
-                            cx.listener(move |this, _, window, cx| match this.dismiss(id, cx) {
-                                Ok(_) => this.focus_after_question(window, cx),
-                                Err(error) => this.tell(error, cx),
+                            cx.listener(move |this, _, window, cx| {
+                                this.dismiss_and_refocus(id, window, cx)
                             }),
                         ))
                         .child(crate::chrome::send_hint(cx)),

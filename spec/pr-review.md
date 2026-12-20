@@ -259,7 +259,12 @@ thread and the file when collapsed, and gives the diff the focus
 (`crates/detente-gui/tests/pulls.rs`). NextComment and PreviousComment (f6, shift-f6, or the
 arrows by the header's Threads button) go to the unresolved threads in the panel's order, across
 files and around its ends, from the one last gone to or from the cursor once it moved
-(`DiffView::step_comment`). The timeline is REVIEW-2's.
+(`DiffView::step_comment`). The timeline is REVIEW-2's. ReplyToThread (`r`) and ResolveThread
+(`shift-r`, which unresolves a resolved one) act on the thread at the cursor: the first of those
+on its line, else the one last gone to while the cursor is where that left it. Their keys apply in
+the diff only while no box in it has the focus (`DIFF_ROWS_CONTEXT`). ShowConversation and
+ShowThreads open the two panels, and CheckOutPull and MergePull do what Actions offers; MergePull
+only opens it (`threads_are_replied_to_and_resolved_by_key`).
 
 ## REVIEW-6 Pending review
 
@@ -280,8 +285,9 @@ to review adds it. The comment shows as a new thread once GitHub has it. Pending
 marked `pending`. The header's Review (with the count pending) opens a summary box with
 Comment, Approve, Request changes, and Discard (with a review pending): submitting starts a
 review when there is none, then clears the pending marks; discarding deletes the review and
-drops its comments, and threads left empty. `secondary-enter` in the summary submits it as
-Comment. What GitHub refuses is not offered, and is refused without being sent, to
+drops its comments, and threads left empty. `secondary-shift-enter` (FinishReview) opens the box,
+and SuggestChange adds a suggestion to the open new comment box. `secondary-enter` in the summary
+submits it as Comment. What GitHub refuses is not offered, and is refused without being sent, to
 `submit_review` too: Comment with no summary and no pending comments, and Approve or Request
 changes on the viewer's own pull request (`PullRequest::viewer_is_author`; test:
 `a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments` in
