@@ -26,6 +26,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The patch accepted last can be taken back with Undo in the side panel, which tells the agent. `Repo::revert_patch`, `Workspace::undo_patch`, `Workspace::taken`, and `proposals::Taken` are new.
 - `#N` and `@name` in descriptions, comments, and issue bodies are links, which open in the browser. `github::link_references` adds them.
 - The lines under a pull request's header saying what failed or was done can be dismissed.
+- Reopen Closed Tab (`ReopenTab`, `secondary-shift-t`) shows the tab closed last again, where it was. `Workspace::reopen`, `Workspace::reopen_closed`, `Workspace::closed`, and the `reopen` module are new.
+- The tab strip scrolls to the shown tab, and a pull request's tab menu has Copy Link, Copy Number, and Copy Branch.
 
 ### Fixed
 

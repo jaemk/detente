@@ -28,7 +28,8 @@ use crate::tours::Touring;
 use crate::{
     AcceptFinding, CloseTab, DismissFinding, GoBack, GoForward, MessageAgent, MoveTabToNextPane,
     MoveTabToPreviousPane, NextActivity, NextFinding, NextPane, NextStep, PreviousActivity,
-    PreviousFinding, PreviousPane, PreviousStep, SplitDown, SplitRight, WORKSPACE_CONTEXT,
+    PreviousFinding, PreviousPane, PreviousStep, ReopenTab, SplitDown, SplitRight,
+    WORKSPACE_CONTEXT,
 };
 use detente_core::command::Triage;
 
@@ -187,6 +188,22 @@ pub struct Pane {
     pub tabs: Vec<Tab>,
     /// The index of the shown tab.
     pub active: usize,
+    /// The tab strip's scroll position.
+    pub(crate) scroll: gpui::ScrollHandle,
+    /// The tab the strip last scrolled into view: it scrolls again when another is shown.
+    pub(crate) revealed: std::cell::Cell<Option<u64>>,
+}
+
+impl Pane {
+    fn new(id: u64, tabs: Vec<Tab>, active: usize) -> Self {
+        Pane {
+            id,
+            tabs,
+            active,
+            scroll: Default::default(),
+            revealed: Default::default(),
+        }
+    }
 }
 
 /// The start of a key sequence typed, and what can follow it.
@@ -295,6 +312,10 @@ pub struct Workspace {
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
     pub revisit: Vec<u64>,
+    /// Tabs closed, to open again, most recent last.
+    pub closed: Vec<crate::reopen::Closed>,
+    /// The tab being opened again, once git has read it.
+    pub(crate) reopening: Option<gpui::Task<()>>,
     /// Messages the user sent the agent (AGENT-9), oldest first, until it reads them.
     pub messages: Vec<command::Message>,
     /// The message being written, if one is.
@@ -376,11 +397,7 @@ impl Workspace {
         Workspace {
             id,
             middle_pressed: None,
-            root: Node::Pane(Pane {
-                id: 1,
-                tabs: Vec::new(),
-                active: 0,
-            }),
+            root: Node::Pane(Pane::new(1, Vec::new(), 0)),
             focused: 1,
             next_pane: 2,
             next_split: 1,
@@ -413,6 +430,8 @@ impl Workspace {
             symbols_on_open: false,
             visited: Vec::new(),
             revisit: Vec::new(),
+            closed: Vec::new(),
+            reopening: None,
             messages: Vec::new(),
             composing: None,
             pull_list: None,
@@ -1389,7 +1408,7 @@ impl Workspace {
                     .active
                     .and_then(|a| tabs.iter().position(|t| t.id == a))
                     .unwrap_or(0);
-                Node::Pane(Pane { id, tabs, active })
+                Node::Pane(Pane::new(id, tabs, active))
             }
             Layout::Split(mut split) if split.children.len() == 1 => {
                 self.build(split.children.remove(0), tabs)
@@ -2742,6 +2761,7 @@ impl Workspace {
             });
         }
         let was_shown = index == p.active;
+        let what = crate::reopen::Reopen::of(&p.tabs[index].view, cx);
         p.tabs.remove(index);
         // Closing the shown tab goes back to the pane's tab used last, else to its neighbor.
         let used = was_shown
@@ -2754,6 +2774,9 @@ impl Workspace {
             None => {}
         }
         let emptied = p.tabs.is_empty();
+        if let Some(what) = what {
+            self.keep_closed(pane, index, what);
+        }
         self.opened_at.remove(&view);
         if emptied && matches!(self.root, Node::Split { .. }) {
             let root = std::mem::replace(&mut self.root, empty_pane(0));
@@ -2834,11 +2857,7 @@ impl Workspace {
         p.active = p.active.min(p.tabs.len() - 1);
         let id = self.next_pane;
         self.next_pane += 1;
-        let mut new = Some(Pane {
-            id,
-            tabs: vec![tab],
-            active: 0,
-        });
+        let mut new = Some(Pane::new(id, vec![tab], 0));
         let root = std::mem::replace(&mut self.root, empty_pane(0));
         self.root = self.insert_beside(root, focused, direction, &mut new);
         self.activate(id, 0, window, cx);
@@ -2871,11 +2890,7 @@ impl Workspace {
         }
         let id = self.next_pane;
         self.next_pane += 1;
-        let mut new = Some(Pane {
-            id,
-            tabs: Vec::new(),
-            active: 0,
-        });
+        let mut new = Some(Pane::new(id, Vec::new(), 0));
         let root = std::mem::replace(&mut self.root, empty_pane(0));
         self.root = self.insert_beside(root, focused, Direction::Row, &mut new);
         let opened = open(self, Some(id), cx);
@@ -3092,12 +3107,19 @@ impl Workspace {
         for (i, tab) in pane.tabs.iter().enumerate() {
             tab.view.set_in_front(i == pane.active, cx);
         }
+        // Only when another tab is shown, so a strip scrolled by hand stays put.
+        let shown_tab = pane.tabs.get(pane.active).map(|tab| tab.id);
+        if pane.revealed.replace(shown_tab) != shown_tab {
+            pane.scroll.scroll_to_item(pane.active);
+        }
         let tabs = pane.tabs.iter().enumerate().map(|(i, tab)| {
             let shown = i == pane.active;
             let view = tab.id;
             let group = gpui::SharedString::from(format!("tab-{view}"));
             h_flex()
                 .id(("tab", view))
+                .debug_selector(move || format!("tab-{view}"))
+                .flex_none()
                 .group(group.clone())
                 .relative()
                 .h(px(TAB_HEIGHT))
@@ -3166,6 +3188,13 @@ impl Workspace {
                     }
                 })
                 .on_mouse_down(MouseButton::Right, {
+                    let pull = (tab.view.diff())
+                        .and_then(|d| d.read(cx).pull.as_ref())
+                        .map(|p| {
+                            let branch =
+                                (!p.head_ref.is_empty()).then(|| crate::diff::checkout_branch(p));
+                            (p.url.clone(), p.number, branch)
+                        });
                     let file = tab.view.code().map(|c| {
                         let c = c.read(cx);
                         (
@@ -3194,6 +3223,16 @@ impl Workspace {
                                 .menu("Copy Path", Box::new(text(absolute)))
                                 .menu("Copy Relative Path", Box::new(text(relative)))
                                 .menu("Reveal in File Tree", Box::new(reveal));
+                        }
+                        if let Some((url, number, branch)) = &pull {
+                            let text = |text: String| Box::new(crate::CopyText { text });
+                            menu = menu
+                                .separator()
+                                .menu("Copy Link", text(url.clone()))
+                                .menu("Copy Number", text(format!("#{number}")));
+                            if let Some(branch) = branch {
+                                menu = menu.menu("Copy Branch", text(branch.clone()));
+                            }
                         }
                         menu.show(event.position, window, cx);
                         cx.stop_propagation();
@@ -3323,6 +3362,7 @@ impl Workspace {
                             }),
                         )
                         .overflow_x_scroll()
+                        .track_scroll(&pane.scroll)
                         .bg(tab_bar)
                         .border_b_1()
                         .border_color(border)
@@ -3489,11 +3529,7 @@ impl Workspace {
 }
 
 fn empty_pane(id: u64) -> Node {
-    Node::Pane(Pane {
-        id,
-        tabs: Vec::new(),
-        active: 0,
-    })
+    Node::Pane(Pane::new(id, Vec::new(), 0))
 }
 
 fn take_tabs(node: Node, out: &mut HashMap<u64, Tab>) {
@@ -3945,6 +3981,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
                 this.choose_and_open(true, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_closed(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 let shown = this.panes().into_iter().find(|p| p.id == this.focused);
                 if let Some(view) = shown.and_then(|p| p.tabs.get(p.active)).map(|t| t.id) {

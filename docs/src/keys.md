@@ -171,6 +171,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-left / ctrl-alt-left` | `GoBack` | Go back to the previous location (NAVIGA-3). |
 | `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
 | `secondary-w` | `CloseTab` | Close the focused pane's shown tab (WORKSP-2). |
+| `secondary-shift-t` | `ReopenTab` | Open the tab closed last again, where it was (WORKSP-2). |
 | `ctrl-tab` | `NextTab` | Show the focused pane's next tab, wrapping. |
 | `ctrl-shift-tab` | `PreviousTab` | Show the focused pane's previous tab, wrapping. |
 | `cmd-} / ctrl-pagedown` | `NextTab` | Show the focused pane's next tab, wrapping. |
