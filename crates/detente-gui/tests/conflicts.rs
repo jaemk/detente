@@ -1416,10 +1416,18 @@ fn files_whose_versions_change_are_read_again(cx: &mut TestAppContext) {
     cx.dispatch_action(AcceptOurs);
     cx.dispatch_action(AcceptOurs);
     view.read_with(cx, |v, _| assert_eq!(v.session.open_count(), 0));
+    let theirs = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, _| {
+            let (_, changed) = v.side_changes(1, 0);
+            let text = v.session.files[1].regions[0].theirs().to_owned();
+            (text, changed)
+        })
+    };
+    let (_, before) = theirs(cx);
 
     // Their version of g changes in the index: g is read again and loses its choice; f keeps
     // its.
-    std::fs::write(d.join("g.new"), "newer\n").unwrap();
+    std::fs::write(d.join("g.new"), "newest\n").unwrap();
     let blob = git(d, &["hash-object", "-w", "g.new"]);
     let entry = format!("100644 {} 3\tg\n", blob.trim());
     let mut update = Command::new("git")
@@ -1440,8 +1448,14 @@ fn files_whose_versions_change_are_read_again(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| {
         assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
         assert_eq!(state(v, 1, 0), State::Open);
-        assert_eq!(v.session.files[1].regions[0].theirs(), "newer\n");
+        assert_eq!(v.session.files[1].regions[0].theirs(), "newest\n");
     });
+    let (text, after) = theirs(cx);
+    assert_ne!(before, after, "the highlights are of the new text");
+    assert_eq!(
+        after,
+        detente_core::diff::Diff::changed_from("base\n", &text).to_vec()
+    );
 
     // Another merge of the same path is read again in full.
     git(d, &["merge", "--abort"]);
