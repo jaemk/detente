@@ -25,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The new pull request form adds reviewers, assignees, and labels, set once it is opened (`new_pull::Chosen`, `Workspace::pick_for_new_pull`). `Client::create_pull` returns the number and node id, and `PullTarget` has the `viewer`.
 - The conversation of a pull request you can edit adds and removes its assignees and labels, and requests reviews. `Person`, `PullRequest::assignees`, `Label::id`, `Client::assignable_users`, `Client::set_assignees`, `Pick`, `PeopleChange`, and `DiffView::pick` and `change_people` are new.
 - A pull request's title, description, and base can be changed, when GitHub lets you edit it. `PullRequest::can_edit`, `Client::update_pull`, `Repo::remote_branches`, `ChooseBase`, `SetPullBase`, and `DiffView::edit_pull`, `save_pull_edit`, `choose_base`, `ask_base`, `change_base` are new.
 - A pull request's Actions turn auto-merge on (Merge when ready) and off, and convert it to a draft; its header shows when auto-merge is on. `AutoMerge`, `PullRequest::auto_merge`, `can_enable_auto_merge`, `can_disable_auto_merge`, `Client::enable_auto_merge`, `Client::disable_auto_merge`, `Client::convert_to_draft`, and `PullAction::AutoMerge`, `DisableAutoMerge`, `Draft` are new.

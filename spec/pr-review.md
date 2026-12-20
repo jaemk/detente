@@ -387,6 +387,11 @@ choosing another base, replaces them only while nothing else is typed. It says w
 not committed, when the branch has nothing the base lacks or is the base, and when a pull
 request is open from the branch, with a button showing that one.
 
+The form also lists reviewers, assignees, and labels, each with a button that lists what to add
+(`Workspace::pick_for_new_pull`), the author not offered as a reviewer and teams not offered.
+They are added once the pull request is opened (`new_pull::Chosen`); one that cannot be added is
+reported, and the pull request stands.
+
 Open, Push and open when the remote does not have the branch at its commit, or secondary-enter
 in either box, pushes the branch under its own name (`Repo::push_head`, never forced; to the
 remote `git push` would pick, `origin` when it tracks none) and opens the pull request

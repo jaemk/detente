@@ -43,7 +43,7 @@ When the pull request conflicts with its base, Actions has Resolve conflicts: it
 
 ## Opening a pull request
 
-The plus over the pull request list, or Review > New Pull Request..., opens one from the branch checked out. Choose the branch to open it into, and write a title and description: they start from the branch's commits, or the repository's pull request template. Push and open (Open when GitHub has the branch already) pushes the branch, opens the pull request, as a draft if you check Draft, and shows it. Changes you have not committed are left out.
+The plus over the pull request list, or Review > New Pull Request..., opens one from the branch checked out. Choose the branch to open it into, and write a title and description: they start from the branch's commits, or the repository's pull request template. Add reviewers, assignees, and labels with the button beside each; they are set once it is opened. Push and open (Open when GitHub has the branch already) pushes the branch, opens the pull request, as a draft if you check Draft, and shows it. Changes you have not committed are left out.
 
 ## Incremental review
 

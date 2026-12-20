@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use detente_core::git::{Commit, Repo};
-use detente_core::github::{self, HeadBranch, PullRequest, PullState, PullTarget};
+use detente_core::github::{self, Client, HeadBranch, PullRequest, PullState, PullTarget};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
@@ -13,6 +13,7 @@ use gpui::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 
 use crate::diff::GitHub;
+use crate::picker::{self, Pick, Picking};
 use crate::workspace::Workspace;
 
 /// How many of the branch's commits the form names.
@@ -23,6 +24,61 @@ const LISTED: usize = 8;
 #[action(namespace = detente, no_json, no_register)]
 pub struct SetNewPullBase {
     pub name: String,
+}
+
+/// The labels, assignees, and reviewers chosen for a new pull request, as (node id, name).
+#[derive(Debug, Clone, Default)]
+pub struct Chosen {
+    pub labels: Vec<(String, String)>,
+    pub assignees: Vec<(String, String)>,
+    pub reviewers: Vec<(String, String)>,
+}
+
+impl Chosen {
+    fn of(&self, of: Pick) -> &[(String, String)] {
+        match of {
+            Pick::Label => &self.labels,
+            Pick::Assignee => &self.assignees,
+            Pick::Reviewer => &self.reviewers,
+        }
+    }
+
+    fn of_mut(&mut self, of: Pick) -> &mut Vec<(String, String)> {
+        match of {
+            Pick::Label => &mut self.labels,
+            Pick::Assignee => &mut self.assignees,
+            Pick::Reviewer => &mut self.reviewers,
+        }
+    }
+
+    /// Adds them to the pull request with node id `pull`, each kind whatever the others do.
+    /// Returns what could not be added, and why.
+    fn add_to(&self, client: &mut Client, pull: &str) -> Vec<String> {
+        let ids = |of| {
+            (self.of(of).iter())
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut failed = Vec::new();
+        let labels = ids(Pick::Label);
+        if !labels.is_empty()
+            && let Err(error) = client.set_labels(pull, &labels, true)
+        {
+            failed.push(format!("the labels: {error}"));
+        }
+        let assignees = ids(Pick::Assignee);
+        if !assignees.is_empty()
+            && let Err(error) = client.set_assignees(pull, &assignees, true)
+        {
+            failed.push(format!("the assignees: {error}"));
+        }
+        for (user, login) in &self.reviewers {
+            if let Err(error) = client.request_review(pull, user) {
+                failed.push(format!("{login} as reviewer: {error}"));
+            }
+        }
+        failed
+    }
 }
 
 /// A pull request being written for a work tree's branch.
@@ -40,6 +96,10 @@ pub struct NewPullForm {
     pub title: Entity<InputState>,
     pub body: Entity<TextareaState>,
     pub draft: bool,
+    /// Whom and what to add once it is opened.
+    pub chosen_people: Chosen,
+    /// The list of what can be added, while it is open.
+    picking: Option<Picking>,
     /// Whether the branch is being read.
     pub loading: bool,
     /// Whether it is being opened.
@@ -250,6 +310,8 @@ impl Workspace {
                 title,
                 body,
                 draft: false,
+                chosen_people: Chosen::default(),
+                picking: None,
                 loading: false,
                 sending: false,
                 error: None,
@@ -392,6 +454,67 @@ impl Workspace {
         }
     }
 
+    /// Lists what can be added of `of` to the pull request being written, or hides the list
+    /// when it is the one shown.
+    pub fn pick_for_new_pull(&mut self, of: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, form)) = self.new_pull_shown() else {
+            return;
+        };
+        let shown = form.picking.take().map(|picking| picking.of);
+        cx.notify();
+        if shown == Some(of) || form.sending || form.head.is_none() {
+            return;
+        }
+        form.picking = Some(Picking::new(of, Self::read_new_pull_picker, window, cx));
+        self.read_new_pull_picker(cx);
+    }
+
+    /// Reads what the form's open list offers, off the UI thread.
+    fn read_new_pull_picker(&mut self, cx: &mut Context<Self>) {
+        let Some((repo, form)) = self.new_pull_shown() else {
+            return;
+        };
+        let (Some(head), Some(picking)) = (&form.head, form.picking.as_mut()) else {
+            return;
+        };
+        let (read_id, read) = picking.read(head.repository.clone(), cx);
+        let root = repo.root().to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let found = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let form = this.new_pulls.get_mut(&root);
+                if let Some(picking) = form.and_then(|form| form.picking.as_mut()) {
+                    picking.take(read_id, found);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Adds `choice`, a (node id, name), to what the new pull request gets of `of`, or takes
+    /// it back.
+    fn choose_for_new_pull(
+        &mut self,
+        of: Pick,
+        choice: (String, String),
+        add: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, form)) = self.new_pull_shown() else {
+            return;
+        };
+        if form.sending {
+            return;
+        }
+        let chosen = form.chosen_people.of_mut(of);
+        chosen.retain(|(id, _)| *id != choice.0);
+        if add {
+            chosen.push(choice);
+        }
+        cx.notify();
+    }
+
     /// Goes back from the form to the list, keeping what is written.
     pub fn leave_new_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(list) = self.pull_list.as_mut() {
@@ -424,7 +547,9 @@ impl Workspace {
         }
         form.sending = true;
         form.error = None;
+        form.picking = None;
         let (base, draft) = (form.base.clone(), form.draft);
+        let chosen = form.chosen_people.clone();
         let mut pull = PullRequest::unread(head.repository.clone(), 0);
         pull.title = title.clone();
         pull.draft = draft;
@@ -441,7 +566,8 @@ impl Workspace {
             if !now.pushed {
                 sent.push_head(&at)?;
             }
-            client.create_pull(&target, &at, &base, &title, &body, draft)
+            let (number, id) = client.create_pull(&target, &at, &base, &title, &body, draft)?;
+            Ok((number, chosen.add_to(&mut client, &id)))
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -455,17 +581,17 @@ impl Workspace {
     }
 
     /// Shows the pull request just opened, `pull` with the number in `created`, or why it was
-    /// not.
+    /// not. `created` also says what could not be added to it.
     fn pull_created(
         &mut self,
         repo: Repo,
         mut pull: PullRequest,
-        created: Result<u64, String>,
+        created: Result<(u64, Vec<String>), String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let number = match created {
-            Ok(number) => number,
+        let (number, failed) = match created {
+            Ok(created) => created,
             Err(error) => {
                 if let Some(form) = self.new_pulls.get_mut(repo.root()) {
                     form.sending = false;
@@ -479,14 +605,75 @@ impl Workspace {
         self.reread_lists(cx);
         let list = self.pull_list.as_mut();
         let waiting = list.filter(|l| l.creating && l.repo.root() == repo.root());
+        let failed = (!failed.is_empty()).then(|| {
+            let failed = failed.join("; ");
+            format!("Opened pull request #{number}, but could not add {failed}")
+        });
         let Some(list) = waiting else {
-            self.tell(format!("Opened pull request #{number}."), cx);
+            let opened = failed.unwrap_or_else(|| format!("Opened pull request #{number}."));
+            self.tell(opened, cx);
             return;
         };
         list.creating = false;
         if let Err(error) = self.start_pull(repo, pull, None, window, cx) {
             self.tell(error, cx);
         }
+        if let Some(failed) = failed {
+            self.tell(failed, cx);
+        }
+    }
+
+    /// Whom and what the new pull request gets, each kind with its button and list.
+    fn new_pull_people(&self, form: &NewPullForm, cx: &Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let viewer = form.target.as_ref().and_then(|t| t.viewer.clone());
+        let kinds = [
+            (Pick::Reviewer, "Reviewers"),
+            (Pick::Assignee, "Assignees"),
+            (Pick::Label, "Labels"),
+        ];
+        let rows = kinds.into_iter().map(|(of, title)| {
+            let chosen = form.chosen_people.of(of);
+            let pills = chosen.iter().map(|choice| {
+                let id = gpui::SharedString::from(format!("unpick-{}", choice.0));
+                let selector = id.to_string();
+                let choice = choice.clone();
+                picker::pill(id, &choice.1, IconName::X, "Take it back", cx)
+                    .debug_selector(move || selector)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_for_new_pull(of, choice.clone(), false, cx)
+                    }))
+            });
+            let open = form.picking.as_ref().filter(|picking| picking.of == of);
+            let add = picker::add_button(of, open.is_some(), cx, move |this, window, cx| {
+                this.pick_for_new_pull(of, window, cx)
+            });
+            let list = open.map(|picking| {
+                // The author cannot review their own pull request.
+                let own = |name: &str| {
+                    of == Pick::Reviewer
+                        && (viewer.as_deref()).is_some_and(|v| v.eq_ignore_ascii_case(name))
+                };
+                let applied =
+                    |id: &str, name: &str| own(name) || chosen.iter().any(|(c, _)| c == id);
+                picking.list(applied, cx, move |this, choice, _, cx| {
+                    this.choose_for_new_pull(of, choice, true, cx)
+                })
+            });
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .items_center()
+                        .child(div().text_xs().text_color(muted).child(title))
+                        .children(pills)
+                        .child(add),
+                )
+                .children(list)
+        });
+        v_flex().gap_1().children(rows).into_any_element()
     }
 
     /// The form, drawn in the list panel.
@@ -619,6 +806,8 @@ impl Workspace {
             (false, Some(_)) => "Push and open",
             (false, None) => "Open",
         };
+        let people =
+            (form.head.is_some() && form.target.is_some()).then(|| self.new_pull_people(form, cx));
         panel
             .child(Input::new(&form.title).disabled(form.sending))
             .child(Textarea::new(&form.body).disabled(form.sending))
@@ -632,6 +821,7 @@ impl Workspace {
                         }),
                     ),
             )
+            .children(people)
             .children(
                 push.map(|head| small(format!("Pushes {} to {}.", head.branch, head.push_remote))),
             )

@@ -50,6 +50,8 @@ pub struct PullTarget {
     pub open: Option<u64>,
     /// The repository's pull request template.
     pub template: Option<String>,
+    /// The viewer's login, the pull request's author to be.
+    pub viewer: Option<String>,
 }
 
 /// The title and description suggested for a pull request of `commits` (newest first): a
@@ -189,6 +191,7 @@ impl Client {
     /// request open from the branch already.
     pub fn pull_target(&mut self, head: &HeadBranch) -> Result<PullTarget, String> {
         let query = "query($owner: String!, $name: String!, $branch: String!) { \
+             viewer { login } \
              repository(owner: $owner, name: $name) { id defaultBranchRef { name } \
              pullRequestTemplates { body } \
              pullRequests(headRefName: $branch, states: OPEN, first: 20) { \
@@ -214,11 +217,12 @@ impl Client {
                 .filter_map(|t| t["body"].as_str())
                 .find(|body| !body.trim().is_empty())
                 .map(str::to_owned),
+            viewer: data["viewer"]["login"].as_str().map(str::to_owned),
         })
     }
 
     /// Opens a pull request of `head`, pushed already, into the branch `base` of the
-    /// repository `target` describes. Returns its number.
+    /// repository `target` describes. Returns its number and node id.
     pub fn create_pull(
         &mut self,
         target: &PullTarget,
@@ -227,17 +231,19 @@ impl Client {
         title: &str,
         body: &str,
         draft: bool,
-    ) -> Result<u64, String> {
+    ) -> Result<(u64, String), String> {
         let query = "mutation($repository: ID!, $base: String!, $head: String!, $title: String!, \
              $body: String!, $draft: Boolean!) { createPullRequest(input: \
              {repositoryId: $repository, baseRefName: $base, headRefName: $head, title: $title, \
-             body: $body, draft: $draft}) { pullRequest { number } } }";
+             body: $body, draft: $draft}) { pullRequest { number id } } }";
         let variables = json!({ "repository": target.id, "base": base, "head": head.head_ref(),
             "title": title, "body": body, "draft": draft });
         let data = self.graphql(query, variables)?;
-        data["createPullRequest"]["pullRequest"]["number"]
-            .as_u64()
-            .ok_or_else(|| "GitHub gave no number for the pull request".into())
+        let pull = &data["createPullRequest"]["pullRequest"];
+        match (pull["number"].as_u64(), pull["id"].as_str()) {
+            (Some(number), Some(id)) => Ok((number, id.to_owned())),
+            _ => Err("GitHub did not say what it opened".into()),
+        }
     }
 }
 
@@ -399,8 +405,10 @@ mod tests {
             let creating = body["query"].as_str().unwrap().contains("mutation");
             record.lock().unwrap().push(body["variables"].clone());
             Ok(match creating {
-                true => json!({"data": {"createPullRequest": {"pullRequest": {"number": 12}}}}),
-                false => json!({"data": {"repository": {"id": "R_1",
+                true => {
+                    json!({"data": {"createPullRequest": {"pullRequest": {"number": 12, "id": "PR_12"}}}})
+                }
+                false => json!({"data": {"viewer": {"login": "me"}, "repository": {"id": "R_1",
                     "defaultBranchRef": {"name": "dev"},
                     "pullRequestTemplates": [{"body": ""}, {"body": "## What"}],
                     "pullRequests": {"nodes": [
@@ -417,11 +425,12 @@ mod tests {
                 default_branch: Some("dev".into()),
                 open: Some(5),
                 template: Some("## What".into()),
+                viewer: Some("me".into()),
             },
             "the one open from the fork's branch"
         );
         let number = client.create_pull(&target, &head, "dev", "Fix", "Text", true);
-        assert_eq!(number, Ok(12));
+        assert_eq!(number, Ok((12, "PR_12".into())));
         let sent = sent.lock().unwrap();
         assert_eq!(
             *sent,
