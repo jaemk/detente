@@ -191,6 +191,9 @@ Threads (unresolved / all), Conversation (its event count), refresh, and GitHub,
 logs). A failed check of GitHub Actions also has Show Log, which opens its log as text in a tab at
 its first error (`Client::check_log`, `first_log_error`; `ShowCheckLog`); agents read it with
 `get_check_log` (the lines around the first error and the last ones, 200 unless told otherwise).
+Re-run failed, over the checks, starts the failed jobs of each Actions run with a failed or
+cancelled check again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`), once per run, then
+reads the pull request; GitHub's refusal is shown. Agents have no tool for it.
 A check that a later run of the same workflow has again, for the same event, is left out,
 as on GitHub; with a token that may not read workflow runs, every run's checks are listed. A
 reviewer who reviewed has a button requesting their review again

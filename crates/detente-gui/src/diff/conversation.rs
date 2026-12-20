@@ -851,13 +851,27 @@ impl DiffView {
         });
         let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
             let state = pull.checks_state.clone().unwrap_or("none".into());
+            let rerun = (!super::actions::failed_runs(&pull.checks).is_empty()).then(|| {
+                Button::new("rerun-failed")
+                    .ghost()
+                    .xsmall()
+                    .label("Re-run failed")
+                    .disabled(self.pr.acting)
+                    .debug_selector(|| "rerun-failed".into())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let result = this.pull_action(super::PullAction::RerunFailed, window, cx);
+                        this.report(result, cx);
+                    }))
+            });
             card(v_flex())
                 .gap_1()
                 .child(
                     h_flex()
                         .gap_2()
                         .child(heading("Checks"))
-                        .child(crate::chrome::chip(state.clone(), state_color(&state, cx))),
+                        .child(crate::chrome::chip(state.clone(), state_color(&state, cx)))
+                        .child(div().flex_1())
+                        .children(rerun),
                 )
                 .children(failed_first(&pull.checks).map(|(i, check)| {
                     let color = state_color(&check.state, cx);

@@ -27,6 +27,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Re-run failed over a pull request's checks starts the failed jobs of their GitHub Actions runs
+  again (`PullAction::RerunFailed`, `Client::rerun_failed_jobs`, `Check::run`). The token needs
+  write access to Actions.
 - A failed GitHub Actions check has Show Log in the conversation, opening its log at the first
   error (`ShowCheckLog`, `Client::check_log`, `first_log_error`, `Check::job`), and agents read
   it with the `get_check_log` tool. The token needs read access to Actions.

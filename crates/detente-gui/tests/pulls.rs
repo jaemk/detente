@@ -4663,6 +4663,7 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
         state: state.into(),
         url: None,
         job,
+        run: None,
     };
     pull.checks = vec![
         check("test / linux", "failure", Some(5)),
@@ -4707,6 +4708,89 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn failed_checks_are_run_again_once_for_each_run(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let refuses: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+    let (seen, refused) = (asked.clone(), refuses.clone());
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let (seen, refused) = (seen.clone(), refused.clone());
+            let client = Client::new(Box::new(|_| Ok(json!({"data": {}}))));
+            Ok(client.with_rest(Box::new(move |_, path| {
+                seen.lock().unwrap().push(path.to_owned());
+                match refused.load(std::sync::atomic::Ordering::SeqCst) {
+                    true => Err("403: not allowed".into()),
+                    false => Ok(Vec::new()),
+                }
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.checks_state = Some("failure".into());
+    let check = |name: &str, state: &str, run| Check {
+        name: name.into(),
+        state: state.into(),
+        url: None,
+        job: None,
+        run,
+    };
+    // Two failed jobs of one run, one cancelled of another, and a run that passed.
+    pull.checks = vec![
+        check("test", "failure", Some(9)),
+        check("lint", "failure", Some(9)),
+        check("docs", "cancelled", Some(8)),
+        check("audit", "success", Some(7)),
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    let button = vcx.debug_bounds("rerun-failed").expect("offered").center();
+    vcx.simulate_click(button, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            "/repos/o/n/actions/runs/8/rerun-failed-jobs",
+            "/repos/o/n/actions/runs/9/rerun-failed-jobs",
+        ]
+    );
+
+    refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull_action(PullAction::RerunFailed, window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    assert_eq!(
+        error.as_deref(),
+        Some("could not run the failed checks again: 403: not allowed")
+    );
+}
+
+#[gpui::test]
 fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_come_first(
     cx: &mut TestAppContext,
 ) {
@@ -4723,6 +4807,7 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
             state: state.into(),
             url: None,
             job: None,
+            run: None,
         })
         .into();
     run(

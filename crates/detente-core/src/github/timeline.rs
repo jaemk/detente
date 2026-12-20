@@ -49,6 +49,9 @@ pub struct Check {
     /// another service's check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<u64>,
+    /// The id of the workflow run the job is of, which [`Client::rerun_failed_jobs`] takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u64>,
 }
 
 /// An event on a pull request's timeline.
@@ -377,12 +380,14 @@ pub(super) fn latest_checks(contexts: &[Value]) -> Vec<Check> {
                 job: (c["checkSuite"]["workflowRun"].is_object())
                     .then(|| c["databaseId"].as_u64())
                     .flatten(),
+                run: c["checkSuite"]["workflowRun"]["databaseId"].as_u64(),
             }),
             "StatusContext" => Some(Check {
                 name: c["context"].as_str()?.to_owned(),
                 state: lower(&c["state"])?,
                 url: c["targetUrl"].as_str().map(str::to_owned),
                 job: None,
+                run: None,
             }),
             _ => None,
         })
