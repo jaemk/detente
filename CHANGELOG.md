@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A settings tab (detente > Settings) switches the settings and opens the theme and font lists, writing each change to the file (`ShowSettings`, `View::Settings`, `settings_view::SettingsView`, `settings::Flag`, `Choice::{Flag, TokenSource}`). The menu item that opens the file is Open Settings File.
 - Go > History... lists the checked out branch's commits, 200 at a time; choosing one shows everything it changed (`ShowHistory`, `ShowCommitDiff`, `MoreHistory`, `Repo::history`, `history::LoggedCommit`). `Workspace::show_commit` takes the path as an `Option`.
 - Opening a repository again shows the panes and tabs its window had; diffs and pull requests are read when first shown. `restore_tabs = false` turns it off (`Settings::restore_tabs`, `View::Waiting`, `restore::init`, `recent::{Reopen, SavedTabs, load_tabs, save_tabs}`).
 - The lists of themes and syntax colors show the highlighted one, and escape brings the old one back.

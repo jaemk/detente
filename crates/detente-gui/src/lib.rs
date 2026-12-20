@@ -43,6 +43,7 @@ pub mod questions;
 pub mod reopen;
 pub mod restore;
 pub mod settings;
+pub mod settings_view;
 pub mod start;
 pub mod tours;
 pub mod tree;
@@ -376,6 +377,9 @@ actions!(
         /// Open the settings file in the system's editor, first writing one with every option
         /// commented out when there is none (WORKSP-12).
         OpenSettings,
+        /// Show the settings in a tab, as switches and lists over the settings file
+        /// (WORKSP-12).
+        ShowSettings,
         /// Choose the light or dark theme, or the system's, and keep it in the settings file
         /// (WORKSP-11).
         ChooseTheme,
@@ -997,7 +1001,8 @@ pub fn menus(cx: &App) -> Vec<Menu> {
         ));
         app.push(MenuItem::separator());
     }
-    app.push(MenuItem::action("Settings...", OpenSettings));
+    app.push(MenuItem::action("Settings", ShowSettings));
+    app.push(MenuItem::action("Open Settings File", OpenSettings));
     app.push(MenuItem::separator());
     app.push(MenuItem::action("Quit detente", Quit));
     vec![

@@ -541,6 +541,16 @@ without it) and apply when the file changes, without a restart. They hold the th
 overrides (WORKSP-11), whether the agent may raise windows and move them while they are in use
 (WORKSP-7), and key bindings.
 
+The app menu's Settings (`ShowSettings`) shows them in a tab, one per window
+(`crates/detente-gui/src/settings_view.rs`): the theme, syntax colors, fonts and sizes, each with
+a button that opens its list; switches for vim mode, relative line numbers, restoring tabs,
+raising, following, the two notifications, side by side diffs, reading ahead, and language
+servers; and where the GitHub token comes from. `display`, `socket`, and language server
+commands are edited in the file, and Open File opens it. The file stays the source: a change is
+written to it, keeping the rest and its comments (`Choice::Flag`, `Choice::TokenSource`,
+`write_choice`), and the tab shows the file's edits. While the file does not parse, the tab shows
+why and offers no changes (`crates/detente-gui/tests/settings.rs`).
+
 The command palette (`CommandPalette`, secondary-shift-p; `crates/detente-gui/src/palette.rs`,
 `detente_core::palette`) lists the actions available where the keys were (`detente::` actions,
 and `vim::` ones with vim mode on), titled from their names (`MoveTabToNextPane` is "Move Tab to
@@ -578,7 +588,7 @@ Built (`detente_core::settings`, `crates/detente-gui/src/settings.rs`; tests the
 `crates/detente-gui/tests/settings.rs`): the file (or the one `DETENTE_CONFIG` names), read at
 start and again within a second of changing; a missing file is the defaults, and a file that
 does not parse, or has a key it does not know, is logged and keeps the settings in effect.
-`detente config edit`, and in the app `OpenSettings` (detente > Settings..., secondary-,), which
+`detente config edit`, and in the app `OpenSettings` (detente > Open Settings File, secondary-,), which
 opens the file in the system's editor, start a missing file as `detente_core::settings::SAMPLE`
 (`settings::start_file`), which has every key commented out. Keys:
 
