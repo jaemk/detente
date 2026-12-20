@@ -955,7 +955,10 @@ pub fn find_token(
         TokenSource::Keychain => found(keychain(host)?)
             .map(|t| (t, TokenSource::Keychain))
             .ok_or_else(|| {
-                format!("no GitHub token in the keychain: run `detente auth set-token{set}`")
+                format!(
+                    "no GitHub token in the keychain: run `detente auth login{set}` or `detente \
+                     auth set-token{set}`"
+                )
             }),
         TokenSource::Auto => {
             // A keychain that cannot be read is no token here.
@@ -970,8 +973,8 @@ pub fn find_token(
             }
             let named = name.map_or(String::new(), |name| format!(" set {name},"));
             Err(format!(
-                "no GitHub token: run `gh auth login{login}`,{named} or run `detente auth \
-                 set-token{set}`"
+                "no GitHub token: run `detente auth login{set}` or `gh auth login{login}`,{named} \
+                 or run `detente auth set-token{set}`"
             ))
         }
     }
@@ -983,8 +986,40 @@ fn keychain_entry(host: &str) -> Result<keyring::Entry, String> {
         .map_err(|e| format!("the keychain cannot be used: {e}"))
 }
 
-/// The token for `host` stored in the system keychain, if there is one.
+/// The token for `host` stored in the system keychain, if there is one. One of the GitHub App
+/// (`detente auth login`) is renewed when it is due.
 pub fn keychain_token(host: &str) -> Result<Option<String>, String> {
+    use crate::github_app::{self, AppToken};
+
+    let Some(stored) = stored_token(host)? else {
+        return Ok(None);
+    };
+    let Some(app) = AppToken::parse(&stored) else {
+        return Ok(Some(stored));
+    };
+    let now = github_app::now();
+    let renew = |old: &AppToken| github_app::renew(host, old, now);
+    let store = |new: &AppToken| store_token(host, &new.to_stored());
+    github_app::usable(app, now, || stored_token(host), renew, store).map(Some)
+}
+
+/// How many installations of the GitHub App the token of `host` can use.
+pub fn installations(host: &str, token: &str) -> Result<u64, String> {
+    let url = format!("{}/user/installations?per_page=1", api_urls(host).1);
+    let mut response = rest_headers(agent().get(url), token)
+        .call()
+        .map_err(|e| format!("could not reach GitHub: {e}"))?;
+    let status = response.status();
+    let value: Value = (response.body_mut().read_json())
+        .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))?;
+    match status.is_success() {
+        true => Ok(value["total_count"].as_u64().unwrap_or(0)),
+        false => Err(format!("GitHub answered {status}")),
+    }
+}
+
+/// What the keychain keeps for `host`: a token, or a GitHub App's token and its refresh token.
+fn stored_token(host: &str) -> Result<Option<String>, String> {
     match keychain_entry(host)?.get_password() {
         Ok(token) => Ok(Some(token)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -1066,7 +1101,7 @@ pub fn http(token: String) -> Box<Transport> {
 }
 
 /// An agent for `api.github.com`; its connections are kept and reused.
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     // ring rather than rustls's default aws-lc-rs, which needs cmake and a C toolchain to build.
     #[allow(deprecated)]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
@@ -3408,7 +3443,8 @@ mod tests {
         assert_eq!(
             find(&auto, None, Some(("OTHER", "env")), Err("locked".into())),
             Err(
-                "no GitHub token: run `gh auth login`, set PAT, or run `detente auth set-token`"
+                "no GitHub token: run `detente auth login` or `gh auth login`, set PAT, or run \
+                 `detente auth set-token`"
                     .into()
             ),
             "only the named variable counts, and an unreadable keychain is none"
@@ -3433,7 +3469,11 @@ mod tests {
                 None,
                 Ok(None)
             ),
-            Err("no GitHub token in the keychain: run `detente auth set-token`".into())
+            Err(
+                "no GitHub token in the keychain: run `detente auth login` or `detente auth \
+                 set-token`"
+                    .into()
+            )
         );
         assert_eq!(
             find(
@@ -3479,8 +3519,9 @@ mod tests {
         assert_eq!(
             find("GHE.example.com"),
             Err(
-                "no GitHub token: run `gh auth login --hostname GHE.example.com`, or run \
-                 `detente auth set-token --host GHE.example.com`"
+                "no GitHub token: run `detente auth login --host GHE.example.com` or `gh auth \
+                 login --hostname GHE.example.com`, or run `detente auth set-token --host \
+                 GHE.example.com`"
                     .into()
             )
         );

@@ -17,6 +17,7 @@ pub mod diff;
 pub mod filetree;
 pub mod git;
 pub mod github;
+pub mod github_app;
 pub mod history;
 #[cfg(unix)]
 pub mod ipc;

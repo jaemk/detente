@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `detente auth login` signs in through detente's GitHub App in the browser (the device flow)
+  and keeps its token in the keychain, renewed when it expires. `--client-id` names another
+  app, e.g. on a GitHub Enterprise host.
+
 ## [0.12.0] - 2026-12-20
 
 ### Changed

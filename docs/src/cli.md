@@ -42,9 +42,9 @@ Calls one [agent API](agents.md#without-mcp) tool with ARGS, a JSON object (`-` 
 
 Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. `wait message` waits until you have sent a message from the window (the focused one without `--window`) and says how many wait; `get_messages` reads them. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none is running (it does not start one).
 
-## `detente auth (set-token | clear-token | status)`
+## `detente auth (login | set-token | clear-token | status)`
 
-Stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from. `--host HOST` is for the token of a host listed in `[github.hosts]`, and that host is asked whose it is.
+Signs in through detente's GitHub App, stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from. `--host HOST` is for the token of a host listed in `[github.hosts]`, and that host is asked whose it is.
 
 ## `detente config [show | edit | path | socket | keys]`
 

@@ -20,8 +20,12 @@ Reads that run often (status, blobs at a revision, diffs of large trees) may mov
 GitHub only: github.com and the GitHub Enterprise hosts the settings list. The GraphQL API covers pull requests, review threads (including
 resolve/unresolve), reviews, and the timeline; REST fills gaps (`Client::rest`: an Actions job's
 log, `Client::check_log`, which needs read access to Actions, and running a run's failed jobs
-again, `Client::rerun_failed_jobs`, which needs write access). The token comes from `gh auth token`, an environment variable, or a
-personal access token stored in the platform keychain, as the settings choose. The remote's
+again, `Client::rerun_failed_jobs`, which needs write access). The token comes from `gh auth token`, an environment variable, or the platform
+keychain, as the settings choose. The keychain holds a personal access token (`detente auth
+set-token`) or the user token of a GitHub App (`detente auth login`: the device flow, through
+detente's app on github.com, or `--client-id`'s), kept as json with its expiry and refresh token
+and renewed when two minutes or less are left, one thread at a time, without the app's secret
+(`detente_core::github_app`). The remote's
 URL on github.com or a listed host picks the repository; an ssh remote with another host counts
 when `ssh -G HOST` (two seconds at most, asked once per run) names one of those (or
 `ssh.github.com`) as its `hostname`, so aliases in ssh's configuration work.
