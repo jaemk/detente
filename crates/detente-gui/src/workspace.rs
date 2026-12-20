@@ -291,6 +291,8 @@ pub struct Workspace {
     pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
     pub proposals: Vec<crate::proposals::Proposing>,
+    /// The patch accepted last, which can still be taken back.
+    pub taken: Option<crate::proposals::Taken>,
     pub(crate) next_proposal: u64,
     /// The window's own focus, so its key bindings work when no view or box has the focus;
     /// made on the first render.
@@ -395,6 +397,7 @@ impl Workspace {
             issue_edits: HashMap::new(),
             new_pulls: HashMap::new(),
             proposals: Vec::new(),
+            taken: None,
             next_proposal: 1,
             focus: None,
             menu_bar: Default::default(),
@@ -3601,7 +3604,11 @@ impl Render for Workspace {
         .flatten()
         .collect();
         let present: Vec<SideTab> = sections.iter().map(|(tab, _)| *tab).collect();
-        let attention = present.iter().any(|tab| tab.waits());
+        // The patch section also holds the last accepted one, which waits for no one.
+        let patch_waits = (self.proposals.iter())
+            .any(|p| p.status == detente_core::command::ProposalStatus::Pending);
+        let waits = move |tab: SideTab| tab.waits() && (tab != SideTab::Patch || patch_waits);
+        let attention = present.iter().any(|&tab| waits(tab));
         // A section that comes takes the front, as does one the agent adds to; the activity's
         // entries do not.
         let seen = [
@@ -3661,7 +3668,7 @@ impl Render for Workspace {
                         .when(shown, |d| d.bg(active))
                         .hover(|d| d.bg(active))
                         .child(tab.label())
-                        .when(tab.waits() && !shown, |d| {
+                        .when(waits(tab) && !shown, |d| {
                             d.child(div().size(px(6.)).rounded_full().bg(warning))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| this.show_side_tab(tab, cx)))

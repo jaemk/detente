@@ -4264,3 +4264,76 @@ fn the_file_tree_lists_files_made_and_removed_since(cx: &mut TestAppContext) {
     git(d, &["commit", "-qam", "drop b"]);
     assert_eq!(rows(vcx), ["a.rs"]);
 }
+
+#[gpui::test]
+fn an_accepted_patch_can_be_taken_back(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,4 +1,4 @@
+ one
+-two
++TWO
+ three
+ four
+";
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: patch.into(),
+        title: Some("Shout".into()),
+    };
+    run(cx, Target::Focused, propose).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.decide(1, ProposalStatus::Accepted, window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    let a = || std::fs::read_to_string(d.join("a.rs")).unwrap();
+    let click = |vcx: &mut VisualTestContext, id| {
+        let button = vcx.debug_bounds(id).unwrap().center();
+        vcx.simulate_click(button, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let messages: Vec<String> = ws.messages.iter().map(|m| m.note.clone()).collect();
+            (ws.taken.is_some(), ws.notice.clone(), messages)
+        })
+    };
+
+    // Edited since it was applied: nothing changes, and the window says why.
+    std::fs::write(d.join("a.rs"), "changed\n").unwrap();
+    click(vcx, "undo-patch");
+    let (taken, notice, messages) = state(vcx);
+    assert_eq!(
+        (a().as_str(), taken, messages.len()),
+        ("changed\n", true, 0)
+    );
+    let notice = notice.unwrap();
+    assert!(
+        notice.starts_with("could not take the patch back: "),
+        "{notice}"
+    );
+
+    std::fs::write(d.join("a.rs"), "one\nTWO\nthree\nfour\n").unwrap();
+    click(vcx, "undo-patch");
+    assert_eq!(a(), "one\ntwo\nthree\nfour\n");
+    let (taken, _, messages) = state(vcx);
+    assert!(!taken);
+    assert_eq!(
+        messages,
+        ["The user took back patch 1 (Shout); its changes were removed from the work tree."]
+    );
+    assert!(vcx.debug_bounds("undo-patch").is_none());
+}

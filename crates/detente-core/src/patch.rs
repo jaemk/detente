@@ -79,6 +79,14 @@ impl Repo {
     pub fn apply_patch(&self, patch: &str) -> Result<(), Error> {
         self.git_with(&["apply"], &[], patch.as_bytes()).map(drop)
     }
+
+    /// Takes `patch`'s changes out of the work tree. Fails, changing nothing, when it does not
+    /// apply in reverse, as when a file it changed was edited since.
+    pub fn revert_patch(&self, patch: &str) -> Result<(), Error> {
+        let input = patch.as_bytes();
+        self.git_with(&["apply", "--reverse", "--check"], &[], input)?;
+        self.git_with(&["apply", "--reverse"], &[], input).map(drop)
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +171,22 @@ new file mode 100644
             "one\nTWO\n"
         );
         assert_eq!(std::fs::read_to_string(d.join("new.txt")).unwrap(), "new\n");
+
+        // Edited since: nothing of it is taken back.
+        std::fs::write(d.join("new.txt"), "edited\n").unwrap();
+        let error = repo.revert_patch(PATCH).unwrap_err();
+        assert_eq!(error.command, "apply --reverse --check");
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).unwrap(),
+            "one\nTWO\n"
+        );
+        std::fs::write(d.join("new.txt"), "new\n").unwrap();
+        repo.revert_patch(PATCH).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).unwrap(),
+            "one\ntwo\n"
+        );
+        assert!(!d.join("new.txt").exists());
     }
 
     #[test]

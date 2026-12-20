@@ -189,6 +189,11 @@ patch in a text box in the panel; Save checks it as when proposed (keeping the b
 error when it fails), shows it in the diff view, and from then on the result carries it as
 `edited`, which Accept applies. A question's options can show patches too (AGENT-4).
 
+The patch accepted last stays in the panel, with Undo and a button dismissing it, until the next
+is accepted. Undo applies it in reverse (`git apply --reverse`), changing nothing when that does
+not apply, and then queues a message for the agent (AGENT-9) saying it was taken back; the
+proposal's status stays `accepted`.
+
 ## AGENT-8 Repository and GitHub actions
 
 The agent can also run the window's other commands: review snapshots (WORKSP-9), conflict

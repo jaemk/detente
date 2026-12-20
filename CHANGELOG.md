@@ -19,6 +19,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hovering a line in the blame column names its commit's hash and subject, and Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit of the cursor's line. `history::Blamed` gives that commit and path in `previous`.
 - A diff shows a binary image's old and new versions side by side. `Repo::read_checked_out_bytes` reads a file as a checkout would write it.
 - The reply box and the box editing a thread's comment have Suggest, which puts the thread's lines in a `suggestion` block at the cursor. `DiffView::suggest_in_reply` and `DiffView::suggest_in_edit` do it.
+- The patch accepted last can be taken back with Undo in the side panel, which tells the agent. `Repo::revert_patch`, `Workspace::undo_patch`, `Workspace::taken`, and `proposals::Taken` are new.
 - `#N` and `@name` in descriptions, comments, and issue bodies are links, which open in the browser. `github::link_references` adds them.
 - The lines under a pull request's header saying what failed or was done can be dismissed.
 
