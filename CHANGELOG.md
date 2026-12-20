@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Marking a file resolved goes to the next open conflict. Skip, Abort, overwriting an edited file, and saving a conflict marker ask with Confirm and Not yet buttons in the conflict view's toolbar. `ConflictView::not_yet` drops the question.
 - Committing a suggestion reads the pull request again, and the conversation panel has Commit suggestion too. `DiffView::commit_suggestion` takes the window.
 - A suggestion is drawn as the lines it replaces, removed, and its own, added, in place of a code block headed "Suggested change". `diff::shown_body` is gone; `DiffView::replaced_lines` gives the replaced lines.
 - Failed checks are listed first, then unfinished ones. A comment's Quote is beside its Edit and Delete.

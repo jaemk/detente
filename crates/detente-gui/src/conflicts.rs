@@ -867,10 +867,65 @@ impl ConflictView {
         )
     }
 
-    /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5). A file
+    /// Writes the shown file and stages it, when it has no open conflicts (CONFLI-5), then
+    /// goes to the next open conflict, when a later file or an earlier one has one. A file
     /// edited by hand is overwritten only when marked resolved a second time.
     pub fn mark_resolved(&mut self) {
-        let _ = self.mark_file(self.file);
+        let last = Cursor {
+            file: self.file,
+            region: usize::MAX,
+        };
+        if self.mark_file(self.file).is_ok()
+            && let Some(next) = self.session.next_open(Some(last))
+        {
+            self.go(Some(next));
+        }
+    }
+
+    /// Drops a question asked and not answered: skipping, aborting, or writing the shown file.
+    pub fn not_yet(&mut self) {
+        self.confirming = None;
+        self.overwrite = None;
+        self.markers = None;
+        self.status = self.summary();
+    }
+
+    /// `ask`, or while the view asks before running `action`, "Confirm: `what`" and Not yet.
+    fn asking(
+        &self,
+        ask: Button,
+        asked: bool,
+        (id, what): (&'static str, &'static str),
+        action: Box<dyn gpui::Action>,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        if !asked {
+            return ask.into_any_element();
+        }
+        h_flex()
+            .gap_1()
+            .child(
+                Button::new(id)
+                    .danger()
+                    .small()
+                    .label(format!("Confirm: {what}"))
+                    .debug_selector(move || id.into())
+                    .on_click(move |_, window, cx| {
+                        window.dispatch_action(action.boxed_clone(), cx);
+                    }),
+            )
+            .child(
+                Button::new((id, 1usize))
+                    .ghost()
+                    .small()
+                    .label("Not yet")
+                    .debug_selector(|| "not-yet".into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.not_yet();
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
     }
 
     /// Marks file `i` resolved as [`Self::mark_resolved`] does the shown one; the status says
@@ -1026,10 +1081,8 @@ impl ConflictView {
             Step::Skip | Step::Abort if self.confirming != Some(step) => {
                 self.confirming = Some(step);
                 self.status = match step {
-                    Step::Skip => {
-                        "skip this commit? its resolutions are lost; skip again to confirm".into()
-                    }
-                    _ => format!("abort the {op}? resolutions are lost; abort again to confirm"),
+                    Step::Skip => "skip this commit? its resolutions are lost".into(),
+                    _ => format!("abort the {op}? resolutions are lost"),
                 };
                 return;
             }
@@ -1113,7 +1166,7 @@ impl ConflictView {
     /// The actions, grouped: the magic wand, stepping through conflicts, what to take for the
     /// current one, editing and marking the file, and the operation's own steps on the right.
     /// Each button's tooltip shows its key.
-    fn toolbar(&self, cx: &App) -> impl IntoElement {
+    fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let context = Some(crate::CONFLICTS_CONTEXT);
@@ -1235,12 +1288,23 @@ impl ConflictView {
             )
             .child(separator())
             .child(button("edit", "Edit the result", Box::new(EditResult)).icon(IconName::Pencil))
-            .child(
-                button("resolved", "Mark the file resolved", Box::new(MarkResolved))
-                    .when(ready, |b| b.primary())
-                    .icon(IconName::Check)
-                    .label("Mark resolved"),
-            )
+            .child({
+                let overwrite = self.overwrite == Some(self.file);
+                let what = match overwrite {
+                    true => ("confirm-overwrite", "overwrite the edits"),
+                    false => ("confirm-marker", "save with the marker"),
+                };
+                self.asking(
+                    button("resolved", "Mark the file resolved", Box::new(MarkResolved))
+                        .when(ready, |b| b.primary())
+                        .icon(IconName::Check)
+                        .label("Mark resolved"),
+                    overwrite || self.markers == Some(self.file),
+                    what,
+                    Box::new(MarkResolved),
+                    cx,
+                )
+            })
             .when_some(self.operation, |bar, op| {
                 bar.child(div().flex_1())
                     .child(crate::chrome::chip(
@@ -1264,15 +1328,27 @@ impl ConflictView {
                     )
                     .when(op.can_skip(), |bar| {
                         bar.child(
-                            button("skip", "Skip this commit", Box::new(SkipOperation))
-                                .icon(IconName::SkipForward)
-                                .label("Skip"),
+                            self.asking(
+                                button("skip", "Skip this commit", Box::new(SkipOperation))
+                                    .icon(IconName::SkipForward)
+                                    .label("Skip"),
+                                self.confirming == Some(Step::Skip),
+                                ("confirm-skip", "skip the commit"),
+                                Box::new(SkipOperation),
+                                cx,
+                            ),
                         )
                     })
                     .child(
-                        button("abort", "Abort the operation", Box::new(AbortOperation))
-                            .icon(IconName::Ban)
-                            .label("Abort"),
+                        self.asking(
+                            button("abort", "Abort the operation", Box::new(AbortOperation))
+                                .icon(IconName::Ban)
+                                .label("Abort"),
+                            self.confirming == Some(Step::Abort),
+                            ("confirm-abort", "abort"),
+                            Box::new(AbortOperation),
+                            cx,
+                        ),
                     )
             })
     }
