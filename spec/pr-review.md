@@ -112,6 +112,13 @@ for an open one and Reopen for a closed one (`Client::set_open`); Check out (REV
 Resolve conflicts and Push (REVIEW-10). Update branch shows for an open one behind its base, or
 that the viewer can update (`PullRequest::can_update_branch`), without conflicts: GitHub merges
 the base into its branch, at the head shown (`Client::update_branch`).
+While merging is blocked or the branch is behind and the viewer can turn auto-merge on
+(`PullRequest::can_enable_auto_merge`), the waiting merge also offers Merge when ready, which has
+GitHub make it once the requirements are met, with the same message
+(`Client::enable_auto_merge`); it deletes no branch. While auto-merge is on, the header shows an
+auto-merge chip, the row says how it will be merged and who turned it on, and has Turn off
+auto-merge when the viewer can (`Client::disable_auto_merge`). An open one that is not a draft
+has Convert to draft (`Client::convert_to_draft`).
 Each change is sent off the UI thread, then the pull request is read again and the notice says
 what was done; when GitHub refuses, the error shows and the row stays open
 (`crates/detente-gui/tests/pulls.rs`).

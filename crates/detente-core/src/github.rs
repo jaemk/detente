@@ -1177,6 +1177,22 @@ pub struct PullRequest {
     /// this repository, not a fork's.
     #[serde(default)]
     pub head_ref_id: Option<String>,
+    /// Set when GitHub is to merge it once its requirements are met.
+    #[serde(default)]
+    pub auto_merge: Option<AutoMerge>,
+    /// Whether the viewer can turn auto-merge on, and off.
+    #[serde(default)]
+    pub can_enable_auto_merge: bool,
+    #[serde(default)]
+    pub can_disable_auto_merge: bool,
+}
+
+/// A merge GitHub is to make once a pull request's requirements are met.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoMerge {
+    pub method: MergeMethod,
+    /// The login that turned it on.
+    pub by: Option<String>,
 }
 
 /// The title and message of the commit a merge makes.
@@ -1232,6 +1248,9 @@ impl PullRequest {
             merge_message: None,
             squash_message: None,
             head_ref_id: None,
+            auto_merge: None,
+            can_enable_auto_merge: false,
+            can_disable_auto_merge: false,
         }
     }
 }
@@ -1533,6 +1552,8 @@ fn pull_query() -> String {
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
     pullRequest(number: $number) {{
       id number title body url isDraft updatedAt viewerDidAuthor viewerCanUpdateBranch {MERGE_FIELDS}
+      autoMergeRequest {{ mergeMethod enabledBy {{ login }} }}
+      viewerCanEnableAutoMerge viewerCanDisableAutoMerge
       author {{ login ... on User {{ name }} }}
       baseRefName headRefName baseRefOid headRefOid
       headRepository {{ nameWithOwner }} viewerCanDeleteHeadRef headRef {{ id }}
@@ -2252,6 +2273,41 @@ impl Client {
         self.graphql(query, variables).map(drop)
     }
 
+    /// Has GitHub merge the pull request with node id `pull` by `method` once its
+    /// requirements are met, when its head is still `head`; `message` as [`Client::merge`].
+    pub fn enable_auto_merge(
+        &mut self,
+        pull: &str,
+        method: MergeMethod,
+        head: &str,
+        message: Option<(&str, &str)>,
+    ) -> Result<(), String> {
+        let query = "mutation($pull: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID, \
+             $headline: String, $body: String) { enablePullRequestAutoMerge(input: \
+             {pullRequestId: $pull, mergeMethod: $method, expectedHeadOid: $head, \
+             commitHeadline: $headline, commitBody: $body}) { clientMutationId } }";
+        let mut variables = json!({ "pull": pull, "method": method.graphql(), "head": head });
+        if let Some((headline, body)) = message {
+            variables["headline"] = json!(headline);
+            variables["body"] = json!(body);
+        }
+        self.graphql(query, variables).map(drop)
+    }
+
+    /// Turns the pull request's auto-merge off.
+    pub fn disable_auto_merge(&mut self, pull: &str) -> Result<(), String> {
+        let query = "mutation($pull: ID!) { \
+             disablePullRequestAutoMerge(input: {pullRequestId: $pull}) { clientMutationId } }";
+        self.graphql(query, json!({ "pull": pull })).map(drop)
+    }
+
+    /// Makes the pull request a draft again.
+    pub fn convert_to_draft(&mut self, pull: &str) -> Result<(), String> {
+        let query = "mutation($pull: ID!) { \
+             convertPullRequestToDraft(input: {pullRequestId: $pull}) { clientMutationId } }";
+        self.graphql(query, json!({ "pull": pull })).map(drop)
+    }
+
     /// Deletes the branch with node id `branch` from GitHub.
     pub fn delete_ref(&mut self, branch: &str) -> Result<(), String> {
         let query = "mutation($branch: ID!) { \
@@ -2521,6 +2577,19 @@ fn overview(repository: &Repository, node: &Value) -> Result<PullRequest, String
         merge_message: merge_message(node, "mergeTitle", "mergeBody"),
         squash_message: merge_message(node, "squashTitle", "squashBody"),
         head_ref_id: deletable_head(repository, node),
+        auto_merge: auto_merge(&node["autoMergeRequest"]),
+        can_enable_auto_merge: node["viewerCanEnableAutoMerge"].as_bool() == Some(true),
+        can_disable_auto_merge: node["viewerCanDisableAutoMerge"].as_bool() == Some(true),
+    })
+}
+
+fn auto_merge(node: &Value) -> Option<AutoMerge> {
+    let method = node["mergeMethod"].as_str()?;
+    Some(AutoMerge {
+        method: [MergeMethod::Merge, MergeMethod::Squash, MergeMethod::Rebase]
+            .into_iter()
+            .find(|of| of.graphql() == method)?,
+        by: node["enabledBy"]["login"].as_str().map(str::to_owned),
     })
 }
 
@@ -2979,6 +3048,8 @@ mod tests {
         pr["viewerCanDeleteHeadRef"] = json!(true);
         pr["headRef"] = json!({"id": "REF_1"});
         pr["headRepository"] = json!({"nameWithOwner": "O/N"});
+        pr["autoMergeRequest"] = json!({"mergeMethod": "SQUASH", "enabledBy": {"login": "me"}});
+        pr["viewerCanDisableAutoMerge"] = json!(true);
         first["data"]["repository"]["pullRequest"]["reviewThreads"] = json!({
             "pageInfo": {"hasNextPage": true, "endCursor": "t1"},
             "nodes": [thread("T1", "RIGHT", Some(9))],
@@ -3066,6 +3137,12 @@ mod tests {
             ]
         );
         assert_eq!(pull.head_ref_id.as_deref(), Some("REF_1"));
+        let auto = AutoMerge {
+            method: MergeMethod::Squash,
+            by: Some("me".into()),
+        };
+        assert_eq!(pull.auto_merge, Some(auto));
+        assert!(pull.can_disable_auto_merge && !pull.can_enable_auto_merge);
         // A fork's branch is not ours to delete.
         let fork = json!({"viewerCanDeleteHeadRef": true, "headRef": {"id": "REF_2"},
             "headRepository": {"nameWithOwner": "them/n"}});
@@ -3316,6 +3393,9 @@ mod tests {
             json!({"errors": [{"message": "Head branch was modified"}]}),
             done("mergePullRequest"),
             done("deleteRef"),
+            done("enablePullRequestAutoMerge"),
+            done("disablePullRequestAutoMerge"),
+            done("convertPullRequestToDraft"),
         ];
         let mut client = Client::new(transport(pages, sent.clone()));
         assert_eq!(
@@ -3337,6 +3417,12 @@ mod tests {
             Ok(())
         );
         assert_eq!(client.delete_ref("REF_1"), Ok(()));
+        assert_eq!(
+            client.enable_auto_merge("PR_1", MergeMethod::Squash, "abc", None),
+            Ok(())
+        );
+        assert_eq!(client.disable_auto_merge("PR_1"), Ok(()));
+        assert_eq!(client.convert_to_draft("PR_1"), Ok(()));
         let sent = sent.lock().unwrap();
         let query = |i: usize| sent[i]["query"].as_str().unwrap().to_owned();
         assert!(query(0).contains("mergePullRequest(input"));
@@ -3361,6 +3447,14 @@ mod tests {
         );
         assert!(query(8).contains("deleteRef(input"));
         assert_eq!(sent[8]["variables"], json!({"branch": "REF_1"}));
+        assert!(query(9).contains("enablePullRequestAutoMerge(input"));
+        assert_eq!(
+            sent[9]["variables"],
+            json!({"pull": "PR_1", "method": "SQUASH", "head": "abc"})
+        );
+        assert!(query(10).contains("disablePullRequestAutoMerge(input"));
+        assert!(query(11).contains("convertPullRequestToDraft(input"));
+        assert_eq!(sent[11]["variables"], json!({"pull": "PR_1"}));
     }
 
     #[test]
@@ -4204,6 +4298,9 @@ mod tests {
             merge_message: None,
             squash_message: None,
             head_ref_id: None,
+            auto_merge: None,
+            can_enable_auto_merge: false,
+            can_disable_auto_merge: false,
         }
     }
 

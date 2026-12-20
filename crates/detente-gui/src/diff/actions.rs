@@ -21,6 +21,11 @@ pub enum PullAction {
     Ready,
     /// Merges the base into the head branch on GitHub.
     UpdateBranch,
+    /// Has GitHub merge it once its requirements are met.
+    AutoMerge(MergeMethod),
+    DisableAutoMerge,
+    /// Makes it a draft again.
+    Draft,
 }
 
 impl PullAction {
@@ -34,6 +39,9 @@ impl PullAction {
             PullAction::Reopen => "reopened",
             PullAction::Ready => "marked ready for review",
             PullAction::UpdateBranch => "brought up to date with its base",
+            PullAction::AutoMerge(_) => "set to merge when it is ready",
+            PullAction::DisableAutoMerge => "taken off auto-merge",
+            PullAction::Draft => "converted to a draft",
         }
     }
 
@@ -45,6 +53,9 @@ impl PullAction {
             PullAction::Reopen => "reopen",
             PullAction::Ready => "mark it ready for review",
             PullAction::UpdateBranch => "update the branch",
+            PullAction::AutoMerge(_) => "turn on auto-merge",
+            PullAction::DisableAutoMerge => "turn off auto-merge",
+            PullAction::Draft => "convert it to a draft",
         }
     }
 }
@@ -90,11 +101,36 @@ fn merge_note(pull: &PullRequest) -> Option<(Option<&'static str>, String)> {
     })
 }
 
+/// What GitHub will do on its own with `pull`, when auto-merge is on.
+fn auto_merge_note(pull: &PullRequest) -> Option<String> {
+    let auto = pull
+        .auto_merge
+        .as_ref()
+        .filter(|_| pull.state == PullState::Open)?;
+    let how = merge_label(auto.method).to_lowercase();
+    let by = auto.by.as_ref();
+    let by = by.map_or_else(String::new, |by| format!(" (turned on by {by})"));
+    Some(format!(
+        "Auto-merge is on{by}: GitHub will {how} it when its requirements are met."
+    ))
+}
+
 /// Whether `pull`'s branch is behind its base, and has no conflicts to resolve first.
 fn can_update_branch(pull: &PullRequest) -> bool {
     pull.state == PullState::Open
         && pull.merge_state != Some(MergeState::Conflicts)
         && (pull.can_update_branch || pull.merge_state == Some(MergeState::Behind))
+}
+
+/// Whether merging `pull` waits on something that auto-merge can wait for.
+fn can_merge_when_ready(pull: &PullRequest) -> bool {
+    pull.state == PullState::Open
+        && !pull.draft
+        && pull.can_enable_auto_merge
+        && matches!(
+            pull.merge_state,
+            Some(MergeState::Blocked | MergeState::Behind)
+        )
 }
 
 /// The branch `pull` is checked out as: its head branch's name, after the owner of the fork it
@@ -297,6 +333,19 @@ impl DiffView {
             (PullAction::UpdateBranch, PullState::Open) => {
                 return Err("the branch cannot be updated".into());
             }
+            (PullAction::AutoMerge(_), PullState::Open) if can_merge_when_ready(pull) => true,
+            (PullAction::AutoMerge(_), PullState::Open) => {
+                return Err("auto-merge cannot be turned on".into());
+            }
+            (PullAction::DisableAutoMerge, PullState::Open)
+                if pull.auto_merge.is_some() && pull.can_disable_auto_merge =>
+            {
+                true
+            }
+            (PullAction::DisableAutoMerge, PullState::Open) => {
+                return Err("auto-merge cannot be turned off".into());
+            }
+            (PullAction::Draft, PullState::Open) => !pull.draft,
             _ => false,
         };
         if !allowed {
@@ -310,7 +359,8 @@ impl DiffView {
         }
         let (id, head) = (pull.id.clone(), pull.head_oid.clone());
         let message = match action {
-            PullAction::Merge(method) => (self.pr.merge_filled.as_ref())
+            PullAction::Merge(method) | PullAction::AutoMerge(method) => (self.pr.merge_filled)
+                .as_ref()
                 .filter(|(of, _)| *of == method)
                 .map(|_| self.merge_written(cx)),
             _ => None,
@@ -324,6 +374,8 @@ impl DiffView {
         let merge = matches!(action, PullAction::Merge(_));
         let delete = pull.head_ref_id.clone();
         let delete = delete.filter(|_| merge && self.pr.delete_branch);
+        // A merge GitHub makes later deletes no branch.
+        let kept_later = matches!(action, PullAction::AutoMerge(_)) && self.pr.delete_branch;
         self.pr.acting = true;
         self.pr.sync_error = None;
         self.notice = None;
@@ -341,6 +393,12 @@ impl DiffView {
                 PullAction::Reopen => client.set_open(&id, true)?,
                 PullAction::Ready => client.ready_for_review(&id)?,
                 PullAction::UpdateBranch => client.update_branch(&id, &head)?,
+                PullAction::AutoMerge(method) => {
+                    let message = (message.as_ref()).map(|m| (&*m.headline, &*m.body));
+                    client.enable_auto_merge(&id, method, &head, message)?;
+                }
+                PullAction::DisableAutoMerge => client.disable_auto_merge(&id)?,
+                PullAction::Draft => client.convert_to_draft(&id)?,
             }
             // The merge stands whether or not the branch goes.
             Ok::<_, String>(delete.and_then(|branch| client.delete_ref(&branch).err()))
@@ -364,6 +422,7 @@ impl DiffView {
                         this.notice = Some(match kept {
                             Some(error) => format!("merged; could not delete the branch: {error}"),
                             None if deleting => format!("{done}, and its branch deleted"),
+                            None if kept_later => format!("{done}; its branch is not deleted"),
                             None => done,
                         });
                     }
@@ -488,6 +547,36 @@ impl DiffView {
         )
     }
 
+    /// The header's chip saying that GitHub will merge `pull`, which opens the actions panel.
+    pub(super) fn auto_merge_chip(
+        &self,
+        pull: &PullRequest,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let why = auto_merge_note(pull)?;
+        let color = cx.theme().info;
+        Some(
+            h_flex()
+                .id("auto-merge")
+                .debug_selector(|| "auto-merge".into())
+                .flex_none()
+                .gap_1()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded_full()
+                .bg(color.opacity(0.15))
+                .text_color(color)
+                .text_xs()
+                .cursor_pointer()
+                .child("auto-merge")
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(why.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.show_actions(true, cx)))
+                .into_any_element(),
+        )
+    }
+
     /// The header's Actions button, opening the actions panel.
     pub(super) fn actions_button(&self, cx: &mut Context<Self>) -> Button {
         let open = self.pr.actions_open;
@@ -537,6 +626,13 @@ impl DiffView {
                     )
                     .danger(),
                 )
+                .children(can_merge_when_ready(pull).then(|| {
+                    let action = PullAction::AutoMerge(method);
+                    act("merge-when-ready", "Merge when ready".into(), action, cx)
+                        .debug_selector(|| "merge-when-ready".into())
+                        .primary()
+                        .tooltip("Turn on auto-merge")
+                }))
                 .child(
                     Button::new("keep-open")
                         .ghost()
@@ -641,6 +737,32 @@ impl DiffView {
                     pull.base_ref
                 ))
         });
+        let disable = (pull.state == PullState::Open
+            && pull.auto_merge.is_some()
+            && pull.can_disable_auto_merge)
+            .then(|| {
+                let label = "Turn off auto-merge".to_string();
+                act(
+                    "disable-auto-merge",
+                    label,
+                    PullAction::DisableAutoMerge,
+                    cx,
+                )
+                .debug_selector(|| "disable-auto-merge".into())
+            });
+        let draft = (pull.state == PullState::Open && !pull.draft).then(|| {
+            let label = "Convert to draft".to_string();
+            act("convert-to-draft", label, PullAction::Draft, cx)
+                .debug_selector(|| "convert-to-draft".into())
+                .ghost()
+        });
+        let auto = auto_merge_note(pull).map(|why| {
+            div()
+                .debug_selector(|| "auto-merge-note".into())
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(why)
+        });
         let branch = checkout_branch(pull);
         // Commits here that GitHub lacks may be the conflicts resolved: pushing them is next.
         let open = pull.state == PullState::Open;
@@ -709,6 +831,7 @@ impl DiffView {
                 .pb_2()
                 .max_w(px(900.))
                 .children(note)
+                .children(auto)
                 .children(commit)
                 .children(delete)
                 .child(
@@ -720,7 +843,9 @@ impl DiffView {
                         .children(resolve)
                         .children(update)
                         .children(merge)
+                        .children(disable)
                         .children(state)
+                        .children(draft)
                         .children(close)
                         .child(checkout)
                         .child(div().child(cancel)),

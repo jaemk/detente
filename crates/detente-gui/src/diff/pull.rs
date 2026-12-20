@@ -1163,6 +1163,7 @@ impl DiffView {
         let conversation = self.conversation_button(pull, cx);
         let reviews = self.review_chips(pull, cx);
         let merge = self.merge_chip(pull, cx);
+        let auto_merge = self.auto_merge_chip(pull, cx);
         let (threads_button, arrows) =
             (self.threads_button(pull, cx), self.comment_arrows(pull, cx));
         let theme = cx.theme();
@@ -1327,6 +1328,7 @@ impl DiffView {
                     )
                     .children(reviews)
                     .children(merge)
+                    .children(auto_merge)
                     .child(
                         h_flex()
                             .flex_1()

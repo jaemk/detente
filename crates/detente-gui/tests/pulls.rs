@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Check, Client, Event, MergeMessage, MergeMethod, MergeState, NewThread, PullFile, PullRequest,
-    PullState, PullStatus, Reaction, Repository, ReviewComment, ReviewEvent, ReviewThread,
-    Reviewer, Side, TimelineItem, Viewed,
+    AutoMerge, Check, Client, Event, MergeMessage, MergeMethod, MergeState, NewThread, PullFile,
+    PullRequest, PullState, PullStatus, Reaction, Repository, ReviewComment, ReviewEvent,
+    ReviewThread, Reviewer, Side, TimelineItem, Viewed,
 };
 use detente_core::resolution::{Choice, State};
 use detente_gui::diff::{GitHub, Item, PullAction, new_thread};
@@ -92,6 +92,9 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         merge_message: None,
         squash_message: None,
         head_ref_id: None,
+        auto_merge: None,
+        can_enable_auto_merge: false,
+        can_disable_auto_merge: false,
     }
 }
 
@@ -1405,6 +1408,122 @@ fn a_merge_commit_is_worded_before_confirming_and_the_branch_deleted(cx: &mut Te
     );
     assert!(!unsent(vcx));
     assert!(!vcx.update(|_, cx| diff.read(cx).pr.delete_branch));
+}
+
+#[gpui::test]
+fn auto_merge_is_turned_on_and_off_and_a_pull_request_made_a_draft(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(body.clone());
+                }
+                Ok(json!({"data": {}}))
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.merge_state = Some(MergeState::Blocked);
+    pull.can_enable_auto_merge = true;
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).unwrap();
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let last = |sent: &Arc<Mutex<Vec<Value>>>| {
+        let sent = sent.lock().unwrap();
+        let body = sent.last().unwrap().clone();
+        (
+            body["query"].as_str().unwrap().to_owned(),
+            body["variables"].clone(),
+        )
+    };
+    let notice = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).notice.clone());
+    let refused = |vcx: &mut VisualTestContext, action| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.pull_action(action, window, cx)))
+    };
+
+    assert!(vcx.debug_bounds("auto-merge").is_none());
+    assert_eq!(
+        refused(vcx, PullAction::DisableAutoMerge),
+        Err("auto-merge cannot be turned off".into())
+    );
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.show_actions(true, cx);
+            d.ask_merge(Some(MergeMethod::Squash), window, cx);
+        })
+    });
+    vcx.run_until_parked();
+    click(vcx, "merge-when-ready");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("enablePullRequestAutoMerge"), "{query}");
+    assert_eq!(
+        vars,
+        json!({"pull": "PR_12", "method": "SQUASH", "head": head})
+    );
+    assert_eq!(
+        notice(vcx).as_deref(),
+        Some("the pull request was set to merge when it is ready")
+    );
+
+    // As it is read once GitHub has it on.
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            let pull = d.pull.as_mut().unwrap();
+            pull.auto_merge = Some(AutoMerge {
+                method: MergeMethod::Squash,
+                by: Some("me".into()),
+            });
+            pull.can_enable_auto_merge = false;
+            pull.can_disable_auto_merge = true;
+            d.show_actions(true, cx);
+        })
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("auto-merge").is_some());
+    assert!(vcx.debug_bounds("auto-merge-note").is_some());
+    assert_eq!(
+        refused(vcx, PullAction::AutoMerge(MergeMethod::Squash)),
+        Err("auto-merge cannot be turned on".into())
+    );
+    click(vcx, "disable-auto-merge");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("disablePullRequestAutoMerge"), "{query}");
+    assert_eq!(vars, json!({"pull": "PR_12"}));
+
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    vcx.run_until_parked();
+    click(vcx, "convert-to-draft");
+    let (query, vars) = last(&sent);
+    assert!(query.contains("convertPullRequestToDraft"), "{query}");
+    assert_eq!(vars, json!({"pull": "PR_12"}));
+    assert_eq!(
+        notice(vcx).as_deref(),
+        Some("the pull request was converted to a draft")
+    );
 }
 
 #[gpui::test]

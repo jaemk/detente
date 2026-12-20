@@ -25,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A pull request's Actions turn auto-merge on (Merge when ready) and off, and convert it to a draft; its header shows when auto-merge is on. `AutoMerge`, `PullRequest::auto_merge`, `can_enable_auto_merge`, `can_disable_auto_merge`, `Client::enable_auto_merge`, `Client::disable_auto_merge`, `Client::convert_to_draft`, and `PullAction::AutoMerge`, `DisableAutoMerge`, `Draft` are new.
 - Confirming a merge or squash shows the commit's title and message to edit, and a box to delete the branch on GitHub after merging. `MergeMessage`, `PullRequest::merge_message`, `squash_message`, `head_ref_id`, `PullRequest::message_for`, and `Client::delete_ref` are new.
 - Update branch in a pull request's Actions merges its base into its branch on GitHub. `Client::update_branch`, `PullRequest::can_update_branch`, and `PullAction::UpdateBranch` are new.
 - Format Document (`secondary-shift-i`) lays out a work tree file with its language server's formatter. `Client::format` and `formats`, `CodeView::format_document`, and `FormatDocument` are new.
