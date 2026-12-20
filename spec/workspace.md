@@ -216,8 +216,11 @@ A collapsible side panel lists what the agent did in the window, newest last: ea
 highlight, and annotation, with its file, lines, style, and the time. Selecting an entry goes to
 its view and lines. Next and previous buttons (and key bindings, default `]a` and `[a` in vim
 mode, alt-`]` and alt-`[` otherwise; WORKSP-12) step through the entries in order, so the user
-can walk through several highlights the agent made. Entries whose highlight was cleared stay,
-dimmed, until the panel is cleared.
+can walk through several highlights the agent made. Selecting or stepping to an entry whose
+view was closed opens it again (a file, a diff, or a pull request), and its entries are then of
+the new view. Entries whose highlight was cleared or went with its view, and those of a closed
+view that cannot be opened again (conflicts, a proposed patch), stay dimmed until the panel is
+cleared, and stepping skips them.
 
 Built: the panel lists each `open`, `open_diff`, `open_pr`, `highlight`, and `annotate` (with
 the note's first line) with its file or scope, lines, a bar in the highlight's style, and its

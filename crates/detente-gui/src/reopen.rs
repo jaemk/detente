@@ -186,6 +186,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reopen_then(what, at, |_, _, _, _| {}, window, cx);
+    }
+
+    /// [`Self::reopen`], then `then` with the view showing it.
+    pub(crate) fn reopen_then(
+        &mut self,
+        what: Reopen,
+        at: Option<(u64, usize)>,
+        then: impl FnOnce(&mut Self, u64, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let before = self.reopening.take();
         let reading = cx.background_spawn(async move { Reading::new(what) });
         self.reopening = Some(cx.spawn_in(window, async move |this, cx| {
@@ -194,9 +206,9 @@ impl Workspace {
             }
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let shown = read.and_then(|read| this.show_again(read, at, window, cx));
-                if let Err(error) = shown {
-                    this.tell(error, cx);
+                match read.and_then(|read| this.show_again(read, at, window, cx)) {
+                    Ok(view) => then(this, view, window, cx),
+                    Err(error) => this.tell(error, cx),
                 }
             });
         }));
@@ -208,7 +220,7 @@ impl Workspace {
         at: Option<(u64, usize)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let first_new = self.next_view();
         let view = match read {
             Reading::File {
@@ -244,6 +256,6 @@ impl Workspace {
         {
             self.move_tab(view, pane, Some(index), window, cx)?;
         }
-        Ok(())
+        Ok(view)
     }
 }
