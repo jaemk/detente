@@ -1,5 +1,5 @@
 //! Opening a repository (WORKSP-14): `detente PATH` on a repository without conflicts shows its
-//! current state in a workspace window, and lists its pull requests when it has a `github.com`
+//! current state in a workspace window, and lists its pull requests when it has a GitHub
 //! remote.
 
 use std::path::{Path, PathBuf};
@@ -94,7 +94,7 @@ impl Workspace {
     /// Shows `repo`'s current state: `file` (from the root) when given, else, in a window
     /// without tabs, those kept for it, else the work tree's changes from `HEAD` when there are
     /// any, else its README (or the first file listed). Lists its pull requests when something
-    /// is shown and it has a `github.com` remote.
+    /// is shown and it has a GitHub remote.
     pub fn open_repository(
         &mut self,
         repo: Repo,

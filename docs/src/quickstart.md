@@ -34,7 +34,7 @@ The file opens with lines 10 to 20 highlighted. `secondary-click` an identifier 
 detente review 12
 ```
 
-`12` is a number in the current repository's `github.com` remote. `OWNER/NAME#12` and a URL work too. The pull request opens as a diff with its description, files, and review threads; see [Pull requests](review.md). This needs a [GitHub token](github-token.md).
+`12` is a number in the current repository's GitHub remote. `OWNER/NAME#12` and a URL work too. The pull request opens as a diff with its description, files, and review threads; see [Pull requests](review.md). This needs a [GitHub token](github-token.md).
 
 ## Settings
 

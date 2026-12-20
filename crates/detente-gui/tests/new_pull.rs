@@ -73,7 +73,7 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
     let state = github.clone();
     cx.update(|cx| {
         cx.set_global(Recent(None));
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let state = state.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();

@@ -128,10 +128,11 @@ impl DiffView {
         self.sending = true;
         self.pr.sync_error = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (sent_id, sent_body) = (id.clone(), body.clone());
-        let sent = cx
-            .background_spawn(async move { connect.0()?.edit_comment(kind, &sent_id, &sent_body) });
+        let sent = cx.background_spawn(async move {
+            connect.client()?.edit_comment(kind, &sent_id, &sent_body)
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -182,9 +183,10 @@ impl DiffView {
         self.pr.deleting = None;
         self.pr.sync_error = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (id, sent_id) = (id.to_owned(), id.to_owned());
-        let sent = cx.background_spawn(async move { connect.0()?.delete_comment(kind, &sent_id) });
+        let sent =
+            cx.background_spawn(async move { connect.client()?.delete_comment(kind, &sent_id) });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -270,11 +272,11 @@ impl DiffView {
         self.pr.reacting = None;
         self.pr.sync_error = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (id, content) = (id.to_owned(), content.to_owned());
         let (sent_id, sent_content) = (id.clone(), content.clone());
-        let sent =
-            cx.background_spawn(async move { connect.0()?.react(&sent_id, &sent_content, add) });
+        let sent = cx
+            .background_spawn(async move { connect.client()?.react(&sent_id, &sent_content, add) });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).

@@ -85,11 +85,11 @@ impl DiffView {
         self.pr.acting = true;
         self.pr.sync_error = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (sent_title, sent_body) = (new_title.clone(), new_body.clone());
         let sent = cx.background_spawn(async move {
             let (title, body) = (sent_title.as_deref(), sent_body.as_deref());
-            connect.0()?.update_pull(&id, title, body, None)
+            connect.client()?.update_pull(&id, title, body, None)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -204,10 +204,12 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = super::writer(&self.pr.writes, cx);
+        let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent_base = base.clone();
         let sent = cx.background_spawn(async move {
-            connect.0()?.update_pull(&id, None, None, Some(&sent_base))
+            connect
+                .client()?
+                .update_pull(&id, None, None, Some(&sent_base))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;

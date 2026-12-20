@@ -28,13 +28,16 @@ impl Repo {
         if let Some(remote) = named {
             return Ok((Some(remote.clone()), remote));
         }
-        let path = own.to_string();
-        let like = url(&first).and_then(|url| {
-            let at = url.rfind(&path)?;
-            let end = at + path.len();
-            Some(format!("{}{repository}{}", &url[..at], &url[end..]))
-        });
-        let like = like.unwrap_or_else(|| format!("https://github.com/{repository}.git"));
+        let path = |r: &Repository| format!("{}/{}", r.owner, r.name);
+        let ours = path(&own);
+        let like = url(&first)
+            .filter(|_| own.host.eq_ignore_ascii_case(&repository.host))
+            .and_then(|url| {
+                let at = url.rfind(&ours)?;
+                let end = at + ours.len();
+                Some(format!("{}{}{}", &url[..at], path(repository), &url[end..]))
+            });
+        let like = like.unwrap_or_else(|| format!("{}.git", repository.url()));
         Ok((None, like))
     }
 

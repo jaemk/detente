@@ -47,6 +47,11 @@ impl Repository {
         }
     }
 
+    /// Its page: `https://HOST/OWNER/NAME`.
+    pub fn url(&self) -> String {
+        format!("https://{}/{}/{}", self.host, self.owner, self.name)
+    }
+
     /// Whether `other` names the same repository: GitHub's names ignore case, as hosts do.
     pub fn same(&self, other: &Repository) -> bool {
         self.host.eq_ignore_ascii_case(&other.host)
@@ -68,36 +73,72 @@ impl std::fmt::Display for Repository {
 /// The repository a `github.com` remote URL names: `https://github.com/OWNER/NAME(.git)`,
 /// `git@github.com:OWNER/NAME(.git)`, or `ssh://git@github.com/OWNER/NAME(.git)`.
 pub fn parse_remote(url: &str) -> Option<Repository> {
+    parse_remote_on(url, GITHUB)
+}
+
+/// [`parse_remote`] of a URL of `host`'s.
+fn parse_remote_on(url: &str, host: &str) -> Option<Repository> {
+    // A host's name ignores case.
+    fn after<'a>(rest: &'a str, host: &str, mark: char) -> Option<&'a str> {
+        let (named, rest) = rest.split_once(mark)?;
+        named.eq_ignore_ascii_case(host).then_some(rest)
+    }
     let url = url.trim();
     let rest = ["https://", "http://", "ssh://", "git://"]
         .iter()
         .find_map(|scheme| url.strip_prefix(scheme))
         .map(|rest| rest.split_once('@').map_or(rest, |(_, host)| host))
-        .and_then(|rest| rest.strip_prefix("github.com/"))
-        .or_else(|| url.strip_prefix("git@github.com:"))?;
+        .and_then(|rest| after(rest, host, '/'))
+        .or_else(|| after(url.strip_prefix("git@")?, host, ':'))?;
     let rest = rest.trim_end_matches('/');
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
     let (owner, name) = rest.split_once('/')?;
     let valid = |s: &str| !s.is_empty() && !s.contains('/');
-    (valid(owner) && valid(name)).then(|| Repository::new(owner, name))
-}
-
-/// The repository a remote URL names: as [`parse_remote`], or an ssh remote whose host is an
-/// alias of GitHub's in ssh's configuration (`git@github-work:OWNER/NAME`).
-fn named_repository(url: &str) -> Option<Repository> {
-    remote_repository(url, ssh_hostname)
-}
-
-/// [`named_repository`], with `resolve` saying which host an alias stands for.
-fn remote_repository(url: &str, resolve: impl Fn(&str) -> Option<String>) -> Option<Repository> {
-    parse_remote(url).or_else(|| {
-        let (host, path) = ssh_remote(url.trim())?;
-        let real = resolve(host)?;
-        ["github.com", "ssh.github.com"]
-            .iter()
-            .any(|github| real.eq_ignore_ascii_case(github))
-            .then(|| parse_remote(&format!("git@github.com:{path}")))?
+    (valid(owner) && valid(name)).then(|| Repository {
+        host: host.to_owned(),
+        owner: owner.into(),
+        name: name.into(),
     })
+}
+
+/// The repository a remote URL names: as [`parse_remote`], on a host the settings list, or an
+/// ssh remote whose host is an alias of one of those in ssh's configuration
+/// (`git@github-work:OWNER/NAME`).
+fn named_repository(url: &str) -> Option<Repository> {
+    // The settings are read only for a URL that is not github.com's.
+    parse_remote(url).or_else(|| remote_repository(url, &listed_hosts(), ssh_hostname))
+}
+
+/// [`named_repository`], with the Enterprise `hosts`, and `resolve` saying which host an alias
+/// stands for.
+fn remote_repository(
+    url: &str,
+    hosts: &[String],
+    resolve: impl Fn(&str) -> Option<String>,
+) -> Option<Repository> {
+    let mut known = std::iter::once(GITHUB).chain(hosts.iter().map(String::as_str));
+    known
+        .clone()
+        .find_map(|host| parse_remote_on(url, host))
+        .or_else(|| {
+            let (alias, path) = ssh_remote(url.trim())?;
+            let real = resolve(alias)?;
+            let host = match real.eq_ignore_ascii_case("ssh.github.com") {
+                true => GITHUB,
+                false => known.find(|host| real.eq_ignore_ascii_case(host))?,
+            };
+            parse_remote_on(&format!("git@{host}:{path}"), host)
+        })
+}
+
+/// The Enterprise hosts the settings file lists; none when it cannot be read, which
+/// [`token_for`] says.
+fn listed_hosts() -> Vec<String> {
+    let settings = crate::settings::path().map(|path| crate::settings::Settings::load(&path));
+    match settings {
+        Some(Ok(settings)) => settings.github.hosts.into_keys().collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The host and path of an ssh remote, when the host is plain enough to hand to `ssh`: one
@@ -173,23 +214,40 @@ pub struct PullRef {
     pub number: u64,
 }
 
-/// Parses `1234`, `#1234`, `OWNER/NAME#1234`, or `https://github.com/OWNER/NAME/pull/1234`
-/// (with anything after the number).
+/// Parses `1234`, `#1234`, `OWNER/NAME#1234`, `HOST/OWNER/NAME#1234`, or
+/// `https://HOST/OWNER/NAME/pull/1234` (with anything after the number). Naming a host does not
+/// make it one a token is sent to ([`token_for`]).
 pub fn parse_pull(arg: &str) -> Option<PullRef> {
     let arg = arg.trim();
     let number = |s: &str| s.parse::<u64>().ok().filter(|n| *n > 0);
+    let host_like = |s: &str| {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+        s.contains('.') && !s.starts_with(['.', '-']) && s.chars().all(plain)
+    };
+    let on = |host: &str, owner: &str, name: &str| {
+        let host = match host.eq_ignore_ascii_case(GITHUB) {
+            true => GITHUB,
+            false => host,
+        };
+        Repository {
+            host: host.to_owned(),
+            owner: owner.into(),
+            name: name.into(),
+        }
+    };
     if let Some(path) = arg
-        .strip_prefix("https://github.com/")
-        .or_else(|| arg.strip_prefix("http://github.com/"))
+        .strip_prefix("https://")
+        .or_else(|| arg.strip_prefix("http://"))
     {
         let mut parts = path.split('/');
-        let (owner, name, pull, n) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        let (host, owner, name) = (parts.next()?, parts.next()?, parts.next()?);
+        let (pull, n) = (parts.next()?, parts.next()?);
         let n = n.split(['?', '#']).next()?;
-        return (pull == "pull" && !owner.is_empty() && !name.is_empty())
+        return (pull == "pull" && host_like(host) && !owner.is_empty() && !name.is_empty())
             .then_some(())
             .and_then(|_| number(n))
             .map(|number| PullRef {
-                repository: Some(Repository::new(owner, name)),
+                repository: Some(on(host, owner, name)),
                 number,
             });
     }
@@ -199,13 +257,18 @@ pub fn parse_pull(arg: &str) -> Option<PullRef> {
             number,
         }),
         Some((repo, n)) => {
+            // An owner's name has no `.`, so three parts that start with one are a host's.
+            let (host, repo) = match repo.split_once('/') {
+                Some((host, rest)) if host_like(host) && rest.contains('/') => (host, rest),
+                _ => (GITHUB, repo),
+            };
             let (owner, name) = repo.split_once('/')?;
             let valid = |s: &str| !s.is_empty() && !s.contains('/');
             (valid(owner) && valid(name))
                 .then_some(())
                 .and_then(|_| number(n))
                 .map(|number| PullRef {
-                    repository: Some(Repository::new(owner, name)),
+                    repository: Some(on(host, owner, name)),
                     number,
                 })
         }
@@ -239,10 +302,7 @@ pub fn permalink(
         Some((start, _)) => format!("#L{start}"),
         None => String::new(),
     };
-    format!(
-        "https://github.com/{}/{}/blob/{commit}/{encoded}{anchor}",
-        repository.owner, repository.name
-    )
+    format!("{}/blob/{commit}/{encoded}{anchor}", repository.url())
 }
 
 /// A GitHub link to lines of a file ([`Repo::permalink`]).
@@ -305,10 +365,11 @@ impl Repo {
                 return Ok((remote, repository));
             }
         }
-        Err(format!(
-            "{} has no github.com remote",
-            self.root().display()
-        ))
+        let on = match listed_hosts().is_empty() {
+            true => GITHUB,
+            false => "GitHub",
+        };
+        Err(format!("{} has no {on} remote", self.root().display()))
     }
 
     /// Fetches `pull`'s base and head commits from `source` (a remote name or URL) when they
@@ -678,7 +739,7 @@ impl Item {
     }
 }
 
-/// The `github.com` repository of the work tree at `dir`, and the open pull requests in it the
+/// The GitHub repository of the work tree at `dir`, and the open pull requests in it the
 /// viewer has to do with.
 pub fn list(dir: &std::path::Path, client: &mut Client) -> Result<(Repository, PullLists), String> {
     let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
@@ -687,7 +748,7 @@ pub fn list(dir: &std::path::Path, client: &mut Client) -> Result<(Repository, P
     Ok((repository, lists))
 }
 
-/// The pull requests or issues of the `github.com` repository of the work tree at `dir` that
+/// The pull requests or issues of the GitHub repository of the work tree at `dir` that
 /// match `text` (see [`Client::items`]).
 pub fn search(
     dir: &std::path::Path,
@@ -717,7 +778,7 @@ impl Page {
     }
 }
 
-/// Issue `number` of the `github.com` repository of the work tree at `dir`.
+/// Issue `number` of the GitHub repository of the work tree at `dir`.
 pub fn issue(dir: &std::path::Path, number: u64, client: &mut Client) -> Result<Issue, String> {
     let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
     let (_, repository) = repo.github()?;
@@ -735,7 +796,7 @@ pub struct Loaded {
 
 /// Reads pull request `arg` (as [`parse_pull`] takes) with `client` and fetches its commits
 /// into the work tree at `dir`. A pull request of another repository than the work tree's
-/// `github.com` remote is fetched by URL.
+/// GitHub remote is fetched by URL.
 pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loaded, String> {
     read_pull(dir, arg, client)?.fetch()
 }
@@ -782,6 +843,17 @@ pub fn read_pull(
     Ok(Unfetched { repo, pull, source })
 }
 
+/// The host pull request `arg` of the work tree at `dir` is on, for the client to read it with.
+pub fn pull_host(dir: &std::path::Path, arg: &str) -> Result<String, String> {
+    named_pull(dir, arg).map(|(_, _, repository, _)| repository.host)
+}
+
+/// The host of the repository of the work tree at `dir` ([`Repo::github`]).
+pub fn repo_host(dir: &std::path::Path) -> Result<String, String> {
+    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
+    repo.github().map(|(_, repository)| repository.host)
+}
+
 /// The work tree at `dir`, and of pull request `arg`: the remote its commits are fetched from,
 /// its repository, and its number.
 fn named_pull(dir: &std::path::Path, arg: &str) -> Result<(Repo, String, Repository, u64), String> {
@@ -792,7 +864,7 @@ fn named_pull(dir: &std::path::Path, arg: &str) -> Result<(Repo, String, Reposit
     let remote = repo.github();
     let (source, repository) = match (named.repository, remote) {
         (Some(named), Ok((remote, own))) if named.same(&own) => (remote, own),
-        (Some(named), _) => (format!("https://github.com/{named}.git"), named),
+        (Some(named), _) => (format!("{}.git", named.url()), named),
         (None, Ok((remote, own))) => (remote, own),
         (None, Err(error)) => return Err(error),
     };
@@ -990,7 +1062,7 @@ const REST_LIMIT: u64 = 20 << 20;
 /// The transport to `api.github.com` authenticated with `token`.
 pub fn http(token: String) -> Box<Transport> {
     let agent = agent();
-    Box::new(move |body| send(&agent, &token, &body).map_err(|refused| refused.message))
+    Box::new(move |body| send(&agent, GITHUB, &token, &body).map_err(|refused| refused.message))
 }
 
 /// An agent for `api.github.com`; its connections are kept and reused.
@@ -1030,10 +1102,24 @@ pub enum Unconfirmed {
     Unasked(String),
 }
 
-/// The login `token` signs in to GitHub as.
-pub fn viewer_login(token: &str) -> Result<String, Unconfirmed> {
+/// The login `token` signs in to `host` as.
+pub fn viewer_login(host: &str, token: &str) -> Result<String, Unconfirmed> {
     let body = json!({ "query": "query { viewer { login } }" });
-    confirmed(send(&agent(), token, &body))
+    confirmed(send(&agent(), host, token, &body))
+}
+
+/// Where `host`'s APIs are: the GraphQL API's address, and what REST's paths follow.
+fn api_urls(host: &str) -> (String, String) {
+    match host.eq_ignore_ascii_case(GITHUB) {
+        true => (
+            "https://api.github.com/graphql".into(),
+            "https://api.github.com".into(),
+        ),
+        false => (
+            format!("https://{host}/api/graphql"),
+            format!("https://{host}/api/v3"),
+        ),
+    }
 }
 
 /// The login in the answer to the viewer query.
@@ -1051,14 +1137,14 @@ fn confirmed(answer: Result<Value, Refused>) -> Result<String, Unconfirmed> {
         })
 }
 
-fn send(agent: &ureq::Agent, token: &str, body: &Value) -> Result<Value, Refused> {
+fn send(agent: &ureq::Agent, host: &str, token: &str, body: &Value) -> Result<Value, Refused> {
     let failed = |message: String| Refused {
         message,
         unauthorized: false,
         refused: false,
     };
     let mut response = agent
-        .post("https://api.github.com/graphql")
+        .post(api_urls(host).0)
         .header("Authorization", &format!("bearer {token}"))
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .send_json(body)
@@ -1135,6 +1221,7 @@ fn rest_headers<B>(request: ureq::RequestBuilder<B>, token: &str) -> ureq::Reque
 /// A REST request. A redirect is followed without the token: a job's log is on another host.
 fn send_rest(
     agent: &ureq::Agent,
+    host: &str,
     token: &str,
     method: &RestMethod,
     path: &str,
@@ -1144,7 +1231,7 @@ fn send_rest(
         unauthorized: false,
         refused: false,
     };
-    let url = format!("https://api.github.com{path}");
+    let url = format!("{}{path}", api_urls(host).1);
     let sent = match method {
         RestMethod::Get => rest_headers(agent.get(&url), token).call(),
         RestMethod::Post(body) => {
@@ -1212,60 +1299,67 @@ fn minutes(seconds: u64) -> String {
     }
 }
 
-/// One connection to `api.github.com` for an app: an agent whose connections are reused, and
-/// the token, read once and again after GitHub refuses it, so each request does not run
+/// The connections to GitHub for an app: an agent whose connections are reused, and each
+/// host's token, read once and again after the host refuses it, so each request does not run
 /// `gh auth token` or read the keychain.
 pub struct Connection {
     agent: ureq::Agent,
-    token: std::sync::Mutex<Option<String>>,
-    read_token: fn() -> Result<String, String>,
+    /// By host, in lowercase.
+    tokens: std::sync::Mutex<HashMap<String, String>>,
+    read_token: fn(&str) -> Result<String, String>,
 }
 
 impl Connection {
-    /// A connection reading its token with [`token`].
+    /// A connection reading its tokens with [`token_for`].
     pub fn new() -> std::sync::Arc<Connection> {
-        Connection::with_token(token)
+        Connection::with_token(token_for)
     }
 
-    /// A connection reading its token with `read_token`.
-    pub fn with_token(read_token: fn() -> Result<String, String>) -> std::sync::Arc<Connection> {
+    /// A connection reading each host's token with `read_token`.
+    pub fn with_token(
+        read_token: fn(&str) -> Result<String, String>,
+    ) -> std::sync::Arc<Connection> {
         std::sync::Arc::new(Connection {
             agent: agent(),
-            token: std::sync::Mutex::new(None),
+            tokens: Default::default(),
             read_token,
         })
     }
 
-    /// The token, read when none is kept.
-    fn token(&self) -> Result<String, String> {
-        let mut kept = self.token.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(token) = kept.as_ref() {
+    /// `host`'s token, read when none is kept.
+    fn token(&self, host: &str) -> Result<String, String> {
+        let mut kept = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(token) = kept.get(host) {
             return Ok(token.clone());
         }
-        let token = (self.read_token)()?;
-        *kept = Some(token.clone());
+        let token = (self.read_token)(host)?;
+        kept.insert(host.to_owned(), token.clone());
         Ok(token)
     }
 
-    /// A client sending over this connection.
-    pub fn client(self: &std::sync::Arc<Self>) -> Result<Client, String> {
-        let token = self.token()?;
+    /// A client of `host`, sending over this connection.
+    pub fn client(self: &std::sync::Arc<Self>, host: &str) -> Result<Client, String> {
+        let host = host.to_ascii_lowercase();
+        let token = self.token(&host)?;
         let (connection, rest) = (self.clone(), self.clone());
-        let rest_token = token.clone();
+        let (rest_host, rest_token) = (host.clone(), token.clone());
+        let at = host.clone();
         let graphql = Box::new(move |body: Value| {
-            send(&connection.agent, &token, &body).map_err(|why| connection.refused(why))
+            send(&connection.agent, &at, &token, &body).map_err(|why| connection.refused(&at, why))
         });
-        let client = Client::new(graphql);
+        let client = Client::new(graphql).with_host(&host);
         Ok(client.with_rest(Box::new(move |method, path| {
-            send_rest(&rest.agent, &rest_token, &method, path).map_err(|why| rest.refused(why))
+            send_rest(&rest.agent, &rest_host, &rest_token, &method, path)
+                .map_err(|why| rest.refused(&rest_host, why))
         })))
     }
 
-    /// What `why` says, dropping the kept token when GitHub does not know it.
-    fn refused(&self, why: Refused) -> String {
+    /// What `why` says, dropping `host`'s kept token when the host does not know it.
+    fn refused(&self, host: &str, why: Refused) -> String {
         if why.unauthorized {
             // Read the token again next time: it may have been replaced.
-            *self.token.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            let mut kept = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+            kept.remove(host);
         }
         why.message
     }
@@ -1275,6 +1369,8 @@ impl Connection {
 pub struct Client {
     transport: Box<Transport>,
     rest: Option<Box<RestTransport>>,
+    /// The host the transports reach.
+    host: String,
 }
 
 /// The state of a pull request.
@@ -1877,6 +1973,26 @@ impl Client {
         Client {
             transport,
             rest: None,
+            host: GITHUB.into(),
+        }
+    }
+
+    /// The client as one of `host`'s: a repository of another host is refused.
+    pub fn with_host(mut self, host: &str) -> Client {
+        self.host = host.to_ascii_lowercase();
+        self
+    }
+
+    /// The host the client reaches.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// Refuses a repository of another host: its names would be read on this one.
+    fn owns(&self, repository: &Repository) -> Result<(), String> {
+        match repository.host.eq_ignore_ascii_case(&self.host) {
+            true => Ok(()),
+            false => Err(format!("{repository} is not on {}", self.host)),
         }
     }
 
@@ -1933,6 +2049,7 @@ impl Client {
         repository: &Repository,
         number: u64,
     ) -> Result<PullRequest, String> {
+        self.owns(repository)?;
         let mut after = Value::Null;
         let mut pull: Option<PullRequest> = None;
         let mut threads = Value::Null;
@@ -2067,6 +2184,7 @@ impl Client {
     /// The open pull requests of `repository` that ask for the viewer's review, and the
     /// viewer's own, most recently updated first (up to 50 of each).
     pub fn pulls(&mut self, repository: &Repository) -> Result<PullLists, String> {
+        self.owns(repository)?;
         let query = format!(
             "query($requested: String!, $mine: String!) {{ \
              requested: search(type: ISSUE, query: $requested, first: 50) {{ nodes {{ ...pull }} }} \
@@ -2126,6 +2244,7 @@ impl Client {
         text: &str,
         page: Page,
     ) -> Result<Items, String> {
+        self.owns(repository)?;
         let query = format!(
             "query($q: String!, $limit: Int!, $after: String) {{ \
              search(type: ISSUE, query: $q, first: $limit, after: $after) {{ issueCount \
@@ -2214,11 +2333,12 @@ impl Client {
             .map(|node| {
                 let repository = &node["repository"];
                 let named = |value: &Value| value.as_str().map(str::to_owned);
-                let repository = Repository::new(
-                    named(&repository["owner"]["login"])
+                let repository = Repository {
+                    host: self.host.clone(),
+                    owner: named(&repository["owner"]["login"])
                         .ok_or("a pull request has no repository")?,
-                    named(&repository["name"]).ok_or("a pull request has no repository")?,
-                );
+                    name: named(&repository["name"]).ok_or("a pull request has no repository")?,
+                };
                 Ok((repository, read_item(node)?))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -2230,6 +2350,7 @@ impl Client {
 
     /// What opening an issue in `repository` needs: its node id and its templates.
     pub fn issue_target(&mut self, repository: &Repository) -> Result<IssueTarget, String> {
+        self.owns(repository)?;
         let query = "query($owner: String!, $name: String!) { \
              repository(owner: $owner, name: $name) { id hasIssuesEnabled \
              issueTemplates { name title body } } }";
@@ -2306,6 +2427,7 @@ impl Client {
     /// The log of GitHub Actions job `job` as plain text, its lines' timestamps and colors
     /// left out.
     pub fn check_log(&mut self, repository: &Repository, job: u64) -> Result<String, String> {
+        self.owns(repository)?;
         let Repository { owner, name, .. } = repository;
         let path = format!("/repos/{owner}/{name}/actions/jobs/{job}/logs");
         let log = self.rest(RestMethod::Get, &path)?;
@@ -2314,6 +2436,7 @@ impl Client {
 
     /// Starts the failed jobs of GitHub Actions workflow run `run` again.
     pub fn rerun_failed_jobs(&mut self, repository: &Repository, run: u64) -> Result<(), String> {
+        self.owns(repository)?;
         let Repository { owner, name, .. } = repository;
         let path = format!("/repos/{owner}/{name}/actions/runs/{run}/rerun-failed-jobs");
         self.rest(RestMethod::Post(None), &path).map(drop)
@@ -2324,6 +2447,7 @@ impl Client {
         &mut self,
         repository: &Repository,
     ) -> Result<Vec<(String, String)>, String> {
+        self.owns(repository)?;
         let query = "query($owner: String!, $name: String!, $after: String) { \
              repository(owner: $owner, name: $name) { \
              labels(first: 100, after: $after, orderBy: {field: NAME, direction: ASC}) { \
@@ -2359,6 +2483,7 @@ impl Client {
         repository: &Repository,
         typed: &str,
     ) -> Result<Vec<Person>, String> {
+        self.owns(repository)?;
         let query = "query($owner: String!, $name: String!, $query: String) { \
              repository(owner: $owner, name: $name) { \
              assignableUsers(first: 100, query: $query) { nodes { id login } } } }";
@@ -2402,6 +2527,7 @@ impl Client {
 
     /// Issue `number` of `repository` with all its comments.
     pub fn issue(&mut self, repository: &Repository, number: u64) -> Result<Issue, String> {
+        self.owns(repository)?;
         let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
              repository(owner: $owner, name: $name) { issue(number: $number) { \
              id number title body url state createdAt viewerCanUpdate \
@@ -3336,7 +3462,11 @@ mod tests {
             "github-work:o/n\n",
             "ssh://git@over-https:443/o/n.git",
         ] {
-            assert_eq!(remote_repository(url, resolve), Some(repository()), "{url}");
+            assert_eq!(
+                remote_repository(url, &[], resolve),
+                Some(repository()),
+                "{url}"
+            );
         }
         for url in [
             "git@lab:o/n.git",
@@ -3344,7 +3474,7 @@ mod tests {
             "https://github-work/o/n",
             "git@github-work:o",
         ] {
-            assert_eq!(remote_repository(url, resolve), None, "{url}");
+            assert_eq!(remote_repository(url, &[], resolve), None, "{url}");
         }
         // Never handed to `ssh`.
         for url in [
@@ -3355,6 +3485,84 @@ mod tests {
         ] {
             assert_eq!(ssh_remote(url), None, "{url}");
         }
+    }
+
+    fn enterprise() -> Repository {
+        Repository {
+            host: "ghe.example.com".into(),
+            owner: "o".into(),
+            name: "n".into(),
+        }
+    }
+
+    #[test]
+    fn remotes_on_a_listed_host_name_its_repositories() {
+        let hosts = ["ghe.example.com".to_owned()];
+        let resolve = |alias: &str| (alias == "work").then(|| "GHE.example.com".to_owned());
+        for url in [
+            "https://ghe.example.com/o/n.git",
+            "git@ghe.example.com:o/n.git",
+            "ssh://git@GHE.example.com/o/n",
+            "git@work:o/n.git",
+        ] {
+            assert_eq!(
+                remote_repository(url, &hosts, resolve),
+                Some(enterprise()),
+                "{url}"
+            );
+            assert_eq!(remote_repository(url, &[], resolve), None, "{url}");
+        }
+        assert_eq!(
+            remote_repository("git@github.com:o/n.git", &hosts, resolve),
+            Some(repository())
+        );
+        assert_eq!(
+            remote_repository("https://ghe.example.com.other.net/o/n", &hosts, resolve),
+            None
+        );
+    }
+
+    #[test]
+    fn a_host_s_repository_has_its_own_links_and_api() {
+        assert_eq!(enterprise().to_string(), "ghe.example.com/o/n");
+        assert_eq!(enterprise().url(), "https://ghe.example.com/o/n");
+        assert_eq!(
+            permalink(&enterprise(), "abc", Path::new("a.rs"), None),
+            "https://ghe.example.com/o/n/blob/abc/a.rs"
+        );
+        for named in [
+            "ghe.example.com/o/n#12",
+            "https://ghe.example.com/o/n/pull/12/files",
+        ] {
+            let parsed = parse_pull(named).and_then(|p| p.repository);
+            assert_eq!(parsed, Some(enterprise()), "{named}");
+        }
+        for bad in ["lab/o/n#12", "https://ghe.example.com/o/n/issues/12"] {
+            assert_eq!(parse_pull(bad), None, "{bad}");
+        }
+        assert_eq!(
+            api_urls("ghe.example.com"),
+            (
+                "https://ghe.example.com/api/graphql".into(),
+                "https://ghe.example.com/api/v3".into()
+            )
+        );
+        assert_eq!(api_urls("GitHub.com").1, "https://api.github.com");
+    }
+
+    #[test]
+    fn a_client_refuses_another_host_s_repository() {
+        let asked = Arc::default();
+        let mut client = Client::new(transport(vec![], Arc::clone(&asked)));
+        assert_eq!(
+            client.pulls(&enterprise()).err().as_deref(),
+            Some("ghe.example.com/o/n is not on github.com")
+        );
+        assert_eq!(
+            client.pull_request(&enterprise(), 1).err().as_deref(),
+            Some("ghe.example.com/o/n is not on github.com")
+        );
+        assert!(asked.lock().unwrap().is_empty(), "nothing is sent");
     }
 
     #[test]
@@ -4656,19 +4864,30 @@ mod tests {
     #[test]
     fn a_connection_reads_its_token_once() {
         static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        fn read() -> Result<String, String> {
+        fn read(host: &str) -> Result<String, String> {
             READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok("t".into())
+            Ok(format!("token of {host}"))
         }
+        let reads = || READS.load(std::sync::atomic::Ordering::SeqCst);
         let connection = Connection::with_token(read);
-        connection.client().unwrap();
-        connection.client().unwrap();
-        assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 1);
-        *connection.token.lock().unwrap() = None;
-        connection.client().unwrap();
-        assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 2);
-        let failing = Connection::with_token(|| Err("no GitHub token".into()));
-        assert_eq!(failing.client().err().as_deref(), Some("no GitHub token"));
+        connection.client(GITHUB).unwrap();
+        connection.client("GitHub.com").unwrap();
+        assert_eq!(reads(), 1);
+        // Another host's is its own, read once too.
+        let other = connection.client("ghe.example.com").unwrap();
+        connection.client("ghe.example.com").unwrap();
+        assert_eq!((reads(), other.host()), (2, "ghe.example.com"));
+        let kept = connection.tokens.lock().unwrap().clone();
+        assert_eq!(kept["ghe.example.com"], "token of ghe.example.com");
+        assert_eq!(kept[GITHUB], "token of github.com");
+        connection.tokens.lock().unwrap().clear();
+        connection.client(GITHUB).unwrap();
+        assert_eq!(reads(), 3);
+        let failing = Connection::with_token(|_| Err("no GitHub token".into()));
+        assert_eq!(
+            failing.client(GITHUB).err().as_deref(),
+            Some("no GitHub token")
+        );
     }
 
     #[test]

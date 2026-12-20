@@ -121,11 +121,13 @@ fn of<'a>(repository: &Repository, cx: &'a mut App) -> &'a mut OfRepository {
 /// The repository a page of GitHub's is of, and the pull request's or issue's number when it
 /// is one's: `https://HOST/OWNER/NAME/pull/N`.
 fn place(page: &str) -> Option<(Repository, Option<u64>)> {
-    let mut parts = page.strip_prefix("https://")?.split('/').skip(1);
+    let mut parts = page.strip_prefix("https://")?.split('/');
+    let host = parts.next().filter(|part| !part.is_empty())?;
     let owner = parts.next().filter(|part| !part.is_empty())?;
     let name = parts.next().filter(|part| !part.is_empty())?;
     let number = parts.nth(1).and_then(|part| part.parse().ok());
-    let repository = Repository::new(owner, name);
+    let mut repository = Repository::new(owner, name);
+    repository.host = host.to_ascii_lowercase();
     Some((repository, number))
 }
 
@@ -203,7 +205,8 @@ fn read_users(repository: Repository, cx: &mut App) {
     known.reading = true;
     let connect = cx.default_global::<GitHub>().clone();
     let asked = repository.clone();
-    let read = cx.background_spawn(async move { connect.0()?.assignable_users(&asked, "") });
+    let read =
+        cx.background_spawn(async move { connect.0(&asked.host)?.assignable_users(&asked, "") });
     cx.spawn(async move |cx| {
         let read = read.await;
         cx.update(|cx| {
@@ -437,6 +440,8 @@ mod tests {
             place("https://github.com/o/n/issues/new"),
             Some((repository, None))
         );
+        let other = place("https://ghe.example.com/o/n/pull/7").unwrap().0;
+        assert_eq!(other.to_string(), "ghe.example.com/o/n");
         assert_eq!(place(""), None);
     }
 }

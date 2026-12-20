@@ -511,7 +511,7 @@ impl Workspace {
         let read = cx.background_spawn(async move {
             let repo = Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
-            let mut client = connect.0()?;
+            let mut client = connect.0(&repository.host)?;
             let issue = client.issue(&repository, number)?;
             // Best effort: the issue shows without the labels to add.
             let labels = client.repo_labels(&repository).unwrap_or_default();
@@ -822,7 +822,11 @@ impl Workspace {
         shown.error = None;
         let id = issue.id.clone();
         let connect = cx.default_global::<GitHub>().clone();
-        let changed = cx.background_spawn(async move { change(&mut connect.0()?, &id) });
+        let at = root.clone();
+        let changed =
+            cx.background_spawn(
+                async move { change(&mut connect.0(&github::repo_host(&at)?)?, &id) },
+            );
         cx.notify();
         cx.spawn(async move |this, cx| {
             let changed = changed.await;
@@ -885,7 +889,10 @@ impl Workspace {
         let id = issue.id.clone();
         let connect = cx.default_global::<GitHub>().clone();
         let sent = body.clone();
-        let posted = cx.background_spawn(async move { connect.0()?.add_comment(&id, &sent) });
+        let at = root.clone();
+        let posted = cx.background_spawn(async move {
+            connect.0(&github::repo_host(&at)?)?.add_comment(&id, &sent)
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let posted = posted.await;
@@ -1161,7 +1168,9 @@ impl Workspace {
         }
         let id = id.to_owned();
         let connect = cx.default_global::<GitHub>().clone();
-        let changed = cx.background_spawn(async move { change(&mut connect.0()?) });
+        let at = key.0.clone();
+        let changed =
+            cx.background_spawn(async move { change(&mut connect.0(&github::repo_host(&at)?)?) });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let changed = changed.await;

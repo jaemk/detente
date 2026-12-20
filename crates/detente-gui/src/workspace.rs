@@ -2113,7 +2113,7 @@ impl Workspace {
         let path = crate::code::log_path(job, &name);
         let reading = cx.background_spawn(async move {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
-            let log = connect.0()?.check_log(&repository, job)?;
+            let log = connect.0(&repository.host)?.check_log(&repository, job)?;
             Ok::<_, String>((repo, log))
         });
         self.tell(format!("reading the log of {name}..."), cx);

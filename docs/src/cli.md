@@ -2,7 +2,7 @@
 
 With no command, `detente [PATH]` opens the GUI on the repository containing PATH (the current
 directory by default): its merge conflicts if it has any, else its uncommitted changes (or its
-README) and, with a `github.com` remote, its pull requests. PATH may be a file, which is shown. A directory named like a command (`issues`, `open`) is given as `./issues`.
+README) and, with a GitHub remote, its pull requests. PATH may be a file, which is shown. A directory named like a command (`issues`, `open`) is given as `./issues`.
 
 ## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
@@ -14,7 +14,7 @@ Shows the files changed from BASE to REV in the running app, starting it when no
 
 ## `detente review [--window ID | --new-window] [PR]`
 
-Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's `github.com` remote (`upstream` first, then `origin`), `OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately (`--window` and `--new-window` need a `PR`). Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
+Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's GitHub remote (`upstream` first, then `origin`), `OWNER/NAME#N`, `HOST/OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately (`--window` and `--new-window` need a `PR`). Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
 
 ## `detente issues [--closed | --all] [QUERY...]`
 
@@ -44,7 +44,7 @@ Waits for you to answer a question, finish a tour, or decide on a proposed patch
 
 ## `detente auth (set-token | clear-token | status)`
 
-Stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from. `--host HOST` is for the token of a host listed in `[github.hosts]`; only github.com is asked whose a token is.
+Stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from. `--host HOST` is for the token of a host listed in `[github.hosts]`, and that host is asked whose it is.
 
 ## `detente config [show | edit | path | socket | keys]`
 

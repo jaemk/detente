@@ -197,7 +197,7 @@ pub struct PullList {
     /// Whether the form opening an issue shows in place of the lists
     /// ([`Workspace::start_new_issue`]).
     pub writing_issue: bool,
-    /// The work tree whose `github.com` repository is listed.
+    /// The work tree whose GitHub repository is listed.
     pub repo: Repo,
     /// That repository, once read.
     pub repository: Option<Repository>,
@@ -468,7 +468,12 @@ impl Workspace {
             cx.notify();
         }
         let connect = cx.default_global::<GitHub>().clone();
-        let read = cx.background_spawn(async move { connect.0()?.review_requests(ITEM_LIMIT) });
+        let root = list.repo.root().to_path_buf();
+        // Those of the listed repository's host; github.com's when it has none.
+        let read = cx.background_spawn(async move {
+            let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
+            connect.0(&host)?.review_requests(ITEM_LIMIT)
+        });
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -532,7 +537,7 @@ impl Workspace {
                 .filter(|v| v.repository.eq_ignore_ascii_case(&name))
                 .map(|v| v.pull)
                 .collect();
-            let read = connect.0().and_then(|mut client| client.pulls(&repository));
+            let read = connect.0(&repository.host).and_then(|mut client| client.pulls(&repository));
             Ok::<_, String>((repository, recent, seen, read))
         });
         cx.spawn(async move |this, cx| {
@@ -624,7 +629,7 @@ impl Workspace {
                     if saved::current(&dir, &repo, &repository, &listed) {
                         return Ok(());
                     }
-                    let mut client = connect.0()?;
+                    let mut client = connect.0(&repository.host)?;
                     saved::read_ahead(&dir, &repo, &repository, listed.number, &mut client)
                 });
                 if let Err(error) = read.await {
@@ -811,7 +816,7 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let read = cx.background_spawn(async move {
             let (_, repository) = repo.github()?;
-            let labels = connect.0()?.repo_labels(&repository)?;
+            let labels = connect.0(&repository.host)?.repo_labels(&repository)?;
             Ok::<_, String>(labels.into_iter().map(|(_, name)| name).collect())
         });
         cx.spawn(async move |this, cx| {
@@ -860,7 +865,8 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move {
                     let page = Page::first(ITEM_LIMIT);
-                    github::search(&root, kind, open, &text, page, &mut connect.0()?)
+                    let mut client = connect.0(&github::repo_host(&root)?)?;
+                    github::search(&root, kind, open, &text, page, &mut client)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -915,7 +921,8 @@ impl Workspace {
                 limit: ITEM_LIMIT,
                 after: Some(after),
             };
-            github::search(&root, kind, open, &text, page, &mut connect.0()?)
+            let mut client = connect.0(&github::repo_host(&root)?)?;
+            github::search(&root, kind, open, &text, page, &mut client)
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;

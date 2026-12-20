@@ -30,6 +30,9 @@ const LOG_LINES: usize = 200;
 /// app refusing the command.
 pub type Call<'a> = dyn FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + 'a;
 
+/// Makes a GitHub client of the host named.
+type Clients<'a> = dyn FnMut(&str) -> Result<github::Client, String> + 'a;
+
 pub struct Server<'a> {
     call: Box<Call<'a>>,
     /// Sends the commands of a watched selection, when other than `call`: one that does not
@@ -43,8 +46,8 @@ pub struct Server<'a> {
     /// How long one wait of a waiting call (`ask`, `await_answer`, ...) holds in the app
     /// ([`Command::Await`]) before the server looks for its cancellation.
     poll: Duration,
-    /// Makes the GitHub client `open_pr` reads pull requests with.
-    github: Box<dyn FnMut() -> Result<github::Client, String> + 'a>,
+    /// Makes the GitHub client of a host, which `open_pr` reads pull requests with.
+    github: Box<Clients<'a>>,
     /// Changes the label the session's requests carry, when the caller can.
     relabel: Option<Box<dyn FnMut(String) + 'a>>,
     /// The file of recently viewed pull requests (REVIEW-1), when they are kept.
@@ -75,9 +78,9 @@ impl<'a> Server<'a> {
             window: None,
             poll: Duration::from_secs(1),
             github: {
-                // One connection for the session: its token is read once.
+                // One connection for the session: each host's token is read once.
                 let connection = github::Connection::new();
-                Box::new(move || connection.client())
+                Box::new(move |host| connection.client(host))
             },
             relabel: None,
             recent: None,
@@ -135,7 +138,7 @@ impl<'a> Server<'a> {
     /// Reads pull requests with the clients `make` returns instead of GitHub's API.
     pub fn with_github(
         mut self,
-        make: impl FnMut() -> Result<github::Client, String> + 'a,
+        make: impl FnMut(&str) -> Result<github::Client, String> + 'a,
     ) -> Self {
         self.github = Box::new(make);
         self
@@ -661,7 +664,7 @@ impl<'a> Server<'a> {
             Some(repo) => self.dir.join(repo),
             None => self.dir.clone(),
         };
-        let mut client = (self.github)()?;
+        let mut client = (self.github)(&github::pull_host(&dir, &pull)?)?;
         let loaded = github::load(&dir, &pull, &mut client)?;
         if let Some(recent) = &self.recent {
             // Best effort: the pull request still opens when the file cannot be written.
@@ -743,7 +746,7 @@ impl<'a> Server<'a> {
             after: string(args, "after")?,
         };
         let text = string(args, "query")?.unwrap_or_default();
-        let mut client = (self.github)()?;
+        let mut client = (self.github)(&github::repo_host(&dir)?)?;
         let found = github::search(&dir, kind, open, &text, page, &mut client)?;
         Ok(json!({
             key: found.items,
@@ -755,7 +758,7 @@ impl<'a> Server<'a> {
     fn get_issue(&mut self, args: &Value) -> Result<Value, String> {
         let dir = self.repo_dir(args)?;
         let number = int(args, "number")?.ok_or("get_issue needs a number")?;
-        let mut client = (self.github)()?;
+        let mut client = (self.github)(&github::repo_host(&dir)?)?;
         let issue = github::issue(&dir, number, &mut client)?;
         let mut issue = serde_json::to_value(issue).map_err(|e| e.to_string())?;
         // Node ids are for writes, which no tool makes.
@@ -773,7 +776,7 @@ impl<'a> Server<'a> {
             Some(Value::String(s)) => s.clone(),
             _ => return Err("get_checks needs a pull request number or URL".into()),
         };
-        let mut client = (self.github)()?;
+        let mut client = (self.github)(&github::pull_host(&dir, &pull)?)?;
         let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
         Ok(json!({
             "number": pull.number,
@@ -797,7 +800,7 @@ impl<'a> Server<'a> {
             Some(0) => return Err("lines must be at least 1".into()),
             Some(lines) => usize::try_from(lines).map_err(|e| e.to_string())?,
         };
-        let mut client = (self.github)()?;
+        let mut client = (self.github)(&github::pull_host(&dir, &pull)?)?;
         let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
         // Two workflows may name a job the same: the failed one is the one asked about.
         let named = || pull.checks.iter().filter(|c| c.name == name);
@@ -807,10 +810,7 @@ impl<'a> Server<'a> {
         let job = check.job.ok_or_else(|| {
             format!("{name}: not a GitHub Actions job, so it has no log to read (see its url)")
         })?;
-        let repository = github::parse_pull(&pull.url)
-            .and_then(|p| p.repository)
-            .ok_or_else(|| format!("{}: not a pull request URL", pull.url))?;
-        let log = client.check_log(&repository, job)?;
+        let log = client.check_log(&pull.repository, job)?;
         Ok(json!({
             "name": check.name,
             "state": check.state,
@@ -828,7 +828,7 @@ impl<'a> Server<'a> {
             (None, Some(url)) => url,
             _ => return Err("get_pull_request needs one of number and url".into()),
         };
-        let mut client = (self.github)()?;
+        let mut client = (self.github)(&github::pull_host(&dir, &pull)?)?;
         let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
         // Without the node ids and marks only the window uses.
         let reviewers: Vec<Value> = (pull.reviewers.iter())
@@ -872,7 +872,7 @@ impl<'a> Server<'a> {
             return Err("limit and after page a search: give query or state too".into());
         }
         let dir = self.repo_dir(args)?;
-        let mut client = (self.github)()?;
+        let mut client = (self.github)(&github::repo_host(&dir)?)?;
         let (repository, lists) = github::list(&dir, &mut client)?;
         let recent = match &self.recent {
             Some(recent) => crate::recent::of(recent, &repository),
@@ -1628,7 +1628,7 @@ pub fn tools() -> Value {
     let list_issues = json!({
         "name": "list_issues",
         "title": "List issues",
-        "description": "List the issues of the repository's github.com remote, most recently updated first: each with its number, title, author, state, labels, comment count, update time, and URL. Returns them with the number that matched in all and, when more matched, next: the cursor of the next page. Opens nothing.",
+        "description": "List the issues of the repository's GitHub remote, most recently updated first: each with its number, title, author, state, labels, comment count, update time, and URL. Returns them with the number that matched in all and, when more matched, next: the cursor of the next page. Opens nothing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1643,7 +1643,7 @@ pub fn tools() -> Value {
     let get_issue = json!({
         "name": "get_issue",
         "title": "Read an issue",
-        "description": "Read an issue of the repository's github.com remote: its title, body, state, author, labels, assignees, creation time, URL, and comments, oldest first. Opens nothing.",
+        "description": "Read an issue of the repository's GitHub remote: its title, body, state, author, labels, assignees, creation time, URL, and comments, oldest first. Opens nothing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1660,7 +1660,7 @@ pub fn tools() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "pull": { "type": ["integer", "string"], "description": "Number (of the repository's github.com remote, upstream first), OWNER/NAME#N, or URL." },
+                "pull": { "type": ["integer", "string"], "description": "Number (of the repository's GitHub remote, upstream first), OWNER/NAME#N, or URL." },
                 "repo": in_repo,
             },
             "required": ["pull"],
@@ -1673,7 +1673,7 @@ pub fn tools() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "pull": { "type": ["integer", "string"], "description": "Number (of the repository's github.com remote, upstream first), OWNER/NAME#N, or URL." },
+                "pull": { "type": ["integer", "string"], "description": "Number (of the repository's GitHub remote, upstream first), OWNER/NAME#N, or URL." },
                 "check": { "type": "string", "description": "The check's name, as get_checks gives it." },
                 "lines": { "type": "integer", "minimum": 1, "description": "The most lines of the log to return; 200 when omitted." },
                 "repo": in_repo,
@@ -1704,7 +1704,7 @@ pub fn tools() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "number": { "type": "integer", "minimum": 1, "description": "Of the repository's github.com remote, upstream first." },
+                "number": { "type": "integer", "minimum": 1, "description": "Of the repository's GitHub remote, upstream first." },
                 "url": { "type": "string", "description": "Instead of number: its URL, or OWNER/NAME#N." },
                 "repo": in_repo,
             },
@@ -1778,7 +1778,7 @@ pub fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pull": { "type": ["integer", "string"], "description": "Number (of the repository's github.com remote, upstream first), OWNER/NAME#N, or URL." },
+                    "pull": { "type": ["integer", "string"], "description": "Number (of the repository's GitHub remote, upstream first), OWNER/NAME#N, or URL." },
                     "repo": { "type": "string", "description": "A directory in the repository to fetch into; the server's working directory when omitted." },
                     "pane": { "type": "integer", "description": "Pane id (from get_layout) to open in; the focused pane when omitted." },
                 },
@@ -1788,7 +1788,7 @@ pub fn tools() -> Value {
         {
             "name": "list_pull_requests",
             "title": "List pull requests",
-            "description": "List the open pull requests of the repository's github.com remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), with checks_state, the combined state of the head commit's checks, when it has any, and in recent those of it opened in detente lately, open or not, latest first. With query or state it searches all of the repository's pull requests instead, as list_issues does: pull_requests, total, and next. Opens nothing.",
+            "description": "List the open pull requests of the repository's GitHub remote that ask for the user's review, and the user's own, most recently updated first (up to 50 each), with checks_state, the combined state of the head commit's checks, when it has any, and in recent those of it opened in detente lately, open or not, latest first. With query or state it searches all of the repository's pull requests instead, as list_issues does: pull_requests, total, and next. Opens nothing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -2952,7 +2952,7 @@ mod tests {
         let recent = state.path().join("detente").join("recent.json");
         let mut server = Server::new(d.to_path_buf(), app(&sent))
             .with_recent(Some(recent.clone()))
-            .with_github(move || {
+            .with_github(move |_: &str| {
                 let answer = answer.clone();
                 Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
             });
@@ -3014,7 +3014,7 @@ mod tests {
         std::fs::write(&recent, viewed.to_string()).unwrap();
         let mut server = Server::new(d.to_path_buf(), app(&sent))
             .with_recent(Some(recent))
-            .with_github(move || {
+            .with_github(move |_: &str| {
                 let answer = answer.clone();
                 Ok(github::Client::new(Box::new(move |_| Ok(answer.clone()))))
             });
@@ -3036,7 +3036,7 @@ mod tests {
         let record = asked.clone();
         let found = json!({"data": {"search": {"issueCount": 1, "nodes": [{"number": 4,
             "title": "Fix", "url": "u4", "state": "MERGED", "updatedAt": "t"}]}}});
-        let mut server = server.with_github(move || {
+        let mut server = server.with_github(move |_: &str| {
             let (record, found) = (record.clone(), found.clone());
             Ok(github::Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body["variables"].clone());
@@ -3165,7 +3165,7 @@ mod tests {
         let sent = RefCell::new(Vec::new());
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let asks = asked.clone();
-        let mut server = Server::new(d.to_path_buf(), app(&sent)).with_github(move || {
+        let mut server = Server::new(d.to_path_buf(), app(&sent)).with_github(move |_: &str| {
             let (search, issue, pull) = (search.clone(), issue.clone(), pull.clone());
             let asks = asks.clone();
             Ok(github::Client::new(Box::new(move |request: Value| {
@@ -3257,20 +3257,21 @@ mod tests {
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let asks = asked.clone();
         let sent = RefCell::new(Vec::new());
-        let mut server = Server::new(d.path().to_path_buf(), app(&sent)).with_github(move || {
-            let (pull, asks) = (pull.clone(), asks.clone());
-            let client = github::Client::new(Box::new(move |_: Value| Ok(pull.clone())));
-            Ok(client.with_rest(Box::new(move |_, path: &str| {
-                asks.lock().unwrap().push(path.to_owned());
-                let log: String = (1..=100)
-                    .map(|n| match n {
-                        30 => "##[error]boom\n".to_owned(),
-                        n => format!("line {n}\n"),
-                    })
-                    .collect();
-                Ok(log.into_bytes())
-            })))
-        });
+        let mut server =
+            Server::new(d.path().to_path_buf(), app(&sent)).with_github(move |_: &str| {
+                let (pull, asks) = (pull.clone(), asks.clone());
+                let client = github::Client::new(Box::new(move |_: Value| Ok(pull.clone())));
+                Ok(client.with_rest(Box::new(move |_, path: &str| {
+                    asks.lock().unwrap().push(path.to_owned());
+                    let log: String = (1..=100)
+                        .map(|n| match n {
+                            30 => "##[error]boom\n".to_owned(),
+                            n => format!("line {n}\n"),
+                        })
+                        .collect();
+                    Ok(log.into_bytes())
+                })))
+            });
 
         let args = json!({"pull": "o/n#2", "check": "test", "lines": 8});
         let read = call(&mut server, 1, "get_check_log", args);

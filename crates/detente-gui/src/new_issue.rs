@@ -152,7 +152,7 @@ impl Workspace {
         let reading = cx.background_spawn(async move {
             let repo = Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
-            let target = connect.0()?.issue_target(&repository)?;
+            let target = connect.0(&repository.host)?.issue_target(&repository)?;
             Ok::<_, String>((repository, target))
         });
         cx.notify();
@@ -300,10 +300,10 @@ impl Workspace {
         if form.sending || form.loading {
             return;
         }
-        let Some(target) = form.target.as_ref() else {
+        let (Some(target), Some(at)) = (form.target.as_ref(), form.repository.as_ref()) else {
             return;
         };
-        let repository = target.id.clone();
+        let (repository, host) = (target.id.clone(), at.host.clone());
         let title = form.title.read(cx).value().trim().to_owned();
         let body = form.body.read(cx).value().trim().to_owned();
         if title.is_empty() {
@@ -317,7 +317,7 @@ impl Workspace {
         form.replacing = None;
         let labels: Vec<String> = form.labels.iter().map(|(id, _)| id.clone()).collect();
         let created = cx.background_spawn(async move {
-            connect.0()?.create_issue(&repository, &title, &body, &labels)
+            connect.0(&host)?.create_issue(&repository, &title, &body, &labels)
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -484,7 +484,7 @@ impl Workspace {
             .repository
             .as_ref()
             .map_or_else(String::new, |repository| {
-                format!("https://github.com/{repository}/issues/new")
+                format!("{}/issues/new", repository.url())
             });
         v_flex()
             .gap_2()

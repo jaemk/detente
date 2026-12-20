@@ -296,8 +296,8 @@ impl DiffView {
             return;
         }
         self.pr.asking = true;
-        let connect = cx.default_global::<GitHub>().clone();
-        let asked = cx.background_spawn(async move { connect.0()?.pull_status(&id) });
+        let (connect, host) = (cx.default_global::<GitHub>().clone(), self.host());
+        let asked = cx.background_spawn(async move { connect.0(&host)?.pull_status(&id) });
         cx.spawn_in(window, async move |this, cx| {
             let asked = asked.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -425,10 +425,10 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let connect = cx.default_global::<GitHub>().clone();
+        let (connect, host) = (cx.default_global::<GitHub>().clone(), self.host());
         let read = cx.background_spawn(async move {
             let started = std::time::Instant::now();
-            let read = github::read_pull(&root, &named, &mut connect.0()?);
+            let read = github::read_pull(&root, &named, &mut connect.0(&host)?);
             log::info!("{named}: read in {:?}", started.elapsed());
             read
         });
@@ -696,13 +696,13 @@ impl DiffView {
             return Ok(());
         }
         file.viewed = now;
+        let (id, number) = (pull.id.clone(), pull.number);
         self.pr.sync_error = None;
         cx.notify();
-        let (connect, writing) = writer(&self.pr.writes, cx);
-        let id = pull.id.clone();
+        let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let path = shown.clone();
-        let sent = cx.background_spawn(async move { connect.0()?.set_viewed(&id, &path, viewed) });
-        let number = pull.number;
+        let sent =
+            cx.background_spawn(async move { connect.client()?.set_viewed(&id, &path, viewed) });
         cx.spawn(async move |this, cx| {
             let sent = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -880,9 +880,10 @@ impl DiffView {
         self.lay_out();
         self.pr.sync_error = None;
         cx.notify();
-        let (connect, writing) = writer(&self.pr.writes, cx);
+        let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let thread = id.clone();
-        let sent = cx.background_spawn(async move { connect.0()?.set_resolved(&thread, resolved) });
+        let sent =
+            cx.background_spawn(async move { connect.client()?.set_resolved(&thread, resolved) });
         Ok(cx.spawn(async move |this, cx| {
             let sent = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -980,7 +981,7 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = writer(&self.pr.writes, cx);
+        let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let sent = cx.background_spawn(async move {
             let text = repo
                 .read(Some(&head), Path::new(&path))
@@ -989,7 +990,8 @@ impl DiffView {
             if changed == text {
                 return Err("the file already has the suggestion".to_owned());
             }
-            connect.0()
+            connect
+                .client()
                 .and_then(|mut github| {
                     github.commit_file(
                         &repository,
@@ -1206,7 +1208,7 @@ impl DiffView {
         self.pr.sync_error = None;
         self.notice = None;
         cx.notify();
-        let (connect, writing) = writer(&self.pr.writes, cx);
+        let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let thread = id.clone();
         let sent = cx.background_spawn(async move {
             if in_review {
@@ -1216,7 +1218,9 @@ impl DiffView {
             } else {
                 (
                     None,
-                    connect.0().and_then(|mut c| c.reply(&thread, &body, None)),
+                    connect
+                        .client()
+                        .and_then(|mut c| c.reply(&thread, &body, None)),
                 )
             }
         });

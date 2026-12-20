@@ -476,7 +476,7 @@ fn unresolved_comments_are_stepped_through_across_files(cx: &mut TestAppContext)
 fn threads_are_replied_to_and_resolved_by_key(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(|| {
+        cx.set_global(GitHub(Arc::new(|_: &str| {
             Ok(Client::new(Box::new(|_| Ok(json!({"data": {}})))))
         })))
     });
@@ -536,7 +536,7 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let refused = body["variables"]["path"] == "b.rs";
@@ -643,7 +643,7 @@ fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
 fn marking_a_file_viewed_goes_to_the_next_one_not_viewed(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             Ok(Client::new(Box::new(|_| Ok(json!({"data": {}})))))
         })));
     });
@@ -701,7 +701,7 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -867,7 +867,7 @@ fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -1096,7 +1096,7 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -1245,7 +1245,7 @@ fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub has worked out that it conflicts when it is asked again.
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(|| {
+        cx.set_global(GitHub(Arc::new(|_: &str| {
             Ok(Client::new(Box::new(|_: Value| {
                 Ok(json!({"data": {"node": {"updatedAt": "T1", "state": "OPEN",
                     "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}}}))
@@ -1297,7 +1297,7 @@ fn a_merge_commit_is_worded_before_confirming_and_the_branch_deleted(cx: &mut Te
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -1417,7 +1417,7 @@ fn auto_merge_is_turned_on_and_off_and_a_pull_request_made_a_draft(cx: &mut Test
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -1534,7 +1534,7 @@ fn a_pull_requests_title_description_and_base_are_changed(cx: &mut TestAppContex
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -1653,7 +1653,7 @@ fn a_pull_requests_labels_assignees_and_reviewers_are_changed(cx: &mut TestAppCo
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -1780,7 +1780,7 @@ fn a_branch_behind_its_base_is_updated_on_github(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -1847,7 +1847,7 @@ fn a_branch_behind_its_base_is_updated_on_github(cx: &mut TestAppContext) {
 #[gpui::test]
 fn conflicts_with_the_base_are_resolved_here_and_pushed(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
-    cx.update(|cx| cx.set_global(GitHub(Arc::new(|| Err("offline".into())))));
+    cx.update(|cx| cx.set_global(GitHub(Arc::new(|_: &str| Err("offline".into())))));
     let dir = tempfile::tempdir().unwrap();
     let (bare, work) = (dir.path().join("o/n.git"), dir.path().join("work"));
     std::fs::create_dir_all(&work).unwrap();
@@ -1973,7 +1973,7 @@ fn agents_read_reply_to_and_resolve_threads(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -2119,7 +2119,7 @@ fn checks_that_finish_in_the_background_are_notified(cx: &mut TestAppContext) {
     let asked = Arc::new(Mutex::new(0));
     let counted = asked.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let counted = counted.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -2213,7 +2213,7 @@ fn a_pull_request_changed_on_github_is_read_again(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub cannot be reached: a read again shows as a failed refresh.
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             Ok(Client::new(Box::new(|_: Value| Err("offline".into()))))
         })))
     });
@@ -2484,7 +2484,7 @@ fn text_is_kept_by_its_box_and_discard_and_close_ask(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<String>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap_or_default();
@@ -2674,7 +2674,7 @@ fn threads_are_read_and_replied_to_in_the_conversation(cx: &mut TestAppContext) 
     cx.update(detente_gui::init);
     // GitHub answers replies with the comment sent; reading the pull request again fails.
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             Ok(Client::new(Box::new(move |body: Value| {
                 let query = body["query"].as_str().unwrap();
                 if !query.contains("Reply") {
@@ -2888,7 +2888,7 @@ fn suggestions_are_committed_to_the_head_branch(cx: &mut TestAppContext) {
     let record = sent.clone();
     let first = committed.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (record, reread, first) = (record.clone(), reread.clone(), first.clone());
             Ok(Client::new(Box::new(move |body: Value| {
                 if !body["query"]
@@ -3093,7 +3093,7 @@ fn a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments(cx: &mu
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -3172,7 +3172,7 @@ fn new_comments_post_at_once_or_go_into_a_review_that_is_submitted_or_discarded(
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -3471,7 +3471,7 @@ fn accepted_findings_become_comments_in_the_pending_review(cx: &mut TestAppConte
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -3685,7 +3685,7 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -3835,7 +3835,7 @@ fn comment_boxes_complete_names_and_numbers(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -4179,7 +4179,7 @@ fn a_comment_on_a_whole_file_shows_above_it(cx: &mut TestAppContext) {
     let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -4290,7 +4290,7 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
     let sent_copy = sent.clone();
     let record = sent.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let record = record.clone();
             Ok(Client::new(Box::new(move |body: Value| {
                 record.lock().unwrap().push(body.clone());
@@ -4530,7 +4530,7 @@ fn comments_are_added_to_the_pending_review(cx: &mut TestAppContext) {
 
     // A review GitHub refuses is not listed as submitted.
     vcx.update(|_, cx| {
-        cx.set_global(GitHub(Arc::new(|| {
+        cx.set_global(GitHub(Arc::new(|_: &str| {
             Ok(Client::new(Box::new(|_: Value| Err("offline".into()))))
         })))
     });
@@ -4634,7 +4634,7 @@ fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppConte
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = asked.clone();
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let seen = seen.clone();
             let client = Client::new(Box::new(|_| Ok(json!({"data": {}}))));
             Ok(client.with_rest(Box::new(move |_, path| {
@@ -4711,7 +4711,7 @@ fn failed_checks_are_run_again_once_for_each_run(cx: &mut TestAppContext) {
     let refuses: Arc<std::sync::atomic::AtomicBool> = Arc::default();
     let (seen, refused) = (asked.clone(), refuses.clone());
     cx.update(|cx| {
-        cx.set_global(GitHub(Arc::new(move || {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
             let (seen, refused) = (seen.clone(), refused.clone());
             let client = Client::new(Box::new(|_| Ok(json!({"data": {}}))));
             Ok(client.with_rest(Box::new(move |_, path| {
