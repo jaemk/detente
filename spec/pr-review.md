@@ -99,7 +99,15 @@ key gives the list the keys: the search box on the searched tabs, else the rows.
 (j and k, g g and G in vim mode) move a ring over the rows, scrolling it into view; down
 from the search box goes to the first result and up from it goes back; enter (o in vim
 mode) opens the row; escape goes back from an issue to the list, else to the focused pane
-(`Workspace::list_move`, `PullList::rows`). The
+(`Workspace::list_move`, `PullList::rows`). The plus on the Issues tab, or Review > New
+Issue... (`NewIssue`), shows a form in the panel in place of the lists
+(`Workspace::start_new_issue`, `crates/detente-gui/src/new_issue.rs`): title, description, and
+labels, with a button for each of the repository's Markdown templates (`Client::issue_target`;
+YAML issue forms are not offered). A template fills the title and description, asking first when
+that would replace what is written, and one without a title keeps a title typed. Open (or
+secondary-enter) creates the issue (`Client::create_issue`) and shows it in the panel; a refusal
+shows in the form, which keeps its text. Escape or Back keeps the text too, and closing the
+window asks before losing it (`crates/detente-gui/tests/new_issue.rs`). The
 header's GitHub opens the pull request's URL in the browser, and Refresh (f5 or secondary-r)
 reads it and fetches its commits again off the UI thread, then shows it in place, keeping the
 shown file, whether the conversation is open, the reply box when its thread remains, and the

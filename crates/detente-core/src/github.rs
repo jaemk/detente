@@ -1160,6 +1160,24 @@ pub struct Issue {
     pub comments: Vec<TimelineItem>,
 }
 
+/// A template an issue can be written from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IssueTemplate {
+    pub name: String,
+    /// The title it starts an issue with, which may be empty.
+    pub title: String,
+    pub body: String,
+}
+
+/// What GitHub says of a repository an issue is to be opened in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IssueTarget {
+    /// The repository's node id.
+    pub id: String,
+    /// Its Markdown templates; issue forms are not among them.
+    pub templates: Vec<IssueTemplate>,
+}
+
 /// A pull request's overview and its changed files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
@@ -2016,6 +2034,54 @@ impl Client {
             .as_u64()
             .unwrap_or(requests.len() as u64);
         Ok((requests, total))
+    }
+
+    /// What opening an issue in `repository` needs: its node id and its templates.
+    pub fn issue_target(&mut self, repository: &Repository) -> Result<IssueTarget, String> {
+        let query = "query($owner: String!, $name: String!) { \
+             repository(owner: $owner, name: $name) { id hasIssuesEnabled \
+             issueTemplates { name title body } } }";
+        let variables = json!({ "owner": repository.owner, "name": repository.name });
+        let data = self.graphql(query, variables)?;
+        let node = &data["repository"];
+        let id = node["id"]
+            .as_str()
+            .ok_or_else(|| format!("no repository {repository}"))?;
+        if node["hasIssuesEnabled"].as_bool() == Some(false) {
+            return Err(format!("issues are turned off for {repository}"));
+        }
+        let templates = node["issueTemplates"].as_array().into_iter().flatten();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        Ok(IssueTarget {
+            id: id.to_owned(),
+            templates: templates
+                .map(|t| IssueTemplate {
+                    name: text(&t["name"]),
+                    title: text(&t["title"]),
+                    body: text(&t["body"]),
+                })
+                .collect(),
+        })
+    }
+
+    /// Opens an issue in the repository with node id `repository`, with the labels whose node
+    /// ids are `labels`. Returns its number.
+    pub fn create_issue(
+        &mut self,
+        repository: &str,
+        title: &str,
+        body: &str,
+        labels: &[String],
+    ) -> Result<u64, String> {
+        let query = "mutation($repository: ID!, $title: String!, $body: String!, $labels: [ID!]) { \
+             createIssue(input: {repositoryId: $repository, title: $title, body: $body, \
+             labelIds: $labels}) { issue { number } } }";
+        let variables = json!({ "repository": repository, "title": title, "body": body,
+            "labels": labels });
+        let data = self.graphql(query, variables)?;
+        data["createIssue"]["issue"]["number"]
+            .as_u64()
+            .ok_or_else(|| "GitHub did not say what it opened".into())
     }
 
     /// Sets the title and description of the issue with node id `issue`.
@@ -4368,6 +4434,61 @@ mod tests {
         assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 2);
         let failing = Connection::with_token(|| Err("no GitHub token".into()));
         assert_eq!(failing.client().err().as_deref(), Some("no GitHub token"));
+    }
+
+    #[test]
+    fn an_issue_is_opened_with_what_its_repository_offers() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let repository = |enabled: bool| {
+            json!({"data": {"repository": {"id": "R_1", "hasIssuesEnabled": enabled,
+                "issueTemplates": [
+                    {"name": "Bug", "title": "bug: ", "body": "## Seen"},
+                    {"name": "Idea", "title": null, "body": null}]}}})
+        };
+        let pages = vec![
+            repository(true),
+            repository(false),
+            json!({"data": {"repository": null}}),
+            json!({"data": {"createIssue": {"issue": {"number": 7}}}}),
+            json!({"data": {"createIssue": null}}),
+        ];
+        let mut client = Client::new(transport(pages, sent.clone()));
+        let at = Repository {
+            owner: "o".into(),
+            name: "n".into(),
+        };
+        let template = |name: &str, title: &str, body: &str| IssueTemplate {
+            name: name.into(),
+            title: title.into(),
+            body: body.into(),
+        };
+        assert_eq!(
+            client.issue_target(&at),
+            Ok(IssueTarget {
+                id: "R_1".into(),
+                templates: vec![
+                    template("Bug", "bug: ", "## Seen"),
+                    template("Idea", "", "")
+                ],
+            })
+        );
+        assert_eq!(
+            client.issue_target(&at),
+            Err("issues are turned off for o/n".into())
+        );
+        assert_eq!(client.issue_target(&at), Err("no repository o/n".into()));
+        let labels = ["L1".to_owned()];
+        assert_eq!(client.create_issue("R_1", "Fix", "Text", &labels), Ok(7));
+        assert_eq!(
+            client.create_issue("R_1", "Fix", "", &[]),
+            Err("GitHub did not say what it opened".into())
+        );
+        let sent = sent.lock().unwrap();
+        assert!(sent[3]["query"].as_str().unwrap().contains("createIssue("));
+        assert_eq!(
+            sent[3]["variables"],
+            json!({"repository": "R_1", "title": "Fix", "body": "Text", "labels": ["L1"]})
+        );
     }
 
     #[test]

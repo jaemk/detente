@@ -167,7 +167,7 @@ impl NewPullForm {
 }
 
 /// Whether a box holds text other than `other`.
-fn differs(text: &str, other: &str) -> bool {
+pub(crate) fn differs(text: &str, other: &str) -> bool {
     !text.trim().is_empty() && text.trim() != other.trim()
 }
 
@@ -211,6 +211,7 @@ impl Workspace {
             .as_mut()
             .ok_or("no pull requests are listed")?;
         list.issue = None;
+        list.writing_issue = false;
         list.creating = true;
         let root = list.repo.root().to_path_buf();
         self.make_new_pull(&root, window, cx);
