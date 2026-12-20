@@ -256,7 +256,7 @@ impl Workspace {
 
     /// An issue to be read, its boxes holding what was kept of it but the title and
     /// description.
-    fn new_shown_issue(
+    pub(crate) fn new_shown_issue(
         &mut self,
         root: PathBuf,
         repository: Option<Repository>,
@@ -355,10 +355,24 @@ impl Workspace {
     /// A tab of the focused pane showing `shown`, and its view id.
     fn add_issue_tab(
         &mut self,
-        mut shown: ShownIssue,
+        shown: ShownIssue,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
+        let key = (shown.root.clone(), shown.number);
+        let tab = self.issue_view(shown, cx);
+        let (pane, index, view) = self.add_tab(self.focused, View::Issue(tab))?;
+        self.issue_at = Some(key);
+        self.activate(pane, index, window, cx);
+        Ok(view)
+    }
+
+    /// The view of a tab showing `shown`, not in any pane yet.
+    pub(crate) fn issue_view(
+        &mut self,
+        mut shown: ShownIssue,
+        cx: &mut Context<Self>,
+    ) -> Entity<IssueTab> {
         let key = (shown.root.clone(), shown.number);
         let focus = cx.focus_handle();
         let serial = crate::pulls::next_read();
@@ -381,11 +395,8 @@ impl Workspace {
         .detach();
         shown.tab = Some((serial, tab.downgrade()));
         shown.focus = focus;
-        let (pane, index, view) = self.add_tab(self.focused, View::Issue(tab))?;
-        self.issue_at = Some(key.clone());
         self.issue_tabs.insert(key, shown);
-        self.activate(pane, index, window, cx);
-        Ok(view)
+        tab
     }
 
     /// Shows the tab of issue `key`, when one shows it.
@@ -486,7 +497,7 @@ impl Workspace {
     }
 
     /// Reads issue `number` of the work tree at `root` again, while it is shown.
-    fn read_issue_at(&mut self, root: &Path, number: u64, cx: &mut Context<Self>) {
+    pub(crate) fn read_issue_at(&mut self, root: &Path, number: u64, cx: &mut Context<Self>) {
         let root = root.to_path_buf();
         let Some(shown) = self.shown_issue(&root, number) else {
             return;

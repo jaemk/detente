@@ -5,39 +5,16 @@ use std::path::PathBuf;
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository};
 use detente_core::navigate::Location;
-use gpui::{AppContext as _, Context, Window};
+pub use detente_core::recent::Reopen;
+use gpui::{AppContext as _, Context, Entity, Window};
 
+use crate::code::CodeView;
+use crate::diff::DiffView;
+use crate::restore::Waiting;
 use crate::workspace::{View, Workspace};
 
 /// How many closed tabs are kept.
 const KEPT: usize = 20;
-
-/// What a tab showed, enough to show it again.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reopen {
-    /// A file at `rev` (the work tree when `None`), with the cursor on line `line`, from 0.
-    Code {
-        root: PathBuf,
-        rev: Option<String>,
-        path: PathBuf,
-        line: usize,
-    },
-    /// The changes from `base` to `rev` (the work tree when `None`) within `scope`.
-    Diff {
-        root: PathBuf,
-        scope: Option<PathBuf>,
-        base: String,
-        rev: Option<String>,
-    },
-    /// A pull request, whose commits are in the work tree `root`.
-    Pull {
-        root: PathBuf,
-        repository: Repository,
-        number: u64,
-    },
-    /// An issue of the repository of the work tree `root`.
-    Issue { root: PathBuf, number: u64 },
-}
 
 /// A closed tab: what it showed, and where it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,48 +24,62 @@ pub struct Closed {
     pub what: Reopen,
 }
 
-impl Reopen {
-    /// What `view` shows, when it can be shown again: conflicts and patches not yet in git
-    /// cannot.
-    pub(crate) fn of(view: &View, cx: &gpui::App) -> Option<Self> {
-        match view {
-            View::Code(code) => {
-                let code = code.read(cx);
-                Some(Self::Code {
-                    root: code.repo().root().to_path_buf(),
-                    rev: code.rev.clone(),
-                    path: code.location.path.clone(),
-                    line: code.editor.read(cx).cursor_position().line as usize,
-                })
-            }
-            View::Diff(diff) => {
-                let diff = diff.read(cx);
-                let root = diff.repo().root().to_path_buf();
-                match &diff.pull {
-                    Some(pull) => Some(Self::Pull {
-                        root,
-                        repository: pull.repository.clone(),
-                        number: pull.number,
-                    }),
-                    // A labeled diff is of a patch, which its base and revision do not give.
-                    None if diff.label.is_some() => None,
-                    None => Some(Self::Diff {
-                        root,
-                        scope: diff.scope.clone(),
-                        base: diff.base.clone(),
-                        rev: diff.rev.clone(),
-                    }),
-                }
-            }
-            View::Conflicts(_) => None,
-            View::Issue(issue) => {
-                let issue = issue.read(cx);
-                Some(Self::Issue {
-                    root: issue.root().to_path_buf(),
-                    number: issue.number(),
-                })
+/// What `view` shows, when it can be shown again: conflicts and patches not yet in git cannot.
+pub(crate) fn of(view: &View, cx: &gpui::App) -> Option<Reopen> {
+    match view {
+        View::Code(code) => {
+            let code = code.read(cx);
+            Some(Reopen::Code {
+                root: code.repo().root().to_path_buf(),
+                rev: code.rev.clone(),
+                path: code.location.path.clone(),
+                line: code.editor.read(cx).cursor_position().line as usize,
+            })
+        }
+        View::Diff(diff) => {
+            let diff = diff.read(cx);
+            let root = diff.repo().root().to_path_buf();
+            match &diff.pull {
+                Some(pull) => Some(Reopen::Pull {
+                    root,
+                    repository: pull.repository.clone(),
+                    number: pull.number,
+                }),
+                // A labeled diff is of a patch, which its base and revision do not give.
+                None if diff.label.is_some() => None,
+                None => Some(Reopen::Diff {
+                    root,
+                    scope: diff.scope.clone(),
+                    base: diff.base.clone(),
+                    rev: diff.rev.clone(),
+                }),
             }
         }
+        View::Conflicts(_) => None,
+        View::Issue(issue) => {
+            let issue = issue.read(cx);
+            Some(Reopen::Issue {
+                root: issue.root().to_path_buf(),
+                number: issue.number(),
+            })
+        }
+        View::Waiting(waiting) => Some(waiting.read(cx).what.clone()),
+    }
+}
+
+/// Whether what `what` names is gone: a file deleted, or not at its revision.
+fn gone(what: &Reopen) -> bool {
+    let Reopen::Code {
+        root, rev, path, ..
+    } = what
+    else {
+        return false;
+    };
+    match rev {
+        None => !root.join(path).exists(),
+        Some(rev) => Repo::discover(root)
+            .and_then(|repo| repo.files(Some(rev)))
+            .map_or(true, |files| !files.contains(path)),
     }
 }
 
@@ -275,5 +266,119 @@ impl Workspace {
             self.move_tab(view, pane, Some(index), window, cx)?;
         }
         Ok(view)
+    }
+
+    /// Reads what `tab` waits to show, off the UI thread, and shows it in the tab's place. A tab
+    /// whose file or changes are gone closes.
+    pub(crate) fn wake(
+        &mut self,
+        tab: Entity<Waiting>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let what = tab.read(cx).what.clone();
+        let reading = cx.background_spawn(async move {
+            match gone(&what) {
+                true => None,
+                false => Some(Reading::new(what)),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| this.woken(&tab, read, window, cx));
+        })
+        .detach();
+    }
+
+    /// Puts what was `read` for `tab` in its place: nothing when it is gone.
+    fn woken(
+        &mut self,
+        tab: &Entity<Waiting>,
+        read: Option<Result<Reading, String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let waits = |view: &View| matches!(view, View::Waiting(w) if w == tab);
+        // It may have been closed, or filled by what asked for it, meanwhile.
+        let Some((pane, index, id, _)) = self.find_tab(None, cx, |view, _| waits(view)) else {
+            return;
+        };
+        let view = match read.map(|read| read.map(|read| self.view_read(read, window, cx))) {
+            Some(Ok(view)) => view,
+            failed => {
+                if let Some(Err(error)) = failed {
+                    let title = tab.read(cx).title.clone();
+                    self.tell(format!("{title}: {error}"), cx);
+                }
+                // It shows nothing to reopen.
+                if self.close(id, window, cx).is_ok() {
+                    self.closed.pop();
+                }
+                return;
+            }
+        };
+        let focused = tab.read(cx).focus.is_focused(window);
+        if let Some(pane) = self.pane_mut(pane) {
+            if focused && pane.active == index {
+                window.focus(&view.focus_handle(cx), cx);
+            }
+            pane.tabs[index].view = view;
+        }
+        cx.notify();
+    }
+
+    /// A view showing what was `read`, not in any pane yet.
+    fn view_read(&mut self, read: Reading, window: &mut Window, cx: &mut Context<Self>) -> View {
+        match read {
+            Reading::File {
+                repo,
+                rev,
+                location,
+                text,
+            } => {
+                let view = cx.new(|cx| match text {
+                    Some(text) => CodeView::with_text(repo, rev, location, text, window, cx),
+                    None => CodeView::new(repo, rev, location, window, cx),
+                });
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                View::Code(view)
+            }
+            Reading::Diff {
+                repo,
+                scope,
+                base,
+                rev,
+                read,
+            } => {
+                let view =
+                    cx.new(|cx| DiffView::with_read(repo, scope, base, rev, *read, window, cx));
+                self.follow_diff(&view, window, cx);
+                View::Diff(view)
+            }
+            Reading::Pull {
+                repo,
+                repository,
+                number,
+            } => {
+                let last = crate::diff::last_shown(repo.root(), &repository, number, cx);
+                let (pull, base) = match last {
+                    Some((pull, base)) => (pull, Some(base)),
+                    None => (PullRequest::unread(repository, number), None),
+                };
+                let view = cx.new(|cx| DiffView::for_pull(repo, pull, base, window, cx));
+                self.follow_diff(&view, window, cx);
+                View::Diff(view)
+            }
+            Reading::Issue { repo, number } => {
+                let root = repo.root().to_path_buf();
+                let repository = repo.github().ok().map(|(_, repository)| repository);
+                let focus = cx.focus_handle();
+                let shown =
+                    self.new_shown_issue(root.clone(), repository, number, focus, window, cx);
+                let view = self.issue_view(shown, cx);
+                self.read_issue_at(&root, number, cx);
+                View::Issue(view)
+            }
+        }
     }
 }

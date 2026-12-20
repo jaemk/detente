@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::command::Direction;
 use crate::github::{PullRequest, PullSummary, Repository};
 
 /// The variable naming the file instead.
@@ -161,6 +162,132 @@ pub fn save_layout(path: &Path, layout: &Layout) -> Result<(), String> {
     let partial = path.with_extension("json.partial");
     std::fs::write(&partial, text).map_err(failed)?;
     std::fs::rename(&partial, path).map_err(failed)
+}
+
+/// What a tab showed, enough to show it again (WORKSP-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "view", rename_all = "snake_case")]
+pub enum Reopen {
+    /// A file at `rev` (the work tree when `None`), with the cursor on line `line`, from 0.
+    Code {
+        root: PathBuf,
+        rev: Option<String>,
+        path: PathBuf,
+        line: usize,
+    },
+    /// The changes from `base` to `rev` (the work tree when `None`) within `scope`.
+    Diff {
+        root: PathBuf,
+        scope: Option<PathBuf>,
+        base: String,
+        rev: Option<String>,
+    },
+    /// A pull request, whose commits are in the work tree `root`.
+    Pull {
+        root: PathBuf,
+        repository: Repository,
+        number: u64,
+    },
+    /// An issue of the repository of the work tree `root`.
+    Issue { root: PathBuf, number: u64 },
+}
+
+/// A tab kept between runs: what it showed, and its title until it shows it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedTab {
+    pub what: Reopen,
+    pub title: String,
+}
+
+/// A window's panes and tabs kept between runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SavedNode {
+    Split {
+        split: Direction,
+        children: Vec<SavedNode>,
+    },
+    /// The tabs of a pane and the index of the shown one.
+    Pane { tabs: Vec<SavedTab>, active: usize },
+}
+
+impl SavedNode {
+    /// Whether no pane has a tab.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            SavedNode::Split { children, .. } => children.iter().all(SavedNode::is_empty),
+            SavedNode::Pane { tabs, .. } => tabs.is_empty(),
+        }
+    }
+}
+
+/// The tabs of the window that showed the repository at `root` last (WORKSP-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedTabs {
+    pub root: PathBuf,
+    pub layout: SavedNode,
+    /// The focused pane, counted depth first.
+    #[serde(default)]
+    pub focused: usize,
+}
+
+/// How many repositories' tabs are kept.
+const TABS_KEPT: usize = 50;
+
+/// The directory tabs are kept in: `tabs` beside [`path`]'s file.
+pub fn tabs_dir() -> Option<PathBuf> {
+    path().map(|p| p.with_file_name("tabs"))
+}
+
+/// The file in `dir` for the tabs of the repository at `root`, named by the root's FNV-1a hash.
+fn tabs_file(dir: &Path, root: &Path) -> PathBuf {
+    let hash = (root.as_os_str().as_encoded_bytes().iter())
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    dir.join(format!("{hash:016x}.json"))
+}
+
+/// The tabs kept in `dir` for the repository at `root`; `None` when there are none, or the file
+/// is not what [`save_tabs`] writes.
+pub fn load_tabs(dir: &Path, root: &Path) -> Option<SavedTabs> {
+    let bytes = std::fs::read(tabs_file(dir, root)).ok()?;
+    let saved: SavedTabs = serde_json::from_slice(&bytes).ok()?;
+    // Another root can have the same hash.
+    (saved.root == root).then_some(saved)
+}
+
+/// Writes `saved` to its repository's file in `dir`, removing the file when there are no tabs,
+/// and then the files written longest ago past 50.
+pub fn save_tabs(dir: &Path, saved: &SavedTabs) -> Result<(), String> {
+    let file = tabs_file(dir, &saved.root);
+    let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+    if saved.layout.is_empty() {
+        return match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(e)),
+            _ => Ok(()),
+        };
+    }
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    let text = serde_json::to_string_pretty(saved).map_err(|e| e.to_string())?;
+    let partial = file.with_extension("json.partial");
+    std::fs::write(&partial, text).map_err(failed)?;
+    std::fs::rename(&partial, &file).map_err(failed)?;
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
+        .map_err(failed)?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let path = entry.path();
+            (path.extension().is_some_and(|e| e == "json"))
+                .then(|| Some((entry.metadata().ok()?.modified().ok()?, path)))?
+        })
+        .collect();
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, old) in files.into_iter().skip(TABS_KEPT) {
+        // Another process may have removed it.
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
 }
 
 /// The folders in the file at `path`, most recently opened first; none when it is missing or
@@ -352,6 +479,67 @@ mod tests {
         );
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(load_layout(&file), None);
+    }
+
+    #[test]
+    fn tabs_are_kept_by_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().join("state").join("tabs");
+        assert_eq!(load_tabs(&dir, Path::new("/r")), None, "no file yet");
+        let saved = |root: &str| SavedTabs {
+            root: root.into(),
+            layout: SavedNode::Split {
+                split: Direction::Row,
+                children: vec![
+                    SavedNode::Pane {
+                        tabs: vec![SavedTab {
+                            what: Reopen::Code {
+                                root: root.into(),
+                                rev: None,
+                                path: "a.rs".into(),
+                                line: 3,
+                            },
+                            title: "a.rs".into(),
+                        }],
+                        active: 0,
+                    },
+                    SavedNode::Pane {
+                        tabs: vec![SavedTab {
+                            what: Reopen::Pull {
+                                root: root.into(),
+                                repository: Repository {
+                                    owner: "o".into(),
+                                    name: "n".into(),
+                                },
+                                number: 7,
+                            },
+                            title: "#7 T".into(),
+                        }],
+                        active: 0,
+                    },
+                ],
+            },
+            focused: 1,
+        };
+        save_tabs(&dir, &saved("/r")).unwrap();
+        assert_eq!(load_tabs(&dir, Path::new("/r")), Some(saved("/r")));
+        assert_eq!(load_tabs(&dir, Path::new("/other")), None);
+
+        let empty = SavedTabs {
+            layout: SavedNode::Pane {
+                tabs: Vec::new(),
+                active: 0,
+            },
+            ..saved("/r")
+        };
+        save_tabs(&dir, &empty).unwrap();
+        assert_eq!(load_tabs(&dir, Path::new("/r")), None, "no tabs, no file");
+        save_tabs(&dir, &empty).unwrap();
+
+        for n in 0..52 {
+            save_tabs(&dir, &saved(&format!("/r{n}"))).unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 50);
     }
 
     #[test]

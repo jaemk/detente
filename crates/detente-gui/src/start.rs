@@ -91,9 +91,10 @@ fn record_recent_folder(root: &Path, cx: &mut App) -> bool {
 }
 
 impl Workspace {
-    /// Shows `repo`'s current state: `file` (from the root) when given, else the work tree's
-    /// changes from `HEAD` when there are any, else its README (or the first file listed).
-    /// Lists its pull requests when something is shown and it has a `github.com` remote.
+    /// Shows `repo`'s current state: `file` (from the root) when given, else, in a window
+    /// without tabs, those kept for it, else the work tree's changes from `HEAD` when there are
+    /// any, else its README (or the first file listed). Lists its pull requests when something
+    /// is shown and it has a `github.com` remote.
     pub fn open_repository(
         &mut self,
         repo: Repo,
@@ -101,10 +102,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        // A window opened on a folder by the user keeps its tabs for it; one opened on a file,
+        // or an agent's, does not.
+        let keeps = file.is_none()
+            && self.tabs().next().is_none()
+            && self.session.is_none()
+            && crate::settings::settings(cx).restore_tabs;
         match file {
             Some(path) => {
                 self.open(repo.clone(), None, path, None, None, window, cx)?;
             }
+            None if keeps && self.restore_tabs(repo.root(), window, cx) => {}
             None => {
                 let diff =
                     self.open_diff(repo.clone(), None, "HEAD".into(), None, None, window, cx);
@@ -117,6 +125,9 @@ impl Workspace {
                     self.open(repo.clone(), None, path, None, None, window, cx)?;
                 }
             }
+        }
+        if keeps {
+            self.keep_tabs_of(repo.root(), cx);
         }
         if repo.github().is_ok() {
             // An open list lists the new repository's pull requests; toggling would close it.

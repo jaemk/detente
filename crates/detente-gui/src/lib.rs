@@ -41,6 +41,7 @@ pub mod proposals;
 pub mod pulls;
 pub mod questions;
 pub mod reopen;
+pub mod restore;
 pub mod settings;
 pub mod start;
 pub mod tours;
@@ -1398,6 +1399,7 @@ pub fn serve() -> anyhow::Result<()> {
         lsp::init(cx);
         start::init_recent(cx);
         layout::init(cx);
+        restore::init(cx);
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
@@ -1497,6 +1499,7 @@ pub fn run(path: Option<&Path>) {
         lsp::init(cx);
         start::init_recent(cx);
         layout::init(cx);
+        restore::init(cx);
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);

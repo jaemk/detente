@@ -32,6 +32,17 @@ before. They are kept in `layout.json` beside `recent.json` (REVIEW-1), written 
 last change (`detente_gui::layout`, `detente_core::recent::Layout`). Without the file, windows
 open at 1400x860, centered (`crates/detente-gui/tests/workspace.rs`).
 
+A window the user opens on a repository (WORKSP-14, not on a file, and not an agent's) keeps its
+panes and tabs for it: splits, each pane's tabs and shown one, the focused pane, and each code
+view's line. They are written half a second after a change and when the window closes, to a file
+per repository in `tabs/` beside `layout.json`, named by a hash of the root; at most 50 are
+kept. Conflict views, diffs of patches, and unsaved text are not kept (`detente_gui::restore`,
+`detente_core::recent::SavedTabs`). Opening the repository again in a window without tabs shows
+them: files and issues are read at once, and a diff or pull request when its tab is first shown,
+the tab showing its title until then. A file that is gone, at the work tree or its revision, and
+a diff that no longer has changes, leave no tab. `restore_tabs = false` (WORKSP-12) turns both
+off.
+
 A window asks before it closes, or the app quits, over work that would be lost: unsaved files
 (NAVIGA-9), text written for GitHub and not sent, conflict choices not written, and what was
 written for the agent: a message being written, one not read while a session holds the window,
@@ -317,8 +328,9 @@ previous entry, over the box's own keys.
 ## WORKSP-14 Open a repository
 
 `detente [PATH]` on a repository without conflicts opens a workspace window on its current
-state: the diff of the work tree from `HEAD` when anything changed, else the top-level README (or
-the first file listed) in a code view; PATH a file shows that file. A repository with a
+state: the tabs kept for it (WORKSP-1) when there are any, else the diff of the work tree from
+`HEAD` when anything changed, else the top-level README (or the first file listed) in a code
+view; PATH a file shows that file. A repository with a
 `github.com` remote also lists its pull requests (REVIEW-1), on the list's last tab. A
 repository with nothing to show (no files) keeps its window open, saying why in the notice bar.
 Not a repository, or a merge whose state can't be read: a window on the welcome page with the
@@ -577,6 +589,7 @@ follow_agent = true  # false: the agent's moves wait while you are using the win
 notify = { agent = true, checks = true }  # desktop notifications; WORKSP-7
 vim = false       # true: code views are modal, with vim's keys
 relative_line_numbers = false  # true: lines are numbered from the cursor's (WORKSP-3)
+restore_tabs = true  # false: opening a repository does not bring back its tabs (WORKSP-1)
 display = "auto"  # Linux, read at start: "wayland", "x11", or X11 on GNOME while raise is on
 socket = ""       # the app's socket, read at start; "": the default place (ARCH-6)
 
