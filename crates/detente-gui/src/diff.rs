@@ -2156,6 +2156,7 @@ impl DiffView {
                 crate::lsp::showing(self.repo.root(), &path, cx);
             }
             self.lsp_opened = Some(path.clone());
+            self.problems_from = None;
             let (client, path) = (client.clone(), path.clone());
             cx.background_spawn(async move {
                 if let Err(error) = client.sync(&path, &text) {

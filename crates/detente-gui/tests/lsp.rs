@@ -11,7 +11,7 @@ use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::git::Repo;
 use detente_core::lsp::fake::{self, Received};
-use detente_core::lsp::{Client, Servers, file_uri};
+use detente_core::lsp::{Client, Servers, State, file_uri};
 use detente_core::navigate::Location;
 use detente_core::settings::{Lsp, Settings};
 use detente_gui::GoToSymbol;
@@ -484,6 +484,95 @@ fn a_server_that_stops_is_started_again_while_its_file_shows(cx: &mut TestAppCon
     assert_eq!(started.lock().unwrap().len(), 2);
     let received = started.lock().unwrap()[1].clone();
     assert_eq!(received.method("textDocument/didOpen").len(), 1);
+}
+
+#[gpui::test]
+fn the_status_bar_says_where_the_server_is_and_restarts_it(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let root: PathBuf = repo.root().to_owned();
+    let (servers, started) = fakes(|_, method| match method {
+        "textDocument/didOpen" => json!({
+            "method": "$/progress",
+            "params": {"token": 1, "value": {"kind": "begin", "title": "Indexing"}},
+        }),
+        _ => Value::Null,
+    });
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    wait_running(&servers, &root, "main.rs");
+    let state = |view: &Entity<CodeView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.server_state()
+                .map(|(program, state)| (program.to_owned(), state.clone()))
+        })
+    };
+    let busy = Some(("rust-analyzer".into(), State::Busy("Indexing".into())));
+    let until = |cx: &mut VisualTestContext| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state(&view, cx) != busy {
+            assert!(Instant::now() < deadline, "{:?}", state(&view, cx));
+            std::thread::sleep(Duration::from_millis(10));
+            cx.executor().advance_clock(Duration::from_millis(300));
+            cx.run_until_parked();
+        }
+    };
+    until(cx);
+    assert!(cx.debug_bounds("language-server").is_some(), "drawn");
+
+    let first = servers.running(&root, Path::new("main.rs")).unwrap();
+    cx.dispatch_action(detente_gui::RestartLanguageServer);
+    cx.run_until_parked();
+    wait_running(&servers, &root, "main.rs");
+    let second = servers.running(&root, Path::new("main.rs")).unwrap();
+    assert!(!Arc::ptr_eq(&first, &second), "another one");
+    until(cx);
+    assert_eq!(started.lock().unwrap().len(), 2);
+    let received = started.lock().unwrap()[1].clone();
+    assert_eq!(
+        received.method("textDocument/didOpen").len(),
+        1,
+        "given the file again"
+    );
+
+    // A file with no server names none.
+    view.update_in(cx, |v, window, cx| {
+        std::fs::write(root.join("notes.txt"), "hi\n").unwrap();
+        v.navigate(at("notes.txt", 0, 0), window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(state(&view, cx), None);
+}
+
+#[gpui::test]
+fn a_server_that_did_not_start_is_named_with_why(cx: &mut TestAppContext) {
+    let (_dir, repo) = repo();
+    let tries: Arc<Mutex<u32>> = Arc::default();
+    let counted = tries.clone();
+    let servers = Arc::new(Servers::with_starter(
+        Lsp::default(),
+        Box::new(move |_: &[String], _: &Path| {
+            *counted.lock().unwrap() += 1;
+            Err("no such server".into())
+        }),
+    ));
+    let (view, cx) = open(cx, &servers, repo, None, at("main.rs", 1, 6));
+    let failed = State::Failed("no such server".into());
+    let until_failed = |cx: &mut VisualTestContext, after: u32| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(300));
+            cx.run_until_parked();
+            let named = view.read_with(cx, |v, _| v.server_state().map(|(_, s)| s.clone()));
+            if *tries.lock().unwrap() > after && named.as_ref() == Some(&failed) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{named:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    until_failed(cx, 0);
+    // Restarting tries it again.
+    cx.dispatch_action(detente_gui::RestartLanguageServer);
+    until_failed(cx, 1);
 }
 
 #[gpui::test]

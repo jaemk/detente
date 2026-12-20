@@ -63,6 +63,12 @@ not reaching GitHub is not a failure (tests in `github.rs` and
   for it, or says why it failed; Copy Command copies it; the close button stops asking until
   the app restarts. A server the system's package manager installs (clangd), or a command from
   the settings, is described (`Language::how`) without an Install button.
+- The code view's status bar names the shown work tree file's server and its state
+  (`Servers::state`): starting, busy with the oldest `$/progress` work it has not ended
+  (`Client::busy`), ready, or failed with why. Clicking it opens Restart
+  (`RestartLanguageServer`, also View > Restart Language Server) and Show Problems. Restart
+  forgets the server (`Servers::remove`), which ends its process, and starts another; views give
+  it their text again (`crates/detente-gui/tests/lsp.rs`).
 - A language server is told of files that change on disk under its root
   (`workspace/didChangeWatchedFiles`), so its answers follow a commit, a checkout, or an agent's
   edit. A work tree's `HEAD` and changed files (`DiskState`) are read off the UI thread every 3
