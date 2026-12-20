@@ -1,11 +1,12 @@
 //! Patches an agent proposes (AGENT-7): each shown as a diff of the work tree before and after
 //! it, with a side panel to accept (applying it with `git apply`) or reject it.
 
-use detente_core::command::{Outcome, ProposalStatus};
+use detente_core::command::{Message, Outcome, ProposalStatus};
 use detente_core::git::Repo;
+use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
-use gpui::component::{ActiveTheme, h_flex, v_flex};
+use gpui::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
 use crate::workspace::Workspace;
@@ -39,6 +40,18 @@ impl Proposing {
             .as_ref()
             .is_some_and(|e| e.read(cx).value().as_str() != self.patch)
     }
+}
+
+/// The patch accepted last, which can be taken back (AGENT-7).
+pub struct Taken {
+    /// Its proposal's id.
+    pub id: u64,
+    pub repo: Repo,
+    /// What was applied, with the user's edits.
+    pub patch: String,
+    pub title: Option<String>,
+    /// Whether it is being taken back.
+    pub undoing: bool,
 }
 
 /// Whether the box editing a patch has the focus.
@@ -260,6 +273,16 @@ impl Workspace {
         }
         p.status = status;
         p.error = None;
+        if status == ProposalStatus::Accepted {
+            self.taken = Some(Taken {
+                id,
+                repo: p.repo.clone(),
+                patch: p.patch.clone(),
+                title: p.title.clone(),
+                undoing: false,
+            });
+        }
+        let p = self.proposing(id)?;
         let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
         let view = p.view;
         if self.tabs().any(|t| t.id == view)
@@ -278,8 +301,119 @@ impl Workspace {
         self.proposal(id)
     }
 
-    /// The panel of the oldest pending proposal, if there is one.
+    /// Takes the patch accepted last back out of the work tree, off the UI thread, and tells
+    /// the agent with a message. When it no longer applies in reverse, nothing changes and the
+    /// window says why.
+    pub fn undo_patch(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let taken = self.taken.as_mut().ok_or("no patch was accepted")?;
+        if taken.undoing {
+            return Err("the patch is being taken back".into());
+        }
+        taken.undoing = true;
+        let (id, repo, patch) = (taken.id, taken.repo.clone(), taken.patch.clone());
+        let title = taken.title.clone();
+        let reverted = cx.background_spawn(async move { repo.revert_patch(&patch) });
+        cx.spawn(async move |this, cx| {
+            let result = reverted.await;
+            let _ = this.update(cx, |this, cx| {
+                // Another patch may have been accepted meanwhile.
+                let shown = this.taken.as_ref().is_some_and(|t| t.id == id);
+                match result {
+                    Ok(()) => {
+                        if shown {
+                            this.taken = None;
+                        }
+                        let title = title.map_or_else(String::new, |t| format!(" ({t})"));
+                        this.messages.push(Message {
+                            note: format!(
+                                "The user took back patch {id}{title}; its changes were removed \
+                                 from the work tree."
+                            ),
+                            selection: None,
+                        });
+                    }
+                    Err(error) => {
+                        if let Some(taken) = this.taken.as_mut().filter(|_| shown) {
+                            taken.undoing = false;
+                        }
+                        this.tell(format!("could not take the patch back: {error}"), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+        Ok(())
+    }
+
+    /// The line saying which patch was accepted last, with buttons to take it back and to
+    /// drop the line.
+    fn taken_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let taken = self.taken.as_ref()?;
+        let muted = cx.theme().muted_foreground;
+        let what = taken.title.clone().unwrap_or_else(|| "patch".into());
+        let undo = Button::new("undo-patch")
+            .ghost()
+            .xsmall()
+            .label("Undo")
+            .disabled(taken.undoing)
+            .tooltip("Take its changes out of the work tree")
+            .debug_selector(|| "undo-patch".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Err(error) = this.undo_patch(cx) {
+                    this.tell(error, cx);
+                }
+            }));
+        let dismiss = Button::new("dismiss-patch")
+            .ghost()
+            .xsmall()
+            .icon(IconName::X)
+            .tooltip("Dismiss")
+            .debug_selector(|| "dismiss-patch".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.taken = None;
+                cx.notify();
+            }));
+        Some(
+            h_flex()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .text_sm()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(muted)
+                        .child(format!("Accepted {what}")),
+                )
+                .child(undo)
+                .child(dismiss)
+                .into_any_element(),
+        )
+    }
+
+    /// The patch section of the side panel: the patch accepted last, and the oldest pending
+    /// proposal.
     pub(crate) fn proposal_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let taken = self.taken_line(cx);
+        let pending = self.pending_panel(cx);
+        if taken.is_none() {
+            return pending;
+        }
+        Some(
+            v_flex()
+                .flex_none()
+                .children(taken)
+                .children(pending)
+                .into_any_element(),
+        )
+    }
+
+    /// The panel of the oldest pending proposal, if there is one.
+    fn pending_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self
             .proposals
             .iter()
