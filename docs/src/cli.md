@@ -38,9 +38,9 @@ Runs the [agent API](agents.md) as an MCP server on stdin and stdout.
 
 Calls one [agent API](agents.md#without-mcp) tool with ARGS, a JSON object (`-` reads it from standard input), and prints its result as JSON. Calls with the same session name share a window. `detente agent tools` lists the tools, `detente agent tools TOOL` prints one's arguments, and `detente agent end` ends the session. Exits 0 with the result, 1 when the tool fails, 2 for an unknown tool or arguments that are not a JSON object.
 
-## `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`
+## `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`, `detente wait message [--window W]`
 
-Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none is running (it does not start one).
+Waits for you to answer a question, finish a tour, or decide on a proposed patch in the window, then prints the result as JSON. `wait message` waits until you have sent a message from the window (the focused one without `--window`) and says how many wait; `get_messages` reads them. For an agent to run in the background. Exits 0 when settled, 1 when `--timeout` passes first (the pending result is printed), 2 when the app refuses or none is running (it does not start one).
 
 ## `detente auth (set-token | clear-token | status)`
 

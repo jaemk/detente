@@ -1169,6 +1169,28 @@ fn messages_to_the_agent_carry_the_selection_until_read(cx: &mut TestAppContext)
     vcx.simulate_input("never mind");
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cancel_message(window, cx)));
 
+    // Awaiting their count leaves them to be read.
+    let counted = |vcx: &mut VisualTestContext| {
+        let check = Request {
+            id: 2,
+            target: Target::Window(1),
+            session: None,
+            named: false,
+            command: Command::CountMessages,
+        };
+        let awaited = Command::Await {
+            check: Box::new(check.command.clone()),
+            timeout_ms: 0,
+        };
+        run(vcx, check.target, awaited)
+    };
+    let one = Ok(Outcome::MessageCount {
+        window: 1,
+        count: 1,
+    });
+    assert_eq!(counted(vcx), one);
+    assert_eq!(counted(vcx), one);
+
     let messages = read(vcx);
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].note, "is this right?");

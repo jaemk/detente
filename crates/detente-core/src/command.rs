@@ -670,6 +670,9 @@ pub enum Command {
     GetVisible,
     /// Reads the messages the user sent from the window since the last read, and clears them.
     GetMessages,
+    /// Counts the messages `get_messages` would read, changing nothing: what `detente wait
+    /// message` awaits.
+    CountMessages,
     /// Shows `patch`, a unified diff against the work tree of the repository at `repo`, as a
     /// diff without applying it, until the user accepts it (applying it) or rejects it, or it
     /// is cancelled.
@@ -1028,6 +1031,11 @@ pub enum Outcome {
         window: u64,
         messages: Vec<Message>,
     },
+    /// How many messages the user sent from a window wait to be read.
+    MessageCount {
+        window: u64,
+        count: usize,
+    },
     /// The lines each pane's shown view shows, pane by pane.
     Visible {
         window: u64,
@@ -1120,8 +1128,8 @@ pub fn parse_location(arg: &str) -> (PathBuf, Option<Lines>) {
 }
 
 impl Outcome {
-    /// Whether this is a question, tour, or proposed patch the user has not settled yet, or
-    /// conflicts whose operation's step is still running.
+    /// Whether this is a question, tour, or proposed patch the user has not settled yet,
+    /// conflicts whose operation's step is still running, or no message waiting.
     pub fn pending(&self) -> bool {
         matches!(
             self,
@@ -1135,6 +1143,7 @@ impl Outcome {
                 status: ProposalStatus::Pending,
                 ..
             } | Outcome::Conflicts { running: true, .. }
+                | Outcome::MessageCount { count: 0, .. }
         )
     }
 }
@@ -1148,6 +1157,7 @@ impl Command {
                 | Command::GetTour { .. }
                 | Command::GetProposal { .. }
                 | Command::GetConflicts { .. }
+                | Command::CountMessages
         )
     }
 }

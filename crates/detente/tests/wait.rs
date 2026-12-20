@@ -13,8 +13,8 @@ use detente_core::command::{
 use detente_core::ipc::{self, Bound};
 
 /// A stand-in app that records requests, each an `await` it answers at once. Question 7 is
-/// answered and tour 3 done from the third time they are asked about; proposal 4 stays
-/// pending; there is nothing else.
+/// answered, tour 3 done, and two messages wait from the third time they are asked about;
+/// proposal 4 stays pending; there is nothing else.
 fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
@@ -55,6 +55,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     status: ProposalStatus::Pending,
                     error: None,
                     edited: None,
+                }),
+                Cmd::CountMessages => Ok(Outcome::MessageCount {
+                    window: 5,
+                    count: if settled { 2 } else { 0 },
                 }),
                 _ => Err("no question 9".into()),
             }
@@ -113,6 +117,40 @@ fn waits_for_tours_and_gives_up_on_patches_after_the_timeout() {
     wait(&socket, &["question", "9", "--window", "5"])
         .code(2)
         .stderr("error: no question 9\n");
+}
+
+#[test]
+fn waits_until_messages_wait_without_reading_them() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+
+    wait(&socket, &["message", "--window", "5", "--timeout", "0"])
+        .code(1)
+        .stdout("{\"outcome\":\"message_count\",\"window\":5,\"count\":0}\n");
+    wait(&socket, &["message"])
+        .success()
+        .stdout("2 messages waiting; read them with get_messages\n");
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().all(|r| matches!(
+        &r.command,
+        Cmd::Await { check, .. } if **check == Cmd::CountMessages
+    )));
+    assert_eq!(
+        seen.last().map(|r| r.target),
+        Some(Target::Focused),
+        "without a window"
+    );
+
+    wait(&socket, &["message", "7"])
+        .code(2)
+        .stderr("error: wait message takes no id\n");
+    wait(&socket, &["question", "--window", "5"])
+        .code(2)
+        .stderr("error: wait question needs its id\n");
+    wait(&socket, &["patch", "4"])
+        .code(2)
+        .stderr("error: wait patch needs --window\n");
 }
 
 #[test]

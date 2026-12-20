@@ -123,7 +123,10 @@ async fn settle(
     cx: &mut AsyncApp,
 ) -> Result<Outcome, String> {
     if !check.command.awaitable() {
-        return Err("await takes get_answer, get_tour, get_proposal, or get_conflicts".into());
+        return Err(
+            "await takes get_answer, get_tour, get_proposal, get_conflicts, or count_messages"
+                .into(),
+        );
     }
     let clock = cx.background_executor().clone();
     let deadline = clock.now() + Duration::from_millis(timeout_ms);
@@ -287,6 +290,18 @@ pub fn connection_closed(connection: u64, cx: &mut App) {
     }
 }
 
+/// The window whose messages are read or counted. An agent session (`session`) reading the
+/// focused window (it has none of its own yet) does not take another session's messages.
+fn message_window(session: bool, to: Target, cx: &mut App) -> Result<WorkspaceWindow, String> {
+    let target = window(to, false, cx)?;
+    let others =
+        session && matches!(to, Target::Focused) && target.workspace.read(cx).session.is_some();
+    match others {
+        true => Err("the window focused last is another agent session's".into()),
+        false => Ok(target),
+    }
+}
+
 /// The window an outcome names, when it names one.
 fn outcome_window(outcome: &Outcome) -> Option<u64> {
     match outcome {
@@ -302,6 +317,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Threads { window, .. }
         | Outcome::Visible { window, .. }
         | Outcome::Messages { window, .. }
+        | Outcome::MessageCount { window, .. }
         | Outcome::Proposed { window, .. }
         | Outcome::Layout { window, .. } => Some(*window),
         Outcome::Pong { .. }
@@ -1045,19 +1061,19 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())?
         }
         Command::GetMessages => {
-            let target = window(request.target, false, cx)?;
-            // An agent session reading the focused window (it has none of its own yet) does not
-            // take another session's messages.
-            let others = request.session.is_some()
-                && matches!(request.target, Target::Focused)
-                && target.workspace.read(cx).session.is_some();
-            if others {
-                return Err("the window focused last is another agent session's".into());
-            }
+            let target = message_window(request.session.is_some(), request.target, cx)?;
             let messages = target.workspace.update(cx, |ws, cx| ws.take_messages(cx));
             Ok(Outcome::Messages {
                 window: target.workspace.read(cx).id,
                 messages,
+            })
+        }
+        Command::CountMessages => {
+            let target = message_window(request.session.is_some(), request.target, cx)?;
+            let workspace = target.workspace.read(cx);
+            Ok(Outcome::MessageCount {
+                window: workspace.id,
+                count: workspace.messages.len(),
             })
         }
         Command::GetVisible => {

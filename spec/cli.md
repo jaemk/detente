@@ -72,13 +72,18 @@ ARCH-6, written as its JSON (e.g. `{"command":"get_layout"}`), to the running ap
 as `detente open` does, and prints the outcome as JSON. Exits 2 when the JSON is not a command,
 the app refuses it, or no app answers (`crates/detente/tests/open.rs`).
 
-## CLI-8 `detente wait (question | tour | patch) ID --window W [--timeout SECONDS]`
+## CLI-8 `detente wait (question | tour | patch | message) [ID] [--window W] [--timeout SECONDS]`
 
 Waits for the user to answer question `ID`, finish tour `ID`, or accept or reject proposed patch
 `ID` in window `W`, checking every 200 ms, then prints the result as JSON (what `get_answer`,
 `get_tour`, or `get_proposal` gives). For an agent to run in the background after `ask`, `tour`,
 or `propose_patch` (AGENT-4). Exits 0 when it is settled, 1 when `--timeout` passes first (the
-pending result is printed), 2 when the app refuses or no app answers
+pending result is printed), 2 when the app refuses or no app answers. A question, tour, or patch
+needs its `ID` and window.
+
+`detente wait message` waits for messages the user sends from window `W` (the focused one without
+it) and prints `N messages waiting; read them with get_messages`. It counts them
+(`count_messages`) and leaves them for `get_messages` (AGENT-9), so none is lost when it is killed
 (`crates/detente/tests/wait.rs`).
 
 ## CLI-9 `detente config [show | edit | path | socket]`

@@ -327,7 +327,10 @@ fn an_awaited_question_is_answered_once_settled(cx: &mut TestAppContext) {
     );
     assert_eq!(
         refused,
-        Err("await takes get_answer, get_tour, get_proposal, or get_conflicts".into())
+        Err(
+            "await takes get_answer, get_tour, get_proposal, get_conflicts, or count_messages"
+                .into()
+        )
     );
 }
 
