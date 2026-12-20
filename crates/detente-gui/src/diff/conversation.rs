@@ -303,6 +303,8 @@ impl DiffView {
         if !self.pr.panel_threads.remove(&id) {
             self.pr.panel_threads.insert(id);
         } else if self.pr.replying == Some(index) && self.pr.reply_in_panel {
+            // Collapsing its thread is not Cancel.
+            self.set_reply_aside(cx);
             self.open_panel_reply(None, window, cx)?;
         }
         cx.notify();

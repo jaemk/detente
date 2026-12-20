@@ -30,11 +30,11 @@ Point at a row and click the `+` beside its line number to comment on it. To com
 
 `f6` and `shift-f6` (or the arrows by the header's thread count) go to the next and previous unresolved comment, across files.
 
-The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit.
+The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit, and Discard asks first. A summary is kept when you close its box, and a reply when you reply to another thread; a reply box's Cancel drops it.
 
 The header says when something stands in the way of merging: conflicts with the base, behind (the branch needs the base's latest commits first), or blocked (a required review or check is missing). Click it, or Actions, for why.
 
-The header's Actions opens a row with Squash and merge, Merge commit, and Rebase and merge, those the repository allows (each asks to confirm, and fails if the branch moved since it was read), Ready for review for a draft, Close or Reopen, and Check out, which switches the work tree to the pull request's branch at its head. In the conversation, a check opens its run and logs in the browser, and a reviewer who reviewed has a button to request their review again.
+The header's Actions opens a row with Squash and merge, Merge commit, and Rebase and merge, those the repository allows (each asks to confirm, and fails if the branch moved since it was read), Ready for review for a draft, Close (which asks to confirm) or Reopen, and Check out, which switches the work tree to the pull request's branch at its head. In the conversation, a check opens its run and logs in the browser, and a reviewer who reviewed has a button to request their review again.
 
 When the pull request conflicts with its base, Actions has Resolve conflicts: it checks the branch out, merges the base's latest commits into it, and opens the [conflict view](conflicts.md#the-conflict-view). Settle the conflicts and Continue, then go back to the pull request and choose Push in Actions. Commit or stash your own changes first. Nothing is pushed until you choose Push, which shows whenever the branch here has commits the pull request lacks.
 
