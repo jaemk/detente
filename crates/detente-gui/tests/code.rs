@@ -1594,6 +1594,50 @@ fn vim_searches(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_search_matches_are_filled_until_noh(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "help\nhelper\nhelp\n";
+    std::fs::write(dir.path().join("b.txt"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("b.txt", 0, 0));
+    vim(cx);
+    let matches = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| v.vim_matches(cx))
+    };
+    let search = |cx: &mut VisualTestContext, keys: &str, typed: &str| {
+        cx.simulate_keystrokes(keys);
+        cx.simulate_input(typed);
+        cx.simulate_keystrokes("enter");
+    };
+    assert!(matches(cx).is_empty());
+    search(cx, "/", "help");
+    assert_eq!(matches(cx), [0..4, 5..9, 12..16]);
+
+    // They follow edits.
+    cx.simulate_keystrokes("g g shift-o escape");
+    assert_eq!(matches(cx), [1..5, 6..10, 13..17]);
+    cx.simulate_keystrokes("u");
+    assert_eq!(matches(cx), [0..4, 5..9, 12..16]);
+
+    // `:noh` hides them until the next search or `n`.
+    search(cx, ":", "noh");
+    assert!(matches(cx).is_empty());
+    cx.simulate_keystrokes("n");
+    assert_eq!(matches(cx), [0..4, 5..9, 12..16]);
+
+    // A word's matches are whole words, and the next search replaces them.
+    search(cx, ":", "1");
+    cx.simulate_keystrokes("*");
+    assert_eq!(matches(cx), [0..4, 12..16]);
+
+    // A substitution's pattern is the last search.
+    search(cx, ":", "%s/per/PER/");
+    assert!(matches(cx).is_empty(), "none left");
+    cx.simulate_keystrokes("u");
+    assert_eq!(matches(cx), std::iter::once(8..11).collect::<Vec<_>>());
+}
+
+#[gpui::test]
 fn vim_searches_take_regular_expressions(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let source = "fn main() {\n    helper(1);\n    help(22);\n}\n";

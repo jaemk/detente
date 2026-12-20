@@ -328,6 +328,9 @@ struct Decorations {
     /// The fills of a vim block selection, and their ranges.
     block: RangeDecorationCollection,
     block_shown: RefCell<Vec<std::ops::Range<usize>>>,
+    /// The fills of the vim search's matches, and what they are of.
+    matches: RangeDecorationCollection,
+    matched: RefCell<Option<crate::vim::Matched>>,
     /// The whole-line highlights, as bands across the editor.
     bands: Rc<Bands>,
     gutter: GutterDecorationCollection,
@@ -709,6 +712,8 @@ impl CodeView {
                 fills: state.create_range_decorations_collection(Vec::new(), cx),
                 block: state.create_range_decorations_collection(Vec::new(), cx),
                 block_shown: RefCell::default(),
+                matches: state.create_range_decorations_collection(Vec::new(), cx),
+                matched: RefCell::default(),
                 bands: bands.clone(),
                 gutter,
                 ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
@@ -2398,6 +2403,36 @@ impl CodeView {
         self.decorations.block.set(fills, cx);
     }
 
+    /// What the vim search matches filled are of.
+    pub(crate) fn vim_matched(&self) -> std::cell::Ref<'_, Option<crate::vim::Matched>> {
+        self.decorations.matched.borrow()
+    }
+
+    /// The vim search matches filled.
+    pub(crate) fn vim_match_ranges(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        self.decorations.matches.get_ranges(cx)
+    }
+
+    /// Fills `ranges`, the matches of `of`.
+    pub(crate) fn set_vim_matches(
+        &mut self,
+        of: Option<crate::vim::Matched>,
+        ranges: Vec<std::ops::Range<usize>>,
+        cx: &mut Context<Self>,
+    ) {
+        let color = cx.theme().yellow.opacity(0.35);
+        let fills = ranges
+            .into_iter()
+            .map(|range| {
+                RangeDecoration::new(range)
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(color)
+            })
+            .collect();
+        *self.decorations.matched.borrow_mut() = of;
+        self.decorations.matches.set(fills, cx);
+    }
+
     /// The byte ranges filled under the text: the highlights of some columns.
     pub fn fills(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
         self.decorations.fills.get_ranges(cx)
@@ -3478,6 +3513,7 @@ pub fn relative_number(number: usize, cursor: usize) -> usize {
 impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.vim_paint_block(cx);
+        self.vim_paint_matches(cx);
         let theme = cx.theme();
         let (bg, fg, border, muted, info) = (
             theme.background,

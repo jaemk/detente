@@ -654,7 +654,9 @@ these keys change nothing and say it is read-only.
 it, and `*` and `#` search for the word at the cursor as a whole word, as written. What is typed
 is a regular expression (the `regex` crate's syntax, `^` and `$` at each line's start and end;
 `vim::search_pattern`), and one that is not says why in the status line. Case counts; searches
-go around the file's ends and are jumps.
+go around the file's ends and are jumps. After a search its matches are filled in the file,
+around the rows in view in a large one; they follow edits and the next search, and `:noh` hides
+them until then or `n` (`crates/detente-gui/tests/code.rs`). `:s`'s pattern is the last search.
 
 `v` and `V` enter the visual and visual line modes, where the motions and searches move one end
 of the editor's selection (the selection of WORKSP-5), from the cursor's character or line when

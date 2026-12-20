@@ -54,7 +54,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `u ctrl-r` | undo, redo (or the count's changes) |
 | `.` | repeat the last change (or the count's times) |
 
-A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
+A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. A search fills its matches in the file, which follow edits, until `:noh`. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
 
 ## Visual modes
 
@@ -132,7 +132,7 @@ While the view itself has the focus (not its filter or a comment box): `j k` mov
 | `wq`, `x` | save and close the tab |
 | `s/pattern/replacement/flags` | replace in the cursor's line |
 | `%s/...`, `3,$s/...`, `'<,'>s/...` | replace in every line, in lines 3 to the last, in the last visual selection's lines |
-| `noh` | nothing (searches are not highlighted) |
+| `noh` | hide the search matches until the next search or `n` |
 
 `:` in a visual mode starts with `'<,'>`. Patterns use [`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), as searches do; an empty pattern is the last search's. In the replacement `&` is the match, `\1` to `\9` its groups, and `\n` a line break. Flags: `g` replaces every match in a line, `i` ignores case. Any punctuation works in place of `/` (`s#a/b#c#`). In normal mode `&` repeats the last `:s` on the cursor's line without its flags, and `g&` on every line with them.
 
