@@ -3624,7 +3624,8 @@ impl Render for CodeView {
                         true => menu
                             .separator()
                             .menu("Rename Symbol...", Box::new(crate::Rename))
-                            .menu("Code Actions...", Box::new(crate::CodeActions)),
+                            .menu("Code Actions...", Box::new(crate::CodeActions))
+                            .menu("Format Document", Box::new(crate::FormatDocument)),
                         false => menu,
                     };
                     match scratch || outside {
@@ -3822,6 +3823,9 @@ impl CodeView {
             }))
             .on_action(cx.listener(|this, _: &crate::Rename, window, cx| {
                 this.rename_start(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::FormatDocument, window, cx| {
+                this.format_document(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::CodeActions, window, cx| {
                 this.code_actions_start(window, cx);

@@ -193,7 +193,7 @@ when no code view has it open, and reads what it published every 250ms
 ## NAVIGA-9 Basic editing
 
 Typing, selection, cut/copy/paste, undo/redo, find/replace in the file, and save. No
-completion or formatting; the language server's rename and code actions are NAVIGA-11.
+completion; the language server's rename, code actions, and formatting are NAVIGA-11.
 
 The code view edits work tree files (`rev` is `None`); other revisions are read-only. The
 editor provides selection, clipboard, undo/redo (secondary-z, redo cmd-shift-z or ctrl-y),
@@ -213,9 +213,10 @@ directory (`CodeView::gone`). A file that is not shown as text (WORKSP-3) cannot
 saved. In a file whose lines all end in CRLF, saving ends the lines typed with Enter or pasted
 with CRLF too, in the file and in the editor.
 
-## NAVIGA-11 Rename and code actions
+## NAVIGA-11 Rename, code actions, and formatting
 
-A work tree file's language server renames symbols and offers edits such as quick fixes.
+A work tree file's language server renames symbols, offers edits such as quick fixes, and
+formats the file.
 
 Built: F2 (`Rename`, Edit > Rename Symbol..., and the editor's context menu) opens a box below
 the text holding the identifier at the cursor; enter asks the file's running server to rename
@@ -225,6 +226,13 @@ the cursor or for the selection, with the diagnostics it published there
 (`textDocument/codeAction`, `Client::code_actions`), and lists them in the picker, the server's
 preferred fixes first; enter or a click makes one. Only actions that are edits are listed: one
 that runs a server command, or that the server marks disabled, is left out.
+
+Secondary-shift-i (`FormatDocument`, Edit > Format Document, and the context menu) asks the
+server to lay the shown file out (`textDocument/formatting`, `Client::format`), telling it the
+file's own indentation (`vim::indent_unit`). The file is not saved, and saving does not format.
+A server without `documentFormattingProvider` is not asked ("PROGRAM does not format"), and one
+with nothing to change says "already formatted". With the cursor in text an edit replaces, it
+keeps its line.
 
 The edits are made in the shown text as one edit (undone at once, the cursor kept among them),
 in the unsaved text of a file the view navigated away from, else in the work tree's file,
