@@ -194,6 +194,9 @@ pub struct PullList {
     /// Whether the form opening a pull request shows in place of the lists
     /// ([`Workspace::start_new_pull`]).
     pub creating: bool,
+    /// Whether the form opening an issue shows in place of the lists
+    /// ([`Workspace::start_new_issue`]).
+    pub writing_issue: bool,
     /// The work tree whose `github.com` repository is listed.
     pub repo: Repo,
     /// That repository, once read.
@@ -229,9 +232,9 @@ pub enum Listed {
 }
 
 impl PullList {
-    /// Whether the lists show, not an issue or a new pull request in their place.
+    /// Whether the lists show, not an issue, or a new one or pull request, in their place.
     fn listing(&self) -> bool {
-        self.issue.is_none() && !self.creating
+        self.issue.is_none() && !self.creating && !self.writing_issue
     }
 
     /// The rows of the shown tab, in order.
@@ -367,6 +370,7 @@ impl Workspace {
             ),
             None => (None, cx.focus_handle(), ScrollHandle::new(), Rc::default()),
         };
+        let writing_issue = kept.as_ref().is_some_and(|list| list.writing_issue);
         let (tab, search, issue, creating, repository, lists) = kept.map_or(
             (first_tab, None, None, false, None, PullLists::default()),
             |list| {
@@ -386,6 +390,7 @@ impl Workspace {
             for_you,
             issue,
             creating,
+            writing_issue,
             repo: repo.clone(),
             repository,
             lists,
@@ -655,6 +660,7 @@ impl Workspace {
                 if let Some(list) = self.pull_list.as_mut() {
                     list.issue = None;
                     list.creating = false;
+                    list.writing_issue = false;
                 }
                 self.set_list_tab(tab, window, cx);
                 Ok(())
@@ -1111,10 +1117,12 @@ impl Workspace {
         }
     }
 
-    /// Escape in the list: back from an issue or a new pull request to the list, else to the
-    /// focused pane.
+    /// Escape in the list: back from an issue, or a new one or pull request, to the list, else
+    /// to the focused pane.
     pub fn list_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pull_list.as_ref().is_some_and(|l| l.creating) {
+        if self.pull_list.as_ref().is_some_and(|l| l.writing_issue) {
+            self.leave_new_issue(window, cx);
+        } else if self.pull_list.as_ref().is_some_and(|l| l.creating) {
             self.leave_new_pull(window, cx);
         } else if self.pull_list.as_ref().is_some_and(|l| l.issue.is_some()) {
             self.close_issue(window, cx);
@@ -1153,18 +1161,29 @@ impl Workspace {
             .child(
                 h_flex()
                     .gap_1()
-                    .child(
-                        Button::new("new-pull")
+                    .child({
+                        // The issues tab's makes an issue.
+                        let issues = list.tab == ListTab::Issues;
+                        let button = Button::new("new-pull")
                             .ghost()
                             .xsmall()
                             .icon(IconName::Plus)
-                            .tooltip("Open a pull request from the branch checked out")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Err(error) = this.start_new_pull(window, cx) {
+                            .tooltip(if issues {
+                                "Open a new issue"
+                            } else {
+                                "Open a pull request from the branch checked out"
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let started = match issues {
+                                    true => this.start_new_issue(window, cx),
+                                    false => this.start_new_pull(window, cx),
+                                };
+                                if let Err(error) = started {
                                     this.tell(error, cx);
                                 }
-                            })),
-                    )
+                            }));
+                        div().debug_selector(|| "list-new".into()).child(button)
+                    })
                     .child(
                         Button::new("refresh-pulls")
                             .ghost()
@@ -1613,6 +1632,14 @@ impl Workspace {
             .overflow_y_scroll()
             .gap_2()
             .p_3();
+        if list.writing_issue {
+            let root = list.repo.root().to_path_buf();
+            return Some(
+                panel
+                    .child(self.new_issue_panel(&root, cx))
+                    .into_any_element(),
+            );
+        }
         if list.creating {
             let root = list.repo.root().to_path_buf();
             return Some(

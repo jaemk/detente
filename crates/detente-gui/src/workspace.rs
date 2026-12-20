@@ -356,6 +356,8 @@ pub struct Workspace {
     pub(crate) issue_at: Option<(std::path::PathBuf, u64)>,
     /// The pull requests being written and not opened yet, by work tree.
     pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
+    /// The issue being written for each work tree.
+    pub new_issues: HashMap<std::path::PathBuf, crate::new_issue::NewIssueForm>,
     /// The diff view whose pull request's base the palette is choosing.
     choosing_base: Option<gpui::WeakEntity<DiffView>>,
     /// Patches proposed in the window (AGENT-7), oldest first, decided ones included.
@@ -474,6 +476,7 @@ impl Workspace {
             issue_tabs: HashMap::new(),
             issue_at: None,
             new_pulls: HashMap::new(),
+            new_issues: HashMap::new(),
             choosing_base: None,
             proposals: Vec::new(),
             shows_asked: 0,
@@ -878,6 +881,7 @@ impl Workspace {
             text: lost.contains(&false)
                 || self.has_unposted(cx)
                 || self.new_pulls.values().any(|form| form.written(cx))
+                || self.new_issues.values().any(|form| form.written(cx))
                 || self.has_unsent_to_agent(cx),
         }
     }
@@ -4454,6 +4458,11 @@ impl Render for Workspace {
                 match this.toggle_list(issues, window, cx) {
                     Ok(()) => this.focus_pull_list(window, cx),
                     Err(error) => this.tell(error, cx),
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::NewIssue, window, cx| {
+                if let Err(error) = this.start_new_issue(window, cx) {
+                    this.tell(error, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::NewPull, window, cx| {

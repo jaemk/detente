@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Review > New Issue..., or the plus on the list's Issues tab, opens an issue with a title, description, labels, and the repository's Markdown templates (`Workspace::start_new_issue`, `new_issue::NewIssueForm`, `Client::issue_target`, `Client::create_issue`).
 - Comment on file, in the diff's header, adds a review comment on a whole file, images among them. Threads GitHub has on a file show above its lines (`github::ReviewThread::file`, `DiffView::open_file_draft`).
 - Desktop notifications, sent about a window that is not active: a question, tour, or patch from the agent, and the checks of the pull request in front passing or failing, asked about every 5 minutes in the background. Clicking one shows it. The settings `notify.agent` and `notify.checks` (`settings::Notify`) turn them off; the diff view emits `diff::ChecksFinished`.
 - A dot marks listed pull requests that changed since you viewed them. `recent::Viewed::viewed_at` is new.
