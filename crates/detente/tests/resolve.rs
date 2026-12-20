@@ -145,11 +145,91 @@ fn reports_delete_modify_conflicts() {
     git(d, &["rm", "-q", "file"]);
     git(d, &["commit", "-qm", "ours"]);
     git(d, &["merge", "-q", "topic"]);
+    detente(d).arg("resolve").assert().code(2).stderr(
+        "error: file: deleted on our side and changed on theirs; keep a side with \
+             `detente resolve --keep ours|theirs`\n",
+    );
+}
+
+/// A repository mid-merge where `text` conflicts and `gone`, deleted by us, was changed by them.
+fn text_and_deleted() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q"]);
+    std::fs::write(d.join("text"), "a\n").unwrap();
+    std::fs::write(d.join("gone"), "a\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "base"]);
+    git(d, &["checkout", "-qb", "topic"]);
+    std::fs::write(d.join("text"), "b\n").unwrap();
+    std::fs::write(d.join("gone"), "b\n").unwrap();
+    git(d, &["commit", "-qam", "theirs"]);
+    git(d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("text"), "c\n").unwrap();
+    git(d, &["rm", "-q", "gone"]);
+    git(d, &["commit", "-qam", "ours"]);
+    git(d, &["merge", "-q", "topic"]);
+    dir
+}
+
+fn unmerged(dir: &Path) -> String {
+    git(dir, &["diff", "--name-only", "--diff-filter=U"])
+}
+
+#[test]
+fn conflicts_without_files_lists_the_unmerged_ones() {
+    let dir = text_and_deleted();
+    let d = dir.path();
     detente(d)
-        .arg("resolve")
+        .arg("conflicts")
+        .assert()
+        .code(1)
+        .stdout("text:1-5: HEAD <-> topic\n")
+        .stderr("gone: not a text merge: deleted on our side and changed on theirs\n");
+    // Nothing unmerged: nothing to say.
+    git(d, &["merge", "--abort"]);
+    detente(d).arg("conflicts").assert().success().stdout("");
+}
+
+#[test]
+fn keep_takes_a_side_of_files_that_are_not_text_merges() {
+    let dir = text_and_deleted();
+    let d = dir.path();
+    detente(d)
+        .args(["resolve", "--keep", "theirs", "text"])
         .assert()
         .code(2)
-        .stderr("error: file: deleted on our side and changed on theirs; keep a side with git\n");
+        .stderr("error: text is a text conflict; resolve it without --keep\n");
+    detente(d)
+        .args(["resolve", "--keep", "theirs", "--dry-run", "gone"])
+        .assert()
+        .success()
+        .stdout("gone: would keep their side\n");
+    assert_eq!(unmerged(d), "gone\ntext\n");
+    detente(d)
+        .args(["resolve", "--keep", "theirs", "gone"])
+        .assert()
+        .success()
+        .stdout("gone: kept their version\n");
+    assert_eq!(std::fs::read_to_string(d.join("gone")).unwrap(), "b\n");
+    assert_eq!(unmerged(d), "text\n");
+    detente(d)
+        .args(["resolve", "--keep", "ours"])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn keep_deletes_what_that_side_deleted() {
+    let dir = text_and_deleted();
+    let d = dir.path();
+    detente(d)
+        .args(["resolve", "--keep", "ours", "gone"])
+        .assert()
+        .success()
+        .stdout("gone: deleted, as ours did\n");
+    assert!(!d.join("gone").exists());
+    assert_eq!(unmerged(d), "text\n");
 }
 
 const EDITED: &str = "edited by hand, so left as it is; --force overwrites it";

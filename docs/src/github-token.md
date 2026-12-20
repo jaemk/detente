@@ -28,7 +28,7 @@ Requests to GitHub use the proxy `HTTPS_PROXY` or `ALL_PROXY` names, except for 
 ```sh
 detente auth set-token     # hidden prompt, or read from standard input
 detente auth clear-token   # remove it from the keychain
-detente auth status        # where the token comes from; exits 1 when there is none
+detente auth status        # where it comes from and whose it is; exits 1 when none or refused
 ```
 
 ```sh
@@ -39,7 +39,7 @@ The token is kept in the platform's keychain: Keychain Services on macOS, the Cr
 
 Under `auto`, a stored token is used before `gh auth token` and the environment. `set-token` says so when the setting names another source.
 
-`detente auth status` never prints the token.
+`detente auth status` never prints the token. It asks GitHub whose the token is, and exits 1 when GitHub refuses it; not reaching GitHub is not a failure. `--offline` does not ask.
 
 ## Permissions
 

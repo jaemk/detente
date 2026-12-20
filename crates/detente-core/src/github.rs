@@ -780,13 +780,47 @@ fn agent() -> ureq::Agent {
 /// Why a request failed, and whether GitHub refused the token.
 struct Refused {
     message: String,
+    /// The token is not one GitHub knows (401): a kept one is read again.
     unauthorized: bool,
+    /// GitHub answered and will not serve the token: 401, or a 403 that is not a rate limit.
+    refused: bool,
+}
+
+/// Why [`viewer_login`] has no login.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unconfirmed {
+    /// GitHub refuses the token.
+    Refused(String),
+    /// GitHub could not be asked: unreachable, rate limited, or failing.
+    Unasked(String),
+}
+
+/// The login `token` signs in to GitHub as.
+pub fn viewer_login(token: &str) -> Result<String, Unconfirmed> {
+    let body = json!({ "query": "query { viewer { login } }" });
+    confirmed(send(&agent(), token, &body))
+}
+
+/// The login in the answer to the viewer query.
+fn confirmed(answer: Result<Value, Refused>) -> Result<String, Unconfirmed> {
+    let value = answer.map_err(|why| match why.refused {
+        true => Unconfirmed::Refused(why.message),
+        false => Unconfirmed::Unasked(why.message),
+    })?;
+    value["data"]["viewer"]["login"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            let error = value["errors"][0]["message"].as_str();
+            Unconfirmed::Unasked(error.unwrap_or("GitHub named no login").to_owned())
+        })
 }
 
 fn send(agent: &ureq::Agent, token: &str, body: &Value) -> Result<Value, Refused> {
     let failed = |message: String| Refused {
         message,
         unauthorized: false,
+        refused: false,
     };
     let mut response = agent
         .post("https://api.github.com/graphql")
@@ -824,12 +858,15 @@ fn send(agent: &ureq::Agent, token: &str, body: &Value) -> Result<Value, Refused
     if !status.is_success() {
         let message = value["message"].as_str().unwrap_or("no message");
         let mut said = format!("GitHub answered {status}: {message}");
-        if let Some(wait) = rate_limit_wait(status.as_u16(), retry_after, remaining, reset, now) {
+        let wait = rate_limit_wait(status.as_u16(), retry_after, remaining, reset, now);
+        let refused = status.as_u16() == 401 || status.as_u16() == 403 && wait.is_none();
+        if let Some(wait) = wait {
             said.push_str(&format!("; rate limited, try again in {}", minutes(wait)));
         }
         return Err(Refused {
             message: said,
             unauthorized: status.as_u16() == 401,
+            refused,
         });
     }
     Ok(value)
@@ -2414,6 +2451,30 @@ mod tests {
     }
     use std::process::Command as Std;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_viewer_answer_names_the_login_or_says_why_not() {
+        let answer = json!({"data": {"viewer": {"login": "octocat"}}});
+        assert_eq!(confirmed(Ok(answer)), Ok("octocat".to_owned()));
+        let limited = json!({"errors": [{"message": "rate limited"}]});
+        assert_eq!(
+            confirmed(Ok(limited)),
+            Err(Unconfirmed::Unasked("rate limited".into()))
+        );
+        let why = |refused| Refused {
+            message: "no".into(),
+            unauthorized: false,
+            refused,
+        };
+        assert_eq!(
+            confirmed(Err(why(true))),
+            Err(Unconfirmed::Refused("no".into()))
+        );
+        assert_eq!(
+            confirmed(Err(why(false))),
+            Err(Unconfirmed::Unasked("no".into()))
+        );
+    }
 
     #[test]
     fn tokens_come_from_the_chosen_source() {

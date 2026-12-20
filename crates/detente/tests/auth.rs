@@ -23,29 +23,33 @@ fn auth(dir: &tempfile::TempDir, config: &str, args: &[&str]) -> Command {
 fn status_names_where_the_token_comes_from() {
     let dir = tempfile::tempdir().unwrap();
     let env = "[github]\ntoken = \"env\"\ntoken_env = \"DETENTE_TEST_PAT\"\n";
-    auth(&dir, env, &["status"])
+    auth(&dir, env, &["status", "--offline"])
         .env("DETENTE_TEST_PAT", "secret")
         .assert()
         .success()
         .stdout("the GitHub token comes from DETENTE_TEST_PAT\n");
-    auth(&dir, env, &["status"])
+    auth(&dir, env, &["status", "--offline"])
         .assert()
         .code(1)
         .stderr("no GitHub token in DETENTE_TEST_PAT\n");
-    auth(&dir, "[github]\ntoken = \"gh\"\n", &["status"])
+    auth(&dir, "[github]\ntoken = \"gh\"\n", &["status", "--offline"])
         .env("GITHUB_TOKEN", "secret")
         .assert()
         .code(1)
         .stderr("no GitHub token from `gh auth token`: run `gh auth login`\n");
-    auth(&dir, "", &["status"])
+    auth(&dir, "", &["status", "--offline"])
         .env("GITHUB_TOKEN", "secret")
         .assert()
         .success()
         .stdout("the GitHub token comes from GITHUB_TOKEN\n");
-    auth(&dir, "[github]\ntoken = \"file\"\n", &["status"])
-        .assert()
-        .code(2)
-        .stderr(contains("config.toml"));
+    auth(
+        &dir,
+        "[github]\ntoken = \"file\"\n",
+        &["status", "--offline"],
+    )
+    .assert()
+    .code(2)
+    .stderr(contains("config.toml"));
 }
 
 #[test]

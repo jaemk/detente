@@ -44,7 +44,7 @@ enum Command {
     /// Exits 1 when any file has a conflict, 2 when a file can't be read or has malformed
     /// markers.
     Conflicts {
-        #[arg(required = true)]
+        /// Files to read; the repository's unmerged text files when omitted.
         files: Vec<PathBuf>,
     },
     /// Apply every obvious resolution to the unmerged files of the current merge, rebase, or
@@ -63,6 +63,10 @@ enum Command {
         /// Resolve files edited by hand too, overwriting the edits.
         #[arg(long)]
         force: bool,
+        /// Keep one side of files that are not text merges (deleted on a side, binary, a link,
+        /// or a submodule): its version, or no file when that side deleted it.
+        #[arg(long, value_enum, requires = "files")]
+        keep: Option<KeepSide>,
     },
     /// Show files in the detente window, starting the app when it is not running (CLI-5).
     ///
@@ -87,7 +91,9 @@ enum Command {
     /// detente window (CLI-13, WORKSP-8).
     ///
     /// With no revisions, shows the work tree's changes from `HEAD`; with BASE only, from BASE
-    /// to the work tree. BASE `reviewed` is the last review snapshot (WORKSP-9). Prints
+    /// to the work tree. BASE may be a range as git writes it: `A..B` is from A to B, and
+    /// `A...B` from their merge base to B, an empty side being `HEAD`. BASE `reviewed` is the
+    /// last review snapshot (WORKSP-9). Prints
     /// `window W, view V`. Exits 2 when nothing changed or the app can't be reached.
     Diff {
         /// The revision to compare from: `HEAD` by default.
@@ -231,8 +237,20 @@ enum Auth {
     SetToken,
     /// Remove the token from the system keychain.
     ClearToken,
-    /// Print where the token comes from. Exits 1 when there is none.
-    Status,
+    /// Print where the token comes from, and the login GitHub knows it as. Exits 1 when there
+    /// is none, or GitHub refuses it.
+    Status {
+        /// Only say where the token comes from, without asking GitHub.
+        #[arg(long)]
+        offline: bool,
+    },
+}
+
+/// The side `detente resolve --keep` keeps.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum KeepSide {
+    Ours,
+    Theirs,
 }
 
 /// What `detente config` does.
@@ -333,7 +351,63 @@ fn wait(_what: Waited, _id: u64, _window: u64, _timeout: Option<u64>) -> ExitCod
     ExitCode::from(2)
 }
 
-fn resolve(files: &[PathBuf], dry_run: bool, force: bool) -> ExitCode {
+/// `file` as a path from `root`, its last part as named: a conflicted link is not followed, and
+/// a file either side deleted need not exist.
+fn within(root: &std::path::Path, file: &std::path::Path) -> Option<PathBuf> {
+    let parent = file.parent().filter(|p| !p.as_os_str().is_empty());
+    let parent = std::fs::canonicalize(parent.unwrap_or(std::path::Path::new("."))).ok()?;
+    let path = parent.join(file.file_name()?);
+    path.strip_prefix(root).ok().map(PathBuf::from)
+}
+
+/// Keeps `side` of each of the session's files (CONFLI-7); a text conflict is refused.
+fn keep(
+    repo: &detente_core::git::Repo,
+    session: &detente_core::resolution::Session,
+    side: KeepSide,
+    dry_run: bool,
+    mut failed: bool,
+) -> ExitCode {
+    use detente_core::git::Keep;
+
+    let (side, whose, as_it) = match side {
+        KeepSide::Ours => (Keep::Ours, "our", "ours"),
+        KeepSide::Theirs => (Keep::Theirs, "their", "theirs"),
+    };
+    for file in &session.files {
+        eprintln!(
+            "error: {} is a text conflict; resolve it without --keep",
+            file.path.display()
+        );
+        failed = true;
+    }
+    let mut out = std::io::stdout().lock();
+    for (path, _) in &session.other {
+        let shown = path.display();
+        if dry_run {
+            let _ = writeln!(out, "{shown}: would keep {whose} side");
+            continue;
+        }
+        match repo.keep(path, side) {
+            Ok(true) => {
+                let _ = writeln!(out, "{shown}: kept {whose} version");
+            }
+            Ok(false) => {
+                let _ = writeln!(out, "{shown}: deleted, as {as_it} did");
+            }
+            Err(error) => {
+                eprintln!("error: {shown}: {error}");
+                failed = true;
+            }
+        }
+    }
+    match failed {
+        true => ExitCode::from(2),
+        false => ExitCode::SUCCESS,
+    }
+}
+
+fn resolve(files: &[PathBuf], dry_run: bool, force: bool, side: Option<KeepSide>) -> ExitCode {
     use detente_core::git::Repo;
     use detente_core::resolution::Session;
 
@@ -357,16 +431,20 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool) -> ExitCode {
         let root = std::fs::canonicalize(repo.root()).unwrap_or_else(|_| repo.root().into());
         let mut wanted = Vec::new();
         for file in files {
-            let rel = std::fs::canonicalize(file)
-                .ok()
-                .and_then(|p| p.strip_prefix(&root).ok().map(PathBuf::from));
             let unmerged = |rel: &PathBuf| {
                 session.files.iter().any(|f| &f.path == rel)
                     || session.other.iter().any(|(p, _)| p == rel)
             };
+            let followed = || {
+                let path = std::fs::canonicalize(file).ok()?;
+                path.strip_prefix(&root).ok().map(PathBuf::from)
+            };
+            let rel = within(&root, file)
+                .filter(unmerged)
+                .or_else(|| followed().filter(unmerged));
             match rel {
-                Some(rel) if unmerged(&rel) => wanted.push(rel),
-                _ => {
+                Some(rel) => wanted.push(rel),
+                None => {
                     eprintln!("error: {}: not an unmerged file", file.display());
                     failed = true;
                 }
@@ -375,9 +453,15 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool) -> ExitCode {
         session.files.retain(|f| wanted.contains(&f.path));
         session.other.retain(|(p, _)| wanted.contains(p));
     }
+    if let Some(side) = side {
+        return keep(&repo, &session, side, dry_run, failed);
+    }
     for (path, error) in &session.other {
         let reason = &error.message;
-        eprintln!("error: {}: {reason}; keep a side with git", path.display());
+        eprintln!(
+            "error: {}: {reason}; keep a side with `detente resolve --keep ours|theirs`",
+            path.display()
+        );
         failed = true;
     }
     let mut out = std::io::stdout().lock();
@@ -445,12 +529,44 @@ fn resolve(files: &[PathBuf], dry_run: bool, force: bool) -> ExitCode {
     }
 }
 
+/// The repository's unmerged text files, as paths from its root with where to read each, and
+/// whether there are others, which are named on stderr.
+fn unmerged_texts() -> Result<(Vec<(PathBuf, PathBuf)>, bool), detente_core::git::Error> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let repo = detente_core::git::Repo::discover(&cwd)?;
+    let (mut texts, mut others) = (Vec::new(), false);
+    for path in repo.unmerged()? {
+        match repo.stages(&path) {
+            Ok(_) => texts.push((path.clone(), repo.root().join(&path))),
+            Err(error) => {
+                eprintln!("{}: not a text merge: {}", path.display(), error.message);
+                others = true;
+            }
+        }
+    }
+    Ok((texts, others))
+}
+
 fn conflicts(files: &[PathBuf]) -> ExitCode {
     let mut out = std::io::stdout().lock();
     let mut any = false;
     let mut failed = false;
-    for path in files {
-        let shown = path.display();
+    let named = |path: &PathBuf| (path.clone(), path.clone());
+    let files = match files.is_empty() {
+        false => files.iter().map(named).collect(),
+        true => match unmerged_texts() {
+            Ok((texts, others)) => {
+                any = others;
+                texts
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                return ExitCode::from(2);
+            }
+        },
+    };
+    for (name, path) in &files {
+        let shown = name.display();
         let parsed = std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
             .and_then(|text| conflict::parse(&text).map_err(|e| e.to_string()));
@@ -488,7 +604,8 @@ fn main() -> ExitCode {
             files,
             dry_run,
             force,
-        }) => resolve(&files, dry_run, force),
+            keep,
+        }) => resolve(&files, dry_run, force, keep),
         Some(Command::Open {
             paths,
             rev,
@@ -593,6 +710,27 @@ fn main() -> ExitCode {
     }
 }
 
+/// Says who GitHub knows `token` as (ARCH-3); 1 when it refuses it. Not reaching GitHub says
+/// nothing about the token, so it is not a failure.
+fn confirm(token: &str) -> ExitCode {
+    use detente_core::github::{self, Unconfirmed};
+
+    match github::viewer_login(token) {
+        Ok(login) => {
+            println!("GitHub accepts it, as {login}");
+            ExitCode::SUCCESS
+        }
+        Err(Unconfirmed::Refused(why)) => {
+            eprintln!("{why}");
+            ExitCode::from(1)
+        }
+        Err(Unconfirmed::Unasked(why)) => {
+            println!("could not check it with GitHub: {why}");
+            ExitCode::SUCCESS
+        }
+    }
+}
+
 fn auth(action: Auth) -> ExitCode {
     use detente_core::github;
     use detente_core::settings::{Settings, TokenSource};
@@ -637,7 +775,7 @@ fn auth(action: Auth) -> ExitCode {
                 "no GitHub token was stored in the keychain".into()
             }
         }),
-        Auth::Status => {
+        Auth::Status { offline } => {
             let found = github::find_token(
                 &settings.github,
                 github::from_gh,
@@ -645,9 +783,13 @@ fn auth(action: Auth) -> ExitCode {
                 github::keychain_token,
             );
             return match found {
-                Ok((_, from)) => {
+                Ok((token, from)) => {
                     println!("the GitHub token comes from {}", source(from));
-                    ExitCode::SUCCESS
+                    if offline {
+                        ExitCode::SUCCESS
+                    } else {
+                        confirm(&token)
+                    }
                 }
                 Err(error) => {
                     eprintln!("{error}");
@@ -837,6 +979,51 @@ fn open(paths: &[String], rev: Option<String>, mut target: Target) -> ExitCode {
     }
 }
 
+/// `A..B` or `A...B` split into its sides, an empty one being `HEAD`, and whether it is from
+/// their merge base.
+#[cfg(unix)]
+fn range(text: &str) -> Option<(&str, &str, bool)> {
+    let (a, b, merged) = match text.split_once("...") {
+        Some((a, b)) => (a, b, true),
+        None => {
+            let (a, b) = text.split_once("..")?;
+            (a, b, false)
+        }
+    };
+    let side = |s| if str::is_empty(s) { "HEAD" } else { s };
+    Some((side(a), side(b), merged))
+}
+
+/// The revisions `detente diff`'s arguments name: a BASE that is a range, rather than a
+/// revision, gives both.
+#[cfg(unix)]
+fn revisions(
+    cwd: &std::path::Path,
+    base: Option<String>,
+    rev: Option<String>,
+) -> Result<(Option<String>, Option<String>), String> {
+    use detente_core::git::Repo;
+
+    let Some((a, b, merged)) = base.as_deref().and_then(range) else {
+        return Ok((base, rev));
+    };
+    // Outside a repository, or for a name git has, the argument is left as it is.
+    let Ok(repo) = Repo::discover(cwd) else {
+        return Ok((base, rev));
+    };
+    if base.as_deref().is_some_and(|text| repo.has_commit(text)) {
+        return Ok((base, rev));
+    }
+    if rev.is_some() {
+        return Err("give either A..B or two revisions".into());
+    }
+    let from = match merged {
+        true => repo.merge_base(a, b).map_err(|e| e.to_string())?,
+        false => a.to_owned(),
+    };
+    Ok((Some(from), Some(b.to_owned())))
+}
+
 #[cfg(unix)]
 fn diff(
     base: Option<String>,
@@ -847,6 +1034,13 @@ fn diff(
     use detente_core::command::{Command as Cmd, Outcome};
 
     let cwd = std::env::current_dir().unwrap_or_default();
+    let (base, rev) = match revisions(&cwd, base, rev) {
+        Ok(revisions) => revisions,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
     let diff = Cmd::OpenDiff {
         repo: cwd.clone(),
         path: path.map(|path| cwd.join(path)),

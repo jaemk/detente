@@ -43,7 +43,9 @@ default) tries the keychain, then `gh auth token`, then the variable `token_env`
 `detente auth set-token` stores a token in the keychain (the platform's: Keychain Services,
 the Credential Manager, or the Secret Service, through `keyring`), from a hidden prompt or
 standard input; `detente auth clear-token` removes it; `detente auth status` names where the
-token comes from without printing it (`detente_core::github::find_token`, tests there and in
+token comes from without printing it (`detente_core::github::find_token`), then asks GitHub
+whose it is (`viewer_login`) and exits 1 when GitHub refuses it; `--offline` does not ask, and
+not reaching GitHub is not a failure (tests in `github.rs` and
 `crates/detente/tests/auth.rs`).
 
 ## ARCH-4 Code intelligence
