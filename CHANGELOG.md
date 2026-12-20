@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A file that is binary, not UTF-8, or cannot be read no longer opens as an empty editable tab that fails to save. Its tab names it and says why, with its size and buttons for GitHub and the file tree. Opening one from the file tree that fails says why in the window.
+
 ## [0.11.0] - 2026-12-19
 
 ### Added

@@ -511,6 +511,20 @@ impl Repo {
         })
     }
 
+    /// The size in bytes of `path` at `rev` (the work tree when `None`); `None` when it
+    /// cannot be told.
+    pub fn size(&self, rev: Option<&str>, path: &std::path::Path) -> Option<u64> {
+        let Some(rev) = rev else {
+            return std::fs::metadata(self.root().join(path))
+                .ok()
+                .map(|meta| meta.len());
+        };
+        let rev = self.revision("cat-file", rev).ok()?;
+        let object = format!("{rev}:{}", path.to_string_lossy());
+        let size = self.git(&["cat-file", "-s", &object]).ok()?;
+        String::from_utf8(size).ok()?.trim().parse().ok()
+    }
+
     /// The text of `path` at `rev` as a checkout would write it: through the repository's
     /// filters and line end conversion, e.g. a Git LFS file's content rather than its pointer.
     pub fn read_checked_out(&self, rev: &str, path: &std::path::Path) -> Result<String, Error> {

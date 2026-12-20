@@ -74,7 +74,9 @@ Every tab is a view with an id unique within its window, a repository root, and 
 - File: one file at a revision, the code view of NAVIGA-*, scrolled to a line range.
   With the `relative_line_numbers` setting its lines are numbered by their distance from the
   cursor's line, which shows its own number (`code::relative_number`), painted over the
-  editor's own numbers, which are made clear.
+  editor's own numbers, which are made clear. A file that is not UTF-8 text, or cannot be
+  read, has a tab naming it with why, its size, and buttons to open it on GitHub or show it in
+  the tree, in place of the editor. It is never written, and it is shown once it reads as text.
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
 - Conflicts: the conflict view of CONFLI-*, one per repository: opening a repository with
