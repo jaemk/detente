@@ -35,6 +35,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `alt-a`, or a button over the diff, shows every file of a diff in one scroll, each under a header that stays at the top while its file is there (`ToggleAllFiles`, `DiffView::toggle_all_files`).
 - `[github.hosts."HOST"]` in the settings and `detente auth --host HOST` name a token for a
   GitHub Enterprise host, apart from github.com's. `find_token` takes the host, and
   `token_for`, `token_setting` are new.

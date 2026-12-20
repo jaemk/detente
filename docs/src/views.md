@@ -65,6 +65,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 
 - Removed lines are red and added lines green, with word-level changes filled more.
 - `alt-s` (or the side-by-side button over the diff) puts the old version beside the new. Diffs opened after open the same way; `[diff] side_by_side = true` in the settings opens them side by side from the start.
+- `alt-a` (or the all-files button over the diff) shows every file in one scroll, each under a header that stays at the top while its file is there. The file list follows the scroll, and choosing a file goes to it. A selection stays within one file. Images are named, not drawn.
 - `alt-w` (or the whitespace button over the diff) leaves out lines that differ only in whitespace, as `git diff -w` does.
 - Unchanged rows more than 3 rows from a change are folded. A fold names the declaration its rows end in; click it to open it, or use its arrows to show 20 rows at a time next to a change.
 - Select rows by clicking or dragging over their line numbers, with `shift-down` and `shift-up`, or with `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line. The line numbers of every selected row are filled.

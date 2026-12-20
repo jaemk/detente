@@ -39,6 +39,7 @@ use crate::{
 };
 
 mod actions;
+mod all;
 mod comments;
 mod conversation;
 mod edit;
@@ -78,6 +79,9 @@ const PAGE: usize = 20;
 
 /// Items kept above a row scrolled to from out of view.
 const CONTEXT_ABOVE: usize = 5;
+
+/// With every file in one scroll, rows the header kept at the top can cover.
+const UNDER_HEADER: usize = 3;
 
 /// Lines of a changed file's new version highlighted in the diff (AGENT-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -477,6 +481,11 @@ pub struct DiffView {
     declarations: Vec<usize>,
     /// The shown file's language and line ending, for the status bar.
     pub kind: crate::chrome::FileKind,
+    /// Whether the shown file's diff was computed, or was found to fold.
+    loaded: bool,
+    /// Set while every file shows in one scroll ([`all`]); the shown file is the one the cursor
+    /// is in.
+    all: Option<all::AllFiles>,
 }
 
 /// Where the mouse button went down on a diff's rows.
@@ -619,6 +628,20 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    /// What `computed` has, or an empty diff and the error it has instead.
+    fn or_empty(computed: Result<Option<Prepared>, String>) -> (Prepared, Option<String>) {
+        let empty = || Prepared {
+            diff: Diff::default(),
+            highlighter: SyntaxHighlighter::new("text"),
+            words: Vec::new(),
+            kind: Default::default(),
+        };
+        match computed {
+            Ok(prepared) => (prepared.unwrap_or_else(empty), None),
+            Err(error) => (empty(), Some(error)),
+        }
+    }
+
     /// Prepares `diff`, of file `path`.
     pub fn new(path: &Path, diff: Diff) -> Self {
         let language = crate::language_for(path, &diff.text);
@@ -835,7 +858,10 @@ impl DiffView {
             find: FindState::new(window, cx),
             declarations: Vec::new(),
             kind: Default::default(),
+            loaded: false,
+            all: None,
         };
+        view.follow_scrolling(cx);
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
             this.release_images(cx);
@@ -976,6 +1002,12 @@ impl DiffView {
     /// Lists the shown diff's rows with the threads after the rows they end on, scrolled to the
     /// top: for a newly shown diff. [`Self::lay_out`] keeps the scroll position's row.
     fn lay_out_from_top(&mut self) {
+        self.list_items();
+        self.tell_list();
+    }
+
+    /// Makes `items` of the shown diff, without telling the list drawn.
+    fn list_items(&mut self) {
         let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut outdated = Vec::new();
         let mut on_file = Vec::new();
@@ -1118,7 +1150,6 @@ impl DiffView {
         if !outdated.is_empty() {
             self.items.push(Item::Outdated(outdated));
         }
-        self.lines.reset(self.items.len());
     }
 
     /// The runs of rows to fold: unchanged rows more than [`CONTEXT`] rows from a change and
@@ -1173,7 +1204,11 @@ impl DiffView {
     /// Lays the list out again with the row at the top of the view kept there.
     fn lay_out(&mut self) {
         let top = self.lines.logical_scroll_top();
-        let row = self.items[..self.items.len().min(top.item_ix + 1)]
+        let before = self.first_item();
+        // The list's top is in the shown file, not in another above or below it.
+        let at = (before.and_then(|first| top.item_ix.checked_sub(first)))
+            .filter(|&at| self.all.is_none() || at < self.items.len());
+        let row = (at.map_or(&[][..], |at| &self.items[..self.items.len().min(at + 1)]))
             .iter()
             .rev()
             .find_map(|item| match item {
@@ -1183,9 +1218,11 @@ impl DiffView {
                 _ => None,
             });
         self.lay_out_from_top();
+        self.others_changed();
+        let first = self.first_item().unwrap_or(0);
         if let Some(&item) = row.and_then(|row| self.item_of_row.get(row)) {
             self.lines.scroll_to(ListOffset {
-                item_ix: item,
+                item_ix: first + item,
                 offset_in_item: top.offset_in_item,
             });
         }
@@ -1194,6 +1231,7 @@ impl DiffView {
     /// Scrolls to item `item` once the list has measured it, two frames on.
     fn reveal_item_later(&self, item: usize, window: &mut Window) {
         let lines = self.lines.clone();
+        let item = self.first_item().unwrap_or(0) + item;
         window.on_next_frame(move |window, _| {
             window.on_next_frame(move |window, _| {
                 lines.scroll_to_reveal_item(item);
@@ -1206,9 +1244,18 @@ impl DiffView {
     /// Scrolls row `row` into view. The list places only rows it has measured, so a row it has
     /// not (far below, or above the top) goes to the top with a few rows of context above it.
     fn reveal(&self, row: usize) {
-        let Some(&item) = self.item_of_row.get(row) else {
+        let (Some(&item), Some(first)) = (self.item_of_row.get(row), self.first_item()) else {
             return;
         };
+        let item = first + item;
+        // Not under the header kept at the top.
+        if self.all.is_some() && item < self.lines.logical_scroll_top().item_ix + UNDER_HEADER {
+            self.lines.scroll_to(ListOffset {
+                item_ix: item.saturating_sub(UNDER_HEADER).max(first - 1),
+                offset_in_item: px(0.),
+            });
+            return;
+        }
         if self.lines.bounds_for_item(item).is_some() {
             self.lines.scroll_to_reveal_item(item);
         } else {
@@ -1260,15 +1307,22 @@ impl DiffView {
         let (repo, base, scope) = (self.repo.clone(), self.base.clone(), self.scope.clone());
         let shown = self.path().to_path_buf();
         let marked = self.marked_viewed();
+        let others = self.other_stamps();
         let read = cx.background_spawn(async move {
             let files = changed(&repo, &base, None, scope.as_deref());
             let found = local_viewed::compare(repo.root(), marked);
-            (files, stamp(&repo.root().join(&shown)), shown, found)
+            let edited: Vec<PathBuf> = (others.into_iter())
+                .filter(|(path, was)| stamp(&repo.root().join(path)) != *was)
+                .map(|(path, _)| path)
+                .collect();
+            let stamp = stamp(&repo.root().join(&shown));
+            (files, stamp, shown, found, edited)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (files, stamp, shown, found) = read.await;
+            let (files, stamp, shown, found, edited) = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.checking = false;
+                this.others_edited(&edited, cx);
                 this.took_marked(found, cx);
                 this.took_work_tree(files, stamp, &shown, window, cx);
             });
@@ -1389,7 +1443,14 @@ impl DiffView {
         let Some(file) = self.files.get(index) else {
             return;
         };
-        if self.folds_unseen(file) {
+        let folds = self.folds_unseen(file);
+        if self.show_kept(index, at_last, window, cx) {
+            return;
+        }
+        let Some(file) = self.files.get(index) else {
+            return;
+        };
+        if folds {
             self.show(index, Ok(None), window, cx);
             return;
         }
@@ -1431,29 +1492,14 @@ impl DiffView {
         if index >= self.files.len() {
             return;
         }
-        self.selected = index;
+        self.turn_to(index, cx);
         self.loading = None;
-        self.problems.clear();
-        self.problems_from = None;
-        if let Some(opened) = self.lsp_opened.take_if(|p| *p != self.files[index].path) {
-            crate::lsp::close(self.repo.root(), &opened, cx);
-        }
-        // A work tree file's language server answers its definitions and references (NAVIGA-8).
+        self.sync_all(cx);
         if self.rev.is_none() {
-            crate::lsp::start(self.repo.root(), &self.files[index].path, cx);
             self.shown_stamp = stamp(&self.repo.root().join(&self.files[index].path));
         }
-        self.skipped = matches!(computed, Ok(None));
-        let (prepared, error) = match computed {
-            Ok(prepared) => (prepared, None),
-            Err(error) => (None, Some(error)),
-        };
-        let prepared = prepared.unwrap_or_else(|| Prepared {
-            diff: Diff::default(),
-            highlighter: SyntaxHighlighter::new("text"),
-            words: Vec::new(),
-            kind: Default::default(),
-        });
+        let folded = matches!(computed, Ok(None));
+        let (prepared, error) = Prepared::or_empty(computed);
         let first = prepared.diff.hunks().first().copied().unwrap_or(0);
         // The file listed again keeps its place: the row of the cursor's line, its unfolded
         // rows, and the scroll.
@@ -1479,21 +1525,12 @@ impl DiffView {
                 .or_else(|| rows.iter().position(past)))
             .unwrap_or(rows.len() - 1)
         });
-        self.highlighter = prepared.highlighter;
-        self.words = prepared.words;
-        self.kind = prepared.kind;
-        self.diff = prepared.diff;
-        self.declarations = (detente_core::navigate::outline(&self.diff.text).into_iter())
-            .map(|symbol| symbol.line)
-            .collect();
+        self.take_prepared(prepared, error, folded);
         self.find_matches(cx);
         if place.is_none() {
             self.unfolded.clear();
         }
-        self.error = error;
-        if self.drafting.take().is_some() && !self.draft.read(cx).value().trim().is_empty() {
-            self.notice = Some(KEPT_DRAFT.into());
-        }
+        self.close_draft_kept(cx);
         self.caret = None;
         match place {
             Some(row) => {
@@ -1503,6 +1540,7 @@ impl DiffView {
             None => {
                 self.lay_out_from_top();
                 self.move_to(first, window, cx);
+                self.scroll_to_header();
             }
         }
         self.reveal_selected(cx);
@@ -1510,6 +1548,46 @@ impl DiffView {
         self.find_arrived(window, cx);
         window.set_window_title(&self.title());
         cx.notify();
+    }
+
+    /// Makes file `index` the shown one: its language server is started and the last one's file
+    /// closed there. With every file in one scroll, the last one's diff is kept, and this one's
+    /// taken up when it was.
+    fn turn_to(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.take_up(index, cx);
+        self.problems.clear();
+        self.problems_from = None;
+        let path = &self.files[index].path;
+        if let Some(opened) = self.lsp_opened.take_if(|p| p != path) {
+            crate::lsp::close(self.repo.root(), &opened, cx);
+        }
+        // A work tree file's language server answers its definitions and references (NAVIGA-8).
+        if self.rev.is_none() {
+            crate::lsp::start(self.repo.root(), path, cx);
+        }
+    }
+
+    /// Takes a file's computed diff, or why there is none, as the shown file's.
+    fn take_prepared(&mut self, prepared: Prepared, error: Option<String>, folded: bool) {
+        self.skipped = folded;
+        self.highlighter = prepared.highlighter;
+        self.words = prepared.words;
+        self.kind = prepared.kind;
+        self.diff = prepared.diff;
+        self.declarations = (detente_core::navigate::outline(&self.diff.text).into_iter())
+            .map(|symbol| symbol.line)
+            .collect();
+        self.error = error;
+        self.loaded = true;
+    }
+
+    /// Closes the new comment box, keeping its text and saying so. Returns whether one was open.
+    fn close_draft_kept(&mut self, cx: &App) -> bool {
+        let open = self.drafting.take().is_some();
+        if open && !self.draft.read(cx).value().trim().is_empty() {
+            self.notice = Some(KEPT_DRAFT.into());
+        }
+        open
     }
 
     /// Shows the changed file `path` at line `line` of its new version (its first change when
@@ -1798,6 +1876,7 @@ impl DiffView {
 
     fn place_cursor(&mut self, row: usize, _window: &mut Window, cx: &mut Context<Self>) {
         self.cursor = row.min(self.diff.rows.len().saturating_sub(1));
+        self.stop_following();
         // The cursor's row is shown: going to a folded row unfolds its rows.
         let item = self.item_of_row.get(self.cursor);
         if let Some(Item::Fold(rows)) = item.and_then(|&item| self.items.get(item)).cloned() {
@@ -1811,6 +1890,11 @@ impl DiffView {
     /// Moves the cursor `by` rows.
     pub fn move_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let to = self.step(by);
+        let last = self.diff.rows.len().saturating_sub(1);
+        // Past the file's end, on into the next file when they are in one scroll.
+        if self.all.is_some() && by != 0 && to.min(last) == self.cursor {
+            return self.step_file_to(by.signum(), by < 0, window, cx);
+        }
         self.move_to(to, window, cx);
     }
 
@@ -1967,10 +2051,11 @@ impl DiffView {
     /// The lines in view: of the shown file's new version, or its old one when only removed
     /// lines are. `None` before the diff is drawn.
     pub fn visible_lines(&self) -> Option<Lines> {
+        let first = self.first_item()?;
         let top = self.lines.logical_scroll_top().item_ix;
         let mut rows = Vec::new();
-        for (ix, item) in self.items.iter().enumerate().skip(top) {
-            if self.lines.item_is_below_viewport(ix) != Some(false) {
+        for (ix, item) in (self.items.iter().enumerate()).skip(top.saturating_sub(first)) {
+            if self.lines.item_is_below_viewport(first + ix) != Some(false) {
                 break;
             }
             match item {
@@ -2724,6 +2809,7 @@ impl DiffView {
         let (moved, asked) = (layout.clone(), layout.clone());
         let fill = self.mark_fill(row, cx);
         let group = SharedString::from(format!("row-{row}"));
+        let of = self.selected;
         h_flex()
             .id(("row", row))
             .debug_selector(move || format!("row-{row}"))
@@ -2765,7 +2851,7 @@ impl DiffView {
             )
             .on_mouse_move(
                 cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                    this.drag(row, &moved, event, window, cx)
+                    this.drag((of, row), &moved, event, window, cx)
                 }),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -2809,6 +2895,7 @@ impl DiffView {
             let same = matches!(self.diff.rows[row], Row::Same { .. });
             let name = if old { "left" } else { "right" };
             let group = SharedString::from(format!("{name}-{row}"));
+            let of = self.selected;
             side.id((name, row))
                 .debug_selector(move || format!("{name}-{row}"))
                 .group(group.clone())
@@ -2848,7 +2935,7 @@ impl DiffView {
                 )
                 .on_mouse_move(
                     cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                        this.drag(row, &moved, event, window, cx)
+                        this.drag((of, row), &moved, event, window, cx)
                     }),
                 )
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -2981,10 +3068,10 @@ impl DiffView {
     }
 
     /// Selects the text, or the rows, from where the mouse button went down to where the mouse
-    /// is.
+    /// is: on a row of file `of`, which is the one it went down in, or it is not followed.
     fn drag(
         &mut self,
-        row: usize,
+        (of, row): (usize, usize),
         layout: &TextLayout,
         event: &MouseMoveEvent,
         window: &mut Window,
@@ -2994,7 +3081,7 @@ impl DiffView {
             self.press = None;
             return;
         }
-        let Some(from) = self.press else {
+        let Some(from) = self.press.filter(|_| of == self.selected) else {
             return;
         };
         if from.gutter {
@@ -3421,7 +3508,34 @@ impl DiffView {
         .into_any_element()
     }
 
+    /// The button marking file `i` viewed or not: viewed is a check; not viewed, a faint circle.
+    /// `None` when the diff's files are not marked.
+    fn viewed_button(&self, i: usize, cx: &mut Context<Self>) -> Option<Button> {
+        let theme = cx.theme();
+        let path = self.files[i].path.clone();
+        let viewed = self.viewed(&path)? == Viewed::Viewed;
+        let button = Button::new(("viewed", i))
+            .ghost()
+            .xsmall()
+            .icon(if viewed {
+                Icon::from(IconName::CircleCheck).text_color(theme.success)
+            } else {
+                Icon::from(IconName::Circle).text_color(theme.muted_foreground)
+            })
+            .tooltip(if viewed { "Viewed" } else { "Mark viewed" })
+            .when(!viewed, |b| b.opacity(0.4))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if let Err(error) = this.set_viewed(&path, !viewed, cx) {
+                    this.pr.sync_error = Some(error);
+                    cx.notify();
+                }
+            }));
+        Some(button)
+    }
+
     fn file_row(&self, i: usize, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let check = self.viewed_button(i, cx);
         let theme = cx.theme();
         let file = &self.files[i];
         let name = file
@@ -3442,29 +3556,8 @@ impl DiffView {
         };
         let state = self.viewed(&file.path);
         let viewed = state == Some(Viewed::Viewed);
-        let path = file.path.clone();
         let muted = theme.muted_foreground;
         let group = SharedString::from(format!("file-row-{i}"));
-        // Viewed is a check; not viewed, a faint circle that shows under the mouse.
-        let check = state.map(|_| {
-            Button::new(("viewed", i))
-                .ghost()
-                .xsmall()
-                .icon(if viewed {
-                    Icon::from(IconName::CircleCheck).text_color(theme.success)
-                } else {
-                    Icon::from(IconName::Circle).text_color(muted)
-                })
-                .tooltip(if viewed { "Viewed" } else { "Mark viewed" })
-                .when(!viewed, |b| b.opacity(0.4))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Err(error) = this.set_viewed(&path, !viewed, cx) {
-                        this.pr.sync_error = Some(error);
-                        cx.notify();
-                    }
-                }))
-        });
         let changed = (state == Some(Viewed::Dismissed)).then(|| {
             div()
                 .id(("changed", i))
@@ -3585,6 +3678,8 @@ impl Focusable for DiffView {
 
 impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_top(window, cx);
+        self.sync_all(cx);
         let theme = cx.theme();
         let (bg, fg, border, muted, red, green) = (
             theme.background,
@@ -3594,7 +3689,13 @@ impl Render for DiffView {
             theme.red,
             theme.success,
         );
-        let (removed, added) = self.diff.counts();
+        let all = self.all.is_some();
+        let (removed, added) = match all {
+            true => (self.files.iter()).fold((0, 0), |(removed, added), file| {
+                (removed + file.deletions, added + file.additions)
+            }),
+            false => self.diff.counts(),
+        };
         // Where the cursor is, as a code view says it, colored by the change it is in.
         let color = match self.cursor_row() {
             Some(Row::Removed { .. }) => red,
@@ -3667,7 +3768,7 @@ impl Render for DiffView {
                         .on_click(cx.listener(|this, _, window, cx| this.next_change(window, cx))),
                 )
         });
-        let viewed = self.viewed(self.path()).map(|state| {
+        let viewed = self.viewed(self.path()).filter(|_| !all).map(|state| {
             let button = Button::new("file-viewed")
                 .debug_selector(|| "file-viewed".into())
                 .ghost()
@@ -3690,9 +3791,8 @@ impl Render for DiffView {
                     ),
             }
         });
-        let error = self
-            .error
-            .clone()
+        let error = (self.error.clone())
+            .filter(|_| !all)
             .map(|error| div().px_2().py_1().text_color(muted).child(error));
         // A diff that is not a pull request's sends its comments to the agent.
         let comment = (!self.diff.rows.is_empty()).then(|| {
@@ -3711,7 +3811,8 @@ impl Render for DiffView {
                     this.report(result, cx);
                 }))
         });
-        let comment_on_file = (self.pull.is_some() && self.pr.full_range.is_none()).then(|| {
+        let on_files = !all && self.pull.is_some() && self.pr.full_range.is_none();
+        let comment_on_file = on_files.then(|| {
             Button::new("comment-file")
                 .debug_selector(|| "comment-file".into())
                 .ghost()
@@ -3726,7 +3827,7 @@ impl Render for DiffView {
         let rows = list(self.lines.clone(), move |i, _, cx| {
             view.upgrade().map_or_else(
                 || div().into_any_element(),
-                |view| view.update(cx, |this, cx| this.item(i, cx)),
+                |view| view.update(cx, |this, cx| this.list_item(i, cx)),
             )
         })
         .size_full();
@@ -3737,18 +3838,21 @@ impl Render for DiffView {
             .items_start()
             .child(
                 v_flex()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .py_1()
+                    .when(!all, |d| d.py_1())
                     .font_family(theme.mono_font_family.clone())
                     .text_size(theme.mono_font_size)
-                    .child(rows),
+                    .child(rows)
+                    .children(self.top_header(cx)),
             )
-            .child(self.ruler(cx));
+            // It marks one file's places.
+            .when(!all, |d| d.child(self.ruler(cx)));
         // With no lines listed, what is about the whole file shows above what is there instead.
         let lines_listed = self.images().is_none() && self.folded().is_none();
-        let on_file = (!lines_listed && self.file_items > 0).then(|| {
+        let on_file = (!all && !lines_listed && self.file_items > 0).then(|| {
             let items: Vec<AnyElement> = (0..self.file_items).map(|i| self.item(i, cx)).collect();
             v_flex()
                 .id("on-file")
@@ -3756,7 +3860,9 @@ impl Render for DiffView {
                 .overflow_y_scroll()
                 .children(items)
         });
-        let body = if let Some(images) = self.images() {
+        let body = if all {
+            body.into_any_element()
+        } else if let Some(images) = self.images() {
             self.draw_images(images, window, cx)
         } else if let Some(why) = self.folded() {
             // A binary file has no text to diff, and a change no line shows has no rows.
@@ -3795,137 +3901,160 @@ impl Render for DiffView {
         };
         let searching = cx.theme().info;
         // The side panels give way before the diff is too narrow to read.
-        let diff = v_flex()
-            .flex_1()
-            .min_w(px(DIFF_MIN_WIDTH))
-            .h_full()
-            .child(
-                h_flex()
-                    .h(px(28.))
-                    .gap_2()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(border)
-                    .text_color(muted)
-                    // A renamed file shows where it came from before its path.
-                    .children(
-                        (self.files.get(self.selected).and_then(|f| f.from.as_ref())).map(|from| {
+        let diff =
+            v_flex()
+                .flex_1()
+                .min_w(px(DIFF_MIN_WIDTH))
+                .h_full()
+                .child(
+                    h_flex()
+                        .h(px(28.))
+                        .gap_2()
+                        .px_3()
+                        .border_b_1()
+                        .border_color(border)
+                        .text_color(muted)
+                        .when(all, |d| d.child(format!("{} files", self.files.len())))
+                        // A renamed file shows where it came from before its path.
+                        .when(!all, |d| {
+                            let from = self.files.get(self.selected).and_then(|f| f.from.as_ref());
+                            d.children(from.map(|from| {
+                                div()
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child(format!("{} ->", from.display()))
+                            }))
+                            .child(crate::chrome::breadcrumb(self.repo.root(), self.path(), cx))
+                        })
+                        .child(
                             div()
                                 .flex_none()
-                                .text_color(muted)
-                                .child(format!("{} ->", from.display()))
-                        }),
-                    )
-                    .child(crate::chrome::breadcrumb(self.repo.root(), self.path(), cx))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(green)
-                            .child(format!("+{added}")),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(red)
-                            .child(format!("-{removed}")),
-                    )
-                    .child(div().flex_1())
-                    .children(changes)
-                    .children(comment_on_file)
-                    .child({
-                        let message = (self.commit.as_ref())
-                            .filter(|_| self.label.is_none())
-                            .map(|c| SharedString::from(c.message.clone()));
-                        div()
-                            .id("revs")
-                            .flex_none()
-                            .child(crate::chrome::chip(self.revs(), muted))
-                            .when_some(message, |d, message| {
-                                d.tooltip(move |window, cx| {
-                                    gpui::component::tooltip::Tooltip::new(message.clone())
-                                        .build(window, cx)
+                                .text_xs()
+                                .text_color(green)
+                                .child(format!("+{added}")),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(red)
+                                .child(format!("-{removed}")),
+                        )
+                        .child(div().flex_1())
+                        .children(changes)
+                        .children(comment_on_file)
+                        .child({
+                            let message = (self.commit.as_ref())
+                                .filter(|_| self.label.is_none())
+                                .map(|c| SharedString::from(c.message.clone()));
+                            div()
+                                .id("revs")
+                                .flex_none()
+                                .child(crate::chrome::chip(self.revs(), muted))
+                                .when_some(message, |d, message| {
+                                    d.tooltip(move |window, cx| {
+                                        gpui::component::tooltip::Tooltip::new(message.clone())
+                                            .build(window, cx)
+                                    })
                                 })
-                            })
-                    })
-                    .child(
-                        Button::new("whitespace")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Pilcrow)
-                            .selected(self.ignore_whitespace)
-                            .tooltip_with_action(
-                                "Ignore whitespace",
-                                &crate::ToggleWhitespace,
-                                context,
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_whitespace(window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("split")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Columns2)
-                            .selected(self.split)
-                            .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
-                    )
-                    .children(viewed),
-            )
-            .children(self.find_bar(cx))
-            .children(error)
-            .child(body)
-            .child(
-                crate::chrome::status_bar(cx)
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_3()
-                            .children(comment)
-                            .children(
-                                self.status
-                                    .clone()
-                                    .map(|s| div().text_color(muted).child(s)),
-                            )
-                            .children(self.searching.as_ref().map(|name| {
-                                div()
-                                    .text_color(searching)
-                                    .child(format!("searching for {name}..."))
-                            }))
-                            .children(self.problem().map(|p| {
-                                let source = p
-                                    .source
-                                    .as_ref()
-                                    .map(|s| format!(" ({s})"))
-                                    .unwrap_or_default();
-                                let message = p.message.lines().next().unwrap_or_default();
-                                h_flex()
-                                    .min_w_0()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_color(crate::lsp::severity_color(p.severity, cx))
-                                            .child(crate::lsp::severity_name(p.severity)),
+                        })
+                        .when(self.files.len() > 1 || all, |d| {
+                            d.child(
+                                Button::new("all-files")
+                                    .debug_selector(|| "all-files".into())
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::GalleryVertical)
+                                    .selected(all)
+                                    .tooltip_with_action(
+                                        "All files in one scroll",
+                                        &crate::ToggleAllFiles,
+                                        context,
                                     )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(format!("{message}{source}")),
-                                    )
-                            })),
-                    )
-                    .child(crate::chrome::status_end(
-                        h_flex().gap_3().children(place).children(at),
-                        self.kind,
-                        cx,
-                    )),
-            );
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_all_files(window, cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("whitespace")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Pilcrow)
+                                .selected(self.ignore_whitespace)
+                                .tooltip_with_action(
+                                    "Ignore whitespace",
+                                    &crate::ToggleWhitespace,
+                                    context,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_whitespace(window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("split")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Columns2)
+                                .selected(self.split)
+                                .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
+                        )
+                        .children(viewed),
+                )
+                .children(self.find_bar(cx))
+                .children(error)
+                .child(body)
+                .child(
+                    crate::chrome::status_bar(cx)
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_3()
+                                .children(comment)
+                                .children(
+                                    self.status
+                                        .clone()
+                                        .map(|s| div().text_color(muted).child(s)),
+                                )
+                                .children(self.searching.as_ref().map(|name| {
+                                    div()
+                                        .text_color(searching)
+                                        .child(format!("searching for {name}..."))
+                                }))
+                                .children(self.problem().map(|p| {
+                                    let source = p
+                                        .source
+                                        .as_ref()
+                                        .map(|s| format!(" ({s})"))
+                                        .unwrap_or_default();
+                                    let message = p.message.lines().next().unwrap_or_default();
+                                    h_flex()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_color(crate::lsp::severity_color(
+                                                    p.severity, cx,
+                                                ))
+                                                .child(crate::lsp::severity_name(p.severity)),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(format!("{message}{source}")),
+                                        )
+                                })),
+                        )
+                        .child(crate::chrome::status_end(
+                            h_flex().gap_3().children(place).children(at),
+                            self.kind,
+                            cx,
+                        )),
+                );
         let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
         let diff = match self.opening_body(cx) {
             Some(opening) => opening,
@@ -4043,6 +4172,9 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &crate::CaretLeft, _, cx| this.move_caret(true, cx)))
             .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
             .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
+            .on_action(cx.listener(|this, _: &crate::ToggleAllFiles, window, cx| {
+                this.toggle_all_files(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::ToggleWhitespace, window, cx| {
                     this.toggle_whitespace(window, cx)

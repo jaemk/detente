@@ -396,6 +396,7 @@ Keys, in the `Diff` key context:
 | FindReferences (the references to the caret's identifier) | shift-f12 |
 | CaretLeft / CaretRight | left / right |
 | ToggleSplit (a diff side by side or unified, WORKSP-8) | alt-s |
+| ToggleAllFiles (a diff's files in one scroll or one at a time, WORKSP-8) | alt-a |
 | ToggleWhitespace (leave out lines that differ only in whitespace, as `git diff -w`) | alt-w |
 | ExtendDown / ExtendUp (select rows; shift-click too) | shift-down / shift-up |
 | ClearSelection (and the caret) | escape |
@@ -458,6 +459,20 @@ shorter side blank; unchanged rows show on both sides. The cursor, selection, fo
 threads work by row as in the unified diff (`crates/detente-gui/tests/diff.rs`). The choice is
 the view's; views opened after it start the same way, until the app quits or the setting
 `diff.side_by_side` (how views start, unified by default) changes (`crates/detente-gui/tests/diff.rs`).
+
+ToggleAllFiles, or the button in the diff's heading, shows every listed file in one scroll
+(`crates/detente-gui/src/diff/all.rs`): each under a header with its path, changed line counts,
+viewed mark, and, in a pull request, Comment on file. The header of the file at the top of the view
+stays there, and a click on a header goes to its file. The shown file, which the cursor, keys,
+commands, and the file list are about, is the one at the top after the wheel moves the view
+(unless text is selected or a comment box is open in it), and else the one last clicked in or gone
+to. Up and down go on past a file's ends into the next or previous one. A selection stays in one
+file, and going to another file closes the new comment box, keeping its text. A file's diff is
+computed off the UI thread when it comes into view, with a placeholder of about its height until
+then; at most 100 beside the shown one are kept. Generated, large, and binary files are one line
+in place of rows, images too, and find searches all the files. The ruler is not shown. The choice
+is the view's, and not kept (`crates/detente-gui/tests/diff.rs`,
+`crates/detente-gui/tests/pulls.rs`).
 
 ## WORKSP-9 Review snapshots
 

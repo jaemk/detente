@@ -16,6 +16,8 @@ pub struct FindState {
     pub open: bool,
     /// The matches in the shown file: each row with one, and the bytes of the row's line.
     pub found: Vec<(usize, Range<usize>)>,
+    /// The text `found` has the matches of.
+    pub(super) found_of: String,
     /// The index in `found` of the match last gone to.
     pub at: Option<usize>,
     /// Whether all the diff's files are searched.
@@ -60,6 +62,7 @@ impl FindState {
             input,
             open: false,
             found: Vec::new(),
+            found_of: String::new(),
             at: None,
             all: false,
             counts: HashMap::new(),
@@ -122,17 +125,22 @@ impl DiffView {
 
     /// Finds the bar's text in the shown file's rows again.
     pub(super) fn find_matches(&mut self, cx: &mut Context<Self>) {
-        let query = self.find_query(cx);
+        self.find_here(self.find_query(cx));
+        self.find.at = None;
+        if self.find.all {
+            self.search_all(cx);
+        }
+    }
+
+    /// Finds `query` in the shown file's rows.
+    pub(super) fn find_here(&mut self, query: String) {
         self.find.found = (self.diff.spans.iter().enumerate())
             .flat_map(|(row, span)| {
                 let line = &self.diff.text[span.clone()];
                 find_in(line, &query).into_iter().map(move |r| (row, r))
             })
             .collect();
-        self.find.at = None;
-        if self.find.all {
-            self.search_all(cx);
-        }
+        self.find.found_of = query;
     }
 
     /// Searches all the files, or only the shown one.
