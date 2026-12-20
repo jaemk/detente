@@ -196,6 +196,13 @@ impl PullViewState {
 }
 
 impl DiffView {
+    /// The pull request's URL, empty without one.
+    pub(super) fn page_url(&self) -> String {
+        self.pull
+            .as_ref()
+            .map_or_else(String::new, |p| p.url.clone())
+    }
+
     /// Shows the view as pull request `pull`.
     pub fn set_pull(&mut self, pull: PullRequest, window: &mut Window, cx: &mut Context<Self>) {
         // The reply box stays on its thread, found by id: thread indexes change with the list.
@@ -1842,7 +1849,11 @@ impl DiffView {
         });
         v_flex()
             .gap_2()
-            .child(Textarea::new(&self.pr.reply))
+            .child(crate::comments::markdown_box(
+                "reply",
+                &self.pr.reply,
+                self.page_url(),
+            ))
             .child(
                 buttons
                     .items_center()

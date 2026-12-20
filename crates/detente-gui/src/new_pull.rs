@@ -8,7 +8,7 @@ use detente_core::github::{self, Client, HeadBranch, PullRequest, PullState, Pul
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::checkbox::Checkbox;
-use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
 
@@ -164,6 +164,13 @@ impl NewPullForm {
             .is_empty()
             .then(|| format!("{} has no commits that {} lacks", head.branch, self.base))
     }
+}
+
+/// The page a description of a pull request being written links `#N` from.
+fn forms_page(head: &Option<HeadBranch>) -> String {
+    head.as_ref().map_or_else(String::new, |head| {
+        format!("https://github.com/{}/pull/new", head.repository)
+    })
 }
 
 /// Whether a box holds text other than `other`.
@@ -811,7 +818,10 @@ impl Workspace {
             (form.head.is_some() && form.target.is_some()).then(|| self.new_pull_people(form, cx));
         panel
             .child(Input::new(&form.title).disabled(form.sending))
-            .child(Textarea::new(&form.body).disabled(form.sending))
+            .child(
+                crate::comments::markdown_box("new-pull", &form.body, forms_page(&form.head))
+                    .disabled(form.sending),
+            )
             .child(
                 Checkbox::new("new-pull-draft")
                     .label("Draft")

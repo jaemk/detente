@@ -1,6 +1,7 @@
 //! New comments on a pull request's lines, in a pending review that is submitted as Comment,
 //! Approve, or Request changes, or discarded (REVIEW-6).
 
+use crate::comments::markdown_box;
 use std::path::{Path, PathBuf};
 
 use detente_core::diff::Row;
@@ -875,7 +876,13 @@ impl DiffView {
                             .text_color(theme.muted_foreground)
                             .child(lines),
                     )
-                    .child(Textarea::new(&self.draft))
+                    .child(match local {
+                        // A note to the agent is not drawn as Markdown.
+                        true => Textarea::new(&self.draft).into_any_element(),
+                        false => {
+                            markdown_box("draft", &self.draft, self.page_url()).into_any_element()
+                        }
+                    })
                     .child(
                         buttons
                             .items_center()
@@ -982,7 +989,7 @@ impl DiffView {
                 .px_3()
                 .pb_2()
                 .max_w(px(720.))
-                .child(Textarea::new(&self.pr.summary))
+                .child(markdown_box("summary", &self.pr.summary, self.page_url()))
                 .child(
                     h_flex()
                         .gap_2()

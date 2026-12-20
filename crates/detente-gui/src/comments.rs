@@ -5,8 +5,11 @@ use detente_core::github::{CommentKind, Event, REACTIONS, Reaction, TimelineItem
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
-use gpui::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, ClickEvent, Context, ElementId, Entity, Window, prelude::*};
+use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, RenderOnce, Window, div,
+    prelude::*,
+};
 
 /// A comment found by node id.
 pub(crate) struct Found<'a> {
@@ -119,8 +122,102 @@ pub(crate) trait Comments: Sized + 'static {
     fn act(&mut self, act: Act, panel: bool, window: &mut Window, cx: &mut Context<Self>);
 }
 
+/// A Markdown box with a Write and a Preview side (REVIEW-5), which draws its text as comments
+/// are drawn. It is written in again once it is emptied, as sending does, or goes away.
+#[derive(IntoElement)]
+pub(crate) struct MarkdownBox {
+    /// Names its two buttons: `write-{name}` and `preview-{name}`.
+    name: &'static str,
+    state: Entity<TextareaState>,
+    /// The URL of the pull request or issue it is on, which `#N` in the preview links from.
+    page: String,
+    disabled: bool,
+}
+
+pub(crate) fn markdown_box(
+    name: &'static str,
+    state: &Entity<TextareaState>,
+    page: impl Into<String>,
+) -> MarkdownBox {
+    MarkdownBox {
+        name,
+        state: state.clone(),
+        page: page.into(),
+        disabled: false,
+    }
+}
+
+impl MarkdownBox {
+    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl RenderOnce for MarkdownBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.state.entity_id();
+        let key = ElementId::Name(format!("markdown-{id}").into());
+        let previewing = window.use_keyed_state(key, cx, |_, _| false);
+        let text = self.state.read(cx).value();
+        let blank = text.trim().is_empty();
+        if blank && *previewing.read(cx) {
+            previewing.update(cx, |previewing, _| *previewing = false);
+        }
+        let shown = *previewing.read(cx);
+        let side = |preview: bool, what: &'static str, label: &'static str| {
+            let (previewing, state) = (previewing.clone(), self.state.clone());
+            let button = Button::new(ElementId::Name(format!("{what}-{id}").into()))
+                .ghost()
+                .xsmall()
+                .label(label)
+                .selected(shown == preview)
+                .disabled(preview && blank)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    previewing.update(cx, |previewing, cx| {
+                        *previewing = preview;
+                        cx.notify();
+                    });
+                    if !preview {
+                        state.update(cx, |state, cx| state.focus(window, cx));
+                    }
+                });
+            let name = self.name;
+            div()
+                .debug_selector(move || format!("{what}-{name}"))
+                .child(button)
+        };
+        let sides = h_flex()
+            .gap_1()
+            .child(side(false, "write", "Write"))
+            .child(side(true, "preview", "Preview"));
+        let body = if shown {
+            let name = self.name;
+            let markdown = ElementId::Name(format!("previewed-{id}").into());
+            div()
+                .debug_selector(move || format!("previewed-{name}"))
+                .px_2()
+                .py_1()
+                .min_h_12()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded_md()
+                .child(crate::chrome::github_markdown(markdown, &text, &self.page))
+                .into_any_element()
+        } else {
+            Textarea::new(&self.state)
+                .disabled(self.disabled)
+                .into_any_element()
+        };
+        v_flex().gap_1().child(sides).child(body)
+    }
+}
+
 /// What is open on a view's comments, each by the comment's node id.
 pub(crate) struct Open<'a> {
+    /// The URL of the pull request or issue they are on.
+    pub page: &'a str,
     /// The comment being edited, and whether its box is in the conversation or issue panel.
     pub editing: Option<(&'a str, bool)>,
     /// The box it is edited in.
@@ -171,7 +268,7 @@ pub(crate) fn body<V: Comments>(
         .on_click(on_click(Act::CancelEdit, panel, cx));
     v_flex()
         .gap_2()
-        .child(Textarea::new(open.edit))
+        .child(markdown_box("edit", open.edit, open.page))
         .child(
             h_flex()
                 .gap_2()

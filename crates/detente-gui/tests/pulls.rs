@@ -3780,6 +3780,46 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     let last = sent.lock().unwrap().last().unwrap()["variables"].clone();
     assert_eq!(last, json!({"pull": "PR_12", "body": "Looks good."}));
 
+    // Preview draws the box's text in its place, until Write, or until the box is sent. An
+    // empty box has nothing to preview.
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let previewing = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.debug_bounds("previewed-comment").is_some()
+    };
+    click(vcx, "preview-comment");
+    assert!(!previewing(vcx));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("**bold**", window, cx)));
+    click(vcx, "preview-comment");
+    assert!(previewing(vcx));
+    click(vcx, "write-comment");
+    assert!(!previewing(vcx));
+    click(vcx, "preview-comment");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)))
+        .unwrap();
+    assert!(!previewing(vcx), "sent, the box is written in again");
+
+    // Nor does a box closed and opened again keep previewing.
+    let finish = |vcx: &mut VisualTestContext, open: bool| {
+        vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(open, window, cx)));
+        vcx.run_until_parked();
+    };
+    finish(vcx, true);
+    vcx.simulate_input("Done.");
+    click(vcx, "preview-summary");
+    assert!(vcx.debug_bounds("previewed-summary").is_some());
+    finish(vcx, false);
+    finish(vcx, true);
+    assert_eq!(vcx.debug_bounds("previewed-summary"), None);
+    finish(vcx, false);
+
     // Text typed while a comment is sent stays in the box.
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text("First.", window, cx)));
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.post_comment(window, cx)))
@@ -3788,7 +3828,7 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_comment_text(typed, window, cx)));
     vcx.run_until_parked();
     let (summaries, text, _) = state(vcx);
-    assert_eq!(summaries.len(), 3, "posted");
+    assert_eq!(summaries.len(), 4, "posted");
     assert_eq!(text, typed);
 }
 
