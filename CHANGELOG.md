@@ -8,6 +8,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A pull request of over 100 files, or with a long timeline, is read in about half the time: its
+  files, checks, review threads, and timeline are read at the same time (`Client::with_more`),
+  and later pages ask for their list alone. One pushed to meanwhile is read again once.
 - `github::from_gh`, `keychain_token`, `store_token`, `delete_token`, `viewer_login`,
   `Connection::client`, `Connection::with_token`'s reader, `mcp::Server::with_github`'s maker,
   and `diff::GitHub`'s function take the host.

@@ -1348,6 +1348,8 @@ impl Connection {
             send(&connection.agent, &at, &token, &body).map_err(|why| connection.refused(&at, why))
         });
         let client = Client::new(graphql).with_host(&host);
+        let more = self.clone();
+        let client = client.with_more(Box::new(move || more.client(&host)));
         Ok(client.with_rest(Box::new(move |method, path| {
             send_rest(&rest.agent, &rest_host, &rest_token, &method, path)
                 .map_err(|why| rest.refused(&rest_host, why))
@@ -1371,6 +1373,48 @@ pub struct Client {
     rest: Option<Box<RestTransport>>,
     /// The host the transports reach.
     host: String,
+    /// Makes another client of the same host, to read with at the same time.
+    more: Option<Box<MoreClients>>,
+}
+
+/// Makes a client like the one it is given to.
+pub type MoreClients = dyn Fn() -> Result<Client, String> + Send;
+
+/// How many lists are read at the same time.
+const AT_ONCE: usize = 4;
+
+/// The later pages of a list, after the one ending at `after`.
+struct Later {
+    query: String,
+    /// The query's variables but `after`.
+    variables: Value,
+    /// A JSON pointer to the list in the answer.
+    list: &'static str,
+    after: Value,
+}
+
+/// Why a pull request was not read.
+enum Stopped {
+    /// Its head moved while it was read, so the pages are of two states.
+    Moved,
+    Failed(String),
+}
+
+impl From<String> for Stopped {
+    fn from(why: String) -> Stopped {
+        Stopped::Failed(why)
+    }
+}
+
+/// The cursor after the page `list` is, when there are more.
+fn next_page(list: &Value) -> Option<Value> {
+    let info = &list["pageInfo"];
+    (info["hasNextPage"].as_bool() == Some(true)).then(|| info["endCursor"].clone())
+}
+
+/// The nodes of the page `list` is.
+fn page_nodes(list: &Value) -> Vec<Value> {
+    list["nodes"].as_array().cloned().unwrap_or_default()
 }
 
 /// The state of a pull request.
@@ -1900,14 +1944,29 @@ fn checks_query() -> String {
     )
 }
 
-/// The overview, a page of files, and with `$threads` the first page of review threads and the
-/// viewer's pending review.
+/// A page of changed files, after cursor `$after`.
+const FILES_FIELDS: &str = "files(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path additions deletions viewerViewedState }
+      }";
+
+/// A page of review threads, after cursor `$after`.
+fn threads_list() -> String {
+    format!(
+        "reviewThreads(first: 50, after: $after) {{
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ {} }}
+      }}",
+        thread_fields()
+    )
+}
+
+/// The overview, the viewer's pending review, and the first page of each list (`$after` null).
 fn pull_query() -> String {
-    let threads = thread_fields();
+    let threads = threads_list();
     let (overview, timeline) = (timeline::OVERVIEW_FIELDS, timeline::TIMELINE_FIELDS);
     format!(
-        "query($owner: String!, $name: String!, $number: Int!, $after: String, $threads: Boolean!,
-  $timelineAfter: String) {{
+        "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
   repository(owner: $owner, name: $name) {{
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerDefaultMergeMethod
     pullRequest(number: $number) {{
@@ -1922,47 +1981,23 @@ fn pull_query() -> String {
       squashTitle: viewerMergeHeadlineText(mergeType: SQUASH)
       squashBody: viewerMergeBodyText(mergeType: SQUASH)
       additions deletions
-      files(first: 100, after: $after) {{
-        pageInfo {{ hasNextPage endCursor }}
-        nodes {{ path additions deletions viewerViewedState }}
-      }}
-      reviewThreads(first: 50) @include(if: $threads) {{
-        pageInfo {{ hasNextPage endCursor }}
-        nodes {{ {threads} }}
-      }}
-      reviews(states: [PENDING], first: 1) @include(if: $threads) {{ nodes {{ id }} }}
-      viewerLatestReview @include(if: $threads) {{ state commit {{ oid }} }}
-      ... @include(if: $threads) {{ {overview} {timeline} }}
+      {FILES_FIELDS}
+      {threads}
+      reviews(states: [PENDING], first: 1) {{ nodes {{ id }} }}
+      viewerLatestReview {{ state commit {{ oid }} }}
+      {overview} {timeline}
     }}
   }}
 }}"
     )
 }
 
-/// A later page of timeline items.
-fn timeline_query() -> String {
-    format!(
-        "query($owner: String!, $name: String!, $number: Int!, $timelineAfter: String) {{
-  repository(owner: $owner, name: $name) {{
-    pullRequest(number: $number) {{ {} }}
-  }}
-}}",
-        timeline::TIMELINE_FIELDS
-    )
-}
-
-/// A later page of review threads.
-fn threads_query() -> String {
-    let threads = thread_fields();
+/// A later page of `list`, one of the lists of [`pull_query`], with the head it was read at.
+fn later_query(list: &str) -> String {
     format!(
         "query($owner: String!, $name: String!, $number: Int!, $after: String) {{
   repository(owner: $owner, name: $name) {{
-    pullRequest(number: $number) {{
-      reviewThreads(first: 50, after: $after) {{
-        pageInfo {{ hasNextPage endCursor }}
-        nodes {{ {threads} }}
-      }}
-    }}
+    pullRequest(number: $number) {{ headRefOid {list} }}
   }}
 }}"
     )
@@ -1974,7 +2009,15 @@ impl Client {
             transport,
             rest: None,
             host: GITHUB.into(),
+            more: None,
         }
+    }
+
+    /// The client with `more` making others like it, so the lists of a pull request are read at
+    /// the same time.
+    pub fn with_more(mut self, more: Box<MoreClients>) -> Client {
+        self.more = Some(more);
+        self
     }
 
     /// The client as one of `host`'s: a repository of another host is refused.
@@ -2050,135 +2093,165 @@ impl Client {
         number: u64,
     ) -> Result<PullRequest, String> {
         self.owns(repository)?;
-        let mut after = Value::Null;
-        let mut pull: Option<PullRequest> = None;
-        let mut threads = Value::Null;
-        let mut events = Value::Null;
-        let (mut checks, mut more_checks) = (Vec::new(), None);
-        loop {
-            let data = self.graphql_skipping(
-                &pull_query(),
-                json!({
-                    "owner": repository.owner,
-                    "name": repository.name,
-                    "number": number,
-                    "after": after,
-                    "threads": pull.is_none(),
-                    "timelineAfter": null,
-                }),
-                UNREADABLE,
-            )?;
-            let node = &data["repository"]["pullRequest"];
-            if node.is_null() {
-                return Err(format!("no pull request {repository}#{number}"));
+        for _ in 0..2 {
+            match self.read_pull(repository, number) {
+                Ok(pull) => return Ok(pull),
+                Err(Stopped::Failed(why)) => return Err(why),
+                Err(Stopped::Moved) => {}
             }
-            let files = &node["files"];
-            let page = files["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(pull_file)
-                .collect::<Result<Vec<_>, _>>()?;
-            match &mut pull {
-                Some(pull) => pull.files.extend(page),
-                None => {
-                    let mut first = overview(repository, node)?;
-                    first.files = page;
-                    first.merge_methods = merge_methods(&data["repository"]);
-                    (first.checks_state, checks) = timeline::checks(node);
-                    more_checks = timeline::more_checks(node)
-                        .map(|(oid, after)| (oid.clone(), after.clone()));
-                    threads = node["reviewThreads"].clone();
-                    events = node["timelineItems"].clone();
-                    first.pending_review = node["reviews"]["nodes"][0]["id"]
-                        .as_str()
-                        .map(str::to_owned);
-                    let latest = &node["viewerLatestReview"];
-                    first.reviewed_oid = latest["commit"]["oid"]
-                        .as_str()
-                        .filter(|_| latest["state"] != "PENDING")
-                        .map(str::to_owned);
-                    pull = Some(first);
-                }
-            }
-            let info = &files["pageInfo"];
-            if info["hasNextPage"].as_bool() != Some(true) {
-                break;
-            }
-            after = info["endCursor"].clone();
         }
-        let mut pull = pull.ok_or_else(|| format!("no pull request {repository}#{number}"))?;
-        while let Some((oid, after)) = more_checks.take() {
-            let data = self.graphql_skipping(
-                &checks_query(),
-                json!({
+        Err("the pull request changed while it was read".into())
+    }
+
+    /// [`Client::pull_request`], once: the overview with the first page of each list, then the
+    /// later pages of the lists at the same time.
+    fn read_pull(&mut self, repository: &Repository, number: u64) -> Result<PullRequest, Stopped> {
+        let of_pull = json!({
+            "owner": repository.owner,
+            "name": repository.name,
+            "number": number,
+        });
+        let mut variables = of_pull.clone();
+        variables["after"] = Value::Null;
+        let data = self.graphql_skipping(&pull_query(), variables, UNREADABLE)?;
+        let node = &data["repository"]["pullRequest"];
+        if node.is_null() {
+            return Err(format!("no pull request {repository}#{number}").into());
+        }
+        let mut pull = overview(repository, node)?;
+        pull.merge_methods = merge_methods(&data["repository"]);
+        pull.pending_review = node["reviews"]["nodes"][0]["id"]
+            .as_str()
+            .map(str::to_owned);
+        let latest = &node["viewerLatestReview"];
+        pull.reviewed_oid = latest["commit"]["oid"]
+            .as_str()
+            .filter(|_| latest["state"] != "PENDING")
+            .map(str::to_owned);
+
+        let later = |list: &Value, at, fields: &str| {
+            next_page(list).map(|after| Later {
+                query: later_query(fields),
+                variables: of_pull.clone(),
+                list: at,
+                after,
+            })
+        };
+        let lists = [
+            later(
+                &node["files"],
+                "/repository/pullRequest/files",
+                FILES_FIELDS,
+            ),
+            timeline::more_checks(node).map(|(oid, after)| Later {
+                query: checks_query(),
+                variables: json!({
                     "owner": repository.owner,
                     "name": repository.name,
                     "oid": oid,
-                    "after": after,
                 }),
-                UNREADABLE,
-            )?;
-            let contexts = &data["repository"]["object"]["statusCheckRollup"]["contexts"];
-            checks.extend(contexts["nodes"].as_array().into_iter().flatten().cloned());
-            let info = &contexts["pageInfo"];
-            if info["hasNextPage"].as_bool() == Some(true) {
-                more_checks = Some((oid, info["endCursor"].clone()));
-            }
-        }
+                list: "/repository/object/statusCheckRollup/contexts",
+                after: after.clone(),
+            }),
+            later(
+                &node["reviewThreads"],
+                "/repository/pullRequest/reviewThreads",
+                &threads_list(),
+            ),
+            later(
+                &node["timelineItems"],
+                "/repository/pullRequest/timelineItems",
+                timeline::TIMELINE_FIELDS,
+            ),
+        ];
+        let [more_files, more_checks, more_threads, more_events] =
+            self.later_pages(lists, &pull.head_oid)?;
+
+        pull.files = (page_nodes(&node["files"]).iter())
+            .chain(&more_files)
+            .map(pull_file)
+            .collect::<Result<_, _>>()?;
+        let (state, mut checks) = timeline::checks(node);
+        pull.checks_state = state;
+        checks.extend(more_checks);
         pull.checks = timeline::latest_checks(&checks);
-        loop {
-            for node in threads["nodes"].as_array().into_iter().flatten() {
-                let mut thread = review_thread(node)?;
-                let mut info = node["comments"]["pageInfo"].clone();
-                while info["hasNextPage"].as_bool() == Some(true) {
-                    let data = self.graphql(
-                        &thread_comments_query(),
-                        json!({ "id": thread.id, "after": info["endCursor"] }),
-                    )?;
-                    let comments = &data["node"]["comments"];
-                    for comment in comments["nodes"].as_array().into_iter().flatten() {
-                        thread.comments.push(review_comment(comment)?);
-                    }
-                    info = comments["pageInfo"].clone();
+        let mut events = page_nodes(&node["timelineItems"]);
+        events.extend(more_events);
+        pull.timeline = timeline::items(&json!({ "nodes": events }))?;
+
+        let mut threads = page_nodes(&node["reviewThreads"]);
+        threads.extend(more_threads);
+        for node in &threads {
+            let mut thread = review_thread(node)?;
+            let comments = next_page(&node["comments"]).map(|after| Later {
+                query: thread_comments_query(),
+                variables: json!({ "id": thread.id }),
+                list: "/node/comments",
+                after,
+            });
+            if let Some(comments) = comments {
+                for comment in self.pages(&comments, &pull.head_oid)? {
+                    thread.comments.push(review_comment(&comment)?);
                 }
-                pull.threads.push(thread);
             }
-            let info = &threads["pageInfo"];
-            if info["hasNextPage"].as_bool() != Some(true) {
-                break;
-            }
-            let data = self.graphql_skipping(
-                &threads_query(),
-                json!({
-                    "owner": repository.owner,
-                    "name": repository.name,
-                    "number": number,
-                    "after": info["endCursor"],
-                }),
-                UNREADABLE,
-            )?;
-            threads = data["repository"]["pullRequest"]["reviewThreads"].clone();
-        }
-        loop {
-            pull.timeline.extend(timeline::items(&events)?);
-            let info = &events["pageInfo"];
-            if info["hasNextPage"].as_bool() != Some(true) {
-                break;
-            }
-            let data = self.graphql_skipping(
-                &timeline_query(),
-                json!({
-                    "owner": repository.owner,
-                    "name": repository.name,
-                    "number": number,
-                    "timelineAfter": info["endCursor"],
-                }),
-                UNREADABLE,
-            )?;
-            events = data["repository"]["pullRequest"]["timelineItems"].clone();
+            pull.threads.push(thread);
         }
         Ok(pull)
+    }
+
+    /// The nodes of the later pages of each of `lists` (none for `None`), read at the same time
+    /// when the client can make others, else in turn. The first list's error is the one given.
+    fn later_pages(
+        &mut self,
+        lists: [Option<Later>; AT_ONCE],
+        head: &str,
+    ) -> Result<[Vec<Value>; AT_ONCE], Stopped> {
+        let mut read: [Vec<Value>; AT_ONCE] = Default::default();
+        let mut wanted = (lists.iter().enumerate()).filter_map(|(i, l)| Some((i, l.as_ref()?)));
+        let Some((own, first)) = wanted.next() else {
+            return Ok(read);
+        };
+        let Some(more) = &self.more else {
+            read[own] = self.pages(first, head)?;
+            for (i, list) in wanted {
+                read[i] = self.pages(list, head)?;
+            }
+            return Ok(read);
+        };
+        let others = wanted
+            .map(|(i, list)| Ok((i, list, more()?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        std::thread::scope(|scope| {
+            let others: Vec<_> = (others.into_iter())
+                .map(|(i, list, mut client)| (i, scope.spawn(move || client.pages(list, head))))
+                .collect();
+            read[own] = self.pages(first, head)?;
+            for (i, reading) in others {
+                read[i] = (reading.join())
+                    .map_err(|_| "reading the pull request failed".to_owned())??;
+            }
+            Ok(read)
+        })
+    }
+
+    /// The nodes of every page of `later`, each needing the cursor the last one ended at. A page
+    /// read at another head than `head` stops it.
+    fn pages(&mut self, later: &Later, head: &str) -> Result<Vec<Value>, Stopped> {
+        let mut nodes = Vec::new();
+        let mut after = Some(later.after.clone());
+        while let Some(cursor) = after {
+            let mut variables = later.variables.clone();
+            variables["after"] = cursor;
+            let data = self.graphql_skipping(&later.query, variables, UNREADABLE)?;
+            let now = &data["repository"]["pullRequest"]["headRefOid"];
+            if now.as_str().is_some_and(|now| now != head) {
+                return Err(Stopped::Moved);
+            }
+            let list = data.pointer(later.list).unwrap_or(&Value::Null);
+            nodes.extend(page_nodes(list));
+            after = next_page(list);
+        }
+        Ok(nodes)
     }
 
     /// The open pull requests of `repository` that ask for the viewer's review, and the
@@ -3840,10 +3913,14 @@ mod tests {
         assert_eq!(deletable_head(&repository(), &fork), None);
         let sent = sent.lock().unwrap();
         assert_eq!(sent[0]["variables"]["after"], Value::Null);
-        assert_eq!(sent[0]["variables"]["threads"], true);
         assert_eq!(sent[1]["variables"]["after"], "c1");
         assert_eq!(sent[1]["variables"]["number"], 12);
-        assert_eq!(sent[1]["variables"]["threads"], false);
+        let query = sent[1]["query"].as_str().unwrap();
+        assert!(query.contains("files(first: 100, after: $after)"));
+        assert!(
+            !query.contains("title") && !query.contains("reviewThreads"),
+            "a later page asks for its list alone: {query}"
+        );
         assert!(
             sent[2]["query"]
                 .as_str()
@@ -3851,6 +3928,82 @@ mod tests {
                 .contains("reviewThreads(first: 50, after: $after)")
         );
         assert_eq!(sent[2]["variables"]["after"], "t1");
+    }
+
+    /// What GitHub answers for a pull request whose files and timeline have three pages, by the
+    /// query's variables, at head `head`.
+    fn paged(body: &Value, head: &str) -> Value {
+        let query = body["query"].as_str().unwrap();
+        let page = match body["variables"]["after"].as_str() {
+            None => 1,
+            Some(after) => after.parse::<u64>().unwrap() + 1,
+        };
+        let info =
+            json!({"hasNextPage": page < 3, "endCursor": (page < 3).then(|| page.to_string())});
+        let mut node = json!({
+            "id": "PR_12", "number": 12, "title": "Fix", "body": "", "url": "u",
+            "state": "OPEN", "isDraft": false, "author": null,
+            "baseRefName": "main", "headRefName": "fix", "baseRefOid": "b0", "headRefOid": head,
+            "additions": 1, "deletions": 1,
+        });
+        if query.contains("files(") {
+            node["files"] =
+                json!({"pageInfo": info, "nodes": [file(&format!("{page}.rs"), "VIEWED")]});
+        }
+        if query.contains("timelineItems(") {
+            node["timelineItems"] = json!({"pageInfo": info, "nodes": [{
+                "__typename": "ClosedEvent", "createdAt": format!("2026-12-0{page}T00:00:00Z"),
+                "actor": {"login": "ann"}}]});
+        }
+        json!({"data": {"repository": {"pullRequest": node}}})
+    }
+
+    #[test]
+    fn the_lists_of_a_pull_request_are_read_at_the_same_time() {
+        // Each list's second page waits for the other's, so reading them in turn never ends it.
+        let both = Arc::new(std::sync::Barrier::new(2));
+        fn client(both: Arc<std::sync::Barrier>) -> Client {
+            let wait = both.clone();
+            Client::new(Box::new(move |body| {
+                if body["variables"]["after"] == "1" {
+                    wait.wait();
+                }
+                Ok(paged(&body, "h0"))
+            }))
+            .with_more(Box::new(move || Ok(client(both.clone()))))
+        }
+        let pull = client(both).pull_request(&repository(), 12).unwrap();
+        let files: Vec<&str> = pull.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["1.rs", "2.rs", "3.rs"]);
+        let at: Vec<&str> = pull.timeline.iter().map(|i| &i.at[..10]).collect();
+        assert_eq!(at, ["2026-12-01", "2026-12-02", "2026-12-03"]);
+    }
+
+    #[test]
+    fn a_pull_request_pushed_to_while_read_is_read_again_once() {
+        let read = |moves: usize| {
+            let (mut reads, mut asked) = (0, 0);
+            let sent = Arc::new(Mutex::new(0));
+            let count = sent.clone();
+            let mut client = Client::new(Box::new(move |body| {
+                asked += 1;
+                *count.lock().unwrap() = asked;
+                let first = body["variables"]["after"].is_null();
+                reads += usize::from(first);
+                // The later pages of the first `moves` reads are of another head.
+                let moved = !first && reads <= moves;
+                Ok(paged(&body, if moved { "h1" } else { "h0" }))
+            }));
+            let pull = client.pull_request(&repository(), 12);
+            let asked = *sent.lock().unwrap();
+            (pull.map(|p| p.files.len()), asked)
+        };
+        assert_eq!(read(0), (Ok(3), 5));
+        assert_eq!(read(1), (Ok(3), 7), "its first later page, then all again");
+        assert_eq!(
+            read(2),
+            (Err("the pull request changed while it was read".into()), 4)
+        );
     }
 
     #[test]
@@ -4584,7 +4737,7 @@ mod tests {
             "pending reviews and unknown events are skipped"
         );
         let sent = sent.lock().unwrap();
-        assert_eq!(sent[1]["variables"]["timelineAfter"], "e1");
+        assert_eq!(sent[1]["variables"]["after"], "e1");
         assert!(sent[1]["query"].as_str().unwrap().contains("timelineItems"));
         // Events serialize with their kind beside their time and actor.
         assert_eq!(

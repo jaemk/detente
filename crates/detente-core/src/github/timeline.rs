@@ -203,9 +203,9 @@ pub(super) const CHECK_FIELDS: &str = "__typename
             checkSuite { workflowRun { databaseId event workflow { name } } } }
           ... on StatusContext { context state targetUrl }";
 
-/// A page of timeline items, after cursor `$timelineAfter`.
+/// A page of timeline items, after cursor `$after`.
 pub(super) const TIMELINE_FIELDS: &str = "
-      timelineItems(first: 100, after: $timelineAfter, itemTypes: [PULL_REQUEST_COMMIT,
+      timelineItems(first: 100, after: $after, itemTypes: [PULL_REQUEST_COMMIT,
         HEAD_REF_FORCE_PUSHED_EVENT, PULL_REQUEST_REVIEW, ISSUE_COMMENT, REVIEW_REQUESTED_EVENT,
         REVIEW_REQUEST_REMOVED_EVENT, LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT,
         REOPENED_EVENT, MERGED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
