@@ -249,6 +249,24 @@ actions!(
         ExtendUp,
         /// Open the box for a new comment on a pull request's selected lines (REVIEW-6).
         NewComment,
+        /// Open the box submitting or discarding the pull request review (REVIEW-6).
+        FinishReview,
+        /// Reply to the pull request thread at a diff's cursor (REVIEW-5).
+        ReplyToThread,
+        /// Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5).
+        ResolveThread,
+        /// Suggest other text for the lines the new comment box is on (REVIEW-6).
+        SuggestChange,
+        /// Show a pull request's conversation in the side panel (REVIEW-5).
+        ShowConversation,
+        /// Show a pull request's threads in the side panel (REVIEW-5).
+        ShowThreads,
+        /// Check out the shown pull request's branch (REVIEW-8).
+        CheckOutPull,
+        /// Show the buttons that merge or close the shown pull request (REVIEW-2).
+        MergePull,
+        /// Dismiss the agent's open question without answering (AGENT-4).
+        DismissQuestion,
         /// Clear a diff's selection.
         ClearSelection,
         /// Copy a diff's selected rows, or the cursor's row, to the clipboard.
@@ -438,6 +456,10 @@ pub struct CopyText {
 /// Key context of the diff view.
 pub const DIFF_CONTEXT: &str = "Diff";
 
+/// Key context a diff view has beside [`DIFF_CONTEXT`] while no box in it has the focus, so
+/// that keys bound in it, such as single letters, are never taken from typing.
+pub const DIFF_ROWS_CONTEXT: &str = "DiffRows";
+
 /// Key context of a workspace window.
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 
@@ -619,6 +641,13 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-down", ExtendDown, d),
         KeyBinding::new("shift-up", ExtendUp, d),
         KeyBinding::new("alt-c", NewComment, d),
+        KeyBinding::new(
+            secondary("cmd-shift-enter", "ctrl-shift-enter"),
+            FinishReview,
+            d,
+        ),
+        KeyBinding::new("r", ReplyToThread, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("shift-r", ResolveThread, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("escape", ClearSelection, d),
         KeyBinding::new(secondary("cmd-c", "ctrl-c"), CopyRows, d),
         KeyBinding::new(secondary("cmd-f", "ctrl-f"), FindInDiff, d),
@@ -1021,6 +1050,15 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Mark File Viewed", ToggleViewed),
                 MenuItem::action("Mark File Viewed and Go to Next", MarkViewedAndNext),
                 MenuItem::action("Comment on Lines", NewComment),
+                MenuItem::action("Suggest a Change", SuggestChange),
+                MenuItem::action("Reply to Thread", ReplyToThread),
+                MenuItem::action("Resolve or Unresolve Thread", ResolveThread),
+                MenuItem::action("Finish Review...", FinishReview),
+                MenuItem::separator(),
+                MenuItem::action("Show Conversation", ShowConversation),
+                MenuItem::action("Show Threads", ShowThreads),
+                MenuItem::action("Check Out Pull Request", CheckOutPull),
+                MenuItem::action("Merge or Close Pull Request...", MergePull),
                 MenuItem::separator(),
                 MenuItem::action("Show Changes", ShowChanges),
                 MenuItem::action("Changes Since Reviewed", ChangesSinceReviewed),
@@ -1034,6 +1072,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Accept Finding", AcceptFinding),
                 MenuItem::action("Dismiss Finding", DismissFinding),
                 MenuItem::action("Message the Agent", MessageAgent),
+                MenuItem::action("Dismiss Question", DismissQuestion),
             ],
         ),
         menu(

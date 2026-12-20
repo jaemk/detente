@@ -3774,12 +3774,16 @@ impl Render for DiffView {
             Some(opening) => opening,
             None => diff.into_any_element(),
         };
-        // Vim's keys only while no box in the view is being typed in (WORKSP-12).
-        let vim = crate::settings::settings(cx).vim && self.focus.is_focused(window);
-        let context = match vim {
-            true => format!("{} {}", crate::DIFF_CONTEXT, crate::vim::DIFF_CONTEXT),
-            false => crate::DIFF_CONTEXT.to_owned(),
-        };
+        // Single letters, vim's among them, only while no box in the view is being typed in
+        // (WORKSP-12).
+        let rows = self.focus.is_focused(window);
+        let mut context = crate::DIFF_CONTEXT.to_owned();
+        if rows {
+            context = format!("{context} {}", crate::DIFF_ROWS_CONTEXT);
+        }
+        if rows && crate::settings::settings(cx).vim {
+            context = format!("{context} {}", crate::vim::DIFF_CONTEXT);
+        }
         v_flex()
             .key_context(context.as_str())
             .track_focus(&self.focus)
@@ -3815,11 +3819,41 @@ impl Render for DiffView {
                 d.on_action(cx.listener(|this, _: &crate::NextComment, window, cx| {
                     this.step_comment(1, window, cx)
                 }))
-                .on_action(cx.listener(
-                    |this, _: &crate::PreviousComment, window, cx| {
-                        this.step_comment(-1, window, cx)
-                    },
-                ))
+                .on_action(cx.listener(|this, _: &crate::PreviousComment, window, cx| {
+                    this.step_comment(-1, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &crate::FinishReview, window, cx| {
+                    this.open_finish(true, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &crate::ReplyToThread, window, cx| {
+                    let result = this.reply_at_cursor(window, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(|this, _: &crate::ResolveThread, _, cx| {
+                    let result = this.resolve_at_cursor(cx);
+                    this.report(result, cx);
+                }))
+                .on_action(
+                    cx.listener(|this, _: &crate::ShowConversation, window, cx| {
+                        this.show_conversation(true, window, cx)
+                    }),
+                )
+                .on_action(cx.listener(|this, _: &crate::ShowThreads, window, cx| {
+                    this.show_threads(true, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &crate::CheckOutPull, _, cx| {
+                    let result = this.check_out_pull(cx);
+                    this.report(result, cx);
+                }))
+                .on_action(
+                    cx.listener(|this, _: &crate::MergePull, _, cx| this.show_actions(true, cx)),
+                )
+            })
+            .when(self.pull.is_some() && self.drafting.is_some(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::SuggestChange, window, cx| {
+                    let result = this.suggest(window, cx);
+                    this.report(result, cx);
+                }))
             })
             .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(1, window, cx)))
             .on_action(

@@ -122,11 +122,19 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-down` | `ExtendDown` | Move a diff's cursor down a line, selecting the lines it passes. |
 | `shift-up` | `ExtendUp` | Move a diff's cursor up a line, selecting the lines it passes. |
 | `alt-c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
+| `secondary-shift-enter` | `FinishReview` | Open the box submitting or discarding the pull request review (REVIEW-6). |
 | `escape` | `ClearSelection` | Clear a diff's selection. |
 | `secondary-c` | `CopyRows` | Copy a diff's selected rows, or the cursor's row, to the clipboard. |
 | `secondary-f` | `FindInDiff` | Find text in the shown file of a diff, filling each match (WORKSP-8). |
 | `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
 | `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
+
+## `DiffRows`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `r` | `ReplyToThread` | Reply to the pull request thread at a diff's cursor (REVIEW-5). |
+| `shift-r` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5). |
 
 ## `DiffFind`
 

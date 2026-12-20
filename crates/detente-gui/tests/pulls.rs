@@ -465,6 +465,63 @@ fn unresolved_comments_are_stepped_through_across_files(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn threads_are_replied_to_and_resolved_by_key(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(|| {
+            Ok(Client::new(Box::new(|_| Ok(json!({"data": {}})))))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![thread("a.rs", Side::Right, Some(1), "a")];
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(0, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let press = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let resolved = d.pull.as_ref().unwrap().threads[0].resolved;
+            (resolved, d.pr.replying, d.reply_text(cx))
+        })
+    };
+
+    assert_eq!(press(vcx, "shift-r"), (true, None, String::new()));
+    assert_eq!(press(vcx, "shift-r"), (false, None, String::new()));
+    press(vcx, "shift-r");
+    // A resolved thread is shown in full to be replied to, and the box takes the letters.
+    assert_eq!(press(vcx, "r"), (true, Some(0), String::new()));
+    assert!(!vcx.update(|_, cx| diff.read(cx).collapsed(0)));
+    assert_eq!(press(vcx, "r shift-r"), (true, Some(0), "rR".into()));
+
+    // Off the thread's line there is none to act on, and it says so.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_reply(None, window, cx)))
+        .unwrap();
+    press(vcx, "up");
+    assert_eq!(press(vcx, "r"), (true, None, String::new()));
+    let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    assert_eq!(error.as_deref(), Some("no thread at the cursor"));
+
+    press(vcx, &format!("{}-shift-enter", detente_gui::SECONDARY));
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.finishing));
+}
+
+#[gpui::test]
 fn files_are_marked_viewed_here_and_on_github(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub refuses changes to b.rs.

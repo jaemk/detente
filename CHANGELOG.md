@@ -21,6 +21,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Actions, in the command palette and menus, for finishing a review (`secondary-shift-enter`), replying to and resolving the thread at the cursor (`r` and `shift-r`, while no box has the focus), suggesting a change, showing the conversation or threads, checking out, merging or closing, and dismissing a question: `FinishReview`, `ReplyToThread`, `ResolveThread`, `SuggestChange`, `ShowConversation`, `ShowThreads`, `CheckOutPull`, `MergePull`, and `DismissQuestion`. Keys bound in `DiffRows` apply in a diff only while no box in it has the focus. `DiffView::reply_at_cursor` and `DiffView::resolve_at_cursor` are new.
 - `detente diff` takes `A..B` and `A...B`; `detente conflicts` without files lists the repository's unmerged text files; `detente resolve --keep ours|theirs` keeps a side of files that are not text merges; `detente auth status` says who GitHub knows the token as, and exits 1 when GitHub refuses it (`--offline` does not ask). `github::viewer_login` asks, returning `github::Unconfirmed` when it has no login.
 - A code view draws image files (png, jpg, gif, webp, bmp, tiff, ico) with their size in pixels and bytes, and Show Image draws an SVG file. `open` takes them too. `Repo::read_bytes` reads a file as it is.
 - Hovering a line in the blame column names its commit's hash and subject, and Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit of the cursor's line. `history::Blamed` gives that commit and path in `previous`.

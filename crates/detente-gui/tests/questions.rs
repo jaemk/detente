@@ -548,6 +548,20 @@ fn questions_are_answered_with_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_question_is_dismissed_by_its_action(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let options = || vec![choice("a", None), choice("b", None)];
+    run(cx, ask(options(), false, false)).unwrap();
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+
+    vcx.dispatch_action(detente_gui::DismissQuestion);
+    vcx.run_until_parked();
+    assert_eq!(answer(vcx, 1), Ok(Answer::Dismissed));
+}
+
+#[gpui::test]
 fn a_question_cancelled_while_typing_its_answer_leaves_the_keys_working(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let options = || vec![choice("a", None), choice("b", None)];
