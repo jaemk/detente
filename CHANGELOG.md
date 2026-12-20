@@ -21,6 +21,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Findings sent to the agent to fix are marked sent and unticked (`FindingState.sent`). Findings can be removed, one or all dismissed, and agents have `remove_findings` (`Command::RemoveFindings`). `Workspace::remove_findings` is new.
 - A tour's step number opens the list of its steps with what was made of each, and every step has End tour.
 - Messages the agent has not read are listed in the side panel, with Edit and Remove, and `<` and `>` step between several open questions or pending patches. `Workspace::remove_message`, `Workspace::edit_message`, `Workspace::step_question`, `Workspace::shown_proposal`, `Workspace::step_proposal`, and `diff::DiffView::forget_agent_note` are new.
 - `detente wait message [--window W]` ends once messages the user sent wait, leaving them for `get_messages`, and the MCP server's instructions and the skill tell agents to run it in the background. The app command `count_messages` (`Command::CountMessages`, `Outcome::MessageCount`) counts them.

@@ -273,6 +273,8 @@ pub struct Workspace {
     pub(crate) next_finding: u64,
     /// The finding the user selected, whose detail the panel shows.
     pub selected_finding: Option<u64>,
+    /// The removal of findings the panel is asking to have confirmed.
+    pub(crate) removing_findings: Option<crate::findings::Removing>,
     /// The comment box of the finding selected, made with the first findings.
     pub finding_comment: Option<Entity<gpui::component::input::TextareaState>>,
     /// The agent session the window belongs to (AGENT-1), once one sent it a command.
@@ -420,6 +422,7 @@ impl Workspace {
             findings: Vec::new(),
             next_finding: 1,
             selected_finding: None,
+            removing_findings: None,
             finding_comment: None,
             session: None,
             activity: Vec::new(),

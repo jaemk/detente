@@ -164,7 +164,11 @@ comment) (`crates/detente-gui/tests/findings.rs`, `crates/detente-core/src/mcp.r
 shift-F10 select the next and previous finding in the list's order, and secondary-alt-a and
 secondary-alt-d accept and dismiss the selected one (again, reopen it). "Ask the agent to fix N"
 queues a message (AGENT-9) naming the chosen findings, most severe first, each with its id,
-place, title, and note (`Workspace::ask_to_fix`). `tour_findings` (the command and the MCP tool, and the panel's "Tour the
+place, title, and note (`Workspace::ask_to_fix`). Those named are unticked and marked sent
+(`sent` in `list_findings`), which All leaves alone, until the user triages one or edits its
+note. A selected finding has Remove, and the list has Remove all dismissed, each confirmed
+first; `remove_findings` (the command and the MCP tool) does the same, all of the ids or none,
+and a tour of a removed finding goes on. `tour_findings` (the command and the MCP tool, and the panel's "Tour the
 open findings" button) starts a tour with a step per open finding, most severe first: agreeing
 with a step accepts its finding, dismissing it dismisses the finding, and the comment written
 on the step becomes the finding's comment (`crates/detente-gui/src/tours.rs`). With a pull
