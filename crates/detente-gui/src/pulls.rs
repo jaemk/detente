@@ -278,6 +278,23 @@ impl PullList {
         }
     }
 
+    /// Keeps the listed and found pull requests and issues for `#` to complete.
+    fn offer_listed(&self, cx: &mut App) {
+        let Some(repository) = &self.repository else {
+            return;
+        };
+        let lists = [
+            &self.lists.review_requested,
+            &self.lists.mine,
+            &self.lists.recent,
+        ];
+        let pulls = (lists.into_iter().flatten()).map(|p| (p.number, p.title.as_str()));
+        let found = (self.search.iter())
+            .flat_map(|search| &search.items)
+            .map(|item| (item.number, item.title.as_str()));
+        crate::complete::listed(repository, pulls.chain(found), cx);
+    }
+
     /// The list's focus handle.
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
@@ -469,6 +486,10 @@ impl Workspace {
                     });
                 match read {
                     Ok((requests, total)) => {
+                        for (repository, item) in &requests {
+                            let item = (item.number, item.title.as_str());
+                            crate::complete::listed(repository, [item], cx);
+                        }
                         list.for_you.requests = requests;
                         list.for_you.total = total;
                         list.for_you.error = None;
@@ -533,6 +554,7 @@ impl Workspace {
                         list.repository = Some(repository);
                         list.error = None;
                         list.take(PullLists { recent, ..lists });
+                        list.offer_listed(cx);
                         // Those still being read ahead go on; the next read takes up the rest.
                         if list.ahead.as_ref().is_none_or(Task::is_ready) {
                             this.read_ahead(cx);
@@ -548,6 +570,7 @@ impl Workspace {
                         match read {
                             Ok(lists) => {
                                 list.take(PullLists { recent, ..lists });
+                                list.offer_listed(cx);
                                 this.read_ahead(cx);
                             }
                             Err(error) => {
@@ -856,6 +879,7 @@ impl Workspace {
                         }
                         Err(error) => search.error = Some(error),
                     }
+                    list.offer_listed(cx);
                 }
                 cx.notify();
             });
@@ -914,6 +938,9 @@ impl Workspace {
                         }
                         Err(error) => search.error = Some(error),
                     }
+                }
+                if let Some(list) = &this.pull_list {
+                    list.offer_listed(cx);
                 }
                 cx.notify();
             });

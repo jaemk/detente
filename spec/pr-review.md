@@ -297,7 +297,13 @@ comment; an edit not saved is kept for the issue while the window is open
 While reading code, a side panel lists the top-level comments and reviews, newest first, and
 can be collapsed. Selecting a review thread there jumps to its line. Every Markdown box for
 GitHub (comments, replies, edits, the review summary, and descriptions) has Write and Preview,
-the preview drawn as comments are; a box emptied or closed is in Write again.
+the preview drawn as comments are; a box emptied or closed is in Write again. In Write, a
+word starting `@` or `#` at the start or after a space, with something typed after it, lists up
+to 8 completions under the box: for `@`, the people of the pull request or issue (author,
+reviewers, assignees, commenters) and then the users GitHub offers to assign, read once per
+repository; for `#`, the pull requests and issues listed or shown, by number or title. Up,
+down, enter, tab, and escape act on the list only while it shows, and a click takes a row
+(`crates/detente-gui/src/complete.rs`, `crates/detente-gui/tests/pulls.rs`).
 
 Built: the panel lists the review threads (where, the first author and comment line, its state:
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the

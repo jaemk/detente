@@ -216,6 +216,7 @@ impl DiffView {
         if pull.updated_at.is_some() {
             self.pr.updated_seen = pull.updated_at.clone();
         }
+        crate::complete::shown_pull(&pull, cx);
         if self.pull.as_ref().map(|p| &p.head_oid) != Some(&pull.head_oid) {
             self.pr.committed.clear();
         }

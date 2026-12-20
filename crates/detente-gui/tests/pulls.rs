@@ -3833,6 +3833,117 @@ fn the_conversation_shows_the_timeline_and_takes_comments(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn comment_boxes_complete_names_and_numbers(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                Ok(
+                    json!({"data": {"repository": {"assignableUsers": {"nodes": [
+                    {"id": "U_1", "login": "anders"},
+                    {"id": "U_2", "login": "ann"}]}}}}),
+                )
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.timeline = vec![TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("ann-lee".into()),
+        event: Event::Comment {
+            id: "IC_1".into(),
+            body: "Why?".into(),
+            url: "u".into(),
+            can_edit: false,
+            can_delete: false,
+            reactions: Vec::new(),
+        },
+    }];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        vcx.run_until_parked();
+        let bounds = vcx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let type_in = |vcx: &mut VisualTestContext, text: &str| {
+        vcx.simulate_input(text);
+        vcx.run_until_parked();
+    };
+    let press = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+    };
+    let text = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).comment_text(cx));
+    let listed = |vcx: &mut VisualTestContext| {
+        let rows = [
+            "complete-comment-0",
+            "complete-comment-1",
+            "complete-comment-2",
+        ];
+        rows.into_iter()
+            .filter(|row| vcx.debug_bounds(row).is_some())
+            .count()
+    };
+
+    click(vcx, "write-comment");
+    type_in(vcx, "Hi @an");
+    // The one who commented, then the two GitHub offers.
+    assert_eq!(listed(vcx), 3);
+    press(vcx, "down enter");
+    assert_eq!(text(vcx), "Hi @anders ");
+    assert_eq!(listed(vcx), 0);
+
+    type_in(vcx, "#1");
+    assert_eq!(listed(vcx), 1, "the pull request itself");
+    press(vcx, "tab");
+    assert_eq!(text(vcx), "Hi @anders #12 ");
+
+    // Escape closes the list, and the keys are the box's again.
+    type_in(vcx, "@an");
+    press(vcx, "escape");
+    assert_eq!(listed(vcx), 0);
+    press(vcx, "enter");
+    assert_eq!(text(vcx), "Hi @anders #12 @an\n");
+
+    type_in(vcx, "@an");
+    press(vcx, "up enter");
+    assert_eq!(text(vcx), "Hi @anders #12 @an\n@ann ");
+    type_in(vcx, "@an");
+    click(vcx, "complete-comment-0");
+    assert_eq!(text(vcx), "Hi @anders #12 @an\n@ann @ann-lee ");
+    type_in(vcx, "x");
+    assert_eq!(text(vcx), "Hi @anders #12 @an\n@ann @ann-lee x");
+
+    let asked = sent.lock().unwrap();
+    let users = |body: &&Value| body["query"].as_str().unwrap().contains("assignableUsers");
+    assert_eq!(asked.iter().filter(users).count(), 1, "read once");
+}
+
+#[gpui::test]
 fn diffs_are_limited_to_commits_or_the_changes_since_a_review(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

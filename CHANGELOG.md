@@ -27,6 +27,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Markdown boxes complete `@name` and `#number` as you type them.
 - Every Markdown box for GitHub has a Write and a Preview side.
 - Review > New Issue..., or the plus on the list's Issues tab, opens an issue with a title, description, labels, and the repository's Markdown templates (`Workspace::start_new_issue`, `new_issue::NewIssueForm`, `Client::issue_target`, `Client::create_issue`).
 - Comment on file, in the diff's header, adds a review comment on a whole file, images among them. Threads GitHub has on a file show above its lines (`github::ReviewThread::file`, `DiffView::open_file_draft`).
