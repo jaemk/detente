@@ -119,6 +119,9 @@ impl ConflictView {
             }
         }
         self.forget_undo(|file| changed.contains(&file));
+        if !changed.is_empty() {
+            self.changes.clear();
+        }
         for i in &changed {
             self.staged.remove(i);
             self.written.remove(i);
@@ -177,6 +180,7 @@ impl ConflictView {
     fn remove_file(&mut self, i: usize) {
         let shift = |j: usize| if j > i { j - 1 } else { j };
         self.session.files.remove(i);
+        self.changes.clear();
         self.forget_undo(|file| file == i);
         for (c, _) in self.undo.iter_mut().flatten() {
             c.file = shift(c.file);
