@@ -2989,8 +2989,10 @@ impl CodeView {
             }
         }
         let at = Position::new(to.line as u32, to.column as u32);
-        self.editor
-            .update(cx, |state, cx| state.set_cursor_position(at, window, cx));
+        self.editor.update(cx, |state, cx| {
+            state.unfold_at(at, cx);
+            state.set_cursor_position(at, window, cx);
+        });
         // The editor scrolls only as far as the cursor, so the target would sit on the bottom
         // edge: passing through a line below it over the next two frames keeps the lines after
         // it in view (the editor's scroll uses the last frame's layout).

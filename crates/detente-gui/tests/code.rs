@@ -1638,6 +1638,57 @@ fn vim_search_matches_are_filled_until_noh(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vim_folds_close_and_open(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let source = "fn a() {\n    if true {\n        one();\n    }\n}\n\nfn b() {\n    two();\n}\n";
+    std::fs::write(dir.path().join("main.rs"), source).unwrap();
+    let (view, cx) = open(cx, repo, None, at("main.rs", 0, 0));
+    vim(cx);
+    cx.run_until_parked();
+    let folded = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |v, cx| {
+            let editor = v.editor.read(cx);
+            // Rows shown: the text's ten less what the folds hide.
+            10 - editor.display_map().display_row_count()
+        })
+    };
+    let run = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    run("j j", cx);
+    assert_eq!(cursor(&view, cx), (2, 0));
+    // The innermost fold, the cursor on its first line.
+    run("z c", cx);
+    assert_eq!((cursor(&view, cx), folded(cx)), ((1, 4), 1));
+    run("z o", cx);
+    assert_eq!(folded(cx), 0);
+    run("z a", cx);
+    assert_eq!(folded(cx), 1);
+    run("z a", cx);
+    assert_eq!(folded(cx), 0);
+    run("z shift-m", cx);
+    assert_eq!(cursor(&view, cx), (0, 0), "on the outermost");
+    assert_eq!(folded(cx), 4);
+    run("z shift-r", cx);
+    assert_eq!(folded(cx), 0);
+
+    // A search landing in a fold opens it.
+    run("z shift-m", cx);
+    cx.simulate_keystrokes("/");
+    cx.simulate_input("one");
+    run("enter", cx);
+    assert_eq!(cursor(&view, cx), (2, 8));
+    assert_eq!(folded(cx), 1, "the other stays closed");
+    // Closing from inside leaves the cursor on the first line.
+    run("g g j j j j j j z o j", cx);
+    assert_eq!((cursor(&view, cx).0, folded(cx)), (7, 0));
+    run("z c", cx);
+    assert_eq!((cursor(&view, cx), folded(cx)), ((6, 0), 1));
+}
+
+#[gpui::test]
 fn vim_searches_take_regular_expressions(cx: &mut TestAppContext) {
     let (dir, repo) = repo();
     let source = "fn main() {\n    helper(1);\n    help(22);\n}\n";

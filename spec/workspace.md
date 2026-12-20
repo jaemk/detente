@@ -616,6 +616,9 @@ or the count), `ctrl-e ctrl-y` (scroll a line, or the count, moving the cursor o
 view), `zt zz zb` (scroll the cursor's line to the view's top, middle, or bottom), `gv` (the last
 visual selection), and counts (`3w`, `12G`). Searches, marks, and `H M L` are motions an operator
 covers to (`d/x`, `` y`a ``, `d'a` and `dL` by whole lines; `vim::span_range`); `i` and `a` enter insert mode in a work tree file, and escape returns.
+`zc zo za` close, open, and toggle the innermost fold around the cursor, leaving the cursor on
+the line left showing, and `zM zR` close and open every fold; a motion, search, or jump landing
+in a closed fold opens it. The result editor has no folds.
 `gd` goes to the definition and `K` shows the hover (NAVIGA-7); `gg`, `G`, `{ }`, and `%` are jumps, which `ctrl-o` goes back to and
 `ctrl-i` forward again, in the view's back and forward lists (NAVIGA-3). The actions are in the `vim` namespace (`vim::NextWord`), bound
 in the `VimNormal` context.

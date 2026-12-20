@@ -23,6 +23,8 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `ctrl-e ctrl-y` | scroll the view a line down or up (or the count's), keeping the cursor unless it would leave the view |
 | `ctrl-f ctrl-b` | a page down or up (or the count's pages) |
 | `zt zz zb` | scroll the cursor's line to the top, middle, or bottom of the view |
+| `zc zo za` | close, open, or open and close the fold around the cursor |
+| `zM zR` | close or open every fold |
 | `ctrl-w` + `h l`, `W w` | the previous or next pane (also `k j`, `ctrl-w ctrl-w`) |
 | `ctrl-w` + `v s`, `c q` | split right, split down, close the tab |
 | `gt gT` | the next and previous tab |
@@ -54,7 +56,7 @@ Set `vim = true` in the [settings](settings.md). Code views are then modal: in n
 | `u ctrl-r` | undo, redo (or the count's changes) |
 | `.` | repeat the last change (or the count's times) |
 
-A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. A search fills its matches in the file, which follow edits, until `:noh`. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to.
+A change for `u` and `.` runs from one normal mode command to the next, so `cw` and the text typed after it are one change. Counts work (`3w`, `12G`). With `relative_line_numbers = true` in the [settings](settings.md#line-numbers) the gutter shows each line's count from the cursor. `/` and `?` take a regular expression ([`regex` syntax](https://docs.rs/regex/latest/regex/#syntax), with `^` and `$` at each line's start and end), e.g. `/fn \w+\(`; case counts. `*` and `#` search for the word as written. A search fills its matches in the file, which follow edits, until `:noh`. `gg`, `G`, `{ }`, `%`, searches, and marks are jumps, which `ctrl-o` goes back to. Unlike vim, a motion (`j` too), search, or jump that lands inside a closed fold opens it.
 
 ## Visual modes
 
