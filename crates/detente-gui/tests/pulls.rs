@@ -4632,6 +4632,81 @@ fn suggestions_are_drawn_as_changes_and_written_from_the_thread_boxes(cx: &mut T
 }
 
 #[gpui::test]
+fn a_failed_actions_check_shows_its_log_at_the_first_error(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = asked.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let seen = seen.clone();
+            let client = Client::new(Box::new(|_| Ok(json!({"data": {}}))));
+            Ok(client.with_rest(Box::new(move |_, path| {
+                seen.lock().unwrap().push(path.to_owned());
+                let stamp = "2024-05-01T10:00:00.0000000Z";
+                let log = format!("{stamp} cargo test\n{stamp} ##[error]it failed\n");
+                Ok(log.into_bytes())
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.checks_state = Some("failure".into());
+    // Another service's check has no log here, and a passed one needs none.
+    let check = |name: &str, state: &str, job| Check {
+        name: name.into(),
+        state: state.into(),
+        url: None,
+        job,
+    };
+    pull.checks = vec![
+        check("test / linux", "failure", Some(5)),
+        check("other", "failure", None),
+        check("lint", "success", Some(6)),
+    ];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("check-log-1").is_none());
+    assert!(vcx.debug_bounds("check-log-2").is_none());
+
+    let button = vcx.debug_bounds("check-log-0").expect("offered").center();
+    vcx.simulate_click(button, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), ["/repos/o/n/actions/jobs/5/logs"]);
+    vcx.update(|_, cx| {
+        let workspace = w.workspace.read(cx);
+        let Some(detente_gui::workspace::View::Code(code)) = workspace.active_view() else {
+            panic!("not a code view");
+        };
+        let code = code.read(cx);
+        let editor = code.editor.read(cx);
+        assert_eq!(
+            editor.text().to_string(),
+            "cargo test\n##[error]it failed\n"
+        );
+        assert_eq!(editor.cursor_position().line, 1);
+        assert_eq!(code.title(), "detente: test - linux.log (read-only)");
+    });
+    assert!(vcx.debug_bounds("outside-path").is_some());
+}
+
+#[gpui::test]
 fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_come_first(
     cx: &mut TestAppContext,
 ) {
@@ -4647,6 +4722,7 @@ fn the_header_names_a_forks_branch_and_dismisses_its_lines_and_failed_checks_com
             name: state.into(),
             state: state.into(),
             url: None,
+            job: None,
         })
         .into();
     run(

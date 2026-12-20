@@ -27,6 +27,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A failed GitHub Actions check has Show Log in the conversation, opening its log at the first
+  error (`ShowCheckLog`, `Client::check_log`, `first_log_error`, `Check::job`), and agents read
+  it with the `get_check_log` tool. The token needs read access to Actions.
 - `detente_core::github::Client` calls GitHub's REST API over the same connection and token, without sending the token after a redirect (`Client::rest`, `Client::with_rest`, `RestMethod`, `RestTransport`).
 - A settings tab (detente > Settings) switches the settings and opens the theme and font lists, writing each change to the file (`ShowSettings`, `View::Settings`, `settings_view::SettingsView`, `settings::Flag`, `Choice::{Flag, TokenSource}`). The menu item that opens the file is Open Settings File.
 - Go > History... lists the checked out branch's commits, 200 at a time; choosing one shows everything it changed (`ShowHistory`, `ShowCommitDiff`, `MoreHistory`, `Repo::history`, `history::LoggedCommit`). `Workspace::show_commit` takes the path as an `Option`.
@@ -89,6 +92,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `detente agent get_pull_request` does not start the app.
 - An ssh remote naming GitHub by a `Host` alias of ssh's configuration (`git@github-work:OWNER/NAME`) is found, in place of "no github.com remote".
 - Language servers are told of files changed on disk (`workspace/didChangeWatchedFiles`), so definitions, references, and diagnostics follow a checkout or an agent's edits. `Client::files_changed` sends them as `FileChange`s, `DiskState` and `changes_since` find them, and `Repo::head_id`, `Repo::changed_files`, `Repo::files_between`, and `Servers::roots` are what they read.
 - A second suggestion can be committed without opening the pull request again.

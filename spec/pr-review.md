@@ -188,7 +188,10 @@ tooltip; an approval or request for changes stands when its reviewer only commen
 `diff::checkout_branch`), and icon buttons with tooltips:
 Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Actions
 (REVIEW-1) and Review. A check with a page opens it in the browser when clicked (its run and
-logs). A check that a later run of the same workflow has again, for the same event, is left out,
+logs). A failed check of GitHub Actions also has Show Log, which opens its log as text in a tab at
+its first error (`Client::check_log`, `first_log_error`; `ShowCheckLog`); agents read it with
+`get_check_log` (the lines around the first error and the last ones, 200 unless told otherwise).
+A check that a later run of the same workflow has again, for the same event, is left out,
 as on GitHub; with a token that may not read workflow runs, every run's checks are listed. A
 reviewer who reviewed has a button requesting their review again
 (`Client::request_review`, by the user's node id; not for a team), after which they show as

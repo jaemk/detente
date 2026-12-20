@@ -863,6 +863,28 @@ impl DiffView {
                     let color = state_color(&check.state, cx);
                     // A check with a page opens it: its run and logs.
                     let url = check.url.clone();
+                    let failed = !matches!(
+                        check.state.as_str(),
+                        "success" | "pending" | "neutral" | "skipped" | "expected"
+                    );
+                    let log = check.job.filter(|_| failed).map(|job| {
+                        let show = crate::ShowCheckLog {
+                            root: self.repo().root().to_path_buf(),
+                            repository: pull.repository.clone(),
+                            job,
+                            name: check.name.clone(),
+                        };
+                        Button::new(("check-log", i))
+                            .ghost()
+                            .xsmall()
+                            .label("Show Log")
+                            .debug_selector(move || format!("check-log-{i}"))
+                            .on_click(move |_, window, cx| {
+                                // Not the row's page.
+                                cx.stop_propagation();
+                                window.dispatch_action(Box::new(show.clone()), cx)
+                            })
+                    });
                     h_flex()
                         .id(("check", i))
                         .debug_selector(move || format!("check-{i}"))
@@ -894,6 +916,7 @@ impl DiffView {
                                 .text_color(color)
                                 .child(check.state.replace('_', " ")),
                         )
+                        .children(log)
                 }))
         });
         // A card's title, with the button that adds to it.

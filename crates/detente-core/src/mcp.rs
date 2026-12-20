@@ -23,6 +23,9 @@ const SELECTION: &str = "detente://selection";
 /// How long `step_operation` waits for its step to end before answering with it running.
 const STEP_WAIT: Duration = Duration::from_secs(60);
 
+/// The lines of a job's log `get_check_log` returns when not told how many.
+const LOG_LINES: usize = 200;
+
 /// Sends a command to the app: the outer error is the app being unreachable, the inner one the
 /// app refusing the command.
 pub type Call<'a> = dyn FnMut(Target, Command) -> io::Result<Result<Outcome, String>> + 'a;
@@ -412,6 +415,7 @@ impl<'a> Server<'a> {
             "list_issues" => self.list_issues(args),
             "get_issue" => self.get_issue(args),
             "get_checks" => self.get_checks(args),
+            "get_check_log" => self.get_check_log(args),
             "get_pull_request" => self.get_pull_request(args),
             "highlight" => self.highlight(args),
             "annotate" => self.annotate(args),
@@ -777,6 +781,43 @@ impl<'a> Server<'a> {
             "state": pull.checks_state,
             "checks": pull.checks,
             "merge_state": pull.merge_state,
+        }))
+    }
+
+    fn get_check_log(&mut self, args: &Value) -> Result<Value, String> {
+        let dir = self.repo_dir(args)?;
+        let pull = match args.get("pull") {
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::String(s)) => s.clone(),
+            _ => return Err("get_check_log needs a pull request number or URL".into()),
+        };
+        let name = string(args, "check")?.ok_or("get_check_log needs a check's name")?;
+        let lines = match int(args, "lines")? {
+            None => LOG_LINES,
+            Some(0) => return Err("lines must be at least 1".into()),
+            Some(lines) => usize::try_from(lines).map_err(|e| e.to_string())?,
+        };
+        let mut client = (self.github)()?;
+        let pull = github::read_pull(&dir, &pull, &mut client)?.pull;
+        // Two workflows may name a job the same: the failed one is the one asked about.
+        let named = || pull.checks.iter().filter(|c| c.name == name);
+        let check = (named().find(|c| c.state == "failure"))
+            .or_else(|| named().next())
+            .ok_or_else(|| format!("{name}: no such check on pull request #{}", pull.number))?;
+        let job = check.job.ok_or_else(|| {
+            format!("{name}: not a GitHub Actions job, so it has no log to read (see its url)")
+        })?;
+        let repository = github::parse_pull(&pull.url)
+            .and_then(|p| p.repository)
+            .ok_or_else(|| format!("{}: not a pull request URL", pull.url))?;
+        let log = client.check_log(&repository, job)?;
+        Ok(json!({
+            "name": check.name,
+            "state": check.state,
+            "url": check.url,
+            "total_lines": log.lines().count(),
+            "first_error_line": github::first_log_error(&log).map(|at| at + 1),
+            "log": log_excerpt(&log, lines),
         }))
     }
 
@@ -1355,6 +1396,46 @@ impl<'a> Server<'a> {
     }
 }
 
+/// At most `lines` of the lines of a job's log: those around its first error and the last
+/// ones, saying how many are left out between them.
+fn log_excerpt(log: &str, lines: usize) -> String {
+    let all: Vec<&str> = log.lines().collect();
+    let total = all.len();
+    if total <= lines {
+        return all.join("\n");
+    }
+    let error = github::first_log_error(log);
+    let tail = if error.is_some() { lines / 2 } else { lines };
+    // The last lines, and before them those around the error.
+    let mut end = total - tail;
+    let mut around = None;
+    if let Some(at) = error {
+        let head = lines - tail;
+        // A quarter of them lead up to the error.
+        let from = at.saturating_sub(head / 4);
+        let to = (from + head).min(total);
+        // Where the two meet, the last `lines` hold both.
+        if to >= end {
+            end = total - lines;
+        } else {
+            around = Some(from..to);
+        }
+    }
+    let mut out = Vec::new();
+    let mut after = 0;
+    for range in around.into_iter().chain(std::iter::once(end..total)) {
+        if range.start > after {
+            out.push(format!("... {} lines left out ...", range.start - after));
+        }
+        after = range.end;
+        out.extend(all[range].iter().map(|line| (*line).to_owned()));
+    }
+    if total > after {
+        out.push(format!("... {} lines left out ...", total - after));
+    }
+    out.join("\n")
+}
+
 fn to_value(outcome: Outcome) -> Result<Value, String> {
     serde_json::to_value(outcome).map_err(|e| e.to_string())
 }
@@ -1583,6 +1664,21 @@ pub fn tools() -> Value {
                 "repo": in_repo,
             },
             "required": ["pull"],
+        },
+    });
+    let get_check_log = json!({
+        "name": "get_check_log",
+        "title": "Read a failed check's log",
+        "description": "Read the log of a GitHub Actions check of a pull request's head commit, as plain text: the lines around its first error and its last lines, saying how many are left out. get_checks names the checks. Checks of other services have no log to read. The token needs read access to Actions. Opens nothing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pull": { "type": ["integer", "string"], "description": "Number (of the repository's github.com remote, upstream first), OWNER/NAME#N, or URL." },
+                "check": { "type": "string", "description": "The check's name, as get_checks gives it." },
+                "lines": { "type": "integer", "minimum": 1, "description": "The most lines of the log to return; 200 when omitted." },
+                "repo": in_repo,
+            },
+            "required": ["pull", "check"],
         },
     });
     let draft_pull_request = json!({
@@ -2100,6 +2196,7 @@ pub fn tools() -> Value {
             list_issues,
             get_issue,
             get_checks,
+            get_check_log,
             get_pull_request,
             draft_pull_request,
         ],
@@ -2723,6 +2820,7 @@ mod tests {
                 "list_issues",
                 "get_issue",
                 "get_checks",
+                "get_check_log",
                 "get_pull_request",
                 "draft_pull_request",
                 "highlight",
@@ -3132,6 +3230,83 @@ mod tests {
         let neither = call(&mut server, 7, "get_pull_request", json!({}));
         assert_eq!(neither["isError"], true);
         assert!(sent.borrow().is_empty(), "nothing is opened");
+    }
+
+    #[test]
+    fn a_failed_check_s_log_is_read_around_its_error() {
+        let d = repo();
+        let mut pull = json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_2", "number": 2, "title": "Fix", "body": "", "state": "OPEN",
+            "url": "https://github.com/o/n/pull/2",
+            "isDraft": false, "author": {"login": "me"}, "baseRefName": "main",
+            "headRefName": "fix", "baseRefOid": "b", "headRefOid": "h",
+            "additions": 1, "deletions": 1, "mergeable": "MERGEABLE",
+            "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+        }}}});
+        // Set apart: together they are past `json!`'s recursion limit.
+        let node = &mut pull["data"]["repository"]["pullRequest"];
+        node["reviewThreads"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
+        node["timelineItems"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
+        let run = json!({"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE",
+            "status": "COMPLETED", "detailsUrl": "d", "databaseId": 41,
+            "checkSuite": {"workflowRun": {"workflow": {"name": "ci"}}}});
+        let status = json!({"__typename": "StatusContext", "context": "other",
+            "state": "FAILURE", "targetUrl": "t"});
+        node["commits"] = json!({"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE",
+            "contexts": {"nodes": [run, status]}}}}]});
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asks = asked.clone();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(d.path().to_path_buf(), app(&sent)).with_github(move || {
+            let (pull, asks) = (pull.clone(), asks.clone());
+            let client = github::Client::new(Box::new(move |_: Value| Ok(pull.clone())));
+            Ok(client.with_rest(Box::new(move |_, path: &str| {
+                asks.lock().unwrap().push(path.to_owned());
+                let log: String = (1..=100)
+                    .map(|n| match n {
+                        30 => "##[error]boom\n".to_owned(),
+                        n => format!("line {n}\n"),
+                    })
+                    .collect();
+                Ok(log.into_bytes())
+            })))
+        });
+
+        let args = json!({"pull": "o/n#2", "check": "test", "lines": 8});
+        let read = call(&mut server, 1, "get_check_log", args);
+        let read = &read["structuredContent"];
+        assert_eq!(
+            (&read["total_lines"], &read["first_error_line"]),
+            (&json!(100), &json!(30)),
+            "{read}"
+        );
+        assert_eq!(
+            read["log"],
+            "... 28 lines left out ...\nline 29\n##[error]boom\nline 31\nline 32\n\
+             ... 64 lines left out ...\nline 97\nline 98\nline 99\nline 100"
+        );
+        assert_eq!(asked.lock().unwrap()[0], "/repos/o/n/actions/jobs/41/logs");
+
+        for (id, check) in [(2, "other"), (3, "none")] {
+            let args = json!({"pull": "o/n#2", "check": check});
+            let refused = call(&mut server, id, "get_check_log", args);
+            assert_eq!(refused["isError"], true, "{refused}");
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1, "no log to ask for");
+        assert!(sent.borrow().is_empty(), "nothing is opened");
+    }
+
+    #[test]
+    fn a_log_s_excerpt_keeps_its_end_and_its_error() {
+        let log: String = (1..=10).map(|n| format!("{n}\n")).collect();
+        assert_eq!(log_excerpt(&log, 3), "... 7 lines left out ...\n8\n9\n10");
+        assert_eq!(log_excerpt(&log, 20), log.trim_end());
+        // The error's lines reach the last ones: one block.
+        let near = log.replace("8\n", "##[error]\n");
+        assert_eq!(
+            log_excerpt(&near, 4),
+            "... 6 lines left out ...\n7\n##[error]\n9\n10"
+        );
     }
 
     #[test]

@@ -2095,6 +2095,49 @@ impl Workspace {
         .detach();
     }
 
+    /// Reads the log of job `show.job` off the UI thread and shows it in a code view, at its
+    /// first error (REVIEW-2).
+    fn show_check_log(
+        &mut self,
+        show: &crate::ShowCheckLog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let crate::ShowCheckLog {
+            root,
+            repository,
+            job,
+            name,
+        } = show.clone();
+        let connect = cx.default_global::<crate::diff::GitHub>().clone();
+        let path = crate::code::log_path(job, &name);
+        let reading = cx.background_spawn(async move {
+            let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
+            let log = connect.0()?.check_log(&repository, job)?;
+            Ok::<_, String>((repo, log))
+        });
+        self.tell(format!("reading the log of {name}..."), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let shown = read.and_then(|(repo, log)| {
+                    let location = Location {
+                        path,
+                        line: detente_core::github::first_log_error(&log).unwrap_or(0),
+                        column: 0,
+                    };
+                    this.show_text(repo, None, location, Some(log), None, window, cx)
+                });
+                match shown {
+                    Ok(_) => this.notice = None,
+                    Err(error) => this.tell(format!("could not read the log: {error}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Shows the settings tab, adding one to the focused pane when the window has none
     /// (WORKSP-12).
     pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4798,6 +4841,9 @@ impl Render for Workspace {
                     this.show_commit(shown.rev.clone(), None, window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, show: &crate::ShowCheckLog, window, cx| {
+                this.show_check_log(show, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::ShowSettings, window, cx| {
                 this.show_settings(window, cx)
             }))

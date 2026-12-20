@@ -897,6 +897,40 @@ pub enum RestMethod {
 /// Sends a REST request to a path of the API (`/repos/...`) and returns the body answered.
 pub type RestTransport = dyn FnMut(RestMethod, &str) -> Result<Vec<u8>, String> + Send;
 
+/// `log`, a job's, without the timestamp each line starts with and without terminal colors.
+fn plain_log(log: &str) -> String {
+    let mut plain = String::with_capacity(log.len());
+    for line in log.trim_start_matches('\u{feff}').lines() {
+        // `2024-05-01T10:00:00.1234567Z text`
+        let text = match line.split_once(' ') {
+            Some((stamp, text)) if is_timestamp(stamp) => text,
+            _ => line,
+        };
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                // An escape sequence ends at its first letter.
+                '\u{1b}' => {
+                    chars.find(char::is_ascii_alphabetic);
+                }
+                c => plain.push(c),
+            }
+        }
+        plain.push('\n');
+    }
+    plain
+}
+
+fn is_timestamp(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    bytes.len() >= 20 && bytes[4] == b'-' && bytes[10] == b'T' && word.ends_with('Z')
+}
+
+/// The line of a job's log (from 0) where its first error is, as Actions marks it.
+pub fn first_log_error(log: &str) -> Option<usize> {
+    log.lines().position(|line| line.contains("##[error]"))
+}
+
 /// The most a REST answer is read, in bytes: a job's log can be long.
 const REST_LIMIT: u64 = 20 << 20;
 
@@ -2214,6 +2248,15 @@ impl Client {
         let query =
             "mutation($issue: ID!) { reopenIssue(input: {issueId: $issue}) { clientMutationId } }";
         self.graphql(query, json!({ "issue": issue })).map(drop)
+    }
+
+    /// The log of GitHub Actions job `job` as plain text, its lines' timestamps and colors
+    /// left out.
+    pub fn check_log(&mut self, repository: &Repository, job: u64) -> Result<String, String> {
+        let Repository { owner, name } = repository;
+        let path = format!("/repos/{owner}/{name}/actions/jobs/{job}/logs");
+        let log = self.rest(RestMethod::Get, &path)?;
+        Ok(plain_log(&String::from_utf8_lossy(&log)))
     }
 
     /// The labels of `repository` as (node id, name), by name: all of them, a page at a time.
@@ -5026,5 +5069,34 @@ mod tests {
             ),
             (&json!("o"), &json!("x"))
         );
+    }
+
+    #[test]
+    fn a_job_s_log_is_read_plain() {
+        let log = "\u{feff}2024-05-01T10:00:00.1234567Z ##[group]Run tests\r\n\
+                   2024-05-01T10:00:01.0000000Z \u{1b}[36;1mcargo test\u{1b}[0m\r\n\
+                   2024-05-01T10:00:02.0000000Z ##[error]Process completed with exit code 1.\r\n\
+                   no stamp here\r\n";
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let client = Client::new(transport(Vec::new(), Arc::default()));
+        let mut client = client.with_rest(Box::new(move |method, path| {
+            seen.lock().unwrap().push((method, path.to_owned()));
+            Ok(log.as_bytes().to_vec())
+        }));
+        let repository = Repository {
+            owner: "o".into(),
+            name: "r".into(),
+        };
+        let text = client.check_log(&repository, 7).unwrap();
+        assert_eq!(
+            text,
+            "##[group]Run tests\ncargo test\n##[error]Process completed with exit code 1.\n\
+             no stamp here\n"
+        );
+        assert_eq!(first_log_error(&text), Some(2));
+        let sent = asked.lock().unwrap().clone();
+        let path = "/repos/o/r/actions/jobs/7/logs".to_owned();
+        assert_eq!(sent, [(RestMethod::Get, path)]);
     }
 }

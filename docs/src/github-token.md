@@ -43,4 +43,4 @@ Under `auto`, a stored token is used before `gh auth token` and the environment.
 
 ## Permissions
 
-The token needs to read and write pull requests, for reviews, comments, and viewed marks. Committing a suggestion to the head branch also needs write access to the repository's contents.
+The token needs to read and write pull requests, for reviews, comments, and viewed marks. Committing a suggestion to the head branch also needs write access to the repository's contents. Reading a check's log also needs read access to Actions.
