@@ -112,13 +112,17 @@ waits on NAVIGA-9.
 ## CONFLI-5 Marking resolved
 
 A file whose result has no conflicts left is saved and staged (`git add`; MarkResolved, test
-`mark_resolved_writes_and_stages`). Saving a result that still contains a conflict marker
+`mark_resolved_writes_and_stages`). The user's mark then goes to the next open conflict, when
+there is one; an agent's mark does not move the view. Saving a result that still contains a conflict marker
 (CONFLI-8) asks first: the status names its line, and marking resolved again saves it, unless
 a conflict changed in between (`FileResolution::stray_marker`, test
 `a_result_with_markers_left_is_saved_when_marked_again`).
 
 A work tree file edited by hand (as in CLI-3) is overwritten only when marked resolved a second
 time. One that was also added with git is left as it is.
+
+While marking would overwrite edits, or save a marker, the toolbar has "Confirm: ..." and Not yet
+in place of Mark resolved; the key pressed again confirms too.
 
 ## CONFLI-6 Exploring while resolving
 

@@ -53,9 +53,9 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 
 `secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) goes to that code view again.
 
-While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them, and one git refuses says why. Skip and Abort ask again first, since the resolutions are lost.
+While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and continues; a step that stops on new conflicts shows them, and one git refuses says why. Skip and Abort ask first, with a Confirm button and Not yet, since the resolutions are lost.
 
-Mark resolved writes the file and stages it. A file edited outside the view since git wrote it is overwritten only when marked resolved again, and so is a result with a conflict marker (`<<<<<<<`, `|||||||`, or `>>>>>>>`) left in it: the status line names the marker's line.
+Mark resolved writes the file and stages it, then goes to the next file with open conflicts. A file edited outside the view since git wrote it is overwritten only when marked resolved again, and so is a result with a conflict marker (`<<<<<<<`, `|||||||`, or `>>>>>>>`) left in it: the status line names the marker's line.
 
 The list follows the index: a file you `git add` outside the view leaves it, a file whose versions changed is read again, and a merge or rebase continued or aborted in a terminal shows its new state. Files you settled keep their choices.
 

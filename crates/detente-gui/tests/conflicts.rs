@@ -1163,7 +1163,7 @@ fn rebase_skips_a_commit(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         status(&view, cx),
-        "skip this commit? its resolutions are lost; skip again to confirm"
+        "skip this commit? its resolutions are lost"
     );
     cx.dispatch_action(SkipOperation);
     cx.run_until_parked();
@@ -1481,6 +1481,26 @@ fn agents_see_the_index_as_it_is(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn marking_a_file_goes_on_to_the_next_with_conflicts(cx: &mut TestAppContext) {
+    let dir = two_conflicting_commits();
+    let d = dir.path();
+    git(d, &["merge", "-q", "topic"]);
+    let (session, repo) = detente_gui::load(d).unwrap();
+    let (view, cx) = open(cx, session, Some(repo));
+    let shown = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.file, v.cursor));
+
+    // The last file first: the next open one is the first again.
+    view.update(cx, |v, _| v.select_file(1));
+    cx.simulate_keystrokes("alt-left");
+    view.update(cx, |v, _| v.select_file(1));
+    cx.dispatch_action(MarkResolved);
+    assert_eq!(shown(cx), (0, at(0, 0)));
+    cx.simulate_keystrokes("alt-left");
+    cx.dispatch_action(MarkResolved);
+    assert_eq!(shown(cx).0, 0, "nothing left to go to");
+}
+
+#[gpui::test]
 fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     let dir = two_conflicting_commits();
     let d = dir.path();
@@ -1493,19 +1513,25 @@ fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     assert_eq!(status(&view, cx), "a merge has no commit to skip");
 
     cx.dispatch_action(AbortOperation);
-    assert_eq!(
-        status(&view, cx),
-        "abort the merge? resolutions are lost; abort again to confirm"
-    );
+    assert_eq!(status(&view, cx), "abort the merge? resolutions are lost");
+    view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
+
+    // The toolbar asks, and Not yet drops the question.
+    let click = |cx: &mut VisualTestContext, button| {
+        cx.run_until_parked();
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+    };
+    click(cx, "not-yet");
+    assert_eq!(status(&view, cx), "2 conflicts left");
+    assert!(cx.debug_bounds("confirm-abort").is_none());
+    cx.dispatch_action(AbortOperation);
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
 
     // Doing anything else first drops the question: abort asks again.
     cx.dispatch_action(MagicWand);
     cx.dispatch_action(AbortOperation);
-    assert_eq!(
-        status(&view, cx),
-        "abort the merge? resolutions are lost; abort again to confirm"
-    );
+    assert_eq!(status(&view, cx), "abort the merge? resolutions are lost");
     view.read_with(cx, |v, _| assert_eq!(v.operation, Some(Operation::Merge)));
 
     // An abort git refuses says why, and the merge stays.
@@ -1519,7 +1545,7 @@ fn merge_aborts_after_asking(cx: &mut TestAppContext) {
     std::fs::remove_file(&lock).unwrap();
 
     cx.dispatch_action(AbortOperation);
-    cx.dispatch_action(AbortOperation);
+    click(cx, "confirm-abort");
     cx.run_until_parked();
     assert_eq!(status(&view, cx), "merge aborted");
     view.read_with(cx, |v, _| assert_eq!(v.operation, None));
