@@ -38,6 +38,14 @@ impl Repo {
         Ok((None, like))
     }
 
+    /// The branches of `repository` fetched here, by name: an error when no remote names it.
+    pub fn remote_branches(&self, repository: &Repository) -> Result<Vec<String>, String> {
+        let (Some(remote), _) = self.remote_of(repository)? else {
+            return Err(format!("no remote here is {repository}"));
+        };
+        Ok(self.branches_of(&remote))
+    }
+
     /// Switches the work tree to `branch`, `pull`'s branch here, and merges the base's latest
     /// commits into it, fetched first. The branch is made at the pull request's head when there
     /// is none, and may have commits over it. Returns whether the merge stopped, for its

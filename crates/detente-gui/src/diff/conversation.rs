@@ -808,6 +808,8 @@ impl DiffView {
         let links: Vec<_> = (0..count)
             .filter_map(|i| self.panel_thread(i, cx))
             .collect();
+        let edit_buttons =
+            (self.pr.editing_pull).then(|| self.pull_edit_buttons("description", cx));
         let theme = cx.theme();
         let (muted, border, bg, sidebar) = (
             theme.muted_foreground,
@@ -833,16 +835,27 @@ impl DiffView {
                 .bg(bg)
         };
 
-        let description = (!pull.body.trim().is_empty()).then(|| {
-            card(v_flex())
+        let editing = self.pr.editing_pull;
+        let description = (editing || !pull.body.trim().is_empty()).then(|| {
+            let card = card(v_flex())
                 .id("pull-body")
                 .gap_1()
-                .child(heading("Description"))
-                .child(crate::chrome::github_markdown(
+                .child(heading("Description"));
+            if !editing {
+                return card.child(crate::chrome::github_markdown(
                     ("pull-description", pull.number as usize),
                     &pull.body,
                     &pull.url,
-                ))
+                ));
+            }
+            card.child(Textarea::new(&self.pr.pull_description).disabled(self.pr.acting))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .children(edit_buttons.into_iter().flatten())
+                        .child(crate::chrome::send_hint(cx)),
+                )
         });
         let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
             let state = pull.checks_state.clone().unwrap_or("none".into());

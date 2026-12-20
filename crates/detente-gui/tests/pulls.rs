@@ -95,6 +95,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         auto_merge: None,
         can_enable_auto_merge: false,
         can_disable_auto_merge: false,
+        can_edit: false,
     }
 }
 
@@ -1523,6 +1524,126 @@ fn auto_merge_is_turned_on_and_off_and_a_pull_request_made_a_draft(cx: &mut Test
     assert_eq!(
         notice(vcx).as_deref(),
         Some("the pull request was converted to a draft")
+    );
+}
+
+#[gpui::test]
+fn a_pull_requests_title_description_and_base_are_changed(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses the title "no".
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(body.clone());
+                }
+                Ok(if body["variables"]["title"] == "no" {
+                    json!({"errors": [{"message": "Title is taken"}]})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    for branch in ["main", "next", "fix"] {
+        let name = format!("refs/remotes/origin/{branch}");
+        git(d, &["update-ref", &name, &base_tip]);
+    }
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.can_edit = true;
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).unwrap();
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let write = |vcx: &mut VisualTestContext, title: &'static str| {
+        vcx.update(|window, cx| {
+            let input = diff.read(cx).pr.pull_title.clone();
+            input.update(cx, |input, cx| input.set_value(title, window, cx));
+        });
+        vcx.run_until_parked();
+    };
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let title = d.pull.as_ref().unwrap().title.clone();
+            (title, d.pr.editing_pull, d.has_unsent(cx))
+        })
+    };
+    let variables = |sent: &Arc<Mutex<Vec<Value>>>| sent.lock().unwrap().last().cloned();
+
+    click(vcx, "edit-pull");
+    assert!(vcx.debug_bounds("save-pull-description").is_some());
+    assert_eq!(state(vcx), ("Fix".into(), true, false));
+    write(vcx, "no");
+    assert_eq!(state(vcx), ("Fix".into(), true, true));
+    click(vcx, "save-pull-title");
+    let error = vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    assert_eq!(
+        error.as_deref(),
+        Some("could not edit the pull request: Title is taken")
+    );
+    assert_eq!(state(vcx), ("Fix".into(), true, true), "the text is kept");
+
+    write(vcx, "Fix it");
+    click(vcx, "save-pull-title");
+    // Only what changed is sent.
+    assert_eq!(
+        variables(&sent).unwrap()["variables"],
+        json!({"pull": "PR_12", "title": "Fix it"})
+    );
+    assert_eq!(state(vcx), ("Fix it".into(), false, false));
+    assert!(vcx.debug_bounds("save-pull-title").is_none());
+
+    // The base is chosen from the remote's branches, less the head, and confirmed.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    vcx.run_until_parked();
+    click(vcx, "change-base");
+    vcx.simulate_input("fix");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).pr.rebasing.clone()), None);
+    click(vcx, "change-base");
+    vcx.simulate_input("next");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    click(vcx, "confirm-base");
+    let body = variables(&sent).unwrap();
+    assert!(
+        body["query"]
+            .as_str()
+            .unwrap()
+            .contains("updatePullRequest(")
+    );
+    assert_eq!(body["variables"], json!({"pull": "PR_12", "base": "next"}));
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).notice.clone()).as_deref(),
+        Some("the pull request's base is now next")
     );
 }
 

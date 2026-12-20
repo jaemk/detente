@@ -154,6 +154,7 @@ impl DiffView {
         self.pr.merge_filled = None;
         self.pr.delete_branch = false;
         self.pr.closing = false;
+        self.pr.rebasing = None;
         if open {
             self.read_unpushed(cx);
         }
@@ -756,6 +757,43 @@ impl DiffView {
                 .debug_selector(|| "convert-to-draft".into())
                 .ghost()
         });
+        let base =
+            (pull.state == PullState::Open && pull.can_edit).then(|| match &self.pr.rebasing {
+                None => h_flex().child(
+                    Button::new("change-base")
+                        .debug_selector(|| "change-base".into())
+                        .ghost()
+                        .small()
+                        .label("Change base")
+                        .disabled(acting)
+                        .tooltip(format!("It is opened into {}", pull.base_ref))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let result = this.choose_base(cx);
+                            this.report(result, cx);
+                        })),
+                ),
+                Some(base) => h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("confirm-base")
+                            .debug_selector(|| "confirm-base".into())
+                            .small()
+                            .danger()
+                            .label(format!("Confirm: change the base to {base}"))
+                            .disabled(acting)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let result = this.change_base(window, cx);
+                                this.report(result, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("keep-base")
+                            .ghost()
+                            .small()
+                            .label("Not yet")
+                            .on_click(cx.listener(|this, _, _, cx| this.ask_base(None, cx))),
+                    ),
+            });
         let auto = auto_merge_note(pull).map(|why| {
             div()
                 .debug_selector(|| "auto-merge-note".into())
@@ -846,6 +884,7 @@ impl DiffView {
                         .children(disable)
                         .children(state)
                         .children(draft)
+                        .children(base)
                         .children(close)
                         .child(checkout)
                         .child(div().child(cancel)),

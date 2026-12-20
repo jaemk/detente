@@ -106,14 +106,7 @@ impl Repo {
             .unwrap_or_else(|| repository.clone());
         let tracked = format!("refs/remotes/{push_remote}/{branch}");
         let pushed = text(&["rev-parse", "--verify", "-q", "--end-of-options", &tracked]);
-        let prefix = format!("refs/remotes/{remote}/");
-        let bases = text(&["for-each-ref", "--format=%(refname)", &prefix])
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|name| name.strip_prefix(&prefix))
-            .filter(|name| *name != "HEAD")
-            .map(str::to_owned)
-            .collect();
+        let bases = self.branches_of(&remote);
         let uncommitted = text(&["status", "--porcelain", "--untracked-files=no"]).is_some();
         Ok(HeadBranch {
             pushed: pushed.as_deref() == Some(&oid),
@@ -126,6 +119,18 @@ impl Repo {
             push_repository,
             bases,
         })
+    }
+
+    /// The branches of remote `remote` fetched here, by name.
+    pub(super) fn branches_of(&self, remote: &str) -> Vec<String> {
+        let prefix = format!("refs/remotes/{remote}/");
+        let out = self.git(&["for-each-ref", "--format=%(refname)", &prefix]);
+        String::from_utf8_lossy(&out.unwrap_or_default())
+            .lines()
+            .filter_map(|name| name.strip_prefix(&prefix))
+            .filter(|name| *name != "HEAD")
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The commits of `head` that its repository's branch `base` does not have as last

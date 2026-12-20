@@ -41,6 +41,7 @@ use crate::{
 mod actions;
 mod comments;
 mod conversation;
+mod edit;
 mod find;
 mod images;
 mod local_viewed;
@@ -51,6 +52,7 @@ mod review;
 mod tree;
 
 pub use actions::{PullAction, checkout_branch};
+pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};
 pub use images::{ImageSide, Images};
 pub(crate) use opening::keep_copy;
@@ -293,6 +295,12 @@ impl gpui::EventEmitter<OpenFile> for DiffView {}
 pub struct ShowConflicts;
 
 impl gpui::EventEmitter<ShowConflicts> for DiffView {}
+
+/// Asks the window to offer these branches as the pull request's base ([`SetPullBase`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChooseBase(pub Vec<String>);
+
+impl gpui::EventEmitter<ChooseBase> for DiffView {}
 
 impl gpui::EventEmitter<UserDid> for DiffView {}
 
@@ -854,6 +862,27 @@ impl DiffView {
                 this.report(result, cx);
             }
         })
+        .detach();
+        let save_pull = move |this: &mut Self,
+                              event: &InputEvent,
+                              window: &mut Window,
+                              cx: &mut Context<Self>| {
+            if sent(event) {
+                let result = this.save_pull_edit(window, cx);
+                this.report(result, cx);
+            }
+        };
+        cx.subscribe_in(
+            &view.pr.pull_title,
+            window,
+            move |this, _, event, window, cx| save_pull(this, event, window, cx),
+        )
+        .detach();
+        cx.subscribe_in(
+            &view.pr.pull_description,
+            window,
+            move |this, _, event, window, cx| save_pull(this, event, window, cx),
+        )
         .detach();
         if view.rev.is_none() {
             cx.spawn(async move |this, cx| {
@@ -2027,6 +2056,7 @@ impl DiffView {
             || written(&self.pr.comment)
             || self.unsaved_edit(cx)
             || self.merge_edited(cx)
+            || self.unsaved_pull_edit(cx)
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
