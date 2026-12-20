@@ -10,6 +10,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Committing a suggestion reads the pull request again, and the conversation panel has Commit suggestion too. `DiffView::commit_suggestion` takes the window.
 - A suggestion is drawn as the lines it replaces, removed, and its own, added, in place of a code block headed "Suggested change". `diff::shown_body` is gone; `DiffView::replaced_lines` gives the replaced lines.
+- Failed checks are listed first, then unfinished ones. A comment's Quote is beside its Edit and Delete.
 - Closing a tab or window with unsaved files offers Save, beside Discard and Cancel. `CodeView::save_all` and `Workspace::save_all` write them, `Workspace::loss` says what closing would lose (`guard::Loss`), and `guard::watch` takes it with a function that saves.
 
 ### Added
@@ -18,12 +19,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hovering a line in the blame column names its commit's hash and subject, and Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit of the cursor's line. `history::Blamed` gives that commit and path in `previous`.
 - A diff shows a binary image's old and new versions side by side. `Repo::read_checked_out_bytes` reads a file as a checkout would write it.
 - The reply box and the box editing a thread's comment have Suggest, which puts the thread's lines in a `suggestion` block at the cursor. `DiffView::suggest_in_reply` and `DiffView::suggest_in_edit` do it.
+- `#N` and `@name` in descriptions, comments, and issue bodies are links, which open in the browser. `github::link_references` adds them.
+- The lines under a pull request's header saying what failed or was done can be dismissed.
 
 ### Fixed
 
 - Language servers are told of files changed on disk (`workspace/didChangeWatchedFiles`), so definitions, references, and diagnostics follow a checkout or an agent's edits. `Client::files_changed` sends them as `FileChange`s, `DiskState` and `changes_since` find them, and `Repo::head_id`, `Repo::changed_files`, `Repo::files_between`, and `Servers::roots` are what they read.
 - A second suggestion can be committed without opening the pull request again.
 - Suggesting lines that hold a code fence no longer breaks the block: its fence is longer than theirs. `github::suggestion_block` writes one, and `github::body_parts` splits a comment at them.
+- A pull request from a fork names its head branch `owner/branch`, so it is told from the base's.
 - The review box submits as Comment on `secondary-enter`, and does not offer what GitHub refuses: an empty comment, or approving or requesting changes on your own pull request (`PullRequest::viewer_is_author`).
 - Find Everywhere and Go to Symbol work with the file tree, the conflict view, or an empty pane in front, opening a file of the shown repository to search from.
 - Closing the last tab leaves the keys with the window, so shortcuts keep working.

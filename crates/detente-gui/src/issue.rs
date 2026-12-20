@@ -5,7 +5,6 @@ use detente_core::github::{self, CommentKind, Event, Issue, Reaction, TimelineIt
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
-use gpui::component::text::TextView;
 use gpui::component::{ActiveTheme, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, Hsla, SharedString, Window, div, prelude::*, px};
 
@@ -786,8 +785,7 @@ impl Workspace {
                     .child(div().pl(px(26.)).child(shown))
             };
             let markdown = |id: (&'static str, usize), text: String| {
-                crate::chrome::web_links(TextView::markdown(id, text), Some(issue.url.clone()))
-                    .into_any_element()
+                crate::chrome::github_markdown(id, &text, &issue.url).into_any_element()
             };
             let open_comments = shown.open_comments();
             body = body
@@ -845,6 +843,7 @@ impl Workspace {
                             *can_delete,
                             reactions,
                             true,
+                            None,
                             cx,
                         ))
                         .children(error.map(|e| div().text_xs().text_color(danger).child(e)));

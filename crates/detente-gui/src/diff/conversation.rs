@@ -1,11 +1,10 @@
 //! A pull request's conversation in the workspace's side panel: checks, reviewers, labels, and
 //! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
-use detente_core::github::{Event, PullRequest};
+use detente_core::github::{Check, Event, PullRequest};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Textarea;
-use gpui::component::text::TextView;
 use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
 };
@@ -27,6 +26,20 @@ fn state_color(state: &str, cx: &App) -> Hsla {
         "pending" | "expected" | "action_required" => theme.warning,
         _ => theme.muted_foreground,
     }
+}
+
+/// `checks` with their places in it: the failed ones first, then those still to finish, then
+/// the rest, each in the order they were in.
+fn failed_first(checks: &[Check]) -> impl Iterator<Item = (usize, &Check)> {
+    let rank = |check: &Check| match check.state.as_str() {
+        "failure" | "error" | "cancelled" | "timed_out" | "startup_failure" => 0,
+        "pending" | "expected" | "queued" | "in_progress" | "waiting" | "requested"
+        | "action_required" => 1,
+        _ => 2,
+    };
+    let mut ordered: Vec<_> = checks.iter().enumerate().collect();
+    ordered.sort_by_key(|(_, check)| rank(check));
+    ordered.into_iter()
 }
 
 /// The icon of check state `state`.
@@ -445,6 +458,7 @@ impl DiffView {
                             comment.can_delete,
                             &comment.reactions,
                             true,
+                            None,
                             cx,
                         )),
                 )
@@ -786,12 +800,10 @@ impl DiffView {
                 .id("pull-body")
                 .gap_1()
                 .child(heading("Description"))
-                .child(crate::chrome::web_links(
-                    TextView::markdown(
-                        ("pull-description", pull.number as usize),
-                        pull.body.clone(),
-                    ),
-                    Some(pull.url.clone()),
+                .child(crate::chrome::github_markdown(
+                    ("pull-description", pull.number as usize),
+                    &pull.body,
+                    &pull.url,
                 ))
         });
         let checks = (pull.checks_state.is_some() || !pull.checks.is_empty()).then(|| {
@@ -804,12 +816,13 @@ impl DiffView {
                         .child(heading("Checks"))
                         .child(crate::chrome::chip(state.clone(), state_color(&state, cx))),
                 )
-                .children(pull.checks.iter().enumerate().map(|(i, check)| {
+                .children(failed_first(&pull.checks).map(|(i, check)| {
                     let color = state_color(&check.state, cx);
                     // A check with a page opens it: its run and logs.
                     let url = check.url.clone();
                     h_flex()
                         .id(("check", i))
+                        .debug_selector(move || format!("check-{i}"))
                         .gap_2()
                         .px_1()
                         .rounded_md()
@@ -1021,23 +1034,23 @@ impl DiffView {
                         ),
                 )
                 .children(item.body().map(|body| {
-                    let shown = crate::chrome::web_links(
-                        TextView::markdown(("timeline", i), body.to_owned()),
-                        self.pull.as_ref().map(|p| p.url.clone()),
-                    )
-                    .into_any_element();
+                    let shown = crate::chrome::github_markdown(("timeline", i), body, &pull.url)
+                        .into_any_element();
                     let shown = match &comment {
                         Some((id, ..)) => self.comment_body(id, true, shown, cx),
                         None => shown,
                     };
                     div().pl(px(26.)).child(shown)
                 }))
-                .children(comment.map(|(id, can_edit, can_delete, reactions)| {
-                    div()
-                        .pl(px(26.))
-                        .child(self.comment_footer(&id, can_edit, can_delete, &reactions, true, cx))
-                }))
-                .children(quote.map(|q| h_flex().pl(px(20.)).child(q)))
+                // A comment's Quote is with its other buttons.
+                .map(|d| match comment {
+                    Some((id, can_edit, can_delete, reactions)) => {
+                        let footer = self
+                            .comment_footer(&id, can_edit, can_delete, &reactions, true, quote, cx);
+                        d.child(div().pl(px(26.)).child(footer))
+                    }
+                    None => d.children(quote.map(|q| h_flex().pl(px(20.)).child(q))),
+                })
         });
         let sending = self.sending;
         let post = Button::new("post-comment")

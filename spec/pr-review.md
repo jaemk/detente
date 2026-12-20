@@ -123,7 +123,8 @@ request (`detente_core::github::TimelineItem`, with a one-line `summary`). The h
 the state as a chip with its icon, then a chip for who approved and one for who requested
 changes (an icon and up to 2 reviewers' avatars and logins, the rest counted and named in the
 tooltip; an approval or request for changes stands when its reviewer only comments after it,
-`DiffView::review_chips`), the branches as chips, and icon buttons with tooltips:
+`DiffView::review_chips`), the branches as chips (a fork's head as `owner/branch`,
+`diff::checkout_branch`), and icon buttons with tooltips:
 Threads (unresolved / all), Conversation (its event count), refresh, and GitHub, then Actions
 (REVIEW-1) and Review. A check with a page opens it in the browser when clicked (its run and
 logs). A check that a later run of the same workflow has again, for the same event, is left out,
@@ -134,9 +135,14 @@ requested.
 The Conversation button shows them in the workspace's side panel (REVIEW-5), led by the
 description as Markdown in a card, with review and comment bodies as
 Markdown cards, and a box at its foot posts a top-level comment (`addComment`) that ends the
-timeline once GitHub has it. Each comment or review card has Quote, which adds its lines
+timeline once GitHub has it. Each comment or review card has Quote (with a comment's other
+buttons), which adds its lines
 after `> ` to the box; clicking a force-push limits the diff to the heads before and after it
-(REVIEW-7).
+(REVIEW-7). In descriptions, comments, and issue bodies `#N` links to issue or pull request N
+of the repository and `@name` to the user, as on GitHub, leaving code, links, URLs, and HTML
+alone (`github::link_references`); these open in the browser, which GitHub redirects to the pull
+request when N is one. A line under the header saying what failed or was done has a button
+dismissing it.
 
 ## REVIEW-3 Files
 
@@ -233,7 +239,8 @@ Built: the panel lists the review threads (where, the first author and comment l
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
 count open), and Unresolved only leaves out resolved ones. The description, checks, reviewers,
 labels, threads, and the timeline are cards under bold headings on a tinted panel, so the
-areas tell apart. Checks lead with an icon for their
+areas tell apart. Checks are listed failed first, then unfinished, then the rest, and lead
+with an icon for their
 state; states and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, with the
 date on the right. A user shows as `login (Display

@@ -1155,26 +1155,33 @@ impl DiffView {
             .overflow_hidden()
             .child(div().flex_none().text_color(fg).child(author.to_owned()))
             .when(!unread, |d| {
-                d.child(crate::chrome::chip(pull.head_ref.clone(), muted))
-                    .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
-                    .child(crate::chrome::chip(pull.base_ref.clone(), muted))
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(format!("{} files", pull.files.len())),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(success)
-                            .child(format!("+{}", pull.additions)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(red)
-                            .child(format!("-{}", pull.deletions)),
-                    )
+                let head = checkout_branch(pull);
+                let selector = format!("head-{head}");
+                d.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(move || selector)
+                        .child(crate::chrome::chip(head, muted)),
+                )
+                .child(Icon::from(IconName::ArrowRight).xsmall().text_color(muted))
+                .child(crate::chrome::chip(pull.base_ref.clone(), muted))
+                .child(
+                    div()
+                        .flex_none()
+                        .child(format!("{} files", pull.files.len())),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(success)
+                        .child(format!("+{}", pull.additions)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(red)
+                        .child(format!("-{}", pull.deletions)),
+                )
             });
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
@@ -1217,6 +1224,38 @@ impl DiffView {
                     )
                 })
         };
+        // A line of the header that its button dismisses.
+        let message = |id: &'static str, text: String, color: gpui::Hsla, clear: fn(&mut Self)| {
+            h_flex()
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .text_sm()
+                .text_color(color)
+                .child(div().flex_1().min_w_0().child(text))
+                .child(
+                    Button::new(id)
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Dismiss")
+                        .debug_selector(move || id.into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            clear(this);
+                            cx.notify();
+                        })),
+                )
+        };
+        let sync_error = self.pr.sync_error.clone().map(|error| {
+            message("dismiss-pull-error", error, red, |this| {
+                this.pr.sync_error = None;
+            })
+        });
+        let notice = self.notice.clone().map(|notice| {
+            message("dismiss-pull-notice", notice, muted, |this| {
+                this.notice = None;
+            })
+        });
         let url = pull.url.clone();
         let github = Button::new("open-on-github")
             .ghost()
@@ -1309,22 +1348,8 @@ impl DiffView {
             )
             // Its own line, so it is not cut short.
             .children(range.map(|range| range.px_3().pb_2().text_sm()))
-            .children(self.pr.sync_error.clone().map(|error| {
-                div()
-                    .px_3()
-                    .pb_2()
-                    .text_sm()
-                    .text_color(theme.red)
-                    .child(error)
-            }))
-            .children(self.notice.clone().map(|notice| {
-                div()
-                    .px_3()
-                    .pb_2()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(notice)
-            }))
+            .children(sync_error)
+            .children(notice)
             .children(actions_panel)
             .children(finish)
             .into_any_element()
@@ -1495,6 +1520,7 @@ impl DiffView {
                                     comment.can_delete,
                                     &comment.reactions,
                                     false,
+                                    None,
                                     cx,
                                 )),
                         )

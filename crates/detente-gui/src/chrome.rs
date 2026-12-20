@@ -264,6 +264,18 @@ pub fn web_links(
     })
 }
 
+/// Markdown from GitHub page `page` (a pull request's or an issue's URL), its `#N` and `@name`
+/// linked and its links opening as [`web_links`] does.
+pub fn github_markdown(
+    id: impl Into<gpui::ElementId>,
+    markdown: &str,
+    page: &str,
+) -> gpui::component::text::TextView {
+    let linked = detente_core::github::link_references(markdown, page);
+    let view = gpui::component::text::TextView::markdown(id, linked);
+    web_links(view, Some(page.to_owned()))
+}
+
 /// Where link `url` goes, relative to page `base` when it is relative: only `http`, `https`,
 /// and `mailto` ones.
 pub(crate) fn link_target(url: &str, base: Option<&str>) -> Option<String> {

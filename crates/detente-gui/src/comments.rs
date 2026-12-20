@@ -161,7 +161,8 @@ pub(crate) fn body<V: Comments>(
 }
 
 /// Comment `id`'s reactions, each a button adding the user's or taking it away, with buttons to
-/// react and, as GitHub allows, to edit and delete it.
+/// react and, as GitHub allows, to edit and delete it, then `extra`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn footer<V: Comments>(
     open: &Open,
     id: &str,
@@ -169,6 +170,7 @@ pub(crate) fn footer<V: Comments>(
     can_delete: bool,
     reactions: &[Reaction],
     panel: bool,
+    extra: Option<Button>,
     cx: &Context<V>,
 ) -> AnyElement {
     let name = |what: &str| ElementId::Name(format!("{what}-{id}").into());
@@ -248,7 +250,8 @@ pub(crate) fn footer<V: Comments>(
                 .child(more)
                 .children(edit)
                 .children(delete)
-                .children(keep),
+                .children(keep)
+                .children(extra),
         )
         .children(picker)
         .into_any_element()
