@@ -5,7 +5,7 @@ use detente_core::command::{Message, Selected};
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{InputEvent, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
 use crate::workspace::Workspace;
 
@@ -13,6 +13,20 @@ use crate::workspace::Workspace;
 pub struct Composing {
     pub selection: Option<Selected>,
     pub note: Entity<TextareaState>,
+}
+
+/// Where a selection is: its file and lines.
+fn place(selection: &Selected) -> String {
+    let lines = selection.lines;
+    match lines.start == lines.end {
+        true => format!("{}:{}", selection.view.path.display(), lines.start),
+        false => format!(
+            "{}:{}-{}",
+            selection.view.path.display(),
+            lines.start,
+            lines.end
+        ),
+    }
 }
 
 impl Workspace {
@@ -92,6 +106,122 @@ impl Workspace {
         std::mem::take(&mut self.messages)
     }
 
+    /// Takes back the waiting message at `at` noted `note`, and with it the mark of a comment in
+    /// a diff it came from. Refused once the agent has read it.
+    pub fn remove_message(
+        &mut self,
+        at: usize,
+        note: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Message, String> {
+        self.removing_message = None;
+        cx.notify();
+        if self.messages.get(at).is_none_or(|m| m.note != note) {
+            return Err("the agent has read that message".into());
+        }
+        let message = self.messages.remove(at);
+        if let Some(selection) = &message.selection {
+            let diffs: Vec<_> = self.tabs().filter_map(|t| t.view.diff().cloned()).collect();
+            for diff in diffs {
+                if diff.update(cx, |d, cx| {
+                    d.forget_agent_note(&message.note, selection, cx)
+                }) {
+                    break;
+                }
+            }
+        }
+        Ok(message)
+    }
+
+    /// Moves the waiting message at `at` noted `note` back to the box, to change and send
+    /// again. A note being written there is queued first.
+    pub fn edit_message(
+        &mut self,
+        at: usize,
+        note: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let message = self.remove_message(at, note, cx)?;
+        let typed = |c: &Composing| !c.note.read(cx).value().trim().is_empty();
+        if self.composing.as_ref().is_some_and(typed) {
+            self.send_message(window, cx)?;
+        }
+        self.compose_message(window, cx);
+        if let Some(composing) = &mut self.composing {
+            composing.selection = message.selection;
+            composing
+                .note
+                .update(cx, |state, cx| state.set_value(message.note, window, cx));
+        }
+        Ok(())
+    }
+
+    /// The waiting messages, oldest first, each with buttons to change it or take it back.
+    fn waiting_messages(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let muted = cx.theme().muted_foreground;
+        let rows = self.messages.iter().enumerate().map(|(at, message)| {
+            let first = message.note.lines().next().filter(|line| !line.is_empty());
+            let about = message.selection.as_ref().map(place);
+            let confirming = (self.removing_message.as_ref())
+                .is_some_and(|(i, note)| *i == at && *note == message.note);
+            let said = v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .child(first.unwrap_or("No note").to_owned()),
+                )
+                .children(about.map(|a| div().truncate().text_xs().text_color(muted).child(a)));
+            let button = |name: &'static str, label: &'static str| {
+                Button::new((name, at))
+                    .ghost()
+                    .xsmall()
+                    .label(label)
+                    .debug_selector(move || format!("{name}-{at}"))
+            };
+            let note = message.note.clone();
+            let row = h_flex().gap_1().items_start().child(said);
+            if confirming {
+                return row
+                    .child(
+                        button("confirm-remove-message", "Confirm: remove")
+                            .danger()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Err(error) = this.remove_message(at, &note, cx) {
+                                    this.tell(error, cx);
+                                }
+                            })),
+                    )
+                    .child(button("keep-message", "Not yet").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.removing_message = None;
+                            cx.notify();
+                        },
+                    )))
+                    .into_any_element();
+            }
+            let edited = note.clone();
+            row.child(button("edit-message", "Edit").on_click(cx.listener(
+                move |this, _, window, cx| {
+                    if let Err(error) = this.edit_message(at, &edited, window, cx) {
+                        this.tell(error, cx);
+                    }
+                },
+            )))
+            .child(button("remove-message", "Remove").on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.removing_message = Some((at, note.clone()));
+                    cx.notify();
+                },
+            )))
+            .into_any_element()
+        });
+        rows.collect()
+    }
+
     /// The panel for writing a message to the agent: shown while one is written, while some
     /// wait to be read, and in an agent session's window.
     pub(crate) fn message_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -121,17 +251,10 @@ impl Workspace {
                 )
             });
         let composing = self.composing.as_ref().map(|composing| {
-            let about = composing.selection.as_ref().map_or_else(
-                || "Nothing selected".to_string(),
-                |s| {
-                    let lines = if s.lines.start == s.lines.end {
-                        s.lines.start.to_string()
-                    } else {
-                        format!("{}-{}", s.lines.start, s.lines.end)
-                    };
-                    format!("{}:{lines}", s.view.path.display())
-                },
-            );
+            let about = composing
+                .selection
+                .as_ref()
+                .map_or_else(|| "Nothing selected".to_string(), place);
             v_flex()
                 .gap_2()
                 .child(div().text_xs().text_color(muted).child(about))
@@ -160,6 +283,7 @@ impl Workspace {
                         .child(crate::chrome::send_hint(cx)),
                 )
         });
+        let listed = self.waiting_messages(cx);
         Some(
             v_flex()
                 .id("messages")
@@ -169,6 +293,16 @@ impl Workspace {
                 .child(header)
                 .children(composing)
                 .children(waiting.map(|w| div().text_xs().text_color(muted).child(w)))
+                .when(!listed.is_empty(), |d| {
+                    d.child(
+                        v_flex()
+                            .id("waiting-messages")
+                            .max_h(px(160.))
+                            .overflow_y_scroll()
+                            .gap_1()
+                            .children(listed),
+                    )
+                })
                 .into_any_element(),
         )
     }

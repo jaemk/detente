@@ -322,6 +322,12 @@ pub struct Workspace {
     pub messages: Vec<command::Message>,
     /// The message being written, if one is.
     pub composing: Option<crate::messages::Composing>,
+    /// The waiting message whose removal is being confirmed, by position and note.
+    pub(crate) removing_message: Option<(usize, String)>,
+    /// The open question chosen to show over the oldest, while it is open.
+    pub(crate) question_shown: Option<u64>,
+    /// The pending proposal chosen to show over the oldest, while it is pending.
+    pub(crate) proposal_shown: Option<u64>,
     /// The pull requests listed in the side panel (REVIEW-1), while they are.
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
@@ -437,6 +443,9 @@ impl Workspace {
             reopening: None,
             messages: Vec::new(),
             composing: None,
+            removing_message: None,
+            question_shown: None,
+            proposal_shown: None,
             pull_list: None,
             notice: None,
             issue_drafts: HashMap::new(),

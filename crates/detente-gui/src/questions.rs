@@ -275,9 +275,31 @@ impl Workspace {
             .ok_or(format!("no question {id}"))
     }
 
-    /// The oldest question not yet answered, dismissed, or cancelled.
+    /// The question shown, of those not yet answered, dismissed, or cancelled: the one stepped
+    /// to while it is open, else the oldest.
     pub fn open_question(&self) -> Option<&Asked> {
-        self.questions.iter().find(|q| q.answer == Answer::Pending)
+        let open = |q: &&Asked| q.answer == Answer::Pending;
+        let chosen = (self.question_shown)
+            .and_then(|id| self.questions.iter().find(|q| q.id == id))
+            .filter(open);
+        chosen.or_else(|| self.questions.iter().find(open))
+    }
+
+    /// Shows the open question `by` after the shown one, around the ends, and gives its box the
+    /// focus.
+    pub fn step_question(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let open: Vec<u64> = (self.questions.iter())
+            .filter(|q| q.answer == Answer::Pending)
+            .map(|q| q.id)
+            .collect();
+        let shown = self.open_question().map(|q| q.id);
+        let Some(at) = open.iter().position(|&id| Some(id) == shown) else {
+            return;
+        };
+        let next = (at as isize + by).rem_euclid(open.len() as isize);
+        self.question_shown = Some(open[next as usize]);
+        self.focus_after_question(window, cx);
+        cx.notify();
     }
 
     fn pending(&mut self, id: u64) -> Result<&mut Asked, String> {
@@ -377,7 +399,7 @@ impl Workspace {
         self.answer(id)
     }
 
-    /// The panel showing the oldest open question, if any.
+    /// The panel showing the open question shown, if any.
     pub(crate) fn question_panel(
         &self,
         window: &Window,
@@ -387,11 +409,15 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, active) = (theme.muted_foreground, theme.list_active);
         let id = asked.id;
-        let open = self
-            .questions
-            .iter()
-            .filter(|q| q.answer == Answer::Pending)
-            .count();
+        let pending = || {
+            self.questions
+                .iter()
+                .filter(|q| q.answer == Answer::Pending)
+        };
+        let open = pending().count();
+        let at = pending().position(|q| q.id == id).unwrap_or_default();
+        let previous = cx.listener(|this, _, window, cx| this.step_question(-1, window, cx));
+        let next = cx.listener(|this, _, window, cx| this.step_question(1, window, cx));
         let keys = option_keys(window, cx);
         let options = asked
             .question
@@ -480,7 +506,9 @@ impl Workspace {
                         .text_sm()
                         .text_color(muted)
                         .child("Question")
-                        .when(open > 1, |d| d.child(format!("{open} open"))),
+                        .when(open > 1, |d| {
+                            d.child(crate::chrome::pager("question", at, open, previous, next))
+                        }),
                 )
                 .child(crate::chrome::web_links(
                     TextView::markdown(("question-text", id), asked.question.text.clone()),

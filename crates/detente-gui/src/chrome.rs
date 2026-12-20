@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 
 use detente_core::github::Reviews;
 use gpui::assets::IconName;
+use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme, Icon, Sizable, h_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    App, ClickEvent, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 /// `path` (from the repository at `root`) as its directories, muted, each followed by a
@@ -324,6 +325,33 @@ pub(crate) fn link_target(url: &str, base: Option<&str>) -> Option<String> {
         ""
     };
     Some(format!("{origin}/{}{slash}{tail}", parts.join("/")))
+}
+
+/// "2 of 3" between buttons to the previous and next `what`, for a panel showing one of
+/// several. `at` is the shown one's position, from 0.
+pub(crate) fn pager(
+    what: &'static str,
+    at: usize,
+    count: usize,
+    previous: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let button = |way: &'static str, label: &'static str, icon: IconName| {
+        let id = SharedString::from(format!("{way}-{what}"));
+        let selector = id.to_string();
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(SharedString::from(format!("{label} {what}")))
+            .debug_selector(move || selector)
+    };
+    h_flex()
+        .gap_1()
+        .items_center()
+        .child(button("previous", "Previous", IconName::ChevronLeft).on_click(previous))
+        .child(format!("{} of {count}", at + 1))
+        .child(button("next", "Next", IconName::ChevronRight).on_click(next))
 }
 
 #[cfg(test)]

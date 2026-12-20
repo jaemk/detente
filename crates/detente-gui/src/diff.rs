@@ -1571,6 +1571,28 @@ impl DiffView {
         cx.notify();
     }
 
+    /// Forgets the comment `body` sent to the agent on `of`, whose message the user took back.
+    /// Whether it was one of this view's.
+    pub fn forget_agent_note(
+        &mut self,
+        body: &str,
+        of: &detente_core::command::Selected,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let at = self.for_agent.iter().position(|note| {
+            note.body == body
+                && note.path == of.view.path
+                && note.new.or(note.old) == Some(of.lines)
+        });
+        let Some(at) = at else {
+            return false;
+        };
+        self.for_agent.remove(at);
+        self.lay_out();
+        cx.notify();
+        true
+    }
+
     /// Whether `lines` are all in the shown file's new version.
     pub fn has_lines(&self, lines: Lines) -> bool {
         let last = self

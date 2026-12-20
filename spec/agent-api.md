@@ -86,7 +86,9 @@ call itself wait that long first, and `await_answer(id)` waits in a call (defaul
 under common client tool timeouts). `tour`, `tour_findings` (AGENT-5, AGENT-6), and
 `propose_patch` (AGENT-7) return the same way, with `detente wait tour` and `detente wait patch`.
 The question stays open in the window until answered or cancelled (by the user or
-`cancel_question`).
+`cancel_question`). With several open, the panel shows one, the oldest at first, with buttons
+stepping to the previous and next ("2 of 3"), and keeps showing it while it is open
+(`crates/detente-gui/tests/questions.rs`).
 
 Every place an agent learns this says it plainly, since an agent that waits in the foreground
 stalls the chat: a pending result also carries `next`, an instruction to run `wait` in the
@@ -180,7 +182,8 @@ Built: the commands `propose_patch`, `get_proposal`, and `cancel_proposal`, and 
 `propose_patch`, `await_patch`, and `cancel_patch`, which wait as in AGENT-4. The patch is
 checked with `git apply --check` and diffed from the work tree before it to after it (trees
 written through a temporary index, so nothing changes) in a tab named after the patch's title.
-The side panel shows the oldest pending patch: its title, how many files it changes, and Accept,
+The side panel shows one pending patch, the oldest at first, with buttons stepping to the others
+when several are pending: its title, how many files it changes, and Accept,
 Reject, and Show; Accept applies it, and if that fails it stays pending with the error. Checking,
 reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
 that would decide a patch being applied is refused. The
@@ -263,8 +266,10 @@ nothing is selected); Send queues it with the note, and the panel counts those w
 the agent reads them (`crates/detente-gui/tests/workspace.rs`,
 `crates/detente-core/src/mcp.rs`). In a diff that is not a pull request's, the comment box
 (alt-c, REVIEW-6) sends its text to the queue with its rows' lines and text as the selection
-(`SentToAgent`); it shows under the rows until `get_messages` reads it
-(`crates/detente-gui/tests/diff.rs`). An agent hears of messages as they are sent by running
+(`SentToAgent`); it shows under the rows until `get_messages` reads it or the user removes it
+(`crates/detente-gui/tests/diff.rs`). Messages waiting are listed in the panel with their first
+line and place: Edit puts one back in the message box, and Remove, then "Confirm: remove", drops
+it (`crates/detente-gui/tests/workspace.rs`). An agent hears of messages as they are sent by running
 `detente wait message` (CLI-8) in the background, as the server's instructions and the skill say:
 it awaits the command `count_messages`, which reads nothing. The server lists the resource `detente://selection` and reads
 it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).

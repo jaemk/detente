@@ -535,8 +535,32 @@ impl Workspace {
         )
     }
 
-    /// The patch section of the side panel: the patch accepted last, and the oldest pending
-    /// proposal.
+    /// The pending proposal shown: the one stepped to while it is pending, else the oldest.
+    pub fn shown_proposal(&self) -> Option<&Proposing> {
+        let pending = |p: &&Proposing| p.status == ProposalStatus::Pending;
+        let chosen = (self.proposal_shown)
+            .and_then(|id| self.proposals.iter().find(|p| p.id == id))
+            .filter(pending);
+        chosen.or_else(|| self.proposals.iter().find(pending))
+    }
+
+    /// Shows the pending proposal `by` after the shown one, around the ends.
+    pub fn step_proposal(&mut self, by: isize, cx: &mut Context<Self>) {
+        let pending: Vec<u64> = (self.proposals.iter())
+            .filter(|p| p.status == ProposalStatus::Pending)
+            .map(|p| p.id)
+            .collect();
+        let shown = self.shown_proposal().map(|p| p.id);
+        let Some(at) = pending.iter().position(|&id| Some(id) == shown) else {
+            return;
+        };
+        let next = (at as isize + by).rem_euclid(pending.len() as isize);
+        self.proposal_shown = Some(pending[next as usize]);
+        cx.notify();
+    }
+
+    /// The patch section of the side panel: the patch accepted last, and the pending proposal
+    /// shown.
     pub(crate) fn proposal_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let taken = self.taken_line(cx);
         let pending = self.pending_panel(cx);
@@ -552,20 +576,17 @@ impl Workspace {
         )
     }
 
-    /// The panel of the oldest pending proposal, if there is one.
+    /// The panel of the pending proposal shown, if there is one.
     fn pending_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self
-            .proposals
-            .iter()
-            .find(|p| p.status == ProposalStatus::Pending)?;
+        let p = self.shown_proposal()?;
         let id = p.id;
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
-        let pending = self
-            .proposals
-            .iter()
-            .filter(|p| p.status == ProposalStatus::Pending)
-            .count();
+        let waiting = || (self.proposals.iter()).filter(|p| p.status == ProposalStatus::Pending);
+        let pending = waiting().count();
+        let at = waiting().position(|p| p.id == id).unwrap_or_default();
+        let previous = cx.listener(|this, _, _, cx| this.step_proposal(-1, cx));
+        let next = cx.listener(|this, _, _, cx| this.step_proposal(1, cx));
         let files = match p.files {
             1 => "1 file".to_string(),
             n => format!("{n} files"),
@@ -686,7 +707,9 @@ impl Workspace {
                         .text_sm()
                         .text_color(muted)
                         .child("Proposed patch")
-                        .when(pending > 1, |d| d.child(format!("1 of {pending}"))),
+                        .when(pending > 1, |d| {
+                            d.child(crate::chrome::pager("patch", at, pending, previous, next))
+                        }),
                 )
                 .children(p.title.clone().map(|t| div().child(t)))
                 .child(div().text_xs().text_color(muted).child(if edited {
