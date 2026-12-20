@@ -166,18 +166,20 @@ enum Command {
         session: Option<String>,
     },
     /// Wait for the user to answer a question, finish a tour, or decide on a proposed patch
-    /// in the detente window, then print the result as JSON (AGENT-4).
+    /// in the detente window, then print the result as JSON (AGENT-4), or for a message they
+    /// send from it (AGENT-9).
     ///
     /// The MCP tools `ask`, `tour`, and `propose_patch` return this command for an agent to
-    /// run in the background. Exits 1 when `--timeout` passes first (printing the pending
-    /// result), 2 when the app can't be reached or has no such item.
+    /// run in the background. `detente wait message` leaves the messages for `get_messages`
+    /// to read. Exits 1 when `--timeout` passes first (printing the pending result), 2 when
+    /// the app can't be reached or has no such item.
     Wait {
         what: Waited,
-        /// The question, tour, or proposal id.
-        id: u64,
-        /// The window it is in.
+        /// The question, tour, or proposal id; none for a message.
+        id: Option<u64>,
+        /// The window it is in; for a message, the focused one without it.
         #[arg(long)]
-        window: u64,
+        window: Option<u64>,
         /// Give up after this many seconds.
         #[arg(long)]
         timeout: Option<u64>,
@@ -278,6 +280,7 @@ enum Waited {
     Question,
     Tour,
     Patch,
+    Message,
 }
 
 /// How long one request of `detente wait` holds in the app ([`Cmd::Await`]), in milliseconds;
@@ -285,14 +288,16 @@ enum Waited {
 const WAIT_POLL_MS: u64 = 30_000;
 
 #[cfg(unix)]
-fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
-    use detente_core::command::Command as Cmd;
+fn wait(what: Waited, id: Option<u64>, window: Option<u64>, timeout: Option<u64>) -> ExitCode {
+    use detente_core::command::{Command as Cmd, Outcome};
     use std::time::{Duration, Instant};
 
-    let check = match what {
-        Waited::Question => Cmd::GetAnswer { question: id },
-        Waited::Tour => Cmd::GetTour { tour: id },
-        Waited::Patch => Cmd::GetProposal { proposal: id },
+    let (check, target) = match waited(what, id, window) {
+        Ok(waited) => waited,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
     };
     let poll = std::env::var("DETENTE_WAIT_POLL_MS")
         .ok()
@@ -317,7 +322,7 @@ fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
             check: Box::new(check.clone()),
             timeout_ms: hold.as_millis() as u64,
         };
-        let outcome = match client.call(Target::Window(window), wait) {
+        let outcome = match client.call(target, wait) {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => {
                 eprintln!("error: {error}");
@@ -331,9 +336,18 @@ fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
         let pending = outcome.pending();
         let late = timeout.is_some_and(|secs| start.elapsed() >= Duration::from_secs(secs));
         if !pending || late {
-            match serde_json::to_string(&outcome) {
-                Ok(json) => println!("{json}"),
-                Err(error) => {
+            match (&outcome, serde_json::to_string(&outcome)) {
+                (
+                    &Outcome::MessageCount {
+                        count: count @ 1.., ..
+                    },
+                    _,
+                ) => {
+                    let s = if count == 1 { "" } else { "s" };
+                    println!("{count} message{s} waiting; read them with get_messages");
+                }
+                (_, Ok(json)) => println!("{json}"),
+                (_, Err(error)) => {
                     eprintln!("error: {error}");
                     return ExitCode::from(2);
                 }
@@ -345,8 +359,36 @@ fn wait(what: Waited, id: u64, window: u64, timeout: Option<u64>) -> ExitCode {
     }
 }
 
+/// The check `detente wait` repeats for `what`, and the window it asks.
+#[cfg(unix)]
+fn waited(
+    what: Waited,
+    id: Option<u64>,
+    window: Option<u64>,
+) -> Result<(detente_core::command::Command, Target), String> {
+    use detente_core::command::Command as Cmd;
+
+    let (name, check): (&str, fn(u64) -> Cmd) = match what {
+        Waited::Question => ("question", |question| Cmd::GetAnswer { question }),
+        Waited::Tour => ("tour", |tour| Cmd::GetTour { tour }),
+        Waited::Patch => ("patch", |proposal| Cmd::GetProposal { proposal }),
+        Waited::Message => {
+            return match id {
+                Some(_) => Err("wait message takes no id".into()),
+                None => Ok((
+                    Cmd::CountMessages,
+                    window.map_or(Target::Focused, Target::Window),
+                )),
+            };
+        }
+    };
+    let id = id.ok_or(format!("wait {name} needs its id"))?;
+    let window = window.ok_or(format!("wait {name} needs --window"))?;
+    Ok((check(id), Target::Window(window)))
+}
+
 #[cfg(not(unix))]
-fn wait(_what: Waited, _id: u64, _window: u64, _timeout: Option<u64>) -> ExitCode {
+fn wait(_what: Waited, _id: Option<u64>, _window: Option<u64>, _timeout: Option<u64>) -> ExitCode {
     eprintln!("error: `detente wait` needs a Unix socket, which this platform lacks");
     ExitCode::from(2)
 }

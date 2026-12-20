@@ -264,7 +264,9 @@ the agent reads them (`crates/detente-gui/tests/workspace.rs`,
 `crates/detente-core/src/mcp.rs`). In a diff that is not a pull request's, the comment box
 (alt-c, REVIEW-6) sends its text to the queue with its rows' lines and text as the selection
 (`SentToAgent`); it shows under the rows until `get_messages` reads it
-(`crates/detente-gui/tests/diff.rs`). The server lists the resource `detente://selection` and reads
+(`crates/detente-gui/tests/diff.rs`). An agent hears of messages as they are sent by running
+`detente wait message` (CLI-8) in the background, as the server's instructions and the skill say:
+it awaits the command `count_messages`, which reads nothing. The server lists the resource `detente://selection` and reads
 it as `get_selection`'s outcome in JSON, from the same window (`crates/detente-core/src/mcp.rs`).
 `resources/subscribe` watches it: while subscribed, the server reads the selection every half
 second between requests and sends `notifications/resources/updated` when it differs from the

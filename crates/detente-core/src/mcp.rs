@@ -1294,7 +1294,9 @@ fn initialize(params: &Value) -> Value {
             command (in Claude Code, Bash with run_in_background) and go on; you are told when \
             it exits. Running it in the foreground, sleeping, polling, timeout_seconds, and the \
             await_ tools all stall you until the user decides, and the user cannot talk to you \
-            meanwhile.",
+            meanwhile. The user can also send messages from the window: when there is nothing \
+            else to do, run `detente wait message --window W` (W is the window id open returns) \
+            in the background, and call get_messages when it ends.",
     })
 }
 
@@ -1873,7 +1875,7 @@ pub fn tools() -> Value {
         {
             "name": "get_messages",
             "title": "Read the user's messages",
-            "description": "Read and clear the messages the user sent from this session's window (before the session opened one, the detente window the user focused last), oldest first: each a note and the selection when it was written (view, file, lines, and text, as get_selection gives). The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS), and comments on lines of a diff that is not a pull request (alt-c) come here too. Call it when the user says they sent something from detente.",
+            "description": "Read and clear the messages the user sent from this session's window (before the session opened one, the detente window the user focused last), oldest first: each a note and the selection when it was written (view, file, lines, and text, as get_selection gives). The user sends them with Send selection in the window's side panel, or ctrl-alt-m (cmd-alt-m on macOS), and comments on lines of a diff that is not a pull request (alt-c) come here too. Call it when the user says they sent something from detente. To hear of them as they are sent, run `detente wait message --window W` in the background when there is nothing else to do, and call this when it ends.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
@@ -2483,6 +2485,7 @@ mod tests {
                     | Command::Close { .. }
                     | Command::SessionWindow { .. }
                     | Command::EndSession { .. }
+                    | Command::CountMessages
                     | Command::Await { .. },
                 ) => Err("unexpected".into()),
             })

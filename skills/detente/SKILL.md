@@ -87,7 +87,15 @@ bar the user can follow. Do not repeat the call.
 - `get_selection`: the file, lines, and text the user selected.
 - `get_visible`, `get_layout`: what each pane shows.
 - `get_messages`: notes the user sent from the window, with their selections. Read them when the
-  user says they sent you something.
+  user says they sent you something, or when `detente wait message` ends. To hear of them as they
+  are sent, run it in the background when there is nothing else to do, with the window id that
+  `open` returned, then read the messages:
+
+  ```sh
+  detente wait message --window 1   # in the background
+  # 1 message waiting; read them with get_messages
+  detente agent --session S get_messages '{}'
+  ```
 - `definition`, `references`, `hover` (`path`, `line`, `column`) and `diagnostics` (`path`
   optional): the app's language server, with the user's unsaved edits.
 - `list_issues`, `get_issue`, `get_checks` (`pull`): issues and a pull request's checks on
