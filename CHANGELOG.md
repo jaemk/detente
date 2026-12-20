@@ -14,6 +14,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Closing a tab or window with unsaved files offers Save, beside Discard and Cancel. `CodeView::save_all` and `Workspace::save_all` write them, `Workspace::loss` says what closing would lose (`guard::Loss`), and `guard::watch` takes it with a function that saves.
 - File history works from a diff, for the file it shows. Closing the shown tab shows the pane's tab used last. Splitting a pane of one tab says why nothing happens, and a question's options show the keys that choose them.
 - Conflict commands, showing a pull request's conflicts, and checking the places of `ask`, `tour`, and `add_findings` read git off the UI thread.
+- Proposing, showing, editing, and accepting a patch run git off the UI thread; the buttons wait while it runs. `Workspace::decide` returns the pending outcome for `Accepted`, `Workspace::propose` takes what `proposals::Patched::read` read, and `Proposing::deciding` is new.
 
 ### Added
 

@@ -31,6 +31,38 @@ pub struct Proposing {
     pub editor: Option<Entity<TextareaState>>,
     /// Whether Cancel is asking before it drops the box's edits.
     pub cancelling: bool,
+    /// Whether git is applying it, or checking an edit of it; its buttons wait.
+    pub deciding: bool,
+}
+
+/// What proposing a patch reads from git: the trees before and after it, how many files it
+/// changes, and their diff.
+pub struct Patched {
+    base: String,
+    proposed: String,
+    files: usize,
+    read: crate::diff::Read,
+}
+
+impl Patched {
+    /// Checks that `patch` applies to `repo`'s work tree and changes it, and reads its diff.
+    pub fn read(repo: &Repo, patch: &str) -> Result<Self, String> {
+        if patch.trim().is_empty() {
+            return Err("the patch is empty".into());
+        }
+        let (base, proposed) = repo.patch_trees(patch).map_err(|e| e.to_string())?;
+        if base == proposed {
+            return Err("the patch changes nothing".into());
+        }
+        let files = repo.patch_paths(patch).map_err(|e| e.to_string())?.len();
+        let read = crate::diff::Read::new(repo, &base, Some(&proposed), None)?;
+        Ok(Self {
+            base,
+            proposed,
+            files,
+            read,
+        })
+    }
 }
 
 impl Proposing {
@@ -54,6 +86,11 @@ pub struct Taken {
     pub undoing: bool,
 }
 
+/// Why a proposal git is working on refuses to change.
+fn busy(id: u64) -> String {
+    format!("git is still working on proposal {id}")
+}
+
 /// Whether the box editing a patch has the focus.
 fn typing(editor: &Entity<TextareaState>, window: &Window, cx: &gpui::App) -> bool {
     use gpui::Focusable;
@@ -61,25 +98,19 @@ fn typing(editor: &Entity<TextareaState>, window: &Window, cx: &gpui::App) -> bo
 }
 
 impl Workspace {
-    /// Shows `patch` against `repo`'s work tree as a diff in the focused pane. Returns the
-    /// proposal's id and the diff view's.
+    /// Shows `patch` against `repo`'s work tree, as `patched` read it, as a diff in the focused
+    /// pane. Returns the proposal's id and the diff view's.
     pub fn propose(
         &mut self,
         repo: Repo,
         patch: String,
         title: Option<String>,
+        patched: Patched,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(u64, u64), String> {
-        if patch.trim().is_empty() {
-            return Err("the patch is empty".into());
-        }
-        let (base, proposed) = repo.patch_trees(&patch).map_err(|e| e.to_string())?;
-        if base == proposed {
-            return Err("the patch changes nothing".into());
-        }
-        let files = repo.patch_paths(&patch).map_err(|e| e.to_string())?.len();
-        let view = self.proposal_diff(&repo, title.as_deref(), (base, proposed), window, cx)?;
+        let files = patched.files;
+        let view = self.proposal_diff(&repo, title.as_deref(), patched, window, cx)?;
         let id = self.next_proposal;
         self.next_proposal += 1;
         self.proposals.push(Proposing {
@@ -94,6 +125,7 @@ impl Workspace {
             edited: false,
             editor: None,
             cancelling: false,
+            deciding: false,
         });
         cx.notify();
         Ok((id, view))
@@ -104,11 +136,26 @@ impl Workspace {
         &mut self,
         repo: &Repo,
         title: Option<&str>,
-        (base, proposed): (String, String),
+        patched: Patched,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let view = self.open_diff(repo.clone(), None, base, Some(proposed), None, window, cx)?;
+        let Patched {
+            base,
+            proposed,
+            read,
+            ..
+        } = patched;
+        let view = self.open_diff_read(
+            repo.clone(),
+            None,
+            base,
+            Some(proposed),
+            Some(read),
+            None,
+            window,
+            cx,
+        )?;
         if let Some(diff) = self.diff(view) {
             let label = title.map_or("proposed patch".to_string(), |t| format!("proposed: {t}"));
             diff.update(cx, |diff, cx| {
@@ -119,7 +166,8 @@ impl Workspace {
         Ok(view)
     }
 
-    /// Focuses proposal `id`'s diff, opening it again if its tab was closed.
+    /// Focuses proposal `id`'s diff, opening it again if its tab was closed, once git has read
+    /// it.
     pub fn show_proposal(
         &mut self,
         id: u64,
@@ -127,21 +175,51 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let p = self.proposing(id)?;
-        let (repo, patch, title, view) = (p.repo.clone(), p.patch.clone(), p.title.clone(), p.view);
+        let (repo, patch, view, status) = (p.repo.clone(), p.patch.clone(), p.view, p.status);
+        // A later one asked for replaces this one.
+        self.patches_shown += 1;
+        let asked = self.patches_shown;
         if self.tabs().any(|t| t.id == view) {
             return self.focus_view(Some(view), None, window, cx);
         }
-        let shown = repo
-            .patch_trees(&patch)
-            .map_err(|e| e.to_string())
-            .and_then(|trees| self.proposal_diff(&repo, title.as_deref(), trees, window, cx));
-        let p = self.proposing(id)?;
-        match shown {
-            Ok(view) => p.view = view,
-            Err(ref error) => p.error = Some(error.clone()),
-        }
-        cx.notify();
-        shown.map(drop)
+        let reading = cx.background_spawn(async move { Patched::read(&repo, &patch) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.patches_shown != asked {
+                    return;
+                }
+                let Ok(p) = this.proposing(id) else {
+                    return;
+                };
+                if p.status != status {
+                    return;
+                }
+                let (repo, title) = (p.repo.clone(), p.title.clone());
+                let shown = read.and_then(|patched| {
+                    this.proposal_diff(&repo, title.as_deref(), patched, window, cx)
+                });
+                let failed = match this.proposing(id) {
+                    Ok(p) => match shown {
+                        Ok(view) => {
+                            p.view = view;
+                            None
+                        }
+                        Err(error) => {
+                            p.error = Some(error.clone());
+                            Some(error)
+                        }
+                    },
+                    Err(error) => Some(error),
+                };
+                if let Some(error) = failed {
+                    this.tell(error, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
     }
 
     fn proposing(&mut self, id: u64) -> Result<&mut Proposing, String> {
@@ -178,6 +256,9 @@ impl Workspace {
         if p.status != ProposalStatus::Pending {
             return Err(format!("proposal {id} is decided"));
         }
+        if p.deciding {
+            return Err(busy(id));
+        }
         let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
         p.cancelling = false;
         p.editor = open.then(|| {
@@ -196,8 +277,9 @@ impl Workspace {
         Ok(())
     }
 
-    /// Replaces pending proposal `id`'s patch with `patch`, checked as when proposed, and shows
-    /// it in the proposal's diff view; the box editing it closes.
+    /// Replaces pending proposal `id`'s patch with `patch`, checked off the UI thread as when
+    /// proposed, and shows it in the proposal's diff view; the box editing it closes. A patch
+    /// that is refused leaves the box open, and the proposal and window say why.
     pub fn save_proposal(
         &mut self,
         id: u64,
@@ -209,22 +291,45 @@ impl Workspace {
         if p.status != ProposalStatus::Pending {
             return Err(format!("proposal {id} is decided"));
         }
-        let checked = (|| {
-            if patch.trim().is_empty() {
-                return Err("the patch is empty".to_string());
-            }
-            let (base, proposed) = p.repo.patch_trees(&patch).map_err(|e| e.to_string())?;
-            if base == proposed {
-                return Err("the patch changes nothing".into());
-            }
-            let files = p.repo.patch_paths(&patch).map_err(|e| e.to_string())?.len();
-            Ok((base, proposed, files))
-        })();
-        let (base, proposed, files) = match checked {
-            Ok(checked) => checked,
+        if p.deciding {
+            return Err(busy(id));
+        }
+        p.deciding = true;
+        let repo = p.repo.clone();
+        // What the box holds now: it stays open if more is typed while the patch is checked.
+        let typed = p.editor.as_ref().map(|e| e.read(cx).value().to_string());
+        let reading = cx.background_spawn(async move {
+            Patched::read(&repo, &patch).map(|patched| (patch, patched))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = this.saved(id, read, typed, window, cx) {
+                    this.tell(error, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+        Ok(())
+    }
+
+    /// Takes in what checking an edit of proposal `id` read; `typed` is what its box held then.
+    fn saved(
+        &mut self,
+        id: u64,
+        read: Result<(String, Patched), String>,
+        typed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let p = self.proposing(id)?;
+        p.deciding = false;
+        let (patch, patched) = match read {
+            Ok(read) => read,
             Err(error) => {
                 p.error = Some(error.clone());
-                cx.notify();
                 return Err(error);
             }
         };
@@ -232,27 +337,28 @@ impl Workspace {
             p.patch = patch;
             p.edited = true;
         }
-        p.files = files;
+        p.files = patched.files;
         p.error = None;
         p.cancelling = false;
-        let typing = p.editor.take().is_some_and(|e| typing(&e, window, cx));
+        let same = p.editor.as_ref().map(|e| e.read(cx).value().to_string()) == typed;
+        let typing = same && p.editor.take().is_some_and(|e| typing(&e, window, cx));
         let view = p.view;
         if typing {
             self.focus_shown(window, cx);
         }
         if let Some(diff) = self.diff(view) {
             diff.update(cx, |diff, cx| {
-                diff.base = base;
-                diff.rev = Some(proposed);
-                diff.reload(window, cx)
-            })?;
+                diff.base = patched.base;
+                diff.rev = Some(patched.proposed);
+                diff.reload_with(patched.read.files, window, cx);
+            });
         }
-        cx.notify();
         Ok(())
     }
 
-    /// Decides pending proposal `id`: `Accepted` applies it to the work tree first, and stays
-    /// pending with the error when that fails. Its diff view closes once it is decided.
+    /// Decides pending proposal `id`. `Accepted` applies it to the work tree off the UI thread:
+    /// the outcome is still pending, and it stays so with the error when applying fails. Its
+    /// diff view closes once it is decided.
     pub fn decide(
         &mut self,
         id: u64,
@@ -264,13 +370,48 @@ impl Workspace {
         if p.status != ProposalStatus::Pending {
             return self.proposal(id);
         }
-        if status == ProposalStatus::Accepted
-            && let Err(error) = p.repo.apply_patch(&p.patch)
-        {
-            p.error = Some(error.to_string());
-            cx.notify();
-            return self.proposal(id);
+        if p.deciding {
+            return Err(busy(id));
         }
+        if status != ProposalStatus::Accepted {
+            return self.settle(id, status, window, cx);
+        }
+        p.deciding = true;
+        let (repo, patch) = (p.repo.clone(), p.patch.clone());
+        let applying = cx.background_spawn(async move { repo.apply_patch(&patch) });
+        cx.spawn_in(window, async move |this, cx| {
+            let applied = applying.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Ok(p) = this.proposing(id) else {
+                    return;
+                };
+                p.deciding = false;
+                match applied {
+                    Ok(()) => {
+                        if let Err(error) = this.settle(id, ProposalStatus::Accepted, window, cx) {
+                            this.tell(error, cx);
+                        }
+                    }
+                    Err(error) => p.error = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+        self.proposal(id)
+    }
+
+    /// Records pending proposal `id` as decided, once an accepted one is applied, and closes its
+    /// diff view and editing box.
+    fn settle(
+        &mut self,
+        id: u64,
+        status: ProposalStatus,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Outcome, String> {
+        let p = self.proposing(id)?;
         p.status = status;
         p.error = None;
         if status == ProposalStatus::Accepted {
@@ -440,7 +581,7 @@ impl Workspace {
                 this.tell(error, cx);
             }
         });
-        let edited = p.edited;
+        let (edited, deciding) = (p.edited, p.deciding);
         if let Some(editor) = p.editor.clone() {
             let save = cx.listener(move |this, _, window, cx| {
                 let patch = this
@@ -495,6 +636,7 @@ impl Workspace {
                                 Button::new("save-patch")
                                     .primary()
                                     .label("Save")
+                                    .disabled(deciding)
                                     .on_click(save),
                             )
                             .map(|row| {
@@ -503,6 +645,7 @@ impl Workspace {
                                         Button::new("cancel-patch-edit")
                                             .ghost()
                                             .label("Cancel")
+                                            .disabled(deciding)
                                             .debug_selector(|| "cancel-patch-edit".into())
                                             .on_click(cancel),
                                     );
@@ -511,6 +654,7 @@ impl Workspace {
                                     Button::new("confirm-cancel-patch-edit")
                                         .danger()
                                         .label("Confirm: drop edits")
+                                        .disabled(deciding)
                                         .debug_selector(|| "confirm-cancel-patch-edit".into())
                                         .on_click(cancel),
                                 )
@@ -518,6 +662,7 @@ impl Workspace {
                                     Button::new("keep-patch-edit")
                                         .ghost()
                                         .label("Not yet")
+                                        .disabled(deciding)
                                         .on_click(keep),
                                 )
                             }),
@@ -562,18 +707,21 @@ impl Workspace {
                             Button::new("accept-patch")
                                 .primary()
                                 .label("Accept")
+                                .disabled(deciding)
                                 .on_click(accept),
                         )
                         .child(
                             Button::new("reject-patch")
                                 .ghost()
                                 .label("Reject")
+                                .disabled(deciding)
                                 .on_click(reject),
                         )
                         .child(
                             Button::new("edit-patch")
                                 .ghost()
                                 .label("Edit")
+                                .disabled(deciding)
                                 .on_click(edit),
                         )
                         .child(Button::new("show-patch").ghost().label("Show").on_click(

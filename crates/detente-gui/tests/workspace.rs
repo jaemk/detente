@@ -1264,21 +1264,25 @@ diff --git a/a.rs b/a.rs
     let ws = w.workspace.clone();
 
     // Showing it again after its tab is closed opens the diff anew.
-    let shown = vcx.update(|window, cx| {
+    vcx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.close(1, window, cx)?;
-            ws.show_proposal(1, window, cx)?;
-            let view = ws.proposals[0].view;
-            ws.diff(view)
-                .map(|diff| diff.read(cx).revs())
-                .ok_or("no diff".to_string())
+            ws.show_proposal(1, window, cx)
         })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    let shown = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        ws.diff(ws.proposals[0].view)
+            .map(|diff| diff.read(cx).revs())
     });
-    assert_eq!(shown, Ok("proposed: Shout".into()));
+    assert_eq!(shown.as_deref(), Some("proposed: Shout"));
 
     let decide = |vcx: &mut VisualTestContext, id, to| {
         vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.decide(id, to, window, cx)))
             .unwrap();
+        vcx.run_until_parked();
     };
     decide(vcx, 1, ProposalStatus::Accepted);
     assert_eq!(a(), "one\nTWO\nthree\nfour\n");
@@ -1314,6 +1318,58 @@ diff --git a/a.rs b/a.rs
     .unwrap();
     assert_eq!(status(vcx, 3).0, ProposalStatus::Cancelled);
     assert_eq!(a(), "changed\n");
+}
+
+#[gpui::test]
+fn a_patch_being_applied_refuses_another_decision(cx: &mut TestAppContext) {
+    use detente_core::command::ProposalStatus;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,4 +1,4 @@
+ one
+-two
++TWO
+ three
+ four
+";
+    let propose = Command::ProposePatch {
+        repo: d.to_path_buf(),
+        patch: patch.into(),
+        title: None,
+    };
+    run(cx, Target::Focused, propose).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let decide = |vcx: &mut VisualTestContext, to| {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.decide(1, to, window, cx)))
+    };
+
+    let outcome = decide(vcx, ProposalStatus::Accepted);
+    assert!(matches!(
+        outcome,
+        Ok(Outcome::Proposal {
+            status: ProposalStatus::Pending,
+            ..
+        })
+    ));
+    assert_eq!(
+        decide(vcx, ProposalStatus::Cancelled),
+        Err("git is still working on proposal 1".into())
+    );
+    vcx.run_until_parked();
+    assert!(matches!(
+        decide(vcx, ProposalStatus::Cancelled),
+        Ok(Outcome::Proposal {
+            status: ProposalStatus::Accepted,
+            ..
+        })
+    ));
 }
 
 #[gpui::test]
@@ -1365,6 +1421,9 @@ diff --git a/a.rs b/a.rs
                 ws.save_proposal(1, patch.to_owned(), window, cx)
             })
         })
+        .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ws.read(cx).proposals[0].error.clone())
     };
     let editing = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
@@ -1383,12 +1442,12 @@ diff --git a/a.rs b/a.rs
         "the box starts with it"
     );
     let stale = save(vcx, &patch.replace("-two", "-six"));
-    assert!(stale.unwrap_err().starts_with("git apply --check"));
+    assert!(stale.unwrap().starts_with("git apply --check"));
     assert!(editing(vcx).is_some(), "a refused edit stays open");
     assert_eq!(get(vcx).2, None);
 
     let quiet = patch.replace("+TWO", "+Two");
-    save(vcx, &quiet).unwrap();
+    assert_eq!(save(vcx, &quiet), None);
     assert_eq!(editing(vcx), None);
     let diff_focused = vcx.update(|window, cx| {
         use gpui::Focusable;
@@ -1414,6 +1473,7 @@ diff --git a/a.rs b/a.rs
         })
     })
     .unwrap();
+    vcx.run_until_parked();
     assert_eq!(
         std::fs::read_to_string(d.join("a.rs")).unwrap(),
         "one\nTwo\nthree\nfour\n"

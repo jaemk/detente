@@ -71,7 +71,8 @@ pub async fn run(
         | Command::StepOperation { .. }
         | Command::Ask { .. }
         | Command::Tour { .. }
-        | Command::AddFindings { .. } => {
+        | Command::AddFindings { .. }
+        | Command::ProposePatch { .. } => {
             let command = request.command.clone();
             let reading = cx
                 .background_executor()
@@ -351,6 +352,8 @@ enum Read {
     Conflicts(Repo),
     /// `ask`, `tour`, and `add_findings`: the command with its places checked, to run.
     Checked(Box<Command>),
+    /// `propose_patch`: the repository and what the patch's diff reads.
+    Patch(Repo, Box<crate::proposals::Patched>),
 }
 
 /// Reads what `command` needs from git before it runs.
@@ -410,6 +413,11 @@ fn read(command: &Command) -> Result<Read, String> {
             .map_err(|e| e.to_string()),
         Command::Ask { .. } | Command::Tour { .. } | Command::AddFindings { .. } => {
             checked(command.clone()).map(|command| Read::Checked(Box::new(command)))
+        }
+        Command::ProposePatch { repo, patch, .. } => {
+            let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
+            let patched = crate::proposals::Patched::read(&repo, patch)?;
+            Ok(Read::Patch(repo, Box::new(patched)))
         }
         _ => Ok(Read::Nothing),
     }
@@ -995,8 +1003,10 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                 .map_err(|e| e.to_string())??;
             Ok(moved(&target, cx))
         }
-        Command::ProposePatch { repo, patch, title } => {
-            let repo = Repo::discover(&repo).map_err(|e| e.to_string())?;
+        Command::ProposePatch { patch, title, .. } => {
+            let Read::Patch(repo, patched) = read else {
+                return Err("the patch was not read".into());
+            };
             let target = window(request.target, true, cx)?;
             let workspace = target.workspace.clone();
             let (proposal, view) = target
@@ -1005,7 +1015,7 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
                     bring_forward(window, cx);
                     workspace.update(cx, |ws, cx| {
                         ws.moving(window, cx, |ws, window, cx| {
-                            ws.propose(repo, patch, title, window, cx)
+                            ws.propose(repo, patch, title, *patched, window, cx)
                         })
                     })
                 })

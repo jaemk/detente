@@ -181,7 +181,9 @@ Built: the commands `propose_patch`, `get_proposal`, and `cancel_proposal`, and 
 checked with `git apply --check` and diffed from the work tree before it to after it (trees
 written through a temporary index, so nothing changes) in a tab named after the patch's title.
 The side panel shows the oldest pending patch: its title, how many files it changes, and Accept,
-Reject, and Show; Accept applies it, and if that fails it stays pending with the error. The
+Reject, and Show; Accept applies it, and if that fails it stays pending with the error. Checking,
+reading, and applying run off the UI thread (ARCH-5): the buttons wait meanwhile, and a command
+that would decide a patch being applied is refused. The
 result is the status (`pending`, `accepted`, `rejected`, or `cancelled`) and any error; the diff
 view closes once the patch is decided (`crates/detente-core/src/patch.rs`,
 `crates/detente-gui/tests/workspace.rs`, `crates/detente-core/src/mcp.rs`). Edit opens the
