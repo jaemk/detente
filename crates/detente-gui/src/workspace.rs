@@ -339,6 +339,9 @@ pub struct Workspace {
     pub issue_drafts: HashMap<(std::path::PathBuf, u64), String>,
     /// The comment being edited and its unsaved text on issues shown before, by the same.
     pub issue_edits: HashMap<(std::path::PathBuf, u64), (String, String)>,
+    /// The title and description of an issue edited and not saved, by the work tree's root and
+    /// the issue's number.
+    pub issue_texts: HashMap<(std::path::PathBuf, u64), (String, String)>,
     /// The pull requests being written and not opened yet, by work tree.
     pub new_pulls: HashMap<std::path::PathBuf, crate::new_pull::NewPullForm>,
     /// The diff view whose pull request's base the palette is choosing.
@@ -455,6 +458,7 @@ impl Workspace {
             notice: None,
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
+            issue_texts: HashMap::new(),
             new_pulls: HashMap::new(),
             choosing_base: None,
             proposals: Vec::new(),

@@ -1102,6 +1102,12 @@ pub struct Issue {
     /// The node ids of `labels`, in order.
     pub label_ids: Vec<String>,
     pub assignees: Vec<String>,
+    /// The node ids of `assignees`, in order.
+    #[serde(default)]
+    pub assignee_ids: Vec<String>,
+    /// Whether the viewer may edit it.
+    #[serde(default)]
+    pub can_edit: bool,
     /// When it was opened (RFC 3339).
     pub created_at: String,
     /// The reactions to its description.
@@ -1954,6 +1960,14 @@ impl Client {
         Ok(Items { items, total, next })
     }
 
+    /// Sets the title and description of the issue with node id `issue`.
+    pub fn update_issue(&mut self, issue: &str, title: &str, body: &str) -> Result<(), String> {
+        let query = "mutation($issue: ID!, $title: String!, $body: String!) { \
+             updateIssue(input: {id: $issue, title: $title, body: $body}) { clientMutationId } }";
+        let variables = json!({ "issue": issue, "title": title, "body": body });
+        self.graphql(query, variables).map(drop)
+    }
+
     /// Closes the issue with node id `issue` for `reason`.
     pub fn close_issue(&mut self, issue: &str, reason: CloseReason) -> Result<(), String> {
         let query = "mutation($issue: ID!, $reason: IssueClosedStateReason!) { \
@@ -2058,9 +2072,10 @@ impl Client {
     pub fn issue(&mut self, repository: &Repository, number: u64) -> Result<Issue, String> {
         let query = "query($owner: String!, $name: String!, $number: Int!, $after: String) { \
              repository(owner: $owner, name: $name) { issue(number: $number) { \
-             id number title body url state createdAt author { login ... on User { name } } \
+             id number title body url state createdAt viewerCanUpdate \
+             author { login ... on User { name } } \
              reactionGroups { content viewerHasReacted reactors { totalCount } } \
-             labels(first: 100) { nodes { id name } } assignees(first: 10) { nodes { login } } \
+             labels(first: 100) { nodes { id name } } assignees(first: 10) { nodes { id login } } \
              comments(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { \
                __typename id createdAt author { login ... on User { name } } body url \
                viewerCanUpdate viewerCanDelete \
@@ -2096,6 +2111,8 @@ impl Client {
             labels: names(&node["labels"], "name"),
             label_ids: names(&node["labels"], "id"),
             assignees: names(&node["assignees"], "login"),
+            assignee_ids: names(&node["assignees"], "id"),
+            can_edit: node["viewerCanUpdate"].as_bool() == Some(true),
             created_at: node["createdAt"].as_str().unwrap_or_default().to_owned(),
             reactions: timeline::reactions(node),
             comments: Vec::new(),
@@ -4231,6 +4248,7 @@ mod tests {
         let pages = vec![
             json!({"data": {"closeIssue": {"clientMutationId": null}}}),
             json!({"data": {"reopenIssue": {"clientMutationId": null}}}),
+            json!({"data": {"updateIssue": {"clientMutationId": null}}}),
             json!({"data": {"repository": {"labels": {
                 "pageInfo": {"hasNextPage": true, "endCursor": "l1"},
                 "nodes": [{"id": "L1", "name": "bug"}, {"name": "no id"}]}}}}),
@@ -4247,6 +4265,7 @@ mod tests {
         };
         client.close_issue("I_1", CloseReason::NotPlanned).unwrap();
         client.reopen_issue("I_1").unwrap();
+        client.update_issue("I_1", "New", "Text").unwrap();
         assert_eq!(
             client.repo_labels(&repository).unwrap(),
             [
@@ -4261,11 +4280,16 @@ mod tests {
         assert!(query(0).contains("closeIssue(input: {issueId: $issue, stateReason: $reason})"));
         assert_eq!(sent[0]["variables"]["reason"], "NOT_PLANNED");
         assert!(query(1).contains("reopenIssue("));
-        assert_eq!(sent[2]["variables"]["after"], Value::Null);
-        assert_eq!(sent[3]["variables"]["after"], "l1", "the next page");
-        assert!(query(4).contains("addLabelsToLabelable("));
-        assert!(query(5).contains("removeLabelsFromLabelable("));
-        assert_eq!(sent[4]["variables"], json!({"to": "I_1", "labels": ["L1"]}));
+        assert!(query(2).contains("updateIssue("));
+        assert_eq!(
+            sent[2]["variables"],
+            json!({"issue": "I_1", "title": "New", "body": "Text"})
+        );
+        assert_eq!(sent[3]["variables"]["after"], Value::Null);
+        assert_eq!(sent[4]["variables"]["after"], "l1", "the next page");
+        assert!(query(5).contains("addLabelsToLabelable("));
+        assert!(query(6).contains("removeLabelsFromLabelable("));
+        assert_eq!(sent[5]["variables"], json!({"to": "I_1", "labels": ["L1"]}));
     }
 
     #[test]
