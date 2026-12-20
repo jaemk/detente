@@ -699,6 +699,13 @@ fn row(children: Vec<Layout>) -> Layout {
     })
 }
 
+fn column(children: Vec<Layout>) -> Layout {
+    Layout::Split(Split {
+        split: Direction::Column,
+        children,
+    })
+}
+
 /// The focused window's layout and focused pane.
 fn layout(cx: &mut TestAppContext) -> (Layout, u64) {
     match run(cx, Target::Focused, Command::GetLayout) {
@@ -3697,6 +3704,75 @@ fn the_tab_strip_scrolls_to_the_shown_tab(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(visible(vcx, "tab-1"));
     assert!(!visible(vcx, "tab-40"));
+}
+
+#[gpui::test]
+fn a_tab_dropped_on_an_edge_of_a_view_splits_its_pane(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let strip = vcx.debug_bounds("tabs-1").expect("the tab strip");
+    let window = vcx.update(|window, _| window.viewport_size());
+    // A place in the pane's view, as shares of its width and height.
+    let at = |x: f32, y: f32| {
+        let width = window.width - strip.left();
+        let height = window.height - strip.bottom();
+        gpui::point(strip.left() + width * x, strip.bottom() + height * y)
+    };
+    let drag = |vcx: &mut VisualTestContext, tab: &'static str, to| {
+        let from = vcx.debug_bounds(tab).expect("the tab").center();
+        let none = gpui::Modifiers::default();
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, none);
+        // The first move starts the drag, and the next is the first of the drag.
+        for _ in 0..2 {
+            vcx.simulate_mouse_move(to, gpui::MouseButton::Left, none);
+            vcx.run_until_parked();
+        }
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, none);
+        vcx.run_until_parked();
+    };
+
+    drag(vcx, "tab-2", at(0.5, 0.5));
+    assert_eq!(
+        layout(vcx).0,
+        pane(Some(1), &[1, 2], Some(2)),
+        "not the middle"
+    );
+
+    drag(vcx, "tab-2", at(0.9, 0.5));
+    assert_eq!(
+        layout(vcx),
+        (
+            row(vec![
+                pane(Some(1), &[1], Some(1)),
+                pane(Some(2), &[2], Some(2))
+            ]),
+            2
+        )
+    );
+
+    // A pane's only tab does not split it.
+    let own = vcx.debug_bounds("tabs-2").expect("the new pane's strip");
+    drag(vcx, "tab-2", gpui::point(own.center().x, at(0.5, 0.95).y));
+    assert_eq!(vcx.update(|_, cx| w.workspace.read(cx).panes().len()), 2);
+
+    // Dropped low on the other pane, it goes below it, and the emptied pane closes.
+    drag(vcx, "tab-2", gpui::point(at(0.2, 0.0).x, at(0.0, 0.9).y));
+    assert_eq!(
+        layout(vcx),
+        (
+            column(vec![
+                pane(Some(1), &[1], Some(1)),
+                pane(Some(3), &[2], Some(2))
+            ]),
+            3
+        )
+    );
 }
 
 #[gpui::test]

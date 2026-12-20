@@ -312,6 +312,8 @@ pub struct Workspace {
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
     pub revisit: Vec<u64>,
+    /// The pane a dragged tab would split if dropped, and which way.
+    split_drop: Option<(u64, Direction)>,
     /// Tabs closed, to open again, most recent last.
     pub closed: Vec<crate::reopen::Closed>,
     /// The tab being opened again, once git has read it.
@@ -430,6 +432,7 @@ impl Workspace {
             symbols_on_open: false,
             visited: Vec::new(),
             revisit: Vec::new(),
+            split_drop: None,
             closed: Vec::new(),
             reopening: None,
             messages: Vec::new(),
@@ -2998,6 +3001,60 @@ impl Workspace {
         Ok(())
     }
 
+    /// Moves view `view` into a new pane beside pane `beside`: to its right for
+    /// [`Direction::Row`], below it for [`Direction::Column`]. A pane's only tab stays when the
+    /// pane is its own.
+    pub fn split_off(
+        &mut self,
+        view: u64,
+        beside: u64,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.tabs().all(|t| t.id != view) {
+            return Err(format!("no view {view}"));
+        }
+        if self.pane_mut(beside).is_none() {
+            return Err(format!("no pane {beside}"));
+        }
+        if self.only_tab(beside, view) {
+            return Ok(());
+        }
+        let id = self.next_pane;
+        self.next_pane += 1;
+        let mut new = Some(Pane::new(id, Vec::new(), 0));
+        let root = std::mem::replace(&mut self.root, empty_pane(0));
+        self.root = self.insert_beside(root, beside, direction, &mut new);
+        self.move_tab(view, id, None, window, cx)
+    }
+
+    /// Whether view `view` is the one tab of pane `pane`.
+    fn only_tab(&self, pane: u64, view: u64) -> bool {
+        (self.panes().into_iter())
+            .find(|p| p.id == pane)
+            .is_some_and(|p| matches!(p.tabs.as_slice(), [tab] if tab.id == view))
+    }
+
+    /// Notes where a tab dragged over pane `pane`'s view would split it.
+    fn aim_split(
+        &mut self,
+        pane: u64,
+        event: &gpui::DragMoveEvent<DraggedTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let view = event.drag(cx).view;
+        let side = split_side(event.bounds, event.event.position);
+        let aimed = match side.filter(|_| !self.only_tab(pane, view)) {
+            Some(direction) => Some((pane, direction)),
+            None => self.split_drop.filter(|(at, _)| *at != pane),
+        };
+        if aimed != self.split_drop {
+            self.split_drop = aimed;
+            cx.notify();
+        }
+    }
+
     /// Moves the focused pane's shown tab to the pane `by` panes after it, in depth-first
     /// order, wrapping. With one pane, nothing moves.
     pub fn move_tab_by(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -3290,6 +3347,18 @@ impl Workspace {
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(id, i, window, cx)))
         });
+        let drop_target = theme.drop_target;
+        // Where the tab being dragged would go: the half of the view it would take.
+        let aimed = self
+            .split_drop
+            .filter(|(at, _)| *at == id && cx.has_active_drag())
+            .map(|(_, direction)| {
+                let half = div().absolute().bottom_0().right_0().bg(drop_target);
+                match direction {
+                    Direction::Row => half.top_0().w(gpui::relative(0.5)),
+                    Direction::Column => half.left_0().h(gpui::relative(0.5)),
+                }
+            });
         let body = match pane.tabs.get(pane.active) {
             Some(tab) => div().flex_1().min_h_0().child(tab.view.element()),
             None => v_flex()
@@ -3329,7 +3398,12 @@ impl Workspace {
             ))
             .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(primary.opacity(0.08)))
             .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
-                if let Err(error) = this.move_tab(tab.view, id, None, window, cx) {
+                let aimed = this.split_drop.take().filter(|(at, _)| *at == id);
+                let moved = match aimed {
+                    Some((_, direction)) => this.split_off(tab.view, id, direction, window, cx),
+                    None => this.move_tab(tab.view, id, None, window, cx),
+                };
+                if let Err(error) = moved {
                     this.tell(error, cx);
                 }
             }))
@@ -3369,9 +3443,40 @@ impl Workspace {
                         .children(tabs),
                 )
             })
-            .child(body)
+            .child(
+                v_flex()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .on_drag_move(cx.listener(
+                        move |this, event: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
+                            this.aim_split(id, event, cx)
+                        },
+                    ))
+                    .child(body)
+                    .children(aimed),
+            )
             .into_any_element()
     }
+}
+
+/// Which way a tab dropped at `at` in a view of `bounds` splits its pane: in the right quarter
+/// to the right, in the bottom one below, and nowhere elsewhere. `insert_beside` only puts a
+/// pane after another, so there is no left or top.
+fn split_side(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    at: gpui::Point<gpui::Pixels>,
+) -> Option<Direction> {
+    if !bounds.contains(&at) {
+        return None;
+    }
+    let right = (at.x - bounds.left()) / bounds.size.width;
+    let down = (at.y - bounds.top()) / bounds.size.height;
+    (right.max(down) >= 0.75).then_some(match right >= down {
+        true => Direction::Row,
+        false => Direction::Column,
+    })
 }
 
 /// A tab's height.

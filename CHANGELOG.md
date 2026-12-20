@@ -28,6 +28,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The lines under a pull request's header saying what failed or was done can be dismissed.
 - Reopen Closed Tab (`ReopenTab`, `secondary-shift-t`) shows the tab closed last again, where it was. `Workspace::reopen`, `Workspace::reopen_closed`, `Workspace::closed`, and the `reopen` module are new.
 - The tab strip scrolls to the shown tab, and a pull request's tab menu has Copy Link, Copy Number, and Copy Branch.
+- A tab dropped on the right or bottom quarter of a pane's view splits the pane there. `Workspace::split_off` does it.
 
 ### Fixed
 

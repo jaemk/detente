@@ -73,6 +73,10 @@ the pane is still there: a file at its revision and line, a diff, or a pull requ
 views and diffs of patches are not kept. The strip of tabs scrolls to the shown tab when another
 is shown. A pull request's tab menu copies its link, number, and branch.
 
+A tab dropped on the right or bottom quarter of a pane's view splits that pane, the tab going to
+the right of it or below; the half it would take is tinted while it is dragged. A pane's only tab
+does not split its own pane.
+
 Tab keys act on the focused pane: the next and previous tab wrap, and a number past the pane's
 tabs shows its last. With vim mode on, `gt` and `gT` show the next and previous tab.
 
