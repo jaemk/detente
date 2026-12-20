@@ -43,7 +43,8 @@ with a bar saying so, until the session's next command
 ## AGENT-2 Showing
 
 - `open`: a file at a revision (default the work tree), scrolled to a line range, in a pane
-  (default the focused one) as a new or existing tab.
+  (default the focused one) as a new or existing tab. An image opens too, drawn (WORKSP-3);
+  another file that is not UTF-8 text is refused.
 - `open_diff`: files between two revisions, or a revision and the work tree.
 - `open_pr`: a pull request by number or URL, on its overview, a file, or a thread (REVIEW-*).
 - `layout`: the whole split tree and which views each pane holds (WORKSP-2).

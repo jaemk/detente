@@ -494,8 +494,16 @@ impl Repo {
 
     /// The text of `path` in revision `rev`, or in the work tree when `None`.
     pub fn read(&self, rev: Option<&str>, path: &std::path::Path) -> Result<String, Error> {
+        String::from_utf8(self.read_bytes(rev, path)?).map_err(|_| Error {
+            command: format!("read {}", path.to_string_lossy()),
+            message: NOT_TEXT.into(),
+        })
+    }
+
+    /// The bytes of `path` at `rev` (the work tree when `None`).
+    pub fn read_bytes(&self, rev: Option<&str>, path: &std::path::Path) -> Result<Vec<u8>, Error> {
         let shown = path.to_string_lossy();
-        let bytes = match rev {
+        Ok(match rev {
             Some(rev) => {
                 let rev = self.revision("show", rev)?;
                 self.git(&["show", &format!("{rev}:{shown}")])?
@@ -504,10 +512,6 @@ impl Repo {
                 command: format!("read {shown}"),
                 message: e.to_string(),
             })?,
-        };
-        String::from_utf8(bytes).map_err(|_| Error {
-            command: format!("read {shown}"),
-            message: NOT_TEXT.into(),
         })
     }
 

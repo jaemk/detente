@@ -77,6 +77,10 @@ Every tab is a view with an id unique within its window, a repository root, and 
   editor's own numbers, which are made clear. A file that is not UTF-8 text, or cannot be
   read, has a tab naming it with why, its size, and buttons to open it on GitHub or show it in
   the tree, in place of the editor. It is never written, and it is shown once it reads as text.
+  An image (png, jpg, gif, webp, bmp, tiff, ico) of at most 20 MB (`picture::LIMIT`) is drawn
+  there instead, fitted to the view and never enlarged, with its size in pixels and bytes; one
+  that does not decode says so. It is read off the UI thread (`Repo::read_bytes`). An SVG file
+  is text, shown in the editor, with a Show Image button that draws it.
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
 - Conflicts: the conflict view of CONFLI-*, one per repository: opening a repository with

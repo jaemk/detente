@@ -30,7 +30,8 @@ One file at a revision, scrolled to a line range, with syntax highlighting. File
 - **Back and forward**: `secondary-[` and `secondary-]`, `secondary-alt-left` and `secondary-alt-right`, or mouse buttons 4 and 5.
 - **Wrapping**: lines are soft wrapped, except in a file over 5,000 lines or 1 MiB, which opens unwrapped so it shows at once. `alt-z` (View > Wrap Lines) wraps the shown file or stops wrapping it.
 - **Editing**: work tree files are editable, with undo, find (`secondary-f`), and replace (`ctrl-h`, `cmd-alt-f` on macOS). `secondary-s` saves. Other revisions are read-only. Unsaved edits are kept while you navigate to other files.
-- **Files not shown**: a file that is binary, not UTF-8, or cannot be read says so in its tab, with its size and buttons to open it on GitHub or show it in the file tree. It is not written, and it is shown once it reads as text.
+- **Images**: png, jpg, gif, webp, bmp, tiff, and ico files up to 20 MB are drawn in their tab, fitted to the view, with their size in pixels and bytes. An SVG file opens as text; Show Image draws it.
+- **Files not shown**: another file that is binary, not UTF-8, or cannot be read says so in its tab, with its size and buttons to open it on GitHub or show it in the file tree. It is not written, and it is shown once it reads as text.
 
 `secondary` is cmd on macOS and ctrl elsewhere.
 
