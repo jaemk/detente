@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `Client::merge` takes the commit message, and `DiffView::ask_merge` takes a window.
 - An activity entry whose view was closed opens it again when selected or stepped to,
   instead of being dimmed as gone.
 - `Repo::apply_patch` and `Repo::revert_patch` take the files to apply, `None` for all. `proposals::Proposing::files` is the files chosen, with the patch's in `paths`.
@@ -24,6 +25,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Confirming a merge or squash shows the commit's title and message to edit, and a box to delete the branch on GitHub after merging. `MergeMessage`, `PullRequest::merge_message`, `squash_message`, `head_ref_id`, `PullRequest::message_for`, and `Client::delete_ref` are new.
 - Update branch in a pull request's Actions merges its base into its branch on GitHub. `Client::update_branch`, `PullRequest::can_update_branch`, and `PullAction::UpdateBranch` are new.
 - Format Document (`secondary-shift-i`) lays out a work tree file with its language server's formatter. `Client::format` and `formats`, `CodeView::format_document`, and `FormatDocument` are new.
 - Vim mode opens files with `:e`, `:sp`, and `:vs`, and `:e` alone reads the file from disk again. `vim::Ex::Edit` and `Ex::Split` are new, and `OpenFromTree` has `down` and `at`.

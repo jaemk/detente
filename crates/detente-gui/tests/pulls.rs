@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::github::{
-    Check, Client, Event, MergeMethod, MergeState, NewThread, PullFile, PullRequest, PullState,
-    PullStatus, Reaction, Repository, ReviewComment, ReviewEvent, ReviewThread, Reviewer, Side,
-    TimelineItem, Viewed,
+    Check, Client, Event, MergeMessage, MergeMethod, MergeState, NewThread, PullFile, PullRequest,
+    PullState, PullStatus, Reaction, Repository, ReviewComment, ReviewEvent, ReviewThread,
+    Reviewer, Side, TimelineItem, Viewed,
 };
 use detente_core::resolution::{Choice, State};
 use detente_gui::diff::{GitHub, Item, PullAction, new_thread};
@@ -89,6 +89,9 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         merge_state: None,
         merge_methods: Vec::new(),
         can_update_branch: false,
+        merge_message: None,
+        squash_message: None,
+        head_ref_id: None,
     }
 }
 
@@ -1171,7 +1174,11 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
 
     // A merge asks to confirm, and expects the head shown.
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
-    vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_merge(Some(MergeMethod::Rebase), cx)));
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.ask_merge(Some(MergeMethod::Rebase), window, cx)
+        })
+    });
     vcx.run_until_parked();
     act(vcx, PullAction::Merge(MergeMethod::Rebase)).unwrap();
     assert_eq!(
@@ -1277,6 +1284,127 @@ fn the_header_says_what_stands_in_the_way_of_merging(cx: &mut TestAppContext) {
     vcx.simulate_click(chip.center(), gpui::Modifiers::none());
     assert!(vcx.update(|_, cx| diff.read(cx).pr.actions_open));
     assert!(vcx.debug_bounds("merge-note").is_some());
+}
+
+#[gpui::test]
+fn a_merge_commit_is_worded_before_confirming_and_the_branch_deleted(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    // GitHub refuses to delete the branch.
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if query.starts_with("mutation") {
+                    record.lock().unwrap().push(body.clone());
+                }
+                Ok(if query.contains("deleteRef") {
+                    json!({"errors": [{"message": "Reference is protected"}]})
+                } else {
+                    json!({"data": {}})
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    let message = |headline: &str| {
+        Some(MergeMessage {
+            headline: headline.into(),
+            body: "because".into(),
+        })
+    };
+    pull.merge_message = message("Merge pull request #12");
+    pull.squash_message = message("Fix (#12)");
+    pull.head_ref_id = Some("REF_1".into());
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let ask = |vcx: &mut VisualTestContext, method| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.show_actions(true, cx);
+                d.ask_merge(Some(method), window, cx);
+            })
+        });
+        vcx.run_until_parked();
+    };
+    let title = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).pr.merge_title.read(cx).value().to_string())
+    };
+    let write = |vcx: &mut VisualTestContext, text: &'static str| {
+        vcx.update(|window, cx| {
+            let input = diff.read(cx).pr.merge_title.clone();
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+        });
+        vcx.run_until_parked();
+    };
+    let unsent = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).has_unsent(cx));
+    let merge = |vcx: &mut VisualTestContext, method| {
+        let result = vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.pull_action(PullAction::Merge(method), window, cx)
+            })
+        });
+        vcx.run_until_parked();
+        result
+    };
+
+    // A rebase makes no commit to word.
+    ask(vcx, MergeMethod::Rebase);
+    assert!(vcx.debug_bounds("merge-message").is_none());
+    assert!(vcx.debug_bounds("delete-branch").is_some());
+
+    ask(vcx, MergeMethod::Merge);
+    assert!(vcx.debug_bounds("merge-message").is_some());
+    assert_eq!(title(vcx), "Merge pull request #12");
+    assert!(!unsent(vcx));
+    ask(vcx, MergeMethod::Squash);
+    assert_eq!(title(vcx), "Fix (#12)");
+
+    write(vcx, " ");
+    assert!(unsent(vcx));
+    assert_eq!(
+        merge(vcx, MergeMethod::Squash),
+        Err("the commit title is empty".into())
+    );
+    write(vcx, "Fix it (#12)");
+    let checkbox = vcx.debug_bounds("delete-branch").unwrap();
+    vcx.simulate_click(checkbox.center(), gpui::Modifiers::none());
+    assert!(vcx.update(|_, cx| diff.read(cx).pr.delete_branch));
+    merge(vcx, MergeMethod::Squash).unwrap();
+    let mutations: Vec<Value> = (sent.lock().unwrap().iter())
+        .map(|body| body["variables"].clone())
+        .collect();
+    assert_eq!(
+        mutations,
+        [
+            json!({"pull": "PR_12", "method": "SQUASH", "head": head,
+                "headline": "Fix it (#12)", "body": "because"}),
+            json!({"branch": "REF_1"}),
+        ]
+    );
+    assert_eq!(
+        vcx.update(|_, cx| diff.read(cx).notice.clone()).as_deref(),
+        Some("merged; could not delete the branch: Reference is protected")
+    );
+    assert!(!unsent(vcx));
+    assert!(!vcx.update(|_, cx| diff.read(cx).pr.delete_branch));
 }
 
 #[gpui::test]

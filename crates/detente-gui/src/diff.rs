@@ -2026,6 +2026,7 @@ impl DiffView {
             || !self.pr.replies.is_empty()
             || written(&self.pr.comment)
             || self.unsaved_edit(cx)
+            || self.merge_edited(cx)
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
