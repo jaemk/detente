@@ -26,6 +26,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Open in Tab shows an issue in a tab. `View::Issue`, `issue::IssueTab`, `Workspace::issue_tabs`, `Workspace::open_issue_tab`, and `reopen::Reopen::Issue` are new.
 - An issue you can edit has its title, description, and assignees changed in the panel. `Client::update_issue`, `Issue::can_edit`, `Issue::assignee_ids`, `ShownIssue::texts`, `Workspace::issue_texts`, `Workspace::edit_issue`, `Workspace::save_issue_texts`, `Workspace::cancel_issue_edit`, `Workspace::toggle_assignee_picker`, and `Workspace::assign_issue` are new.
 - Close issue asks whether to close as completed or as not planned, and an issue's description takes reactions. The description and each comment have Quote. `Issue::reactions`, `github::CloseReason`, `Workspace::end_issue`, `Workspace::ask_issue_close`, and `Workspace::quote_in_issue` are new.
 - The new pull request form adds reviewers, assignees, and labels, set once it is opened (`new_pull::Chosen`, `Workspace::pick_for_new_pull`). `Client::create_pull` returns the number and node id, and `PullTarget` has the `viewer`.

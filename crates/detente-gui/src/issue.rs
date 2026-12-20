@@ -1,23 +1,35 @@
 //! An issue read in the list panel (REVIEW-1): its description and comments as Markdown, and a
 //! box to comment, so it needs no browser.
 
-use detente_core::github::{self, CloseReason, CommentKind, Event, Issue, Reaction, TimelineItem};
+use detente_core::git::Repo;
+use detente_core::github::{
+    self, CloseReason, CommentKind, Event, Issue, Reaction, Repository, TimelineItem,
+};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, StyledExt, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Entity, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, WeakEntity, Window, div, prelude::*, px,
+};
 
 use std::path::{Path, PathBuf};
 
 use crate::comments::{self, Act, Comments, Found, Open, flip};
 use crate::diff::GitHub;
 use crate::picker::{self, Pick, Picking};
-use crate::workspace::Workspace;
+use crate::workspace::{View, Workspace};
 
-/// The issue shown in the list panel.
+/// An issue shown in the list panel, or in a tab.
 pub struct ShownIssue {
     pub number: u64,
+    /// The work tree its repository is of.
+    root: PathBuf,
+    repository: Option<Repository>,
+    /// What takes the keys back when an edit of a comment closes.
+    focus: FocusHandle,
+    /// The number of the tab showing it, when one does.
+    tab: Option<(u64, WeakEntity<IssueTab>)>,
     /// The issue, once read.
     pub issue: Option<Issue>,
     /// Whether it is being read.
@@ -94,6 +106,31 @@ impl ShownIssue {
         (!same).then(|| (title.to_string(), body.to_string()))
     }
 
+    /// What is written and not sent.
+    fn kept(&self, cx: &App) -> Kept {
+        let texts = match self.unsaved_texts(cx) {
+            Some(texts) => Some(texts),
+            // Not read yet: what was given back to the boxes stays kept.
+            None if self.issue.is_none() => self.texts.as_ref().map(|(title, body)| {
+                let (title, body) = (title.read(cx).value(), body.read(cx).value());
+                (title.to_string(), body.to_string())
+            }),
+            None => None,
+        };
+        Kept {
+            reply: self.reply.read(cx).value().to_string(),
+            texts,
+            edit: self.unsaved_edit(cx),
+        }
+    }
+
+    /// Whether something is written and not sent.
+    fn unsent(&self, cx: &App) -> bool {
+        !self.reply.read(cx).value().trim().is_empty()
+            || self.unsaved_edit(cx).is_some()
+            || self.unsaved_texts(cx).is_some()
+    }
+
     /// The comment being edited and the text in its box, while that is not the comment's.
     fn unsaved_edit(&self, cx: &App) -> Option<(String, String)> {
         let id = self.editing.as_ref()?;
@@ -105,6 +142,51 @@ impl ShownIssue {
             });
         (!same).then(|| (id.clone(), text))
     }
+}
+
+/// A tab showing an issue (WORKSP-3). What it shows is the workspace's, in
+/// `Workspace::issue_tabs`.
+pub struct IssueTab {
+    root: PathBuf,
+    number: u64,
+    /// Its own number, telling it from another tab of the same issue.
+    serial: u64,
+    pub(crate) title: String,
+    pub(crate) focus: FocusHandle,
+    workspace: WeakEntity<Workspace>,
+}
+
+impl IssueTab {
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.number
+    }
+}
+
+impl Render for IssueTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let key = (self.root.clone(), self.number);
+        let panel = (self.workspace).update(cx, |workspace, cx| {
+            let shown = workspace.issue_tabs.get(&key)?;
+            Some(workspace.issue_panel(shown, cx))
+        });
+        div()
+            .id("issue-tab")
+            .size_full()
+            .overflow_y_scroll()
+            .track_focus(&self.focus)
+            .child(div().max_w(px(760.)).p_3().children(panel.ok().flatten()))
+    }
+}
+
+/// What is written on an issue and not sent, kept while it is not shown.
+struct Kept {
+    reply: String,
+    texts: Option<(String, String)>,
+    edit: Option<(String, String)>,
 }
 
 /// The id of `item` when it is a comment.
@@ -130,12 +212,12 @@ impl Comments for Workspace {
             Act::Delete(id) => self.delete_issue_comment(&id, window, cx),
             Act::React(id, content) => self.react_to_issue_comment(&id, &content, window, cx),
             Act::AskDelete(id) => {
-                if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+                if let Some(shown) = self.acted_issue_mut() {
                     shown.deleting = id;
                 }
             }
             Act::Pick(id) => {
-                if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+                if let Some(shown) = self.acted_issue_mut() {
                     let open = shown.reacting.as_ref() == Some(&id);
                     shown.reacting = (!open).then_some(id);
                 }
@@ -146,14 +228,44 @@ impl Comments for Workspace {
 }
 
 impl Workspace {
-    /// Shows issue `number` of the listed repository in the list panel, reading it.
+    /// Shows issue `number` of the listed repository in the list panel, reading it; in its
+    /// tab, when one shows it.
     pub fn open_issue(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_issue_draft(cx);
-        let Some(list) = self.pull_list.as_mut() else {
+        self.issue_at = None;
+        let Some(list) = self.pull_list.as_ref() else {
             return;
         };
+        let root = list.repo.root().to_path_buf();
+        let repository = list.repository.clone();
+        let focus = list.focus_handle().clone();
+        if self.show_issue_tab_of(&(root.clone(), number), window, cx) {
+            return;
+        }
+        let shown = self.new_shown_issue(root.clone(), repository, number, focus, window, cx);
+        let boxes = self.issue_texts.remove(&(root.clone(), number));
+        if let Some(list) = self.pull_list.as_mut() {
+            list.issue = Some(shown);
+        }
+        self.read_issue_at(&root, number, cx);
+        if let Some((title, body)) = boxes {
+            self.make_issue_boxes(title, body, window, cx);
+        }
+    }
+
+    /// An issue to be read, its boxes holding what was kept of it but the title and
+    /// description.
+    fn new_shown_issue(
+        &mut self,
+        root: PathBuf,
+        repository: Option<Repository>,
+        number: u64,
+        focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ShownIssue {
         // The box holds the draft while the issue is shown.
-        let key = (list.repo.root().to_path_buf(), number);
+        let key = (root.clone(), number);
         let draft = self.issue_drafts.remove(&key);
         let (editing, edited) = self.issue_edits.remove(&key).unzip();
         let mut text_box = |placeholder: &'static str, text: Option<String>| {
@@ -172,27 +284,41 @@ impl Workspace {
         let reply = text_box("Comment", draft);
         let edit = text_box("", edited);
         // The box takes secondary-enter: it posts the comment.
-        cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter {
-                secondary: true, ..
-            } = event
-            {
-                this.post_issue_comment(window, cx);
-            }
-        })
+        let at = key.clone();
+        cx.subscribe_in(
+            &reply,
+            window,
+            move |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter {
+                    secondary: true, ..
+                } = event
+                {
+                    this.issue_at = Some(at.clone());
+                    this.post_issue_comment(window, cx);
+                }
+            },
+        )
         .detach();
-        cx.subscribe_in(&edit, window, |this, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter {
-                secondary: true, ..
-            } = event
-            {
-                this.save_issue_edit(window, cx);
-            }
-        })
+        cx.subscribe_in(
+            &edit,
+            window,
+            move |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter {
+                    secondary: true, ..
+                } = event
+                {
+                    this.issue_at = Some(key.clone());
+                    this.save_issue_edit(window, cx);
+                }
+            },
+        )
         .detach();
-        let texts = self.issue_texts.remove(&key);
-        list.issue = Some(ShownIssue {
+        ShownIssue {
             number,
+            root,
+            repository,
+            focus,
+            tab: None,
             issue: None,
             loading: false,
             posting: false,
@@ -212,30 +338,166 @@ impl Workspace {
             deleting: None,
             reacting: None,
             comment_error: None,
+        }
+    }
+
+    /// Moves the issue shown in the list panel to a tab of the focused pane.
+    pub fn open_issue_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.take()) else {
+            return;
+        };
+        if let Err(error) = self.add_issue_tab(shown, window, cx) {
+            self.tell(error, cx);
+        }
+    }
+
+    /// A tab of the focused pane showing `shown`, and its view id.
+    fn add_issue_tab(
+        &mut self,
+        mut shown: ShownIssue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let key = (shown.root.clone(), shown.number);
+        let focus = cx.focus_handle();
+        let serial = crate::pulls::next_read();
+        let title = match &shown.issue {
+            Some(issue) => format!("#{} {}", issue.number, issue.title),
+            None => format!("#{}", shown.number),
+        };
+        let workspace = cx.entity().downgrade();
+        let tab = cx.new(|_| IssueTab {
+            root: key.0.clone(),
+            number: key.1,
+            serial,
+            title,
+            focus: focus.clone(),
+            workspace,
         });
-        self.read_issue(cx);
-        if let Some((title, body)) = texts {
-            self.make_issue_boxes(title, body, window, cx);
+        cx.observe_release(&tab, |this, tab: &mut IssueTab, cx| {
+            this.release_issue_tab(&(tab.root.clone(), tab.number), tab.serial, cx);
+        })
+        .detach();
+        shown.tab = Some((serial, tab.downgrade()));
+        shown.focus = focus;
+        let (pane, index, view) = self.add_tab(self.focused, View::Issue(tab))?;
+        self.issue_at = Some(key.clone());
+        self.issue_tabs.insert(key, shown);
+        self.activate(pane, index, window, cx);
+        Ok(view)
+    }
+
+    /// Shows the tab of issue `key`, when one shows it.
+    fn show_issue_tab_of(
+        &mut self,
+        key: &(PathBuf, u64),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let tab = self
+            .issue_tabs
+            .get(key)
+            .and_then(|shown| shown.tab.as_ref());
+        let Some(tab) = tab.map(|(_, tab)| tab.entity_id()) else {
+            return false;
+        };
+        let found = self.panes().into_iter().find_map(|pane| {
+            let is = |t: &crate::workspace::Tab| match &t.view {
+                View::Issue(view) => view.entity_id() == tab,
+                _ => false,
+            };
+            Some((pane.id, pane.tabs.iter().position(is)?))
+        });
+        let Some((pane, index)) = found else {
+            return false;
+        };
+        self.issue_at = Some(key.clone());
+        self.activate(pane, index, window, cx);
+        true
+    }
+
+    /// Shows issue `number` of the work tree `repo` in a tab, reading it: what a closed tab is
+    /// reopened as. Returns the view.
+    pub(crate) fn reopen_issue_tab(
+        &mut self,
+        repo: &Repo,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let root = repo.root().to_path_buf();
+        let key = (root.clone(), number);
+        let listed = |l: &&crate::pulls::PullList| {
+            l.repo.root() == root && l.issue.as_ref().is_some_and(|s| s.number == number)
+        };
+        if self.pull_list.as_ref().filter(listed).is_some() {
+            self.keep_issue_draft(cx);
+            if let Some(list) = self.pull_list.as_mut() {
+                list.issue = None;
+            }
+        }
+        if !self.show_issue_tab_of(&key, window, cx) {
+            let repository = repo.github().ok().map(|(_, repository)| repository);
+            let focus = cx.focus_handle();
+            let shown = self.new_shown_issue(root.clone(), repository, number, focus, window, cx);
+            let boxes = self.issue_texts.remove(&key);
+            self.add_issue_tab(shown, window, cx)?;
+            self.read_issue_at(&root, number, cx);
+            if let Some((title, body)) = boxes {
+                self.make_issue_boxes(title, body, window, cx);
+            }
+        }
+        self.shown().ok_or_else(|| "no view shows the issue".into())
+    }
+
+    /// Keeps what is written in a tab that is gone, and drops what it showed.
+    fn release_issue_tab(&mut self, key: &(PathBuf, u64), serial: u64, cx: &mut Context<Self>) {
+        let is = |shown: &ShownIssue| shown.tab.as_ref().is_some_and(|(s, _)| *s == serial);
+        if !self.issue_tabs.get(key).is_some_and(is) {
+            return;
+        }
+        if let Some(shown) = self.issue_tabs.remove(key) {
+            let kept = shown.kept(cx);
+            self.keep(key.clone(), kept);
+        }
+    }
+
+    /// The issue being acted on: the one of the tab the user is in, else the list panel's.
+    fn acted_issue(&self) -> Option<&ShownIssue> {
+        (self.issue_at.as_ref())
+            .and_then(|key| self.issue_tabs.get(key))
+            .or_else(|| self.pull_list.as_ref()?.issue.as_ref())
+    }
+
+    fn acted_issue_mut(&mut self) -> Option<&mut ShownIssue> {
+        let tab = self.issue_at.clone();
+        match tab.filter(|key| self.issue_tabs.contains_key(key)) {
+            Some(key) => self.issue_tabs.get_mut(&key),
+            None => self.pull_list.as_mut()?.issue.as_mut(),
         }
     }
 
     /// Reads the shown issue again, off the UI thread.
     pub fn read_issue(&mut self, cx: &mut Context<Self>) {
-        let Some(list) = self.pull_list.as_mut() else {
-            return;
-        };
-        let root = list.repo.root().to_path_buf();
-        let Some(shown) = list.issue.as_mut() else {
+        if let Some((root, number)) = self.shown_key() {
+            self.read_issue_at(&root, number, cx);
+        }
+    }
+
+    /// Reads issue `number` of the work tree at `root` again, while it is shown.
+    fn read_issue_at(&mut self, root: &Path, number: u64, cx: &mut Context<Self>) {
+        let root = root.to_path_buf();
+        let Some(shown) = self.shown_issue(&root, number) else {
             return;
         };
         shown.loading = true;
         shown.error = None;
         shown.read_id = crate::pulls::next_read();
-        let (number, read_id) = (shown.number, shown.read_id);
+        let read_id = shown.read_id;
         let connect = cx.default_global::<GitHub>().clone();
         let at = root.clone();
         let read = cx.background_spawn(async move {
-            let repo = detente_core::git::Repo::discover(&at).map_err(|e| e.to_string())?;
+            let repo = Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
             let mut client = connect.0()?;
             let issue = client.issue(&repository, number)?;
@@ -278,6 +540,10 @@ impl Workspace {
                                 shown.editing = None;
                                 shown.error = Some("the comment being edited was deleted".into());
                             }
+                            if let Some(tab) = shown.tab.as_ref().and_then(|t| t.1.upgrade()) {
+                                let title = format!("#{number} {}", issue.title);
+                                tab.update(cx, |tab, _| tab.title = title);
+                            }
                             shown.issue = Some(issue);
                             shown.repo_labels = labels;
                             this.set_row_comments(&root, number, comments);
@@ -293,7 +559,7 @@ impl Workspace {
 
     /// Asks why to close the shown issue, or stops asking.
     pub fn ask_issue_close(&mut self, ask: bool, cx: &mut Context<Self>) {
-        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+        if let Some(shown) = self.acted_issue_mut() {
             shown.closing = ask;
         }
         cx.notify();
@@ -301,7 +567,7 @@ impl Workspace {
 
     /// Closes the shown issue for `reason`, then reads it again.
     pub fn end_issue(&mut self, reason: CloseReason, cx: &mut Context<Self>) {
-        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+        if let Some(shown) = self.acted_issue_mut() {
             shown.closing = false;
         }
         self.change_issue(cx, move |client, id| client.close_issue(id, reason));
@@ -320,7 +586,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         let title_box = cx.new(|cx| {
@@ -365,7 +631,7 @@ impl Workspace {
 
     /// Opens boxes editing the shown issue's title and description, when the viewer may.
     pub fn edit_issue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
+        let shown = self.acted_issue();
         let Some(issue) = (shown.filter(|s| s.texts.is_none()))
             .and_then(|s| s.issue.as_ref())
             .filter(|i| i.can_edit)
@@ -374,7 +640,7 @@ impl Workspace {
         };
         let (title, body) = (issue.title.clone(), issue.body.clone());
         self.make_issue_boxes(title, body, window, cx);
-        let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
+        let shown = self.acted_issue();
         if let Some((title, _)) = shown.and_then(|s| s.texts.clone()) {
             title.update(cx, |state, cx| state.focus(window, cx));
         }
@@ -382,7 +648,7 @@ impl Workspace {
 
     /// Closes the boxes editing the shown issue's title and description, dropping their text.
     pub fn cancel_issue_edit(&mut self, cx: &mut Context<Self>) {
-        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+        if let Some(shown) = self.acted_issue_mut() {
             shown.texts = None;
         }
         cx.notify();
@@ -390,7 +656,7 @@ impl Workspace {
 
     /// Saves the title and description in the boxes, which close once GitHub has them.
     pub fn save_issue_texts(&mut self, cx: &mut Context<Self>) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         let Some((title, body)) = &shown.texts else {
@@ -412,7 +678,7 @@ impl Workspace {
 
     /// Lists who can be assigned to the shown issue, or hides the list.
     pub fn toggle_assignee_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         cx.notify();
@@ -426,17 +692,15 @@ impl Workspace {
 
     /// Reads who the open list offers, off the UI thread.
     fn read_assignee_picker(&mut self, cx: &mut Context<Self>) {
-        let Some(list) = self.pull_list.as_mut() else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
-        let (root, repository) = (list.repo.root().to_path_buf(), list.repository.clone());
-        let Some(shown) = list.issue.as_mut() else {
+        let (root, number) = (shown.root.clone(), shown.number);
+        let (Some(repository), Some(picking)) = (&shown.repository, shown.assigning.as_mut())
+        else {
             return;
         };
-        let number = shown.number;
-        let (Some(repository), Some(picking)) = (repository, shown.assigning.as_mut()) else {
-            return;
-        };
+        let repository = repository.clone();
         let (read_id, read) = picking.read(repository, cx);
         cx.spawn(async move |this, cx| {
             let found = read.await;
@@ -462,7 +726,7 @@ impl Workspace {
 
     /// Adds `body` to the shown issue's comment box quoted, and focuses the box.
     pub fn quote_in_issue(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.pull_list.as_ref().and_then(|l| l.issue.as_ref()) else {
+        let Some(shown) = self.acted_issue() else {
             return;
         };
         shown.reply.update(cx, |state, cx| {
@@ -475,7 +739,7 @@ impl Workspace {
 
     /// Lists the labels to add to the shown issue, or hides them.
     pub fn toggle_label_picker(&mut self, cx: &mut Context<Self>) {
-        if let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) {
+        if let Some(shown) = self.acted_issue_mut() {
             shown.picking = !shown.picking;
         }
         cx.notify();
@@ -484,7 +748,7 @@ impl Workspace {
     /// Removes label `name` from the shown issue when it has it, else adds it, then reads the
     /// issue again.
     pub fn toggle_issue_label(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         let Some(issue) = shown.issue.as_ref() else {
@@ -557,7 +821,7 @@ impl Workspace {
                 match changed {
                     Ok(()) => {
                         done(shown);
-                        this.read_issue(cx);
+                        this.read_issue_at(&root, number, cx);
                     }
                     Err(error) => shown.error = Some(format!("not changed: {error}")),
                 }
@@ -670,61 +934,46 @@ impl Workspace {
             .and_then(|s| s.items.iter_mut().find(|i| i.number == number))
     }
 
-    /// The listed work tree's root and the shown issue's number, naming the issue.
+    /// The work tree's root and the shown issue's number, naming the issue.
     fn shown_key(&self) -> Option<(PathBuf, u64)> {
-        let list = self.pull_list.as_ref()?;
-        let shown = list.issue.as_ref()?;
-        Some((list.repo.root().to_path_buf(), shown.number))
+        let shown = self.acted_issue()?;
+        Some((shown.root.clone(), shown.number))
     }
 
-    /// Keeps what is written in the shown issue's box, to give it back when the issue is shown
-    /// again: called before the box goes away.
+    /// Keeps what is written in the list panel's issue, to give it back when the issue is
+    /// shown again: called before its boxes go away.
     pub(crate) fn keep_issue_draft(&mut self, cx: &Context<Self>) {
-        let Some(list) = self.pull_list.as_ref() else {
+        let Some(shown) = self.pull_list.as_ref().and_then(|l| l.issue.as_ref()) else {
             return;
         };
-        let Some(shown) = list.issue.as_ref() else {
-            return;
-        };
-        let key = (list.repo.root().to_path_buf(), shown.number);
-        let text = shown.reply.read(cx).value().to_string();
-        match shown.unsaved_texts(cx) {
+        let (key, kept) = ((shown.root.clone(), shown.number), shown.kept(cx));
+        self.keep(key, kept);
+    }
+
+    fn keep(&mut self, key: (PathBuf, u64), kept: Kept) {
+        match kept.texts {
             Some(texts) => self.issue_texts.insert(key.clone(), texts),
-            // Not read yet: what was given back to the boxes stays kept.
-            None if shown.issue.is_none() && shown.texts.is_some() => {
-                let kept = (shown.texts.as_ref()).map(|(title, body)| {
-                    (
-                        title.read(cx).value().to_string(),
-                        body.read(cx).value().to_string(),
-                    )
-                });
-                kept.and_then(|kept| self.issue_texts.insert(key.clone(), kept))
-            }
             None => self.issue_texts.remove(&key),
         };
-        match shown.unsaved_edit(cx) {
+        match kept.edit {
             Some(edit) => self.issue_edits.insert(key.clone(), edit),
             None => self.issue_edits.remove(&key),
         };
-        if text.trim().is_empty() {
+        if kept.reply.trim().is_empty() {
             self.issue_drafts.remove(&key);
         } else {
-            self.issue_drafts.insert(key, text);
+            self.issue_drafts.insert(key, kept.reply);
         }
     }
 
-    /// Whether a comment is written on an issue and not posted, or edited and not saved: in the
+    /// Whether a comment is written on an issue and not posted, or edited and not saved: in a
     /// shown issue's boxes, or kept from one shown before.
     pub(crate) fn has_unposted(&self, cx: &App) -> bool {
         let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
         !self.issue_drafts.is_empty()
             || !self.issue_edits.is_empty()
             || !self.issue_texts.is_empty()
-            || shown.is_some_and(|s| {
-                !s.reply.read(cx).value().trim().is_empty()
-                    || s.unsaved_edit(cx).is_some()
-                    || s.unsaved_texts(cx).is_some()
-            })
+            || (shown.into_iter().chain(self.issue_tabs.values())).any(|s| s.unsent(cx))
     }
 
     /// Opens the box editing the shown issue's comment `id`, holding its text; `None` closes
@@ -735,13 +984,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(list) = self.pull_list.as_mut() else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
-        let focus = list.focus_handle().clone();
-        let Some(shown) = list.issue.as_mut() else {
-            return;
-        };
+        let focus = shown.focus.clone();
         shown.comment_error = None;
         cx.notify();
         let Some(id) = id else {
@@ -762,7 +1008,7 @@ impl Workspace {
     /// Sends the edit box's text as its comment's. Once GitHub has it the comment shows it and,
     /// unless more was typed meanwhile, the box closes.
     pub fn save_issue_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         let Some(id) = shown.editing.clone().filter(|_| !shown.saving) else {
@@ -809,7 +1055,7 @@ impl Workspace {
 
     /// Deletes the shown issue's comment `id` on GitHub, then takes it out here.
     pub fn delete_issue_comment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         shown.deleting = None;
@@ -849,7 +1095,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(shown) = self.pull_list.as_mut().and_then(|l| l.issue.as_mut()) else {
+        let Some(shown) = self.acted_issue_mut() else {
             return;
         };
         shown.reacting = None;
@@ -907,11 +1153,13 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let changed = changed.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let before = this.issue_at.replace(key.clone());
                 done(this, &key, &id, changed.is_ok(), window, cx);
+                this.issue_at = before;
                 if let Some(shown) = this.shown_issue(&key.0, key.1) {
                     match changed {
                         // A read running now may be from before the change.
-                        Ok(()) if shown.loading => this.read_issue(cx),
+                        Ok(()) if shown.loading => this.read_issue_at(&key.0, key.1, cx),
                         Ok(()) => {}
                         Err(error) => {
                             shown.comment_error = Some((id, format!("could not {what}: {error}")));
@@ -926,11 +1174,13 @@ impl Workspace {
 
     /// The shown issue, while it is issue `number` of the work tree at `root`'s repository.
     fn shown_issue(&mut self, root: &Path, number: u64) -> Option<&mut ShownIssue> {
-        self.pull_list
-            .as_mut()
-            .filter(|l| l.repo.root() == root)
+        let key = (root.to_path_buf(), number);
+        if self.issue_tabs.contains_key(&key) {
+            return self.issue_tabs.get_mut(&key);
+        }
+        (self.pull_list.as_mut())
             .and_then(|l| l.issue.as_mut())
-            .filter(|shown| shown.number == number)
+            .filter(|shown| shown.root == root && shown.number == number)
     }
 
     /// The list panel's view of the shown issue.
@@ -949,18 +1199,33 @@ impl Workspace {
             .justify_between()
             .text_sm()
             .text_color(muted)
-            .child(
-                Button::new("issue-back")
+            .child(match shown.tab {
+                Some(_) => div().into_any_element(),
+                None => Button::new("issue-back")
                     .ghost()
                     .xsmall()
                     .icon(IconName::ChevronLeft)
                     .label("Issues")
                     .tooltip("Back to the issues")
-                    .on_click(cx.listener(|this, _, window, cx| this.close_issue(window, cx))),
-            )
+                    .on_click(cx.listener(|this, _, window, cx| this.close_issue(window, cx)))
+                    .into_any_element(),
+            })
             .child(
                 h_flex()
                     .gap_1()
+                    .children(shown.tab.is_none().then(|| {
+                        let button = Button::new("issue-open-tab")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Maximize)
+                            .tooltip("Open in Tab")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_issue_tab(window, cx)),
+                            );
+                        div()
+                            .debug_selector(|| "issue-open-tab".into())
+                            .child(button)
+                    }))
                     .child(
                         Button::new("issue-refresh")
                             .ghost()
@@ -979,7 +1244,12 @@ impl Workspace {
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     })),
             );
-        let mut body = v_flex().gap_2().child(header);
+        // What the boxes and buttons under the click act on.
+        let at = (shown.tab.is_some()).then(|| (shown.root.clone(), shown.number));
+        let mut body = v_flex()
+            .gap_2()
+            .capture_any_mouse_down(cx.listener(move |this, _, _, _| this.issue_at = at.clone()))
+            .child(header);
         if let Some(issue) = &shown.issue {
             let open = issue.state == "open";
             let state =

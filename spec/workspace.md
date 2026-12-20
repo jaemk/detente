@@ -88,6 +88,8 @@ it goes last. A pane left without tabs closes.
 Every tab is a view with an id unique within its window, a repository root, and a revision
 (any tree-ish, or the work tree):
 
+- Issue: an issue of the repository (REVIEW-1), as the list panel shows it, at a readable width
+  (`IssueTab`). Its layout path is `issue #N`, and it has no revision.
 - File: one file at a revision, the code view of NAVIGA-*, scrolled to a line range.
   With the `relative_line_numbers` setting its lines are numbered by their distance from the
   cursor's line, which shows its own number (`code::relative_number`), painted over the

@@ -73,7 +73,9 @@ Close as completed or Close as not planned (Not yet drops it), and Reopen issue 
 the viewer can edit it, a pencil opens boxes for its title and description (Save or
 secondary-enter, `Client::update_issue`; text not saved is kept for the issue as a comment is,
 `Workspace::issue_texts`), its assignees are pills that take them off, and a button lists who to
-add (`Workspace::toggle_assignee_picker`); each label
+add (`Workspace::toggle_assignee_picker`). Open in Tab moves the issue to a tab of the focused
+pane (`Workspace::open_issue_tab`), with what is written in it; opening it from the list shows that
+tab, and closing the tab keeps what is written (`Workspace::issue_tabs`). Each label
 is a pill whose x removes it, and Label lists the repository's other labels as pills (the first 100,
 by name) to add one; each change is made off the UI thread and then the issue is read again,
 and a failure shows in the panel (`Client::close_issue`, `Client::reopen_issue`, `Client::repo_labels`,
