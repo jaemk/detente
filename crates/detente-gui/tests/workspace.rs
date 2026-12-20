@@ -3476,12 +3476,10 @@ fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppCo
     vcx.run_until_parked();
     vcx.update(|_, cx| {
         let palette = w.workspace.read(cx).palette.as_ref().expect("open");
-        for title in ["Find Everywhere", "Problems"] {
-            assert!(
-                !palette.entries.iter().any(|e| e.title == title),
-                "{title} only with a view"
-            );
-        }
+        assert!(
+            !palette.entries.iter().any(|e| e.title == "Problems"),
+            "Problems only with a view"
+        );
     });
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
@@ -3704,6 +3702,43 @@ fn the_blame_column_labels_each_run_and_the_first_line_in_view() {
     assert_eq!(drawn(0), [Some("a"), None, None, Some("b")]);
     // The run starting above the view is still named.
     assert_eq!(drawn(1), [Some("a"), None, Some("b")]);
+}
+
+#[gpui::test]
+fn search_and_symbols_work_with_only_the_tree_shown(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("README.md"), "# one\n").unwrap();
+    run(cx, Target::Focused, open(d, "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+
+    for (keys, title) in [
+        ("secondary-p", "Find everywhere"),
+        ("secondary-t", "Go to symbol"),
+    ] {
+        // The file is closed, leaving the tree of its repository.
+        vcx.dispatch_action(detente_gui::CloseTab);
+        vcx.run_until_parked();
+        vcx.dispatch_action(detente_gui::FocusFileTree);
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| ws.read(cx).panes()[0].tabs.is_empty()));
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        let shown = vcx.update(|_, cx| {
+            let Some(View::Code(code)) = ws.read(cx).active_view().cloned() else {
+                panic!("no code view: {:?}", ws.read(cx).notice);
+            };
+            let code = code.read(cx);
+            (code.location.path.clone(), code.choices_title.clone())
+        });
+        assert_eq!(shown, (PathBuf::from("README.md"), title.to_owned()));
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+    }
 }
 
 #[gpui::test]

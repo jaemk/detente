@@ -2249,7 +2249,9 @@ impl DiffView {
                 let at = self.caret_start();
                 self.open_definition(self.cursor, name, at, cx)
             }
-            None => self.open_in_code(cx),
+            None => {
+                self.open_in_code(cx);
+            }
         }
     }
 
@@ -2266,10 +2268,11 @@ impl DiffView {
     }
 
     /// Asks the window to show the cursor's line in a code view: of the old version, at the
-    /// path it had there, for a removed row, else of the new one.
-    pub fn open_in_code(&mut self, cx: &mut Context<Self>) {
+    /// path it had there, for a removed row, else of the new one. False when there is no line
+    /// to show.
+    pub fn open_in_code(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(file) = self.files.get(self.selected) else {
-            return;
+            return false;
         };
         let (rev, path, line) = match self.diff.rows.get(self.cursor) {
             Some(Row::Removed { old }) => {
@@ -2279,9 +2282,10 @@ impl DiffView {
             Some(Row::Same { new, .. } | Row::Added { new }) => {
                 (self.rev.clone(), file.path.clone(), *new)
             }
-            None => return,
+            None => return false,
         };
         cx.emit(OpenFile { rev, path, line });
+        true
     }
 
     /// `base..rev`, with the work tree named, or the commit's hash and subject when it shows
@@ -3817,7 +3821,9 @@ impl Render for DiffView {
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::OpenInCode, _, cx| this.go_to_definition(cx)))
-            .on_action(cx.listener(|this, _: &crate::OpenLineInCode, _, cx| this.open_in_code(cx)))
+            .on_action(cx.listener(|this, _: &crate::OpenLineInCode, _, cx| {
+                this.open_in_code(cx);
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::FindReferences, _, cx| this.find_references(cx)),
             )

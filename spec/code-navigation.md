@@ -84,7 +84,10 @@ tracked and untracked (not ignored) files for paths, with 100 results of each ki
 (`Repo::find`, `git grep -F`). Searching starts 150 ms after typing pauses, off the UI thread;
 a search another replaced is dropped. Up and down choose, enter goes there and closes the
 picker, clicking a row goes there and keeps it open, escape or Close closes it. In a diff view
-the key first shows the cursor's line in a code view of the focused pane.
+the key first shows the cursor's line in a code view of the focused pane. Elsewhere (the file
+tree, the conflict view, an empty pane) it opens a code view on the shown repository's
+`README.md`, else the tree's cursor file, else its first text file, and searches from there;
+with no repository shown it says so. `GoToSymbol` (NAVIGA-6) is reached the same way.
 
 Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. Symbol search
 (secondary-t) is in NAVIGA-6. Not yet: regular expressions.

@@ -268,6 +268,8 @@ pub struct Workspace {
     pub tree: crate::tree::FileTree,
     /// Whether the next file a diff view opens in a code view starts a search everywhere there.
     pub(crate) find_on_open: bool,
+    /// As [`Workspace::find_on_open`], with the repository's declarations.
+    symbols_on_open: bool,
     /// Views shown before, to go back to (NAVIGA-3), most recent last.
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
@@ -382,6 +384,7 @@ impl Workspace {
             side_seen: [1; 4],
             tree: Default::default(),
             find_on_open: false,
+            symbols_on_open: false,
             visited: Vec::new(),
             revisit: Vec::new(),
             messages: Vec::new(),
@@ -901,7 +904,14 @@ impl Workspace {
     }
 
     /// The code view with id `id`, or why there is none.
-    fn code_view(&self, id: u64) -> Result<Entity<CodeView>, String> {
+    /// The id of the focused pane's shown tab.
+    pub(crate) fn active_tab(&self) -> Option<u64> {
+        let panes = self.panes();
+        let pane = panes.iter().find(|p| p.id == self.focused)?;
+        pane.tabs.get(pane.active).map(|tab| tab.id)
+    }
+
+    pub(crate) fn code_view(&self, id: u64) -> Result<Entity<CodeView>, String> {
         let tab = self
             .tabs()
             .find(|t| t.id == id)
@@ -1460,6 +1470,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Searches everywhere (`FindEverywhere`), or the repository's declarations when `symbols`
+    /// (`GoToSymbol`), from wherever the keys are (NAVIGA-5): in the shown code view; from a
+    /// diff, in a code view of the cursor's line; else in one opened on the shown repository.
+    fn find_anywhere(&mut self, symbols: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_view().cloned() {
+            Some(View::Code(code)) => {
+                code.update(cx, |code, cx| code.search_start(symbols, window, cx));
+            }
+            Some(View::Diff(diff)) if diff.update(cx, |diff, cx| diff.open_in_code(cx)) => {
+                // Read when the diff's request for the code view arrives.
+                (self.find_on_open, self.symbols_on_open) = (!symbols, symbols);
+            }
+            _ => self.find_in_repository(symbols, window, cx),
+        }
+    }
+
     /// Shows the file and line a diff view asked for in a code view of the focused pane, where
     /// definitions and references are a key away (REVIEW-8).
     fn open_file_of_diff(
@@ -1476,10 +1502,11 @@ impl Workspace {
         };
         let (rev, path) = (event.rev.clone(), event.path.clone());
         let find = std::mem::take(&mut self.find_on_open);
+        let symbols = std::mem::take(&mut self.symbols_on_open);
         match self.open(repo, rev, path, Some(lines), None, window, cx) {
-            Ok(_) if find => {
+            Ok(_) if find || symbols => {
                 if let Some(View::Code(code)) = self.active_view().cloned() {
-                    code.update(cx, |code, cx| code.find_start(window, cx));
+                    code.update(cx, |code, cx| code.search_start(symbols, window, cx));
                 }
             }
             Ok(_) => {}
@@ -1661,7 +1688,7 @@ impl Workspace {
 
     /// [`Workspace::show`], with the file's text when it was read already.
     #[allow(clippy::too_many_arguments)]
-    fn show_text(
+    pub(crate) fn show_text(
         &mut self,
         repo: Repo,
         rev: Option<String>,
@@ -2618,6 +2645,11 @@ impl Workspace {
             self.refocused |= holding && had_focus;
             self.activate(pane, index, window, cx);
             self.holding = holding;
+        }
+        // With no tab left to take the keys, the workspace does, not the closed view.
+        if had_focus && self.tabs().next().is_none() {
+            let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+            window.focus(&focus, cx);
         }
         cx.notify();
         Ok(())
@@ -3798,20 +3830,18 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::FocusFileTree, window, cx| {
                 this.focus_file_tree(window, cx)
             }))
-            // A code view handles these itself; from a diff, a code view opens first. With
-            // neither, they are not offered.
+            // A code view handles these itself.
+            .on_action(cx.listener(|this, _: &crate::FindEverywhere, window, cx| {
+                this.find_anywhere(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::GoToSymbol, window, cx| {
+                this.find_anywhere(true, window, cx)
+            }))
+            // A code view handles this itself; from a diff, a code view opens first.
             .when(diff_shown, |d| {
                 d.on_action(cx.listener(|this, _: &crate::Problems, window, cx| {
                     this.show_problems(window, cx)
                 }))
-                .on_action(cx.listener(
-                    |this, _: &crate::FindEverywhere, _, cx| {
-                        if let Some(View::Diff(diff)) = this.active_view().cloned() {
-                            this.find_on_open = true;
-                            diff.update(cx, |diff, cx| diff.open_in_code(cx));
-                        }
-                    },
-                ))
             })
             .on_drag_move(cx.listener(
                 |this, event: &DragMoveEvent<crate::tree::DraggedTree>, window, cx| {

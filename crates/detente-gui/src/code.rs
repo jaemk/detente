@@ -1425,6 +1425,19 @@ impl CodeView {
         cx.notify();
     }
 
+    /// [`CodeView::symbols_start`] when `symbols`, else [`CodeView::find_start`].
+    pub(crate) fn search_start(
+        &mut self,
+        symbols: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match symbols {
+            true => self.symbols_start(window, cx),
+            false => self.find_start(window, cx),
+        }
+    }
+
     /// Searches the repository's declarations for `query` once typing pauses: the work tree's
     /// language servers first, else (none running, or none answering with any) the names
     /// [`Repo::symbols`] finds. A search another one replaced is dropped when it finishes.

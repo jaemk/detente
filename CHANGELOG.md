@@ -19,6 +19,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Language servers are told of files changed on disk (`workspace/didChangeWatchedFiles`), so definitions, references, and diagnostics follow a checkout or an agent's edits. `Client::files_changed` sends them as `FileChange`s, `DiskState` and `changes_since` find them, and `Repo::head_id`, `Repo::changed_files`, `Repo::files_between`, and `Servers::roots` are what they read.
+- Find Everywhere and Go to Symbol work with the file tree, the conflict view, or an empty pane in front, opening a file of the shown repository to search from.
+- Closing the last tab leaves the keys with the window, so shortcuts keep working.
 - The blame column names the commit of the first line in view, instead of staying blank when its run of lines starts above.
 - A file that is not a text conflict counts as one left in the conflict view's tab, list, and status, and in `get_conflicts`, which said all were resolved. `Session::left` gives the count.
 - The file tree's branch is no longer cut short by the heading's hidden buttons.

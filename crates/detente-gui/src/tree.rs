@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use detente_core::filetree::{self, Row};
 use detente_core::git::{Head, Repo};
+use detente_core::navigate::Location;
 use detente_core::operation::Operation;
 use gpui::assets::IconName;
 use gpui::component::Icon;
@@ -18,6 +19,9 @@ use gpui::{
 };
 
 use crate::workspace::{View, Workspace};
+
+/// The most files tried to find one to start a search from.
+const TRIED_TO_FIND_FROM: usize = 100;
 
 /// The tree's width until dragged.
 pub const TREE_WIDTH: f32 = 240.;
@@ -338,6 +342,60 @@ impl Workspace {
             _ => None,
         };
         Some((info.repo, rev, info.path))
+    }
+
+    /// Searches everywhere, or the declarations when `symbols`, with no code view shown: in one
+    /// opened on the shown repository's `README.md`, else the tree's cursor file, else its first
+    /// file that is text, found off the UI thread.
+    pub(crate) fn find_in_repository(
+        &mut self,
+        symbols: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((root, rev, _)) = self.tree_subject(cx) else {
+            self.tell("no repository is shown", cx);
+            return;
+        };
+        let cursor = self.tree.cursor.clone();
+        let asked = self.active_tab();
+        let reading = cx.background_spawn(async move {
+            let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
+            let files = repo.files(rev.as_deref()).map_err(|e| e.to_string())?;
+            let readme = Some(PathBuf::from("README.md")).filter(|path| files.contains(path));
+            let cursor = cursor.filter(|path| files.contains(path));
+            let found = (readme.into_iter().chain(cursor).chain(files))
+                .take(TRIED_TO_FIND_FROM)
+                .find_map(|path| {
+                    let text = repo.read(rev.as_deref(), &path).ok()?;
+                    Some((path, text))
+                });
+            let (path, text) = found.ok_or("no file to search from")?;
+            Ok::<_, String>((repo, rev, path, text))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Something else was shown meanwhile.
+                if this.active_tab() != asked {
+                    return;
+                }
+                let opened = read.and_then(|(repo, rev, path, text)| {
+                    let location = Location {
+                        path,
+                        line: 0,
+                        column: 0,
+                    };
+                    let id = this.show_text(repo, rev, location, Some(text), None, window, cx)?;
+                    this.code_view(id)
+                });
+                match opened {
+                    Ok(view) => view.update(cx, |view, cx| view.search_start(symbols, window, cx)),
+                    Err(error) => this.tell(error, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// The tree's heading: the listed repository's directory name (`Files` before one is
