@@ -1,6 +1,7 @@
 //! Finishing a merge, rebase, cherry-pick, or revert that stopped for conflicts (GITOPS-6).
 
 use std::fmt;
+use std::path::PathBuf;
 
 use crate::git::{Error, Repo};
 
@@ -112,6 +113,47 @@ impl Repo {
         self.git(&[op.command(), "--continue"]).map(drop)
     }
 
+    /// The message git prepared for the commit that continuing `op` makes, without its comment
+    /// lines; `None` when there is none, and for `git am`, whose messages are the patches'.
+    pub fn operation_message(&self, op: Operation) -> Result<Option<String>, Error> {
+        if op == Operation::Am {
+            return Ok(None);
+        }
+        let Ok(text) = std::fs::read_to_string(self.message_path(op)?) else {
+            return Ok(None);
+        };
+        let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        let message = lines.join("\n").trim().to_owned();
+        Ok((!message.is_empty()).then_some(message))
+    }
+
+    /// Makes `message` the commit's message when the operation in progress continues.
+    pub fn set_operation_message(&self, op: Operation, message: &str) -> Result<(), Error> {
+        let path = self.message_path(op)?;
+        std::fs::write(&path, format!("{}\n", message.trim_end())).map_err(|e| Error {
+            command: "write the commit message".into(),
+            message: e.to_string(),
+        })
+    }
+
+    /// The file continuing `op` reads its message from: a rebase keeps its own, in a place
+    /// that depends on its backend, and the others read `MERGE_MSG`.
+    fn message_path(&self, op: Operation) -> Result<PathBuf, Error> {
+        if op != Operation::Rebase {
+            return self.git_path("MERGE_MSG");
+        }
+        if self.git_path("rebase-merge")?.is_dir() {
+            self.git_path("rebase-merge/message")
+        } else {
+            self.git_path("rebase-apply/final-commit")
+        }
+    }
+
+    fn git_path(&self, name: &str) -> Result<PathBuf, Error> {
+        let out = self.git(&["rev-parse", "--git-path", name])?;
+        Ok(self.root().join(String::from_utf8_lossy(&out).trim_end()))
+    }
+
     /// Ends the operation and restores the branch as it was before it.
     pub fn abort_operation(&self, op: Operation) -> Result<(), Error> {
         self.git(&[op.command(), "--abort"]).map(drop)
@@ -204,6 +246,42 @@ mod tests {
         assert_eq!(repo.operation(), None);
         assert_eq!(head(d), "Merge branch 'topic'");
         assert!(repo.skip_operation(Operation::Merge).is_err());
+    }
+
+    /// Each operation continuing commits the message set in place of git's.
+    #[test]
+    fn continuing_takes_the_message_set() {
+        let continued = |op: Operation, start: &[&str]| {
+            let (dir, repo) = diverged();
+            let d = dir.path();
+            if op == Operation::Rebase {
+                git(d, &["checkout", "-q", "topic"]);
+            }
+            if op == Operation::Revert {
+                std::fs::write(d.join("f"), "later\n").unwrap();
+                git(d, &["commit", "-qam", "later"]);
+            }
+            assert!(!try_git(d, start), "{op}: conflicts");
+            let prepared = repo.operation_message(op).unwrap().unwrap();
+            assert!(!prepared.lines().any(|l| l.starts_with('#')), "{prepared}");
+            std::fs::write(d.join("f"), "both\n").unwrap();
+            repo.add(Path::new("f")).unwrap();
+            repo.set_operation_message(op, "mine\n\nwhy\n").unwrap();
+            repo.continue_operation(op).unwrap();
+            assert_eq!(repo.operation(), None, "{op}");
+            let subjects = repo.log(2).unwrap();
+            assert!(
+                subjects.iter().any(|c| c.subject == "mine"),
+                "{op}: {subjects:?}"
+            );
+            prepared
+        };
+        let merge = continued(Operation::Merge, &["merge", "-q", "topic"]);
+        assert_eq!(merge, "Merge branch 'topic'");
+        continued(Operation::Rebase, &["rebase", "-q", "main"]);
+        continued(Operation::Rebase, &["rebase", "-q", "--apply", "main"]);
+        continued(Operation::CherryPick, &["cherry-pick", "topic~1"]);
+        continued(Operation::Revert, &["revert", "--no-edit", "HEAD~1"]);
     }
 
     #[test]

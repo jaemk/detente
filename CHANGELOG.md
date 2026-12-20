@@ -8,6 +8,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Continue in the conflict view shows the commit's message to edit first; Continue again, or `secondary-enter`, commits with it. An agent's continue is unchanged. `ConflictView::continue_with_message` and `ConflictView::message` are the view's; `Repo::operation_message` and `Repo::set_operation_message` read and replace the message git prepared.
 - Marking a file resolved goes to the next open conflict. Skip, Abort, overwriting an edited file, and saving a conflict marker ask with Confirm and Not yet buttons in the conflict view's toolbar. `ConflictView::not_yet` drops the question.
 - Committing a suggestion reads the pull request again, and the conversation panel has Commit suggestion too. `DiffView::commit_suggestion` takes the window.
 - A suggestion is drawn as the lines it replaces, removed, and its own, added, in place of a code block headed "Suggested change". `diff::shown_body` is gone; `DiffView::replaced_lines` gives the replaced lines.
