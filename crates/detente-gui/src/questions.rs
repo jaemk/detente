@@ -316,7 +316,11 @@ impl Workspace {
     }
 
     /// The panel showing the oldest open question, if any.
-    pub(crate) fn question_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn question_panel(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let asked = self.open_question()?;
         let theme = cx.theme();
         let (muted, active) = (theme.muted_foreground, theme.list_active);
@@ -326,6 +330,7 @@ impl Workspace {
             .iter()
             .filter(|q| q.answer == Answer::Pending)
             .count();
+        let keys = option_keys(window, cx);
         let options = asked
             .question
             .options
@@ -375,10 +380,19 @@ impl Workspace {
                     )
                     .child(
                         v_flex()
+                            .flex_1()
                             .min_w_0()
                             .child(option.label.clone())
                             .children(place.map(|p| div().text_xs().text_color(muted).child(p))),
                     )
+                    .children(keys.get(i).cloned().flatten().map(|keys| {
+                        div()
+                            .debug_selector(move || format!("option-keys-{i}"))
+                            .flex_none()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(keys)
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(error) = this.choose(id, i, window, cx) {
                             this.tell(error, cx);
@@ -438,4 +452,31 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+/// The keys bound to choosing each of the first nine options, as the platform writes them.
+fn option_keys(window: &Window, cx: &gpui::App) -> Vec<Option<String>> {
+    use crate::{
+        ChooseOption1, ChooseOption2, ChooseOption3, ChooseOption4, ChooseOption5, ChooseOption6,
+        ChooseOption7, ChooseOption8, ChooseOption9,
+    };
+    let actions: [&dyn gpui::Action; 9] = [
+        &ChooseOption1,
+        &ChooseOption2,
+        &ChooseOption3,
+        &ChooseOption4,
+        &ChooseOption5,
+        &ChooseOption6,
+        &ChooseOption7,
+        &ChooseOption8,
+        &ChooseOption9,
+    ];
+    let context = gpui::KeyContext::parse(crate::WORKSPACE_CONTEXT).ok();
+    actions
+        .map(|action| {
+            let binding = window
+                .highest_precedence_binding_for_action_in_context(action, context.clone()?)?;
+            Some(crate::palette::binding_text(&binding, cx))
+        })
+        .into()
 }

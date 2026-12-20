@@ -12,6 +12,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A suggestion is drawn as the lines it replaces, removed, and its own, added, in place of a code block headed "Suggested change". `diff::shown_body` is gone; `DiffView::replaced_lines` gives the replaced lines.
 - Failed checks are listed first, then unfinished ones. A comment's Quote is beside its Edit and Delete.
 - Closing a tab or window with unsaved files offers Save, beside Discard and Cancel. `CodeView::save_all` and `Workspace::save_all` write them, `Workspace::loss` says what closing would lose (`guard::Loss`), and `guard::watch` takes it with a function that saves.
+- File history works from a diff, for the file it shows. Closing the shown tab shows the pane's tab used last. Splitting a pane of one tab says why nothing happens, and a question's options show the keys that choose them.
 
 ### Added
 
