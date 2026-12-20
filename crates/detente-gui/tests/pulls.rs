@@ -79,6 +79,7 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         threads: Vec::new(),
         pending_review: None,
         reviewed_oid: None,
+        viewer_is_author: false,
         labels: Vec::new(),
         reviewers: Vec::new(),
         checks_state: None,
@@ -2339,6 +2340,81 @@ fn suggested_changes_quote_the_new_lines(cx: &mut TestAppContext) {
     assert_eq!(
         suggest(vcx),
         Err("a suggestion replaces new lines, and the last line is removed".into())
+    );
+}
+
+#[gpui::test]
+fn a_review_github_would_refuse_is_not_sent_and_secondary_enter_comments(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move || {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                record.lock().unwrap().push(body.clone());
+                Ok(match body["query"].as_str().unwrap() {
+                    q if q.contains("addPullRequestReview(") => json!({"data":
+                        {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_1"}}}}),
+                    _ => json!({"data": {}}),
+                })
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.viewer_is_author = true;
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(true, window, cx)));
+    vcx.run_until_parked();
+    sent.lock().unwrap().clear();
+
+    let submit = |vcx: &mut VisualTestContext, event: ReviewEvent| {
+        let result = vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| d.submit_review(event, window, cx).map(|_| ()))
+        });
+        vcx.run_until_parked();
+        result
+    };
+    assert_eq!(
+        submit(vcx, ReviewEvent::Comment),
+        Err("a comment review needs a summary or pending comments".into())
+    );
+    let own = Err("GitHub does not take this on your own pull request".into());
+    assert_eq!(submit(vcx, ReviewEvent::Approve), own);
+    assert_eq!(submit(vcx, ReviewEvent::RequestChanges), own);
+    // An empty box's secondary-enter is refused the same way.
+    vcx.simulate_keystrokes("secondary-enter");
+    vcx.run_until_parked();
+    assert_eq!(sent.lock().unwrap().len(), 0, "nothing was sent");
+
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_summary_text("fine", window, cx)));
+    vcx.simulate_keystrokes("secondary-enter");
+    vcx.run_until_parked();
+    let sent = sent.lock().unwrap();
+    let submitted = sent.iter().find(|body| {
+        let query = body["query"].as_str().unwrap();
+        query.contains("submitPullRequestReview")
+    });
+    let submitted = &submitted.expect("submitted")["variables"];
+    assert_eq!(
+        (&submitted["event"], &submitted["body"]),
+        (&json!("COMMENT"), &json!("fine"))
     );
 }
 

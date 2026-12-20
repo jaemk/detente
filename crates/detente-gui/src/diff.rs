@@ -13,7 +13,7 @@ use detente_core::command::{Columns, Lines, Owner, Style};
 use detente_core::diff::{Change, Changed, Diff, Row, Status};
 use detente_core::git::{NOT_TEXT, Repo};
 use detente_core::github::{
-    self, Client, PullRequest, PullState, Repository, ReviewThread, Side, Viewed,
+    self, Client, PullRequest, PullState, Repository, ReviewEvent, ReviewThread, Side, Viewed,
 };
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -810,6 +810,19 @@ impl DiffView {
             }
         })
         .detach();
+        cx.subscribe_in(
+            &view.pr.summary,
+            window,
+            move |this, _, event, window, cx| {
+                if sent(event) {
+                    this.submit_from_box(ReviewEvent::Comment, window, cx);
+                }
+            },
+        )
+        .detach();
+        // The panel's buttons follow what is typed in it.
+        cx.observe(&view.pr.summary, |_, _, cx| cx.notify())
+            .detach();
         cx.subscribe_in(&view.draft, window, move |this, _, event, window, cx| {
             if sent(event) {
                 let result = this.post_draft(this.review_pending(), window, cx);

@@ -13,6 +13,8 @@ use gpui::{AnyElement, App, Context, Task, Window, div, prelude::*, px};
 use super::{DiffView, GitHub, Item};
 use crate::activity::{Did, UserDid};
 
+const OWN_PULL: &str = "GitHub does not take this on your own pull request";
+
 /// The thread a comment `body` on `rows` of file `path` starts: on the new side, unless the
 /// last row was removed, from the first of the rows with a line on that side to the last.
 pub fn new_thread(path: &str, rows: &[Row], body: &str) -> Result<NewThread, String> {
@@ -394,6 +396,40 @@ impl DiffView {
         }
     }
 
+    /// Why GitHub would not take a review submitted as `event` with `body` as its summary.
+    fn refused(&self, event: ReviewEvent, body: &str) -> Option<&'static str> {
+        let own = self.pull.as_ref().is_some_and(|p| p.viewer_is_author);
+        match event {
+            ReviewEvent::Comment if body.is_empty() && self.pending_count() == 0 => {
+                Some("a comment review needs a summary or pending comments")
+            }
+            ReviewEvent::Approve | ReviewEvent::RequestChanges if own => Some(OWN_PULL),
+            _ => None,
+        }
+    }
+
+    /// Submits the review as its box's buttons and `secondary-enter` do, telling the activity
+    /// list once GitHub has it.
+    pub(super) fn submit_from_box(
+        &mut self,
+        event: ReviewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let number = self.pull.as_ref().map_or(0, |p| p.number);
+        // Listed as the user's once GitHub has it.
+        let result = self.submit_review(event, window, cx).map(|sent| {
+            cx.spawn(async move |this, cx| {
+                if sent.await {
+                    let did = Did::Submitted { number, event };
+                    let _ = this.update(cx, |_, cx| cx.emit(UserDid { path: None, did }));
+                }
+            })
+            .detach()
+        });
+        self.report(result, cx);
+    }
+
     /// Submits the pending review (starting one when there is none) as `event`, with the
     /// summary box's text. Once GitHub has it, its comments are no longer pending and the diff
     /// has the focus again; when GitHub refuses, the box stays open and the error is shown.
@@ -418,6 +454,9 @@ impl DiffView {
         let (pull, review) = self.review_target()?;
         let body = body.unwrap_or_else(|| self.summary_text(cx));
         let body = body.trim().to_owned();
+        if let Some(why) = self.refused(event, &body) {
+            return Err(why.into());
+        }
         let sent_body = body.clone();
         self.sending = true;
         self.pr.sync_error = None;
@@ -667,26 +706,18 @@ impl DiffView {
             return None;
         }
         let sending = self.sending;
+        let summary = self.summary_text(cx);
         let submit = |id: &'static str, label: &'static str, event: ReviewEvent| {
+            let why = self.refused(event, summary.trim());
             Button::new(id)
+                .debug_selector(move || id.into())
                 .small()
                 .label(label)
-                .disabled(sending)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let number = this.pull.as_ref().map_or(0, |p| p.number);
-                    // Listed as the user's once GitHub has it.
-                    let result = this.submit_review(event, window, cx).map(|sent| {
-                        cx.spawn(async move |this, cx| {
-                            if sent.await {
-                                let did = Did::Submitted { number, event };
-                                let _ =
-                                    this.update(cx, |_, cx| cx.emit(UserDid { path: None, did }));
-                            }
-                        })
-                        .detach()
-                    });
-                    this.report(result, cx);
-                }))
+                .disabled(sending || why.is_some())
+                .when_some(why, |button, why| button.tooltip(why))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.submit_from_box(event, window, cx)),
+                )
         };
         let comment = submit("submit-comment", "Comment", ReviewEvent::Comment).primary();
         let approve = submit("submit-approve", "Approve", ReviewEvent::Approve);
@@ -754,7 +785,8 @@ impl DiffView {
                         .child(request)
                         .children(discard)
                         .children(confirm_discard)
-                        .child(cancel),
+                        .child(cancel)
+                        .child(crate::chrome::send_hint(cx)),
                 )
                 .into_any_element(),
         )

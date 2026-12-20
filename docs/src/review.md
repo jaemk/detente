@@ -30,7 +30,7 @@ Point at a row and click the `+` beside its line number to comment on it. To com
 
 `f6` and `shift-f6` (or the arrows by the header's thread count) go to the next and previous unresolved comment, across files.
 
-The header's Review opens the summary box with Comment, Approve, Request changes, and Discard. Nothing is published until you submit, and Discard asks first. A summary is kept when you close its box, and a reply when you reply to another thread; a reply box's Cancel drops it.
+The header's Review opens the summary box with Comment, Approve, Request changes, and Discard; `secondary-enter` in the box submits it as Comment. Comment needs a summary or pending comments, and Approve and Request changes are not offered on your own pull request. Nothing is published until you submit, and Discard asks first. A summary is kept when you close its box, and a reply when you reply to another thread; a reply box's Cancel drops it.
 
 The header says when something stands in the way of merging: conflicts with the base, behind (the branch needs the base's latest commits first), or blocked (a required review or check is missing). Click it, or Actions, for why.
 

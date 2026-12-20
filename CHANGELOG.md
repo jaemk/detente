@@ -19,6 +19,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Language servers are told of files changed on disk (`workspace/didChangeWatchedFiles`), so definitions, references, and diagnostics follow a checkout or an agent's edits. `Client::files_changed` sends them as `FileChange`s, `DiskState` and `changes_since` find them, and `Repo::head_id`, `Repo::changed_files`, `Repo::files_between`, and `Servers::roots` are what they read.
+- The review box submits as Comment on `secondary-enter`, and does not offer what GitHub refuses: an empty comment, or approving or requesting changes on your own pull request (`PullRequest::viewer_is_author`).
 - Find Everywhere and Go to Symbol work with the file tree, the conflict view, or an empty pane in front, opening a file of the shown repository to search from.
 - Closing the last tab leaves the keys with the window, so shortcuts keep working.
 - The blame column names the commit of the first line in view, instead of staying blank when its run of lines starts above.
