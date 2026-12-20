@@ -5,20 +5,91 @@
 //! (NAVIGA-1, NAVIGA-2, NAVIGA-7). Other revisions, and a server that cannot answer, are
 //! searched with `git grep` instead ([`crate::git::Repo::definitions`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use lsp_types::{GotoDefinitionResponse, Hover, PublishDiagnosticsParams, Uri};
 use serde_json::{Value, json};
 
+use crate::git::{self, Repo};
 use crate::navigate::Location;
 use crate::settings;
+
+/// How a file changed on disk, as `workspace/didChangeWatchedFiles` numbers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChange {
+    Created = 1,
+    Changed = 2,
+    Deleted = 3,
+}
+
+/// What of a work tree differs from its commit, read to tell what changed on disk since
+/// ([`changes_since`]).
+#[derive(Debug, Clone, Default)]
+pub struct DiskState {
+    head: Option<String>,
+    /// Each changed file: its size and modification time (none when it is not there), and
+    /// whether it is new.
+    files: BTreeMap<PathBuf, (Option<(u64, SystemTime)>, bool)>,
+}
+
+impl DiskState {
+    /// Reads the work tree of `repo`.
+    pub fn read(repo: &Repo) -> Result<DiskState, git::Error> {
+        let files = repo.changed_files()?.into_iter().map(|(path, new)| {
+            let stamp = stamp(&repo.root().join(&path));
+            (path, (stamp, new))
+        });
+        Ok(DiskState {
+            head: repo.head_id(),
+            files: files.collect(),
+        })
+    }
+}
+
+/// The size and modification time of the file at `path`.
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// The files of `repo`'s work tree that changed on disk from `old` to `new`, by path: those
+/// edited, made, or deleted, and those a commit, checkout, or reset changed.
+pub fn changes_since(repo: &Repo, old: &DiskState, new: &DiskState) -> Vec<(PathBuf, FileChange)> {
+    let on_disk = |path: &Path| match stamp(&repo.root().join(path)) {
+        Some(_) => FileChange::Changed,
+        None => FileChange::Deleted,
+    };
+    let mut changes = BTreeMap::new();
+    // The commit moved: its files changed too, though `git status` names none of them.
+    if let (Some(from), Some(to)) = (&old.head, &new.head)
+        && from != to
+    {
+        for path in repo.files_between(from, to).unwrap_or_default() {
+            let change = on_disk(&path);
+            changes.insert(path, change);
+        }
+    }
+    let paths: BTreeSet<&PathBuf> = old.files.keys().chain(new.files.keys()).collect();
+    for path in paths {
+        let change = match (old.files.get(path), new.files.get(path)) {
+            (Some((was, _)), Some((is, _))) if was == is => continue,
+            (_, Some((None, _))) => FileChange::Deleted,
+            (None, Some((Some(_), true))) | (Some((None, _)), Some(_)) => FileChange::Created,
+            (_, Some(_)) => FileChange::Changed,
+            // No longer listed: reverted, committed, or an untracked file removed.
+            (_, None) => on_disk(path),
+        };
+        changes.insert(path.clone(), change);
+    }
+    changes.into_iter().collect()
+}
 
 /// A language with a server: its name in the settings, its files' extensions with the
 /// language id each is opened as, the command of its default server, and how that server is
@@ -439,6 +510,9 @@ impl Client {
                     "configuration": true,
                     "symbol": {},
                     "workspaceEdit": {"documentChanges": true},
+                    // Left out on purpose: `didChangeWatchedFiles`. Some servers
+                    // (rust-analyzer, pyright) watch the files themselves unless the client
+                    // declares it does. Changes are sent all the same, for those that do not.
                 },
                 "window": {"workDoneProgress": true},
             },
@@ -590,6 +664,24 @@ impl Client {
     pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {
         self.shared
             .send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    /// Tells the server that files of the work tree changed on disk. Servers that watch the
+    /// files themselves ignore it.
+    pub fn files_changed(&self, changes: &[(PathBuf, FileChange)]) -> Result<(), String> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let changes: Vec<Value> = changes
+            .iter()
+            .map(|(path, change)| {
+                json!({"uri": file_uri(&self.root.join(path)), "type": *change as u8})
+            })
+            .collect();
+        self.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({"changes": changes}),
+        )
     }
 
     /// Gives the server `text` as the contents of `path` (in the work tree): opens it the
@@ -1310,6 +1402,20 @@ impl Servers {
     pub fn forget_failed(&self, command: &[String]) {
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         running.retain(|(_, c), slot| c != command || !slot.get().is_some_and(|s| s.is_err()));
+    }
+
+    /// The work trees with a running server.
+    pub fn roots(&self) -> Vec<PathBuf> {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let roots: BTreeSet<PathBuf> = running
+            .iter()
+            .filter(|(_, slot)| {
+                slot.get()
+                    .is_some_and(|s| s.as_ref().is_ok_and(|c| !c.stopped()))
+            })
+            .map(|((root, _), _)| root.clone())
+            .collect();
+        roots.into_iter().collect()
     }
 
     /// The running servers of the work tree at `root`.

@@ -768,3 +768,79 @@ fn every_language_says_how_its_server_is_installed() {
     assert!(!on_path("detente-no-such-server"));
     assert!(!on_path("/bin/detente-no-such-server"));
 }
+
+#[test]
+fn changes_on_disk_are_told_from_one_read_to_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "init.defaultBranch=main"])
+            .args(args)
+            .current_dir(d)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    let write = |name: &str, text: &str| std::fs::write(d.join(name), text).unwrap();
+    git(&["init", "-q"]);
+    write("a.rs", "a\n");
+    write("b.rs", "b\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "one"]);
+    let repo = Repo::discover(d).unwrap();
+    let mut last = DiskState::read(&repo).unwrap();
+    let mut since = |repo: &Repo| {
+        let now = DiskState::read(repo).unwrap();
+        let changes = changes_since(repo, &last, &now);
+        last = now;
+        changes
+    };
+    let change = |name: &str, change| (PathBuf::from(name), change);
+    assert_eq!(since(&repo), []);
+
+    write("new.rs", "n\n");
+    write("a.rs", "edited\n");
+    assert_eq!(
+        since(&repo),
+        [
+            change("a.rs", FileChange::Changed),
+            change("new.rs", FileChange::Created)
+        ]
+    );
+    write("a.rs", "edited again\n");
+    assert_eq!(since(&repo), [change("a.rs", FileChange::Changed)]);
+
+    std::fs::remove_file(d.join("b.rs")).unwrap();
+    std::fs::remove_file(d.join("new.rs")).unwrap();
+    assert_eq!(
+        since(&repo),
+        [
+            change("b.rs", FileChange::Deleted),
+            change("new.rs", FileChange::Deleted)
+        ]
+    );
+
+    // A commit leaves nothing for `git status`, and moves the commit.
+    git(&["commit", "-qam", "two"]);
+    assert_eq!(
+        since(&repo),
+        [
+            change("a.rs", FileChange::Changed),
+            change("b.rs", FileChange::Deleted)
+        ]
+    );
+    // Another branch's files.
+    git(&["checkout", "-qb", "other", "HEAD~1"]);
+    assert_eq!(
+        since(&repo),
+        [
+            change("a.rs", FileChange::Changed),
+            change("b.rs", FileChange::Changed)
+        ]
+    );
+}

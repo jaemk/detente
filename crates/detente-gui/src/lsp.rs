@@ -5,12 +5,12 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Duration;
 
 use detente_core::command::{Command, Diagnostic, Outcome, SourcePlace, SymbolAsk};
 use detente_core::git::Repo;
-use detente_core::lsp::{Client, Problem, Servers, language_of};
+use detente_core::lsp::{Client, DiskState, Problem, Servers, changes_since, language_of};
 use detente_core::navigate::Location;
 use gpui::component::input::{HoverProvider, Rope};
 use gpui::{App, AppContext, AsyncApp, Global, Task, Window};
@@ -27,10 +27,90 @@ pub struct LanguageServers(pub Arc<Servers>);
 
 impl Global for LanguageServers {}
 
-/// Starts language servers as the settings say, from now on.
+/// How often the work trees with servers are checked for changes on disk while a window is
+/// active.
+const DISK_CHECK: Duration = Duration::from_secs(3);
+
+/// Starts language servers as the settings say, from now on, and tells them of files changed
+/// on disk.
 pub fn init(cx: &mut App) {
     let settings = crate::settings::settings(cx).lsp;
     cx.set_global(LanguageServers(Arc::new(Servers::new(settings))));
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(DISK_CHECK).await;
+            cx.update(|cx| {
+                if cx.active_window().is_some() {
+                    check_disk(cx);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// The last [`DiskState`] read of each work tree with a server, which one check at a time
+/// holds.
+#[derive(Default)]
+struct Watched(std::collections::HashMap<PathBuf, Arc<Mutex<Option<DiskState>>>>);
+
+impl Global for Watched {}
+
+fn watched(root: &Path, cx: &mut App) -> Arc<Mutex<Option<DiskState>>> {
+    let watched = cx.default_global::<Watched>();
+    watched.0.entry(root.to_owned()).or_default().clone()
+}
+
+/// Reads the work tree at `root` and tells its servers what changed on disk since `last` was
+/// read, leaving out the files they have open, which they hear of by their text. The first
+/// read only remembers. Blocks.
+fn report_changes(root: &Path, last: &mut Option<DiskState>, servers: &Servers) {
+    let read = Repo::discover(root).and_then(|repo| Ok((DiskState::read(&repo)?, repo)));
+    let (now, repo) = match read {
+        Ok(read) => read,
+        Err(error) => {
+            log::debug!("language server: {error}");
+            return;
+        }
+    };
+    if let Some(before) = last {
+        let changes = changes_since(&repo, before, &now);
+        for client in servers.clients(root) {
+            let unopened: Vec<_> = (changes.iter())
+                .filter(|(path, _)| !client.is_open(path))
+                .cloned()
+                .collect();
+            if let Err(error) = client.files_changed(&unopened) {
+                log::debug!("language server: {error}");
+            }
+        }
+    }
+    *last = Some(now);
+}
+
+/// Checks each work tree with a server for changes on disk, off the UI thread. One already
+/// being checked is left to that check.
+pub fn check_disk(cx: &mut App) {
+    let Some(servers) = servers(cx) else {
+        return;
+    };
+    for root in servers.roots() {
+        check_root(&root, servers.clone(), cx);
+    }
+}
+
+fn check_root(root: &Path, servers: Arc<Servers>, cx: &mut App) {
+    let last = watched(root, cx);
+    let root = root.to_owned();
+    cx.background_spawn(async move {
+        let mut last = match last.try_lock() {
+            Ok(last) => last,
+            Err(TryLockError::Poisoned(last)) => last.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        report_changes(&root, &mut last, &servers);
+    })
+    .detach();
 }
 
 /// The app's language servers, if it uses any.
@@ -54,6 +134,8 @@ pub fn start(root: &Path, path: &Path, cx: &mut App) {
     // be woken from.
     if started {
         missing(root.to_owned(), path.to_owned(), cx);
+        // What the server will have read, to tell it what changes from here.
+        check_root(root, servers, cx);
     }
 }
 
@@ -399,6 +481,14 @@ pub async fn answer(command: Command, cx: &mut AsyncApp) -> Result<Outcome, Stri
     let servers = cx
         .update(|cx| servers(cx))
         .ok_or("language servers are off")?;
+    // The server is told of files changed on disk before it is asked.
+    let last = cx.update(|cx| watched(&root, cx));
+    let (at, watching) = (root.clone(), servers.clone());
+    let checked = cx.background_executor().spawn(async move {
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        report_changes(&at, &mut last, &watching);
+    });
+    checked.await;
     let Some(path) = path else {
         let mut diagnostics: Vec<Diagnostic> = (servers.clients(&root).iter())
             .flat_map(|client| client.problems())

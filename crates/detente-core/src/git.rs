@@ -200,6 +200,43 @@ impl Repo {
         Ok(rev)
     }
 
+    /// The full id of the commit checked out; none before the first one.
+    pub fn head_id(&self) -> Option<String> {
+        let out = self.git(&["rev-parse", "--verify", "-q", "HEAD"]).ok()?;
+        Some(String::from_utf8_lossy(&out).trim().to_owned())
+    }
+
+    /// The files of the work tree that differ from the index or `HEAD`, untracked ones
+    /// included, each with whether it is new (untracked or added). Both names of a rename are
+    /// listed; a repository inside the work tree is not.
+    pub fn changed_files(&self) -> Result<Vec<(PathBuf, bool)>, Error> {
+        let out = self.git(&[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--no-renames",
+        ])?;
+        Ok((out.split(|b| *b == 0))
+            .filter_map(|entry| {
+                let (marks, path) = (entry.get(..2)?, entry.get(3..)?);
+                (!path.ends_with(b"/")).then(|| {
+                    let path = PathBuf::from(String::from_utf8_lossy(path).into_owned());
+                    (path, matches!(marks, b"??" | b"A "))
+                })
+            })
+            .collect())
+    }
+
+    /// The files that differ between commits `old` and `new`, renamed ones by both names.
+    pub fn files_between(&self, old: &str, new: &str) -> Result<Vec<PathBuf>, Error> {
+        let args = ["diff", "--name-only", "-z", "--no-renames", old, new, "--"];
+        Ok((self.git(&args)?.split(|b| *b == 0))
+            .filter(|path| !path.is_empty())
+            .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
+            .collect())
+    }
+
     /// The commit `rev` names: its abbreviated hash and message.
     pub fn commit(&self, rev: &str) -> Option<Commit> {
         let out = self

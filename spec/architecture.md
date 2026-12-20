@@ -59,6 +59,13 @@ token comes from without printing it (`detente_core::github::find_token`, tests 
   for it, or says why it failed; Copy Command copies it; the close button stops asking until
   the app restarts. A server the system's package manager installs (clangd), or a command from
   the settings, is described (`Language::how`) without an Install button.
+- A language server is told of files that change on disk under its root
+  (`workspace/didChangeWatchedFiles`), so its answers follow a commit, a checkout, or an agent's
+  edit. A work tree's `HEAD` and changed files (`DiskState`) are read off the UI thread every 3
+  seconds while the app has a focused window, when a window is focused, and before the server is
+  asked; `changes_since` names what differs. Files open in the server are left out, since it
+  holds their text (test: `servers_are_told_of_files_changed_on_disk_before_they_are_asked` in
+  `crates/detente-gui/tests/lsp.rs`).
 - Without a language server, a symbol index of the work tree answers definition and reference
   queries by name. Built as a search of the revision (`git grep`, NAVIGA-1 and NAVIGA-2); a
   tree-sitter index *(planned)*.

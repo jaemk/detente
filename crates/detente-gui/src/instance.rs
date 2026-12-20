@@ -1311,6 +1311,7 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                     if window.is_window_active() {
                         let handle = window.window_handle();
                         cx.default_global::<Instance>().last_focused = Some(handle);
+                        crate::lsp::check_disk(cx);
                     }
                 })
                 .detach();

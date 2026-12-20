@@ -1155,3 +1155,30 @@ fn a_missing_server_the_user_dismissed_is_not_offered_again(cx: &mut TestAppCont
     vcx.update(|_, cx| detente_gui::lsp::start(&root, Path::new("main.rs"), cx));
     assert!(missing(vcx).is_none());
 }
+
+#[gpui::test]
+fn servers_are_told_of_files_changed_on_disk_before_they_are_asked(cx: &mut TestAppContext) {
+    use detente_core::command::SymbolAsk;
+    let (dir, _repo) = repo();
+    let (servers, started) = fakes(|_, _| Value::Null);
+    cx.update(detente_gui::init);
+    cx.update(|cx| cx.set_global(LanguageServers(servers.clone())));
+    let symbol = || Command::Symbol {
+        repo: dir.path().to_path_buf(),
+        path: "main.rs".into(),
+        line: 2,
+        column: 7,
+        ask: SymbolAsk::Hover,
+    };
+    run(cx, symbol()).unwrap();
+    let received = started.lock().unwrap()[0].clone();
+    // Written by someone else, and never open here.
+    std::fs::write(dir.path().join("made.rs"), "fn made() {}\n").unwrap();
+    run(cx, symbol()).unwrap();
+    let told = received.method("workspace/didChangeWatchedFiles");
+    assert_eq!(told.len(), 1, "{told:?}");
+    let changes = told[0]["params"]["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0]["type"], 1);
+    assert!(changes[0]["uri"].as_str().unwrap().ends_with("/made.rs"));
+}
