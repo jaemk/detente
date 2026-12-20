@@ -177,8 +177,7 @@ impl Workspace {
         let p = self.proposing(id)?;
         let (repo, patch, view, status) = (p.repo.clone(), p.patch.clone(), p.view, p.status);
         // A later one asked for replaces this one.
-        self.patches_shown += 1;
-        let asked = self.patches_shown;
+        let asked = self.next_show();
         if self.tabs().any(|t| t.id == view) {
             return self.focus_view(Some(view), None, window, cx);
         }
@@ -186,7 +185,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.patches_shown != asked {
+                if this.shows_asked != asked {
                     return;
                 }
                 let Ok(p) = this.proposing(id) else {

@@ -304,22 +304,32 @@ impl Workspace {
     /// step's.
     fn show_step(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_step_marks(id, cx);
-        let Some(step) = self
+        let Some((at, step)) = self
             .tours
             .iter()
             .find(|t| t.id == id)
-            .and_then(|t| t.steps.get(t.current).cloned())
+            .and_then(|t| Some((t.current, t.steps.get(t.current).cloned()?)))
         else {
             return;
         };
+        let place = step.place.clone();
+        self.show_place(place, window, cx, move |this, shown, _, cx| match shown {
+            Ok(view) => this.mark_step(id, at, view, step, cx),
+            Err(error) => this.tell(format!("could not show step: {error}"), cx),
+        });
+    }
+
+    /// Places the highlights of step `at` of tour `id` in view `view`, unless the tour moved on
+    /// or ended while it was read.
+    fn mark_step(&mut self, id: u64, at: usize, view: u64, step: Step, cx: &mut Context<Self>) {
+        let shown = self
+            .tours
+            .iter()
+            .any(|t| t.id == id && t.current == at && t.status == TourStatus::Pending);
+        if !shown {
+            return;
+        }
         let on_diff = step.place.diff.then(|| step.place.path.clone());
-        let view = match self.show_place(step.place, window, cx) {
-            Ok(view) => view,
-            Err(error) => {
-                self.tell(format!("could not show step: {error}"), cx);
-                return;
-            }
-        };
         let mut marks = Vec::new();
         for mark in step.highlights {
             let style = mark.style.unwrap_or(Style::Info);

@@ -176,9 +176,51 @@ impl Workspace {
         {
             return self.focus_view(Some(view), None, window, cx);
         }
-        let repo = Repo::discover(&patch.repo).map_err(|e| e.to_string())?;
-        let (base, proposed) = repo.patch_trees(&patch.patch).map_err(|e| e.to_string())?;
-        let view = self.open_diff(repo, None, base, Some(proposed), None, window, cx)?;
+        let asked = self.next_show();
+        let reading = cx.background_spawn(async move {
+            let repo = Repo::discover(&patch.repo).map_err(|e| e.to_string())?;
+            let (base, proposed) = repo.patch_trees(&patch.patch).map_err(|e| e.to_string())?;
+            let read = crate::diff::Read::new(&repo, &base, Some(&proposed), None)?;
+            Ok::<_, String>((repo, base, proposed, read))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Its views closed with a question answered meanwhile.
+                if this.shows_asked != asked || this.pending(id).is_err() {
+                    return;
+                }
+                let shown = read.and_then(|(repo, base, proposed, read)| {
+                    let view = this.open_diff_read(
+                        repo,
+                        None,
+                        base,
+                        Some(proposed),
+                        Some(read),
+                        None,
+                        window,
+                        cx,
+                    )?;
+                    this.keep_option_view(id, index, label, view, cx)
+                });
+                if let Err(error) = shown {
+                    this.tell(format!("could not show option {index}: {error}"), cx);
+                }
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Titles view `view` with `label` and keeps it as the one showing option `index`'s patch.
+    fn keep_option_view(
+        &mut self,
+        id: u64,
+        index: usize,
+        label: String,
+        view: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         if let Some(diff) = self.diff(view) {
             diff.update(cx, |diff, cx| {
                 diff.label = Some(label);
@@ -270,13 +312,20 @@ impl Workspace {
         } else {
             asked.chosen.push(index);
         }
-        if let Some(anchor) = anchor
-            && let Err(error) = self.show_place(anchor, window, cx)
-        {
-            self.tell(format!("could not show option {index}: {error}"), cx);
-        }
-        if let Err(error) = self.show_option_patch(id, index, window, cx) {
-            self.tell(format!("could not show option {index}: {error}"), cx);
+        let patch = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Err(error) = this.show_option_patch(id, index, window, cx) {
+                this.tell(format!("could not show option {index}: {error}"), cx);
+            }
+        };
+        match anchor {
+            // The patch goes on top once the anchor shows.
+            Some(anchor) => self.show_place(anchor, window, cx, move |this, shown, window, cx| {
+                if let Err(error) = shown {
+                    this.tell(format!("could not show option {index}: {error}"), cx);
+                }
+                patch(this, window, cx);
+            }),
+            None => patch(self, window, cx),
         }
         cx.notify();
         Ok(())

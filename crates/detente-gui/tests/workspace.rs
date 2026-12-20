@@ -2841,17 +2841,17 @@ fn a_file_opened_from_the_tree_is_of_the_listed_revision(cx: &mut TestAppContext
 
     // A work tree file shows; before its list arrives, a row of the revision's is opened.
     let repo = detente_core::git::Repo::discover(d).unwrap();
-    let opened = vcx.update(|window, cx| {
+    vcx.update(|window, cx| {
         ws.update(cx, |ws, cx| {
             ws.open(repo, None, "a.rs".into(), None, None, window, cx)
                 .unwrap();
             ws.open_from_tree("b.rs".into(), window, cx);
-            ws.shown()
         })
     });
     vcx.run_until_parked();
     let rev = vcx.update(|_, cx| {
-        let view = ws.read(cx).view(opened.unwrap()).unwrap();
+        let ws = ws.read(cx);
+        let view = ws.view(ws.shown().unwrap()).unwrap();
         let view = view.read(cx);
         (view.location.path.clone(), view.rev.clone())
     });

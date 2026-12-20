@@ -845,14 +845,7 @@ impl DiffView {
         let end = thread.line.unwrap_or_default();
         let start = thread.start_on_side().unwrap_or(end);
         let path = thread.path.clone();
-        let text = self
-            .repo
-            .read(Some(&pull.head_oid), Path::new(&path))
-            .map_err(|e| e.to_string())?;
-        let changed = github::apply_suggestion(&text, start, end, &suggested)?;
-        if changed == text {
-            return Err("the file already has the suggestion".into());
-        }
+        let repo = self.repo.clone();
         let (branch, head) = (pull.head_ref.clone(), pull.head_oid.clone());
         self.pr.committed.insert(id.clone(), None);
         self.pr.sync_error = None;
@@ -860,14 +853,25 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, cx);
         let sent = cx.background_spawn(async move {
-            connect.0()?.commit_file(
-                &repository,
-                &branch,
-                &head,
-                &path,
-                changed.as_bytes(),
-                "Apply suggestion from code review",
-            )
+            let text = repo
+                .read(Some(&head), Path::new(&path))
+                .map_err(|e| e.to_string())?;
+            let changed = github::apply_suggestion(&text, start, end, &suggested)?;
+            if changed == text {
+                return Err("the file already has the suggestion".to_owned());
+            }
+            connect.0()
+                .and_then(|mut github| {
+                    github.commit_file(
+                        &repository,
+                        &branch,
+                        &head,
+                        &path,
+                        changed.as_bytes(),
+                        "Apply suggestion from code review",
+                    )
+                })
+                .map_err(|e| format!("could not commit the suggestion: {e}"))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
@@ -889,8 +893,7 @@ impl DiffView {
                     }
                     Err(error) => {
                         this.pr.committed.remove(&id);
-                        this.pr.sync_error =
-                            Some(format!("could not commit the suggestion: {error}"));
+                        this.pr.sync_error = Some(error);
                     }
                 }
                 cx.notify();

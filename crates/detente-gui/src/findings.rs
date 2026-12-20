@@ -502,9 +502,11 @@ impl Workspace {
         let text = found.comment.clone().unwrap_or_default();
         let place = found.finding.place.clone();
         comment.update(cx, |state, cx| state.set_value(text, window, cx));
-        if let Err(error) = self.show_place(place, window, cx) {
-            self.tell(format!("could not show finding {id}: {error}"), cx);
-        }
+        self.show_place(place, window, cx, move |this, shown, _, cx| {
+            if let Err(error) = shown {
+                this.tell(format!("could not show finding {id}: {error}"), cx);
+            }
+        });
         cx.notify();
         Ok(())
     }
