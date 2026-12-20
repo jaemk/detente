@@ -41,6 +41,7 @@ mod actions;
 mod comments;
 mod conversation;
 mod find;
+mod images;
 mod opening;
 mod pull;
 mod range;
@@ -49,6 +50,7 @@ mod tree;
 
 pub use actions::{PullAction, checkout_branch};
 pub use find::{FIND_CONTEXT, FindState, find_in};
+pub use images::{ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies};
 pub use pull::PullViewState;
@@ -327,6 +329,10 @@ pub struct DiffView {
     /// The file this view opened in its language server, which it closes there when it shows
     /// another or is gone.
     lsp_opened: Option<PathBuf>,
+    /// The shown file's two versions, when it is an image.
+    images: Option<Images>,
+    /// Counts the reads of [`Self::images`], so a late one is dropped.
+    images_read: u64,
     /// The files changed, by path.
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
@@ -760,6 +766,8 @@ impl DiffView {
             problems: Vec::new(),
             problems_from: None,
             lsp_opened: None,
+            images: None,
+            images_read: 0,
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
             declarations: Vec::new(),
@@ -767,6 +775,7 @@ impl DiffView {
         };
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
+            this.release_images(cx);
             if let Some(path) = &this.lsp_opened {
                 crate::lsp::close(this.repo.root(), path, cx);
             }
@@ -1385,6 +1394,7 @@ impl DiffView {
             }
         }
         self.reveal_selected(cx);
+        self.load_images(window, cx);
         window.set_window_title(&self.title());
         cx.notify();
     }
@@ -3581,7 +3591,9 @@ impl Render for DiffView {
                     .child(rows),
             )
             .child(self.ruler(cx));
-        let body = if let Some(why) = self.folded() {
+        let body = if let Some(images) = self.images() {
+            self.draw_images(images, window, cx)
+        } else if let Some(why) = self.folded() {
             // A binary file has no text to diff, and a change no line shows has no rows.
             let binary = self.files.get(self.selected).is_some_and(|f| f.binary)
                 || self.diff.unseen.is_some();

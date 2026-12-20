@@ -166,7 +166,9 @@ files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen`
 placeholder until Show diff; F7 passes over their changes. So do large files: over 5,000 changed
 lines, or over 1 MiB on a side (`LARGE_LINES`, `LARGE_BYTES`). A folded file's diff is not
 computed until shown, and an agent going to one of its lines shows it. A binary file (by
-`git diff --numstat`) shows a placeholder with no Show diff, and a file that is not UTF-8 text
+`git diff --numstat`) shows a placeholder with no Show diff, except an image (WORKSP-3's
+formats), shown as its old version beside its new one, or the one it has, labelled added or
+deleted, each read when the file is selected (`diff/images.rs`). A file that is not UTF-8 text
 shows an error in place of its diff. Tree, over the list, shows it as a tree of directories, each
 before its files; clicking one collapses or expands it, and showing a file expands the
 directories it is in.

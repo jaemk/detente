@@ -532,13 +532,22 @@ impl Repo {
     /// The text of `path` at `rev` as a checkout would write it: through the repository's
     /// filters and line end conversion, e.g. a Git LFS file's content rather than its pointer.
     pub fn read_checked_out(&self, rev: &str, path: &std::path::Path) -> Result<String, Error> {
-        let shown = path.to_string_lossy();
-        let rev = self.revision("cat-file", rev)?;
-        let bytes = self.git(&["cat-file", "--filters", &format!("{rev}:{shown}")])?;
+        let bytes = self.read_checked_out_bytes(rev, path)?;
         String::from_utf8(bytes).map_err(|_| Error {
-            command: format!("read {shown}"),
+            command: format!("read {}", path.to_string_lossy()),
             message: NOT_TEXT.into(),
         })
+    }
+
+    /// [`Repo::read_checked_out`], as bytes.
+    pub fn read_checked_out_bytes(
+        &self,
+        rev: &str,
+        path: &std::path::Path,
+    ) -> Result<Vec<u8>, Error> {
+        let shown = path.to_string_lossy();
+        let rev = self.revision("cat-file", rev)?;
+        self.git(&["cat-file", "--filters", &format!("{rev}:{shown}")])
     }
 
     /// The text of work tree file `path` as git sees it: a symbolic link's target, rather than
