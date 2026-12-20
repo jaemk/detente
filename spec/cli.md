@@ -13,13 +13,15 @@ open the window (the `start` command, `crates/detente-gui/tests/workspace.rs`) a
 else it runs the app until its windows close. A build without the `gui` feature prints an
 error and exits 2.
 
-## CLI-2 `detente conflicts FILE...`
+## CLI-2 `detente conflicts [FILE...]`
 
-Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS` (CONFLI-8). Exits
-0 when there are none, 1 when there are, 2 when a file can't be read or its markers are
-malformed.
+Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS` (CONFLI-8). Without
+files, reads the repository's unmerged text files, with paths from its root; one that is not a
+text merge is named on stderr and counts as a conflict. Exits 0 when there are none, 1 when
+there are, 2 when a file can't be read or its markers are malformed
+(`crates/detente/tests/cli.rs`, `resolve.rs`).
 
-## CLI-3 `detente resolve [--dry-run] [--force] [FILE...]`
+## CLI-3 `detente resolve [--dry-run] [--force] [--keep ours|theirs] [FILE...]`
 
 Applies the magic wand (CONFLI-3) to the repository's unmerged files, or the given ones, from
 their index stages (a conflicted symbolic link or submodule is an error and is left as it is). A file with no conflicts left is written and staged and prints
@@ -31,6 +33,10 @@ resolved, 1 when conflicts remain, 2 on errors (including a FILE that is not unm
 A work tree file that is neither what git's merge wrote (in any conflict style) nor what the magic
 wand writes has been edited by hand: it is an error and is left as it is, also with `--dry-run`.
 `--force` overwrites it. Line endings and conflict marker labels are not compared.
+
+`--keep ours|theirs` takes files, and keeps that side's version of each one that is not a text
+merge (CONFLI-7), or deletes it when that side did, and stages it; a text conflict is refused.
+With `--dry-run` it says which side it would keep.
 
 ## CLI-4 `detente review [--window ID | --new-window] PR`
 
@@ -124,7 +130,9 @@ unknown tool or arguments that are not a JSON object. Built: `crates/detente/src
 ## CLI-13 `detente diff [--window ID | --new-window] [BASE [REV]] [-- PATH]`
 
 Shows the files changed from BASE to REV (WORKSP-8) in the running app, as `open_diff`, starting
-it as CLI-5 does: BASE defaults to `HEAD` and REV to the work tree; BASE `reviewed` is the last
+it as CLI-5 does: BASE defaults to `HEAD` and REV to the work tree. BASE may be `A..B`, from A
+to B, or `A...B`, from their merge base to B, an empty side being `HEAD`; it is split only when
+it is not itself a revision, and REV is then refused. BASE `reviewed` is the last
 review snapshot (WORKSP-9); PATH limits it to a file or directory. The repository is the one
 containing the working directory. Prints `window W, view V`; exits 2 when nothing changed, a
 revision is unknown, or no app answers (`crates/detente/tests/open.rs`).

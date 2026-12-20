@@ -10,7 +10,7 @@ Opens files at a revision in the running app, starting it when none runs: in the
 
 ## `detente diff [--window ID | --new-window] [BASE [REV]] [-- PATH]`
 
-Shows the files changed from BASE to REV in the running app, starting it when none runs. BASE defaults to `HEAD` and REV to the work tree; BASE `reviewed` is the last snapshot from Mark Work Tree Reviewed. PATH limits the diff to a file or directory. Prints `window W, view V`. Exits 2 when nothing changed, a revision is unknown, or no app answers.
+Shows the files changed from BASE to REV in the running app, starting it when none runs. BASE defaults to `HEAD` and REV to the work tree. BASE may be `A..B` (from A to B) or `A...B` (from their merge base to B), an empty side being `HEAD`. BASE `reviewed` is the last snapshot from Mark Work Tree Reviewed. PATH limits the diff to a file or directory. Prints `window W, view V`. Exits 2 when nothing changed, a revision is unknown, or no app answers.
 
 ## `detente review [--window ID | --new-window] [PR]`
 
@@ -20,13 +20,15 @@ Opens a pull request in the running app, starting it when none runs. `PR` is `N`
 
 Lists the current repository's open issues (closed ones with `--closed`, both with `--all`), most recently updated first, e.g. `detente issues label:bug crash`. QUERY is GitHub's search syntax. Needs a [GitHub token](github-token.md).
 
-## `detente conflicts FILE...`
+## `detente conflicts [FILE...]`
 
-Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS`. Exits 0 when there are none, 1 when there are, 2 on an unreadable file or malformed markers.
+Prints each conflict hunk in the files as `PATH:START-END: OURS <-> THEIRS`. Without files, reads the repository's unmerged text files and names the others on stderr. Exits 0 when there are none, 1 when there are, 2 on an unreadable file or malformed markers.
 
-## `detente resolve [--dry-run] [--force] [FILE...]`
+## `detente resolve [--dry-run] [--force] [--keep ours|theirs] [FILE...]`
 
 Applies the [magic wand](conflicts.md) to the repository's unmerged files, or the given ones. Exits 0 when everything resolved, 1 when conflicts remain, 2 on errors.
+
+With `--keep ours|theirs`, takes files that are not text merges (deleted on one side, binary, a symbolic link, or a submodule) and keeps that side of each, deleting the file when that side did.
 
 ## `detente mcp`
 
@@ -42,7 +44,7 @@ Waits for you to answer a question, finish a tour, or decide on a proposed patch
 
 ## `detente auth (set-token | clear-token | status)`
 
-Stores, removes, and checks the [GitHub token](github-token.md).
+Stores, removes, and checks the [GitHub token](github-token.md). `status --offline` only says where the token comes from.
 
 ## `detente config [show | edit | path | socket | keys]`
 

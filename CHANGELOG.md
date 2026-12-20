@@ -21,6 +21,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `detente diff` takes `A..B` and `A...B`; `detente conflicts` without files lists the repository's unmerged text files; `detente resolve --keep ours|theirs` keeps a side of files that are not text merges; `detente auth status` says who GitHub knows the token as, and exits 1 when GitHub refuses it (`--offline` does not ask). `github::viewer_login` asks, returning `github::Unconfirmed` when it has no login.
 - A code view draws image files (png, jpg, gif, webp, bmp, tiff, ico) with their size in pixels and bytes, and Show Image draws an SVG file. `open` takes them too. `Repo::read_bytes` reads a file as it is.
 - Hovering a line in the blame column names its commit's hash and subject, and Go > Blame Before Line's Commit (`BlameBefore`) opens the file as it was before the commit of the cursor's line. `history::Blamed` gives that commit and path in `previous`.
 - A diff shows a binary image's old and new versions side by side. `Repo::read_checked_out_bytes` reads a file as a checkout would write it.

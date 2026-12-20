@@ -115,6 +115,70 @@ fn opens_each_path_in_one_window() {
 }
 
 #[test]
+fn diff_ranges_name_both_revisions() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = repo();
+    let dir = std::fs::canonicalize(repo.path()).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["checkout", "-qb", "main"]);
+    git(&["commit", "-qm", "base", "--allow-empty"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-qb", "topic"]);
+    git(&["commit", "-qm", "topic", "--allow-empty"]);
+    git(&["checkout", "-q", "main"]);
+    git(&["commit", "-qm", "main", "--allow-empty"]);
+
+    let diff = |args: &[&str]| {
+        Command::cargo_bin("detente")
+            .unwrap()
+            .arg("diff")
+            .args(args)
+            .current_dir(&dir)
+            .env(ipc::SOCKET_ENV, &socket)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .assert()
+    };
+    diff(&["main..topic"]).success();
+    diff(&["main...topic"]).success();
+    diff(&["..topic"]).success();
+    diff(&["topic.."]).success();
+    diff(&["main..topic", "main"])
+        .code(2)
+        .stderr("error: give either A..B or two revisions\n");
+
+    let sent: Vec<(Option<String>, Option<String>)> = (seen.lock().unwrap().iter())
+        .map(|r| match &r.command {
+            Cmd::OpenDiff { base, rev, .. } => (base.clone(), rev.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let both = |a: &str, b: &str| (Some(a.to_owned()), Some(b.to_owned()));
+    assert_eq!(
+        sent,
+        [
+            both("main", "topic"),
+            both(&base, "topic"),
+            both("HEAD", "topic"),
+            both("topic", "HEAD"),
+        ]
+    );
+}
+
+#[test]
 fn diffs_revisions_or_the_work_tree() {
     let sockets = tempfile::tempdir().unwrap();
     let socket = sockets.path().join("detente.sock");
