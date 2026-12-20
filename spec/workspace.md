@@ -60,12 +60,18 @@ in the `Workspace` key context:
 | Action | Keys |
 |--------|------|
 | CloseTab | secondary-w |
+| ReopenTab | secondary-shift-t |
 | NextTab / PreviousTab | ctrl-tab, cmd-} or ctrl-pagedown / ctrl-shift-tab, cmd-{ or ctrl-pageup |
 | ShowTab1 ... ShowTab8 / ShowLastTab | secondary-1 ... secondary-8 / secondary-9 |
 | SplitRight | secondary-\ |
 | SplitDown | secondary-alt-\ |
 | NextPane / PreviousPane | secondary-k secondary-right / secondary-k secondary-left |
 | MoveTabToNextPane / MoveTabToPreviousPane | secondary-k shift-right / secondary-k shift-left |
+
+The last 20 closed tabs can be opened again, the latest first, each in its pane and place when
+the pane is still there: a file at its revision and line, a diff, or a pull request. Conflict
+views and diffs of patches are not kept. The strip of tabs scrolls to the shown tab when another
+is shown. A pull request's tab menu copies its link, number, and branch.
 
 Tab keys act on the focused pane: the next and previous tab wrap, and a number past the pane's
 tabs shows its last. With vim mode on, `gt` and `gT` show the next and previous tab.

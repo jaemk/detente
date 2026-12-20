@@ -36,6 +36,7 @@ pub mod picture;
 pub mod proposals;
 pub mod pulls;
 pub mod questions;
+pub mod reopen;
 pub mod settings;
 pub mod start;
 pub mod tours;
@@ -157,6 +158,8 @@ actions!(
         Cancel,
         /// Close the focused pane's shown tab (WORKSP-2).
         CloseTab,
+        /// Open the tab closed last again, where it was (WORKSP-2).
+        ReopenTab,
         /// Show the focused pane's next tab, wrapping.
         NextTab,
         /// Show the focused pane's previous tab, wrapping.
@@ -657,6 +660,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-left", "ctrl-alt-left"), GoBack, w),
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, w),
         KeyBinding::new(secondary("cmd-w", "ctrl-w"), CloseTab, w),
+        KeyBinding::new(secondary("cmd-shift-t", "ctrl-shift-t"), ReopenTab, w),
         KeyBinding::new("ctrl-tab", NextTab, w),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, w),
         KeyBinding::new(secondary("cmd-}", "ctrl-pagedown"), NextTab, w),
@@ -915,6 +919,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Close Tab", CloseTab),
+                MenuItem::action("Reopen Closed Tab", ReopenTab),
             ])
             .collect(),
         ),

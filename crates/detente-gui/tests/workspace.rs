@@ -3615,6 +3615,91 @@ fn shown_repositories_are_recent_folders_the_empty_pane_opens(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn closed_tabs_open_again_where_they_were(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let two = Some(Lines { start: 2, end: 2 });
+    run(cx, Target::Focused, open(d, "a.rs", None, two)).unwrap();
+    run(cx, Target::Focused, open(d, "b.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let repo = detente_core::git::Repo::discover(d).unwrap();
+            ws.open_diff(repo, None, "HEAD".into(), None, None, window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    let labels = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.update(|_, cx| {
+            let ws = ws.read(cx);
+            let tabs = ws.panes().into_iter().flat_map(|p| p.tabs.iter());
+            tabs.map(|t| t.view.label(cx)).collect()
+        })
+    };
+    let before = labels(vcx);
+    let close = |vcx: &mut VisualTestContext, index: usize| {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let view = ws.panes()[0].tabs[index].id;
+                ws.close(view, window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+    };
+
+    // The file and then the diff, opened again in turn, each where it was.
+    close(vcx, 0);
+    close(vcx, 1);
+    assert_eq!(labels(vcx), ["b.rs"]);
+    vcx.dispatch_action(detente_gui::ReopenTab);
+    vcx.dispatch_action(detente_gui::ReopenTab);
+    vcx.run_until_parked();
+    assert_eq!(labels(vcx), before);
+    vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let id = ws.panes()[0].tabs[0].id;
+        assert_eq!(ws.shown(), Some(id), "the one asked for last is shown");
+        let code = ws.view(id).unwrap().read(cx);
+        assert_eq!(code.editor.read(cx).cursor_position().line, 1);
+    });
+
+    vcx.dispatch_action(detente_gui::ReopenTab);
+    let notice = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(notice.as_deref(), Some("no closed tab to reopen"));
+}
+
+#[gpui::test]
+fn the_tab_strip_scrolls_to_the_shown_tab(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    for i in 0..40 {
+        let name = format!("a_file_with_a_long_name_{i:02}.rs");
+        std::fs::write(d.join(&name), "x\n").unwrap();
+        run(cx, Target::Focused, open(d, name, None, None)).unwrap();
+    }
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let visible = |vcx: &mut VisualTestContext, tab: &'static str| {
+        let strip = vcx.debug_bounds("tabs-1").expect("the tab strip");
+        let tab = vcx.debug_bounds(tab).expect("the tab");
+        tab.left() >= strip.left() && tab.right() <= strip.right()
+    };
+    assert!(visible(vcx, "tab-40"), "the tab opened last is in view");
+    assert!(!visible(vcx, "tab-1"));
+    vcx.dispatch_action(detente_gui::ShowTab1);
+    vcx.run_until_parked();
+    assert!(visible(vcx, "tab-1"));
+    assert!(!visible(vcx, "tab-40"));
+}
+
+#[gpui::test]
 fn a_tab_s_menu_closes_others_and_those_to_its_right(cx: &mut TestAppContext) {
     use detente_gui::TabsToClose;
     cx.update(detente_gui::init);
