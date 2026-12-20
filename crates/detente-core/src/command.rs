@@ -647,6 +647,20 @@ pub enum Command {
     /// Brings the window to the foreground, or, when the settings turn that off (WORKSP-7),
     /// asks for the user's attention instead.
     Raise,
+    /// Fills the form for a new pull request from the branch checked out in the repository at
+    /// `repo` (REVIEW-9) and shows it. Only the user opens the pull request. Into `base`, else
+    /// the form's usual base; an empty `body` leaves what the form suggests. Refused while the
+    /// form holds text the user wrote.
+    DraftPull {
+        repo: PathBuf,
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        draft: bool,
+    },
     /// Reads the window's layout.
     GetLayout,
     /// Rearranges the window's views into `layout`, which places each view exactly once.
@@ -923,6 +937,10 @@ pub enum Outcome {
     Raised {
         window: u64,
         raised: bool,
+    },
+    /// The window showing a drafted pull request.
+    Drafted {
+        window: u64,
     },
     /// The highlight added, unique within its window.
     Highlighted {

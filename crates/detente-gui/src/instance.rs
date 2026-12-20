@@ -72,6 +72,7 @@ pub async fn run(
         | Command::Ask { .. }
         | Command::Tour { .. }
         | Command::AddFindings { .. }
+        | Command::DraftPull { .. }
         | Command::ProposePatch { .. } => {
             let command = request.command.clone();
             let reading = cx
@@ -202,6 +203,7 @@ fn opens_window(request: &Request, cx: &mut App) -> bool {
             | Command::Ask { .. }
             | Command::Tour { .. }
             | Command::AddFindings { .. }
+            | Command::DraftPull { .. }
             | Command::ProposePatch { .. }
     );
     makes_views
@@ -309,6 +311,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Raised { window, .. }
         | Outcome::Selection { window, .. }
         | Outcome::Asked { window, .. }
+        | Outcome::Drafted { window }
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
         | Outcome::Highlights { window, .. }
@@ -370,6 +373,8 @@ enum Read {
     Checked(Box<Command>),
     /// `propose_patch`: the repository and what the patch's diff reads.
     Patch(Repo, Box<crate::proposals::Patched>),
+    /// `draft_pull_request`: the repository, whose checked out branch can be read.
+    Draft(Repo),
 }
 
 /// Reads what `command` needs from git before it runs.
@@ -434,6 +439,16 @@ fn read(command: &Command) -> Result<Read, String> {
             let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
             let patched = crate::proposals::Patched::read(&repo, patch)?;
             Ok(Read::Patch(repo, Box::new(patched)))
+        }
+        Command::DraftPull { repo, base, .. } => {
+            let repo = Repo::discover(repo).map_err(|e| e.to_string())?;
+            let head = repo.head_branch()?;
+            match base {
+                Some(base) if !head.bases.contains(base) => {
+                    Err(format!("no branch {base} of {} is fetched", head.remote))
+                }
+                _ => Ok(Read::Draft(repo)),
+            }
         }
         _ => Ok(Read::Nothing),
     }
@@ -711,6 +726,39 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             Ok(Outcome::Raised {
                 window: target.workspace.read(cx).id,
                 raised,
+            })
+        }
+        Command::DraftPull {
+            title,
+            body,
+            base,
+            draft,
+            ..
+        } => {
+            let Read::Draft(repo) = read else {
+                return Err("the repository was not read".into());
+            };
+            let target = window(request.target, true, cx)?;
+            let workspace = target.workspace.clone();
+            let drafted = crate::new_pull::Drafted {
+                title,
+                body,
+                base,
+                draft,
+            };
+            target
+                .handle
+                .update(cx, |_, window, cx| {
+                    bring_forward(window, cx);
+                    workspace.update(cx, |ws, cx| {
+                        ws.moving(window, cx, |ws, window, cx| {
+                            ws.draft_pull(repo, drafted, window, cx)
+                        })
+                    })
+                })
+                .map_err(|e| e.to_string())??;
+            Ok(Outcome::Drafted {
+                window: target.workspace.read(cx).id,
             })
         }
         Command::GetLayout => {

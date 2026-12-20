@@ -234,6 +234,12 @@ impl Workspace {
             (Some(list), None) => list.repo.clone(),
             (None, None) => return Err("no repository is shown".into()),
         };
+        self.list_pulls_of(repo, cx);
+        Ok(())
+    }
+
+    /// [`Self::list_pulls`] for `repo`'s repository, shown or not.
+    pub(crate) fn list_pulls_of(&mut self, repo: Repo, cx: &mut Context<Self>) {
         // A list of another work tree goes, with its issue.
         if self
             .pull_list
@@ -310,7 +316,6 @@ impl Workspace {
         });
         cx.notify();
         self.read_lists(repo, false, cx);
-        Ok(())
     }
 
     /// Reads the lists again without showing that they are being read, nor why they could not

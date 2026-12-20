@@ -102,6 +102,9 @@ bar the user can follow. Do not repeat the call.
   GitHub.
 - `get_pull_request` (`number` or `url`): a pull request's description, files, checks, review
   threads, and conversation, without opening it.
+- `draft_pull_request` (`title`, `body`, `base`, `draft`): fill the New Pull Request form from
+  the branch checked out. The user edits it and presses Open; nothing is pushed or opened before
+  that, and `get_pull_request` reads it after. It fails when the user has typed in the form.
 
 ## Ask, tour, and propose
 

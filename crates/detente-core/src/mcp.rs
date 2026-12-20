@@ -427,6 +427,7 @@ impl<'a> Server<'a> {
                 .and_then(to_value),
             "set_label" => self.set_label(args),
             "ask" => self.ask(args),
+            "draft_pull_request" => self.draft_pull_request(args),
             "await_answer" => self.await_answer(args),
             "cancel_question" => self.cancel_question(args),
             "tour" => self.tour(args),
@@ -837,6 +838,7 @@ impl<'a> Server<'a> {
         }?;
         if let Outcome::Opened { window, .. }
         | Outcome::Asked { window, .. }
+        | Outcome::Drafted { window }
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
         | Outcome::Proposed { window, .. } = outcome
@@ -844,6 +846,25 @@ impl<'a> Server<'a> {
             self.window = Some(window);
         }
         Ok(outcome)
+    }
+
+    fn draft_pull_request(&mut self, args: &Value) -> Result<Value, String> {
+        let title = string(args, "title")?.ok_or("draft_pull_request needs a title")?;
+        if title.trim().is_empty() {
+            return Err("draft_pull_request needs a title".into());
+        }
+        let repo = match string(args, "repo")? {
+            Some(repo) => self.dir.join(repo),
+            None => self.dir.clone(),
+        };
+        let command = Command::DraftPull {
+            repo,
+            title,
+            body: string(args, "body")?.unwrap_or_default(),
+            base: string(args, "base")?,
+            draft: args.get("draft").and_then(Value::as_bool).unwrap_or(false),
+        };
+        self.send_making_window(command).and_then(to_value)
     }
 
     fn ask(&mut self, args: &Value) -> Result<Value, String> {
@@ -1545,6 +1566,22 @@ pub fn tools() -> Value {
             "required": ["pull"],
         },
     });
+    let draft_pull_request = json!({
+        "name": "draft_pull_request",
+        "title": "Draft a pull request",
+        "description": "Fill the form for a new pull request from the branch checked out, in this session's window, and raise it. Nothing is pushed or opened: the user edits it and presses Open. get_pull_request reads it once they have. Fails when the user has typed in the form, when no branch is checked out, or when base is not a fetched branch of the remote.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": { "type": "string" },
+                "body": { "type": "string", "description": "Markdown; when omitted, what the commits or the repository's template suggest." },
+                "base": { "type": "string", "description": "The branch to open it into; the default branch when omitted." },
+                "draft": { "type": "boolean", "description": "Open it as a draft." },
+                "repo": { "type": "string", "description": "The repository directory; the server's working directory when omitted." },
+            },
+            "required": ["title"],
+        },
+    });
     let get_pull_request = json!({
         "name": "get_pull_request",
         "title": "Read a pull request",
@@ -2028,6 +2065,7 @@ pub fn tools() -> Value {
             get_issue,
             get_checks,
             get_pull_request,
+            draft_pull_request,
         ],
     );
     all.push(review_findings);
@@ -2242,6 +2280,12 @@ mod tests {
                     };
                     Ok(Outcome::Answer { question, answer })
                 }
+                (target, Command::DraftPull { .. }) => Ok(Outcome::Drafted {
+                    window: match target {
+                        Target::Window(id) => id,
+                        _ => 5,
+                    },
+                }),
                 (target, Command::ProposePatch { .. }) => Ok(Outcome::Proposed {
                     window: match target {
                         Target::Window(id) => id,
@@ -2641,6 +2685,7 @@ mod tests {
                 "get_issue",
                 "get_checks",
                 "get_pull_request",
+                "draft_pull_request",
                 "highlight",
                 "clear",
                 "get_layout",
@@ -3014,6 +3059,45 @@ mod tests {
         let neither = call(&mut server, 7, "get_pull_request", json!({}));
         assert_eq!(neither["isError"], true);
         assert!(sent.borrow().is_empty(), "nothing is opened");
+    }
+
+    #[test]
+    fn a_pull_request_is_drafted_in_the_session_window() {
+        let dir = repo();
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(dir.path().to_path_buf(), app(&sent));
+
+        for args in [json!({}), json!({"title": "  "})] {
+            let refused = call(&mut server, 1, "draft_pull_request", args);
+            assert_eq!(refused["isError"], true, "{refused}");
+        }
+        let args = json!({"title": "Fix", "base": "next", "draft": true});
+        let drafted = call(&mut server, 2, "draft_pull_request", args);
+        assert_eq!(
+            drafted["structuredContent"],
+            json!({"outcome": "drafted", "window": 5})
+        );
+        // The window made for it is the session's.
+        call(
+            &mut server,
+            3,
+            "draft_pull_request",
+            json!({"title": "Fix"}),
+        );
+        let draft = |base: Option<&str>, draft| Command::DraftPull {
+            repo: dir.path().to_path_buf(),
+            title: "Fix".into(),
+            body: String::new(),
+            base: base.map(str::to_owned),
+            draft,
+        };
+        assert_eq!(
+            *sent.borrow(),
+            [
+                (Target::New, draft(Some("next"), true)),
+                (Target::Window(5), draft(None, false)),
+            ]
+        );
     }
 
     #[test]
