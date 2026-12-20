@@ -545,6 +545,7 @@ impl Workspace {
                                 let title = format!("#{number} {}", issue.title);
                                 tab.update(cx, |tab, _| tab.title = title);
                             }
+                            crate::complete::shown_issue(&issue, cx);
                             shown.issue = Some(issue);
                             shown.repo_labels = labels;
                             this.set_row_comments(&root, number, comments);

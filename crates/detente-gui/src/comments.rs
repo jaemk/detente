@@ -123,7 +123,8 @@ pub(crate) trait Comments: Sized + 'static {
 }
 
 /// A Markdown box with a Write and a Preview side (REVIEW-5), which draws its text as comments
-/// are drawn. It is written in again once it is emptied, as sending does, or goes away.
+/// are drawn. It is written in again once it is emptied, as sending does, or goes away. While
+/// written in it completes `@name` and `#number` ([`crate::complete`]).
 #[derive(IntoElement)]
 pub(crate) struct MarkdownBox {
     /// Names its two buttons: `write-{name}` and `preview-{name}`.
@@ -210,6 +211,16 @@ impl RenderOnce for MarkdownBox {
                 .disabled(self.disabled)
                 .into_any_element()
         };
+        let writing = !shown && !self.disabled;
+        let body = crate::complete::completing(
+            body,
+            self.name,
+            &self.state,
+            &self.page,
+            writing,
+            window,
+            cx,
+        );
         v_flex().gap_1().child(sides).child(body)
     }
 }

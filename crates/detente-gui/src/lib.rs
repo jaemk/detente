@@ -17,6 +17,7 @@ pub mod assets;
 pub mod chrome;
 pub mod code;
 mod comments;
+mod complete;
 pub mod conflicts;
 pub mod diff;
 pub mod findings;
