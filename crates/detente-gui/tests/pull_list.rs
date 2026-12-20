@@ -2155,3 +2155,151 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
     assert_eq!(listed.as_deref(), Some("them/tool"));
     assert_eq!(searched.lock().unwrap().len(), 2, "read again");
 }
+
+#[gpui::test]
+fn changed_pull_requests_are_marked_and_searches_filtered(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    std::fs::write(d.join("a.rs"), "one\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    git(
+        d,
+        &["remote", "add", "origin", "https://github.com/o/n.git"],
+    );
+    let commit = git(d, &["rev-parse", "HEAD"]);
+    // #5 was viewed before it changed, #6 after.
+    let state = tempfile::tempdir().unwrap();
+    let recent = state.path().join("recent.json");
+    let viewed = |number: u64, at: u64| {
+        json!({"repository": "O/N", "number": number, "title": "T", "author": null,
+            "draft": false, "url": "u", "viewed_at": at})
+    };
+    let file = json!([viewed(5, 1), viewed(6, 4_000_000_000)]).to_string();
+    std::fs::write(&recent, file).unwrap();
+    let searched = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = searched.clone();
+    cx.update(|cx| {
+        cx.set_global(Recent(Some(recent.clone())));
+        cx.set_global(GitHub(Arc::new(move || {
+            let (record, commit) = (record.clone(), commit.clone());
+            Ok(Client::new(Box::new(move |body: Value| {
+                let query = body["query"].as_str().unwrap_or_default();
+                if let Some(q) = body["variables"]["q"].as_str() {
+                    record.lock().unwrap().push(q.to_owned());
+                    let item = |number: u64| {
+                        json!({"number": number, "title": "T", "url": "u", "state": "OPEN",
+                            "updatedAt": "2026-12-01T00:00:00Z"})
+                    };
+                    return Ok(json!({"data": {"search": {"nodes": [item(5), item(6), item(7)]}}}));
+                }
+                if let Some(number) = body["variables"]["number"].as_u64() {
+                    return Ok(json!({"data": {"repository": {"pullRequest": {
+                        "id": "PR", "number": number, "title": "T", "body": "", "url": "u",
+                        "state": "OPEN", "isDraft": false, "author": null,
+                        "baseRefName": "main", "headRefName": "fix", "baseRefOid": commit,
+                        "headRefOid": commit, "additions": 0, "deletions": 0,
+                        "files": {"pageInfo": {"hasNextPage": false}, "nodes": []},
+                    }}}}));
+                }
+                if query.contains("labels(first: 100") {
+                    return Ok(json!({"data": {"repository": {"labels": {"nodes": [
+                        {"id": "L1", "name": "good first issue"}]}}}}));
+                }
+                Ok(json!({"data": {"requested": {"nodes": []}, "mine": {"nodes": []}}}))
+            })))
+        })));
+    });
+    run(
+        cx,
+        Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    let settle = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        vcx.run_until_parked();
+    };
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.list_pulls(cx)))
+        .unwrap();
+    settle(vcx);
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.set_list_tab(ListTab::Pulls, window, cx)));
+    settle(vcx);
+    assert!(vcx.debug_bounds("unseen-5").is_some(), "changed since");
+    assert!(vcx.debug_bounds("unseen-6").is_none(), "viewed since");
+    assert!(vcx.debug_bounds("unseen-7").is_none(), "never viewed");
+
+    let typed = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let list = ws.read(cx).pull_list.as_ref().unwrap();
+            let input = list.search.as_ref().unwrap().input.clone();
+            input.read(cx).value().to_string()
+        })
+    };
+    let click = |vcx: &mut VisualTestContext, id: &'static str| {
+        let at = vcx.debug_bounds(id).expect(id);
+        vcx.simulate_click(at.center(), gpui::Modifiers::none());
+        settle(vcx);
+    };
+    let sent = || searched.lock().unwrap().last().cloned().unwrap();
+
+    click(vcx, "filter-draft");
+    assert_eq!(typed(vcx), "draft:true");
+    assert_eq!(
+        sent(),
+        "repo:o/n is:pr is:open draft:true sort:updated-desc"
+    );
+    click(vcx, "filter-draft");
+    assert_eq!(typed(vcx), "");
+
+    // The labels are read once asked for, and one with spaces is quoted.
+    click(vcx, "filter-label");
+    click(vcx, "filter-by-label-0");
+    assert_eq!(typed(vcx), "label:\"good first issue\"");
+    assert_eq!(
+        sent(),
+        "repo:o/n is:pr is:open label:\"good first issue\" sort:updated-desc"
+    );
+    click(vcx, "filter-by-label-0");
+    assert_eq!(typed(vcx), "");
+
+    // `author:` waits for a login, typed at its end, and replaces the one named.
+    click(vcx, "filter-author");
+    assert_eq!(typed(vcx), "author:");
+    assert_eq!(sent(), "repo:o/n is:pr is:open sort:updated-desc");
+    vcx.simulate_input("ann");
+    settle(vcx);
+    assert_eq!(typed(vcx), "author:ann");
+    assert_eq!(
+        sent(),
+        "repo:o/n is:pr is:open author:ann sort:updated-desc"
+    );
+    click(vcx, "filter-author");
+    assert_eq!(typed(vcx), "author:");
+
+    // One opened loses its mark, also once another is in front.
+    for number in [5, 7] {
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(number, window, cx)))
+            .unwrap();
+        settle(vcx);
+    }
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.show_side_tab(SideTab::PullRequests, cx)));
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("filter-author").is_some(),
+        "the list shows"
+    );
+    assert!(vcx.debug_bounds("unseen-5").is_none(), "viewed");
+}
