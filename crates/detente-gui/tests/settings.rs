@@ -595,3 +595,63 @@ fn key_errors_stay_until_the_keys_change(cx: &mut TestAppContext) {
     set(cx, "");
     assert_eq!(cx.update(|cx| settings::error(cx)), None);
 }
+
+#[gpui::test]
+fn the_settings_tab_switches_the_file_s_settings(cx: &mut TestAppContext) {
+    use detente_gui::instance::Instance;
+    use detente_gui::workspace::View;
+    use gpui::VisualTestContext;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let path = dir.path().join("config.toml");
+    write(&path, "# mine\nvim = false # keys\n", 1);
+    cx.update(|cx| settings::load(path.clone(), cx));
+    let open = Command::Open {
+        repo: dir.path().to_path_buf(),
+        path: "a.rs".into(),
+        rev: None,
+        lines: None,
+        pane: None,
+    };
+    run(cx, Target::Focused, open).unwrap();
+    let (handle, workspace) = cx.update(|cx| {
+        let window = cx.global::<Instance>().windows[0].clone();
+        (window.handle, window.workspace.clone())
+    });
+    let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+
+    // One tab, shown again when asked for again.
+    vcx.dispatch_action(detente_gui::ShowSettings);
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::ShowSettings);
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        assert_eq!(workspace.panes()[0].tabs.len(), 2);
+        let shown = workspace.active_view().unwrap();
+        assert!(matches!(shown, View::Settings(_)));
+        assert_eq!(shown.title(cx), "Settings");
+    });
+
+    let click = |vcx: &mut VisualTestContext, id: &'static str| {
+        let bounds = vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+        let at = gpui::point(bounds.left() + gpui::px(10.), bounds.center().y);
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    click(vcx, "settings-vim");
+    assert!(vcx.update(|_, cx| settings::settings(cx).vim));
+    click(vcx, "settings-token-gh");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        text,
+        "# mine\nvim = true # keys\n\n[github]\ntoken = \"gh\"\n"
+    );
+
+    // A file that does not parse shows why, and offers nothing to change.
+    write(&path, "vim = \n", 2);
+    vcx.update(|_, cx| settings::reload(cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings").is_some());
+    assert!(vcx.debug_bounds("settings-vim").is_none());
+}

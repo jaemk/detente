@@ -51,6 +51,11 @@ impl AppSettings {
             .collect();
         (!errors.is_empty()).then(|| errors.join("; "))
     }
+
+    /// Why the settings file could not be read, if it could not.
+    pub(crate) fn file_error(&self) -> Option<&str> {
+        self.file_error.as_deref()
+    }
 }
 
 /// What in the settings could not be put in effect, if anything ([`AppSettings::error`]).
@@ -149,6 +154,7 @@ pub fn load(path: PathBuf, cx: &mut App) {
         Err(error) => {
             log::error!("settings not read: {}: {error}", path.display());
             state.file_error = Some(format!("the settings cannot be read: {error}"));
+            cx.refresh_windows();
         }
     }
 }

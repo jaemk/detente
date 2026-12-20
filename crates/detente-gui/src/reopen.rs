@@ -55,7 +55,7 @@ pub(crate) fn of(view: &View, cx: &gpui::App) -> Option<Reopen> {
                 }),
             }
         }
-        View::Conflicts(_) => None,
+        View::Conflicts(_) | View::Settings(_) => None,
         View::Issue(issue) => {
             let issue = issue.read(cx);
             Some(Reopen::Issue {

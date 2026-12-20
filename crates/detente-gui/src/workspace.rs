@@ -28,6 +28,7 @@ use crate::notify::{Subject, notify};
 use crate::questions::Asked;
 use crate::reopen::Reopen;
 use crate::restore::Waiting;
+use crate::settings_view::SettingsView;
 use crate::tours::Touring;
 use crate::{
     AcceptFinding, CloseTab, DismissFinding, GoBack, GoForward, MessageAgent, MoveTabToNextPane,
@@ -107,6 +108,8 @@ pub enum View {
     Diff(Entity<DiffView>),
     Conflicts(Entity<ConflictView>),
     Issue(Entity<IssueTab>),
+    /// The settings, as controls (WORKSP-12).
+    Settings(Entity<SettingsView>),
     /// A tab kept from the last run and not read yet (WORKSP-1).
     Waiting(Entity<Waiting>),
 }
@@ -120,6 +123,7 @@ impl View {
             View::Diff(v) => v.focus_handle(cx),
             View::Conflicts(v) => v.read(cx).focus_handle(),
             View::Issue(v) => v.read(cx).focus.clone(),
+            View::Settings(v) => v.read(cx).focus.clone(),
         }
     }
 
@@ -129,6 +133,7 @@ impl View {
             View::Diff(v) => v.read(cx).title(),
             View::Conflicts(v) => v.read(cx).title(),
             View::Issue(v) => v.read(cx).title.clone(),
+            View::Settings(_) => "Settings".to_owned(),
             View::Waiting(v) => v.read(cx).title.clone(),
         }
     }
@@ -138,7 +143,7 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).in_front.set(front),
             View::Diff(v) => v.read(cx).in_front.set(front),
-            View::Conflicts(_) | View::Issue(_) | View::Waiting(_) => {}
+            View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => {}
         }
     }
 
@@ -155,7 +160,7 @@ impl View {
             View::Diff(v) => v.read(cx).has_unsent(cx),
             View::Conflicts(v) => v.read(cx).has_unwritten(),
             // What is written on an issue is kept when its tab closes.
-            View::Issue(_) | View::Waiting(_) => false,
+            View::Issue(_) | View::Settings(_) | View::Waiting(_) => false,
         }
     }
 
@@ -191,6 +196,7 @@ impl View {
             View::Diff(v) => v.clone().into_any_element(),
             View::Conflicts(v) => v.clone().into_any_element(),
             View::Issue(v) => v.clone().into_any_element(),
+            View::Settings(v) => v.clone().into_any_element(),
             View::Waiting(v) => v.clone().into_any_element(),
         }
     }
@@ -1272,6 +1278,7 @@ impl Workspace {
         let code = match &tab.view {
             View::Code(code) => code,
             View::Issue(_) => return Err(format!("view {} shows an issue", tab.id)),
+            View::Settings(_) => return Err(format!("view {} shows the settings", tab.id)),
             View::Waiting(_) => return Err(format!("view {} is not read yet", tab.id)),
             View::Conflicts(_) => {
                 return Err(format!(
@@ -1349,7 +1356,9 @@ impl Workspace {
                 let lines = match &tab.view {
                     View::Code(code) => code.read(cx).visible_lines(cx),
                     View::Diff(diff) => diff.read(cx).visible_lines(),
-                    View::Conflicts(_) | View::Issue(_) | View::Waiting(_) => None,
+                    View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => {
+                        None
+                    }
                 };
                 Some(command::Visible {
                     pane: pane.id,
@@ -1404,6 +1413,7 @@ impl Workspace {
             (_, None, None) => Err("scroll takes lines or a path".into()),
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
             (View::Issue(_), _, _) => Err(format!("view {view} shows an issue")),
+            (View::Settings(_), _, _) => Err(format!("view {view} shows the settings")),
             (View::Waiting(_), _, _) => Err(format!("view {view} is not read yet; focus it first")),
             (View::Conflicts(_), _, _) => Err(format!(
                 "view {view} shows conflicts; go to one with resolve_conflict"
@@ -2083,6 +2093,26 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Shows the settings tab, adding one to the focused pane when the window has none
+    /// (WORKSP-12).
+    pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self.panes().into_iter().find_map(|pane| {
+            let index = (pane.tabs.iter()).position(|t| matches!(t.view, View::Settings(_)))?;
+            Some((pane.id, index))
+        });
+        let (pane, index) = match found {
+            Some(at) => at,
+            None => {
+                let view = View::Settings(cx.new(SettingsView::new));
+                match self.add_tab(self.focused, view) {
+                    Ok((pane, index, _)) => (pane, index),
+                    Err(error) => return self.tell(error, cx),
+                }
+            }
+        };
+        self.activate(pane, index, window, cx);
     }
 
     /// Lists the commits of the shown repository's checked out branch in the palette, 200
@@ -3051,6 +3081,7 @@ impl Workspace {
             return Err(match p.tabs[index].view {
                 // It is never modified.
                 View::Issue(_) => format!("view {view} shows an issue"),
+                View::Settings(_) => format!("view {view} shows the settings"),
                 View::Waiting(_) => format!("view {view} is not read yet"),
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
@@ -3809,12 +3840,12 @@ fn split_side(
 /// A tab's height.
 const TAB_HEIGHT: f32 = 30.;
 
-/// The icon a tab shows: its file's kind for a code view, else a pull request's or a diff's.
 /// Why git, GitHub, and history have nothing on `path`, a library's file.
 fn outside_repository(path: &std::path::Path) -> String {
     format!("{} is outside the repository", path.display())
 }
 
+/// The icon a tab shows: its file's kind for a code view, else one for what it shows.
 fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
     match view {
         View::Code(code) => {
@@ -3829,6 +3860,7 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
         View::Diff(_) => IconName::GitCompare,
         View::Conflicts(_) => IconName::GitMerge,
         View::Issue(_) => IconName::CircleDot,
+        View::Settings(_) => IconName::Settings,
         View::Waiting(waiting) => match &waiting.read(cx).what {
             Reopen::Code { path, .. } => {
                 let name = path.file_name().map(|n| n.to_string_lossy());
@@ -3987,6 +4019,14 @@ impl Workspace {
                     agent,
                 }
             }
+            View::Settings(_) => ViewInfo {
+                view: tab.id,
+                repo: Default::default(),
+                path: "settings".into(),
+                rev: None,
+                base: None,
+                agent,
+            },
             View::Issue(view) => {
                 let view = view.read(cx);
                 ViewInfo {
@@ -4229,6 +4269,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
         }
         View::Conflicts(view) => view.read(cx).label(),
         View::Issue(view) => crate::truncate(&view.read(cx).title, 40),
+        View::Settings(_) => "Settings".to_owned(),
         View::Waiting(view) => view.read(cx).title.clone(),
     }
 }
@@ -4757,6 +4798,9 @@ impl Render for Workspace {
                     this.show_commit(shown.rev.clone(), None, window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::ShowSettings, window, cx| {
+                this.show_settings(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::ShowHistory, window, cx| {
                 this.show_history(0, window, cx)
             }))

@@ -530,6 +530,60 @@ pub fn start_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// A yes or no setting the app's settings tab switches (WORKSP-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flag {
+    Vim,
+    RelativeLineNumbers,
+    RestoreTabs,
+    Raise,
+    FollowAgent,
+    /// [`Notify::agent`].
+    NotifyAgent,
+    /// [`Notify::checks`].
+    NotifyChecks,
+    /// [`DiffSettings::side_by_side`].
+    SideBySide,
+    /// [`GitHub::read_ahead`].
+    ReadAhead,
+    /// [`Lsp::enabled`].
+    LanguageServers,
+}
+
+impl Flag {
+    /// The table and key of the settings file holding the flag.
+    fn place(self) -> (&'static [&'static str], &'static str) {
+        match self {
+            Flag::Vim => (&[], "vim"),
+            Flag::RelativeLineNumbers => (&[], "relative_line_numbers"),
+            Flag::RestoreTabs => (&[], "restore_tabs"),
+            Flag::Raise => (&[], "raise"),
+            Flag::FollowAgent => (&[], "follow_agent"),
+            Flag::NotifyAgent => (&["notify"], "agent"),
+            Flag::NotifyChecks => (&["notify"], "checks"),
+            Flag::SideBySide => (&["diff"], "side_by_side"),
+            Flag::ReadAhead => (&["github"], "read_ahead"),
+            Flag::LanguageServers => (&["lsp"], "enabled"),
+        }
+    }
+
+    /// The flag's value in `settings`.
+    pub fn get(self, settings: &Settings) -> bool {
+        match self {
+            Flag::Vim => settings.vim,
+            Flag::RelativeLineNumbers => settings.relative_line_numbers,
+            Flag::RestoreTabs => settings.restore_tabs,
+            Flag::Raise => settings.raise,
+            Flag::FollowAgent => settings.follow_agent,
+            Flag::NotifyAgent => settings.notify.agent,
+            Flag::NotifyChecks => settings.notify.checks,
+            Flag::SideBySide => settings.diff.side_by_side,
+            Flag::ReadAhead => settings.github.read_ahead,
+            Flag::LanguageServers => settings.lsp.enabled,
+        }
+    }
+}
+
 /// A setting chosen in the app (WORKSP-11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
@@ -549,12 +603,17 @@ pub enum Choice {
     CodeSize(u16),
     /// A program added to [`Lsp::dont_ask`].
     DontAsk(String),
+    Flag(Flag, bool),
+    /// [`GitHub::token`].
+    TokenSource(TokenSource),
 }
 
-/// `text` with the sample's commented `theme` line in effect, so a theme is written there and
-/// not above the file's first comment. `None` without one, or when the theme is set already.
-fn theme_line(text: &str) -> Option<String> {
-    let line = text.lines().find(|line| line.starts_with("# theme = "))?;
+/// `text` with the sample's commented line of the top-level `key` in effect, so it is written
+/// there and not above the file's first comment. `None` without one, or when the key is set
+/// already.
+fn commented_line(text: &str, key: &str) -> Option<String> {
+    let commented = format!("# {key} = ");
+    let line = text.lines().find(|line| line.starts_with(&commented))?;
     let set = text.replacen(line, line.strip_prefix("# ")?, 1);
     Settings::parse(&set).is_ok().then_some(set)
 }
@@ -592,7 +651,14 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
     let mut text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let unread = |e: String| format!("the settings cannot be read: {e}");
     Settings::parse(&text).map_err(unread)?;
-    if let (Choice::Theme(_), Some(set)) = (choice, theme_line(&text)) {
+    let top = match choice {
+        Choice::Theme(_) => Some("theme"),
+        Choice::Flag(flag, _) => Some(flag.place())
+            .filter(|(table, _)| table.is_empty())
+            .map(|(_, key)| key),
+        _ => None,
+    };
+    if let Some(set) = top.and_then(|key| commented_line(&text, key)) {
         text = set;
     }
     let mut file: toml_edit::DocumentMut = text
@@ -626,6 +692,19 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
             }
             let programs = toml_edit::Array::from_iter(programs);
             (&["lsp"], "dont_ask", programs.into())
+        }
+        Choice::Flag(flag, on) => {
+            let (table, key) = flag.place();
+            (table, key, (*on).into())
+        }
+        Choice::TokenSource(source) => {
+            let name = match source {
+                TokenSource::Auto => "auto",
+                TokenSource::Gh => "gh",
+                TokenSource::Env => "env",
+                TokenSource::Keychain => "keychain",
+            };
+            (&["github"], "token", name.into())
         }
     };
     let table = table_at(&mut file, table)?;
@@ -739,6 +818,45 @@ mod tests {
             );
         }
         assert!(write_choice(&path, &scheme(true, "nordd")).is_err());
+    }
+
+    #[test]
+    fn a_switched_flag_and_a_token_source_are_written_in_their_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let flags = [
+            Flag::Vim,
+            Flag::RelativeLineNumbers,
+            Flag::RestoreTabs,
+            Flag::Raise,
+            Flag::FollowAgent,
+            Flag::NotifyAgent,
+            Flag::NotifyChecks,
+            Flag::SideBySide,
+            Flag::ReadAhead,
+            Flag::LanguageServers,
+        ];
+        // In a file started from the sample, and in one without the tables.
+        for before in [SAMPLE, "# mine\n"] {
+            std::fs::write(&path, before).unwrap();
+            for flag in flags {
+                let was = flag.get(&Settings::load(&path).unwrap());
+                write_choice(&path, &Choice::Flag(flag, !was)).unwrap();
+                assert_eq!(flag.get(&Settings::load(&path).unwrap()), !was, "{flag:?}");
+            }
+            let source = Choice::TokenSource(TokenSource::Keychain);
+            write_choice(&path, &source).unwrap();
+            let settings = Settings::load(&path).unwrap();
+            assert_eq!(settings.github.token, TokenSource::Keychain);
+        }
+        // A top-level flag is set where the sample has it.
+        std::fs::write(&path, SAMPLE).unwrap();
+        write_choice(&path, &Choice::Flag(Flag::Vim, true)).unwrap();
+        let line = "# vim = false           # true:";
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            SAMPLE.replace(line, "vim = true           # true:")
+        );
     }
 
     #[test]
