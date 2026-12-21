@@ -82,13 +82,16 @@ fn site(host: &str, path: &str) -> String {
     format!("https://{}{path}", host.to_ascii_lowercase())
 }
 
+/// How an error starts when GitHub was not reached, which may pass.
+const UNREACHED: &str = "could not reach GitHub";
+
 fn post(host: &str, path: &str, form: &[(&str, &str)]) -> Result<Value, String> {
     let mut response = crate::github::agent()
         .post(site(host, path))
         .header("Accept", "application/json")
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .send_form(form.iter().copied())
-        .map_err(|e| format!("could not reach GitHub: {e}"))?;
+        .map_err(|e| format!("{UNREACHED}: {e}"))?;
     let status = response.status();
     response
         .body_mut()
@@ -143,6 +146,35 @@ pub fn poll(host: &str, client_id: &str, code: &Code, now: i64) -> Result<Polled
         client_id,
         now,
     )
+}
+
+/// Waits for the sign in begun with a code: asks with `poll` after each `sleep`, until it
+/// is done, GitHub refuses it, or `expired` says the code no longer works. A poll that fails
+/// otherwise (GitHub could not be reached) is tried again: the code is still good.
+pub fn wait(
+    interval: Duration,
+    mut poll: impl FnMut() -> Result<Polled, String>,
+    mut sleep: impl FnMut(Duration),
+    mut expired: impl FnMut() -> bool,
+) -> Result<AppToken, String> {
+    let mut wait = interval;
+    let mut unreached = None;
+    loop {
+        if expired() {
+            let why = unreached.map_or(String::new(), |e| format!(" ({e})"));
+            return Err(format!(
+                "the code expired{why}: run `detente auth login` again"
+            ));
+        }
+        sleep(wait);
+        match poll() {
+            Ok(Polled::Waiting) => unreached = None,
+            Ok(Polled::SlowDown) => wait += Duration::from_secs(5),
+            Ok(Polled::Done(token)) => return Ok(token),
+            Err(error) if error.starts_with(UNREACHED) => unreached = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn polled(answer: Value, client_id: &str, now: i64) -> Result<Polled, String> {
@@ -325,6 +357,54 @@ mod tests {
         assert_eq!(
             polled(refused, "Iv1", 0),
             Err("GitHub refused signing in: no such app".into())
+        );
+    }
+
+    #[test]
+    fn waiting_for_a_sign_in_passes_over_a_lost_connection() {
+        let done = || Polled::Done(token(None, None));
+        let run = |answers: Vec<Result<Polled, String>>, lasts: usize| {
+            let mut answers = answers.into_iter();
+            let (mut slept, mut polls) = (Vec::new(), 0);
+            let got = wait(
+                Duration::from_secs(5),
+                || answers.next().expect("asked once more"),
+                |d| slept.push(d.as_secs()),
+                || {
+                    polls += 1;
+                    polls > lasts
+                },
+            );
+            (got.map(|t| t.token), slept)
+        };
+        let lost = || Err("could not reach GitHub: timed out".to_owned());
+        let answers = vec![
+            Ok(Polled::Waiting),
+            lost(),
+            Ok(Polled::SlowDown),
+            Ok(done()),
+        ];
+        assert_eq!(run(answers, 9), (Ok("t1".into()), vec![5, 5, 5, 10]));
+        // Refused is the end; unreached until the code expires says why.
+        let refused = vec![
+            Ok(Polled::Waiting),
+            Err("GitHub refused signing in: no".into()),
+        ];
+        assert_eq!(
+            run(refused, 9).0,
+            Err("GitHub refused signing in: no".into())
+        );
+        assert_eq!(
+            run(vec![lost(), lost()], 2).0,
+            Err(
+                "the code expired (could not reach GitHub: timed out): run `detente auth login` \
+                 again"
+                    .into()
+            )
+        );
+        assert_eq!(
+            run(vec![Ok(Polled::Waiting)], 1).0,
+            Err("the code expired: run `detente auth login` again".into())
         );
     }
 

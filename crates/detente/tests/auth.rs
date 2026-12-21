@@ -172,3 +172,16 @@ fn signing_in_stops_first_when_the_keychain_cannot_be_used() {
     assert!(said.contains("unlock the keychain"), "{said}");
     assert!(!said.contains("enter the code"), "{said}");
 }
+
+#[test]
+fn logout_is_clear_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let cleared = auth(&dir, "", &["clear-token"]).output().unwrap();
+    let out = auth(&dir, "", &["logout"]).output().unwrap();
+    assert_ne!(out.status.code(), None);
+    assert_eq!(out.status.code(), cleared.status.code());
+    assert_eq!(out.stdout, cleared.stdout);
+    assert_eq!(out.stderr, cleared.stderr);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("unrecognized subcommand"), "{said}");
+}

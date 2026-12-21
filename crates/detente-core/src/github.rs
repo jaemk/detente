@@ -1680,6 +1680,45 @@ fn minutes(seconds: u64) -> String {
     }
 }
 
+/// What GitHub says when a GitHub App's token asks for what the app may not do there.
+const NOT_INSTALLED: &str = "Resource not accessible by integration";
+
+/// `error` as GitHub gave it, with what it means when it is the refusal of a GitHub App's
+/// token: the app is not installed on the repository, and where it is installed.
+fn explained(error: &str, host: &str) -> String {
+    if !error.contains(NOT_INSTALLED) {
+        return error.to_owned();
+    }
+    let install = crate::github_app::install_url(host, crate::github_app::SLUG);
+    format!(
+        "the GitHub App is not installed on this repository, or may not do this there: install \
+         it at {install}, or use another token (see `detente auth status`)"
+    )
+}
+
+/// What the keychain holds for a host ([`kept_token`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// A personal access token.
+    Personal,
+    /// A GitHub App's user token, with when it expires in unix seconds, if it does.
+    App { expires: Option<i64> },
+}
+
+/// What kind of token the keychain holds for `host`, if it holds one.
+pub fn kept_token(host: &str) -> Result<Option<Kept>, String> {
+    Ok(stored_token(host)?.map(|stored| kind_of(&stored)))
+}
+
+fn kind_of(stored: &str) -> Kept {
+    match crate::github_app::AppToken::parse(stored) {
+        Some(app) => Kept::App {
+            expires: app.expires,
+        },
+        None => Kept::Personal,
+    }
+}
+
 /// The connections to GitHub for an app: an agent whose connections are reused, and each
 /// host's token, so each request does not run `gh auth token` or read the keychain. A token
 /// is read again 5 minutes after it was read (a GitHub App's expires, and is renewed when
@@ -1735,7 +1774,7 @@ impl Connection {
         let token = self.token(host)?;
         let why = match send(&token) {
             Err(why) if why.unauthorized => why,
-            other => return other.map_err(|why| why.message),
+            other => return other.map_err(|why| explained(&why.message, host)),
         };
         self.forget(host, &token);
         match self.token(host) {
@@ -1743,7 +1782,7 @@ impl Connection {
                 if why.unauthorized {
                     self.forget(host, &fresh);
                 }
-                why.message
+                explained(&why.message, host)
             }),
             _ => Err(why.message),
         }
@@ -2489,7 +2528,7 @@ impl Client {
                 .iter()
                 .map(|e| e["message"].as_str().unwrap_or("unknown error"))
                 .collect();
-            return Err(messages.join("; "));
+            return Err(explained(&messages.join("; "), &self.host));
         }
         Ok(response["data"].clone())
     }
@@ -5477,6 +5516,35 @@ mod tests {
             failing.client(GITHUB).err().as_deref(),
             Some("no GitHub token")
         );
+    }
+
+    #[test]
+    fn an_app_s_refusal_says_to_install_it() {
+        let answer = json!({"data": null, "errors": [
+            {"message": "Resource not accessible by integration", "path": ["markFileAsViewed"]}]});
+        let mut client = Client::new(transport(vec![answer], Arc::default()));
+        let refused = client.graphql("mutation { x }", Value::Null).unwrap_err();
+        assert_eq!(
+            refused,
+            "the GitHub App is not installed on this repository, or may not do this there: \
+             install it at https://github.com/apps/detente-app/installations/new, or use another \
+             token (see `detente auth status`)"
+        );
+        assert_eq!(explained("Bad credentials", GITHUB), "Bad credentials");
+        let rest = "GitHub answered 403 Forbidden: Resource not accessible by integration";
+        assert!(
+            explained(rest, "ghe.example.com").contains(
+                "install it at https://ghe.example.com/apps/detente-app/installations/new"
+            )
+        );
+        assert_eq!(kind_of("ghp_abc"), Kept::Personal);
+        let app = crate::github_app::AppToken {
+            token: "t".into(),
+            expires: Some(9),
+            refresh: None,
+            client_id: "c".into(),
+        };
+        assert_eq!(kind_of(&app.to_stored()), Kept::App { expires: Some(9) });
     }
 
     #[test]
