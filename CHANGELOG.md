@@ -12,7 +12,6 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
   a freeze.
-
 - "Copy Phone Link" in a pull request's tab menu: its page on the site for phones
   (`[web] url` in the settings, `https://detente.kominick.com` by default, `""` for none).
 - `detente auth logout`, another name for `detente auth clear-token`. Removing a GitHub App's
