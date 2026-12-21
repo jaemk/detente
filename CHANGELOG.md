@@ -12,6 +12,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   OWNER/NAME into that repository, again on every open. A pull request now opens from the
   work tree, or a folder opened lately, that has its repository (or shares history with it,
   as a fork does); when none does, nothing is fetched and the error says so.
+- A GitHub App sign in (`detente auth login`) no longer ends when two programs renew it at
+  once: renewal holds a lock file, and one refused uses the token the other stored. A renewed
+  token the keychain refuses to store is used until the program ends.
+- The first request after a sign in's token expired failed with a 401. Tokens are read again
+  after 5 minutes, and a request GitHub answers 401 is sent once more with a newly read token.
+- A sign in that could not be renewed is reported, where `gh`'s token (maybe another
+  account's) was used in its place.
 - The commits fetched for a pull request are kept under `refs/detente/pull/`, so a later open
   fetches only what is new, and `git gc` does not remove a pull request under review.
 

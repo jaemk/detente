@@ -202,13 +202,21 @@ pub fn now() -> i64 {
     since.map_or(0, |d| d.as_secs() as i64)
 }
 
+/// A token renewed in this process that could not be kept, by the refresh token it was
+/// renewed with: what is still stored has that one, which GitHub no longer takes.
+static UNSTORED: std::sync::Mutex<Option<(String, AppToken)>> = std::sync::Mutex::new(None);
+
 /// The token of `stored` to use at `now`: renewed with `renew` and kept with `store` when due.
-/// Threads renew one at a time, and one finding another has renewed it uses that (a refresh
-/// token works once).
-pub fn usable(
+/// A refresh token works once, so only one renews at a time: threads wait for each other, and
+/// processes hold `lock` (a lock file) meanwhile; one finding another has renewed it (`again`
+/// reads what is stored now) uses that, also when its own renewal is refused, as another
+/// program's without the lock may have won. A renewed token that cannot be kept is still
+/// used, by this process until it ends.
+pub fn usable<L>(
     stored: AppToken,
     now: i64,
-    again: impl FnOnce() -> Result<Option<String>, String>,
+    lock: impl FnOnce() -> L,
+    again: impl Fn() -> Result<Option<String>, String>,
     renew: impl FnOnce(&AppToken) -> Result<AppToken, String>,
     store: impl FnOnce(&AppToken) -> Result<(), String>,
 ) -> Result<String, String> {
@@ -217,15 +225,46 @@ pub fn usable(
     }
     static RENEWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = RENEWING.lock().unwrap_or_else(|e| e.into_inner());
-    let current = again()?
-        .as_deref()
-        .and_then(AppToken::parse)
-        .unwrap_or(stored);
+    let _held = lock();
+    let read = || Ok::<_, String>(again()?.as_deref().and_then(AppToken::parse));
+    let mut current = read()?.unwrap_or(stored);
+    let mut unstored = UNSTORED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut remembered = false;
+    if let Some((spent, renewed)) = unstored.as_ref()
+        && current.refresh.as_ref() == Some(spent)
+    {
+        current = renewed.clone();
+        remembered = true;
+    }
     if !current.due(now) {
         return Ok(current.token);
     }
-    let renewed = renew(&current)?;
-    store(&renewed)?;
+    let renewed = match renew(&current) {
+        Ok(renewed) => renewed,
+        Err(error) => {
+            // Another program may have renewed it since it was read.
+            return match read() {
+                Ok(Some(theirs)) if theirs.token != current.token && !theirs.due(now) => {
+                    Ok(theirs.token)
+                }
+                _ => Err(error),
+            };
+        }
+    };
+    match store(&renewed) {
+        Ok(()) if remembered => *unstored = None,
+        Ok(()) => {}
+        Err(error) => {
+            eprintln!("detente: the renewed GitHub sign in could not be kept: {error}");
+            // What is stored names the refresh token read from it, also when this one was
+            // renewed from a token remembered here.
+            let spent = match (remembered, unstored.take()) {
+                (true, Some((spent, _))) => Some(spent),
+                _ => current.refresh,
+            };
+            *unstored = spent.map(|spent| (spent, renewed.clone()));
+        }
+    }
     Ok(renewed.token)
 }
 
@@ -296,12 +335,20 @@ mod tests {
         let used = usable(
             fresh,
             0,
+            || panic!("locked"),
             || panic!("read again"),
             never,
             |_| panic!("stored"),
         );
         assert_eq!(used, Ok("t1".into()));
-        let lasting = usable(token(None, None), 0, || panic!(), never, |_| panic!());
+        let lasting = usable(
+            token(None, None),
+            0,
+            || (),
+            || panic!(),
+            never,
+            |_| panic!(),
+        );
         assert_eq!(lasting, Ok("t1".into()));
 
         // Due: renewed, and the new one kept.
@@ -311,9 +358,11 @@ mod tests {
             ..token(Some(9000), Some("r2"))
         };
         let given = renewed.clone();
+        let locked = std::cell::Cell::new(0);
         let used = usable(
             token(Some(1000), Some("r1")),
             950,
+            || locked.set(locked.get() + 1),
             || Ok(Some(token(Some(1000), Some("r1")).to_stored())),
             |old| {
                 assert_eq!(old.refresh.as_deref(), Some("r1"));
@@ -326,15 +375,105 @@ mod tests {
         );
         assert_eq!(used, Ok("t2".into()));
         assert_eq!(kept, Some(renewed.clone()));
+        assert_eq!(locked.get(), 1, "other processes wait meanwhile");
 
         // Renewed by another meanwhile: that one is used.
         let used = usable(
             token(Some(1000), Some("r1")),
             950,
+            || (),
             || Ok(Some(renewed.to_stored())),
             never,
             |_| panic!("stored"),
         );
         assert_eq!(used, Ok("t2".into()));
+    }
+
+    #[test]
+    fn a_renewal_another_program_won_uses_its_token() {
+        // Read as due, then refused (the refresh token was spent by another program, which
+        // has stored its token by the time it is read again).
+        let theirs = AppToken {
+            token: "t3".into(),
+            ..token(Some(9000), Some("r3"))
+        };
+        let reads = std::cell::Cell::new(0);
+        let again = || {
+            reads.set(reads.get() + 1);
+            Ok(Some(match reads.get() {
+                1 => token(Some(1000), Some("race")).to_stored(),
+                _ => theirs.to_stored(),
+            }))
+        };
+        let refused = |_: &AppToken| Err("the GitHub sign in expired".to_owned());
+        let used = usable(
+            token(Some(1000), Some("race")),
+            950,
+            || (),
+            again,
+            refused,
+            |_| panic!("stored"),
+        );
+        assert_eq!(used, Ok("t3".into()));
+        // No one else renewed it: the refusal stands.
+        let same = || Ok(Some(token(Some(1000), Some("gone")).to_stored()));
+        let used = usable(
+            token(Some(1000), Some("gone")),
+            950,
+            || (),
+            same,
+            refused,
+            |_| panic!("stored"),
+        );
+        assert_eq!(used, Err("the GitHub sign in expired".into()));
+    }
+
+    #[test]
+    fn a_renewed_token_that_cannot_be_kept_is_still_used() {
+        let old = || token(Some(1000), Some("unkept"));
+        let renewed = AppToken {
+            token: "t4".into(),
+            ..token(Some(9000), Some("r4"))
+        };
+        let given = renewed.clone();
+        let used = usable(
+            old(),
+            950,
+            || (),
+            || Ok(Some(old().to_stored())),
+            |_| Ok(given),
+            |_| Err("the keychain cannot be written".into()),
+        );
+        assert_eq!(used, Ok("t4".into()));
+        // What is stored still has the spent refresh token: it is not sent again.
+        let used = usable(
+            old(),
+            960,
+            || (),
+            || Ok(Some(old().to_stored())),
+            |_| panic!("renewed with a spent refresh token"),
+            |_| panic!("stored"),
+        );
+        assert_eq!(used, Ok("t4".into()));
+        // When the one in memory is due, it is the one renewed, and kept this time.
+        let mut kept = None;
+        let used = usable(
+            old(),
+            8950,
+            || (),
+            || Ok(Some(old().to_stored())),
+            |from| {
+                assert_eq!(from.refresh.as_deref(), Some("r4"));
+                Ok(AppToken {
+                    token: "t5".into(),
+                    ..token(Some(20000), Some("r5"))
+                })
+            },
+            |new| {
+                kept = Some(new.token.clone());
+                Ok(())
+            },
+        );
+        assert_eq!((used, kept), (Ok("t5".into()), Some("t5".into())));
     }
 }
