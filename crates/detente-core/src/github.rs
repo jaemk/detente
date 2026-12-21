@@ -6025,10 +6025,10 @@ mod tests {
         // The diff does not wait for earlier heads: they are fetched after, when they can be.
         assert!(!repo.has_commit(&reviewed));
         let gone = "0123456789012345678901234567890123456789".to_owned();
-        assert_eq!(
-            repo.earlier_missing(&seven),
-            [gone.clone(), reviewed.clone()]
-        );
+        // In the order of their names, whatever the reviewed commit's is.
+        let mut missing = [gone.clone(), reviewed.clone()];
+        missing.sort_unstable();
+        assert_eq!(repo.earlier_missing(&seven), missing);
         std::fs::write(&fetched, "theirs\n").unwrap();
         assert_eq!(repo.fetch_earlier(&origin, &seven), [gone]);
         assert!(repo.has_commit(&reviewed));
