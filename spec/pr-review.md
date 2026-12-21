@@ -398,9 +398,13 @@ Since my review (when the reviewed commit is not the head) limits it to the revi
 through the head. While limited, the header shows the range with All changes, the commits
 shown are marked in the timeline, review threads are hidden, and new comments are refused;
 going to a thread shows all the changes again (`crates/detente-gui/tests/pulls.rs`). The
-reviewed commit and the heads before and after each force-push are fetched with the pull
-request when missing, since a force-push drops them from the branch
-(`crates/detente-core/src/github.rs`).
+reviewed commit and the commits before and after each force-push are fetched when missing,
+since a force-push drops them from the branch: after the diff shows, off the UI thread, once
+for each head commit (`Repo::fetch_earlier`; a command fetches them before it opens the pull
+request). They are asked for together; when one of them is no longer served, the reviewed
+commit is asked for alone and the rest by halves, in 8 connections at most. Meanwhile Since my
+review is disabled and a force-push's range says "fetching earlier commits..."; one whose
+commit could not be fetched says "that commit is no longer on GitHub" (`Earlier`).
 
 ## REVIEW-8 Code navigation
 

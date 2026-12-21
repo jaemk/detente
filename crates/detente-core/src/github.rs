@@ -333,6 +333,38 @@ impl Source {
     }
 }
 
+/// The most connections made for a pull request's earlier heads ([`Repo::fetch_earlier`]).
+const EARLIER_FETCHES: u32 = 8;
+
+/// Fetches `oids` together when `whole` (they are not known to fail so), and when that fails
+/// each half the same way, while `left` connections remain.
+fn fetch_halves(fetch: &dyn Fn(&[&str]) -> bool, oids: &[&str], whole: bool, left: &mut u32) {
+    if oids.is_empty() {
+        return;
+    }
+    if whole {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        if fetch(oids) || oids.len() == 1 {
+            return;
+        }
+    }
+    let (first, second) = oids.split_at(oids.len() / 2);
+    fetch_halves(fetch, first, true, left);
+    fetch_halves(fetch, second, true, left);
+}
+
+/// Where `repository`'s commits are fetched from into `repo`: its remote of that repository,
+/// else the repository's URL.
+pub fn source_for(repo: &Repo, repository: &Repository) -> Source {
+    match repo.remote_naming(repository) {
+        Some(remote) => Source::Remote(remote),
+        None => Source::Url(format!("{}.git", repository.url())),
+    }
+}
+
 /// What is said of a pull request whose repository is in none of the folders tried.
 fn elsewhere(pull: &PullRequest) -> String {
     format!(
@@ -468,6 +500,68 @@ impl Repo {
         })
     }
 
+    /// The earlier heads of `pull` that are not here: the commit the viewer reviewed, and both
+    /// ends of each force-push (REVIEW-7).
+    pub fn earlier_missing(&self, pull: &PullRequest) -> Vec<String> {
+        let pushed = pull.timeline.iter().flat_map(|item| match &item.event {
+            Event::ForcePushed { before, after } => [before.as_ref(), after.as_ref()],
+            _ => [None, None],
+        });
+        let mut earlier: Vec<String> = (pull.reviewed_oid.iter().chain(pushed.flatten()))
+            .filter(|oid| !self.has_commit(oid))
+            .cloned()
+            .collect();
+        earlier.sort_unstable();
+        earlier.dedup();
+        earlier
+    }
+
+    /// Fetches the earlier heads of `pull` ([`Self::earlier_missing`]) from `source`, for
+    /// diffs since a review and across force-pushes, and returns those that could not be: a
+    /// force-push may have left them unreachable. The diff itself does not need them, so this
+    /// runs after [`Self::fetch_pull`]. They are asked for together; when that fails (one of
+    /// them is not served), the reviewed commit is asked for alone, and the rest by halves
+    /// to find those that are served: 8 connections at most, however many times the branch
+    /// was pushed.
+    pub fn fetch_earlier(&self, source: &Source, pull: &PullRequest) -> Vec<String> {
+        let wanted = self.earlier_missing(pull);
+        if wanted.is_empty()
+            || matches!(source, Source::Url(url) if !self.shares_history(url, pull, &mut None))
+        {
+            return wanted;
+        }
+        let batch = self.ssh_options();
+        // The head kept of the pull request is what the remote most likely has in common.
+        let tip = pull_refs(&pull.repository, pull.number)
+            .map(|refs| format!("{refs}/head"))
+            .filter(|name| self.has_commit(name))
+            .map(|name| format!("--negotiation-tip={name}"));
+        let fetch = |oids: &[&str]| {
+            let mut args = batch.clone();
+            args.extend(["fetch", "--no-tags", "--quiet", "--no-write-fetch-head"]);
+            args.extend(tip.as_deref());
+            args.extend(["--", source.as_str()]);
+            args.extend(oids);
+            !oids.is_empty() && self.git(&args).is_ok()
+        };
+        let all: Vec<&str> = wanted.iter().map(String::as_str).collect();
+        let mut left = EARLIER_FETCHES - 1;
+        if !fetch(&all) && all.len() > 1 {
+            let reviewed = pull.reviewed_oid.as_deref().filter(|oid| all.contains(oid));
+            let rest: Vec<&str> = (all.iter().copied())
+                .filter(|oid| Some(*oid) != reviewed)
+                .collect();
+            if let Some(reviewed) = reviewed {
+                left -= 1;
+                fetch(&[reviewed]);
+                fetch_halves(&fetch, &rest, true, &mut left);
+            } else {
+                fetch_halves(&fetch, &rest, false, &mut left);
+            }
+        }
+        self.earlier_missing(pull)
+    }
+
     /// Names `pull`'s base and head under `refs/detente/pull/`, so the next fetch offers them
     /// as commits it has, and `git gc` keeps a pull request under review. Best effort.
     fn keep_pull(&self, pull: &PullRequest) {
@@ -553,23 +647,6 @@ impl Repo {
             return Err(format!("could not fetch {oid} from {source}"));
         }
         self.keep_pull(pull);
-        // Earlier heads, for diffs since a review and across force-pushes (REVIEW-7): fetched
-        // when they can be, as a force-push may have left them unreachable.
-        let pushed = pull.timeline.iter().flat_map(|item| match &item.event {
-            Event::ForcePushed { before, after } => [before.as_ref(), after.as_ref()],
-            _ => [None, None],
-        });
-        let mut earlier: Vec<&str> = (pull.reviewed_oid.iter().chain(pushed.flatten()))
-            .map(String::as_str)
-            .filter(|oid| !self.has_commit(oid))
-            .collect();
-        earlier.sort_unstable();
-        earlier.dedup();
-        if !earlier.is_empty() && !fetch(&earlier) {
-            for oid in earlier {
-                fetch(&[oid]);
-            }
-        }
         let out = self
             .git(&["merge-base", "--", &pull.base_oid, &pull.head_oid])
             .map_err(|e| e.to_string())?;
@@ -583,6 +660,13 @@ impl Repo {
 pub struct Reviews {
     pub approved: u64,
     pub changes_requested: u64,
+}
+
+impl PullRequest {
+    /// Whether its branch was force-pushed.
+    pub fn force_pushed(&self) -> bool {
+        (self.timeline.iter()).any(|item| matches!(item.event, Event::ForcePushed { .. }))
+    }
 }
 
 impl Reviews {
@@ -920,9 +1004,14 @@ pub struct Loaded {
 
 /// Reads pull request `arg` (as [`parse_pull`] takes) with `client` and fetches its commits
 /// into the work tree at `dir`, or into a folder opened lately when the pull request is of
-/// another repository than that work tree's ([`read_pull`]).
+/// another repository than that work tree's ([`read_pull`]). Its earlier heads are fetched
+/// too, when they can be ([`Repo::fetch_earlier`]): a command can wait for them.
 pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loaded, String> {
-    read_pull(dir, arg, client)?.fetch()
+    let read = read_pull(dir, arg, client)?;
+    let source = read.source.clone();
+    let loaded = read.fetch()?;
+    loaded.repo.fetch_earlier(&source, &loaded.pull);
+    Ok(loaded)
 }
 
 /// A pull request read from GitHub, before its commits are fetched.
@@ -5865,9 +5954,20 @@ mod tests {
         let origin = Source::Remote("origin".into());
         assert_eq!(repo.fetch_pull(&origin, &seven), Ok(fork));
         assert!(repo.has_commit(&base) && repo.has_commit(&head));
-        assert!(
-            repo.has_commit(&reviewed),
-            "earlier heads too, when they can be"
+        // The diff does not wait for earlier heads: they are fetched after, when they can be.
+        assert!(!repo.has_commit(&reviewed));
+        let gone = "0123456789012345678901234567890123456789".to_owned();
+        assert_eq!(
+            repo.earlier_missing(&seven),
+            [gone.clone(), reviewed.clone()]
+        );
+        std::fs::write(&fetched, "theirs\n").unwrap();
+        assert_eq!(repo.fetch_earlier(&origin, &seven), [gone]);
+        assert!(repo.has_commit(&reviewed));
+        assert_eq!(std::fs::read_to_string(&fetched).unwrap(), "theirs\n");
+        assert_eq!(
+            source_for(&repo, &Repository::new("a", "b")),
+            Source::Url("https://github.com/a/b.git".into())
         );
         let missing = "0123456789012345678901234567890123456789";
         assert_eq!(
@@ -5897,6 +5997,78 @@ mod tests {
             left,
             "refs/detente/pull/o/n/7/base\nrefs/detente/pull/o/n/7/head"
         );
+    }
+
+    #[test]
+    fn earlier_heads_are_found_in_few_connections() {
+        let (remote, local) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let r = remote.path();
+        git(r, &["init", "-q", "-b", "main"]);
+        let base = commit(r, "a.rs", "one\n");
+        git(local.path(), &["clone", "-q", r.to_str().unwrap(), "."]);
+        // Six heads pushed over, kept by the remote under no branch.
+        let mut heads = Vec::new();
+        for n in 0..6 {
+            git(r, &["checkout", "-q", "-B", "fix", &base]);
+            heads.push(commit(r, "a.rs", &format!("push {n}\n")));
+        }
+        let head = heads.pop().unwrap();
+        git(r, &["checkout", "-q", "main"]);
+        git(r, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        // Each connection is counted by the program the remote is served with.
+        let count = local.path().join("connections");
+        let serve = local.path().join("serve.sh");
+        let script = format!(
+            "#!/bin/sh\necho x >> '{}'\nexec git-upload-pack \"$@\"\n",
+            count.display()
+        );
+        std::fs::write(&serve, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&serve, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        git(
+            local.path(),
+            &[
+                "config",
+                "remote.origin.uploadpack",
+                serve.to_str().unwrap(),
+            ],
+        );
+        let connections = || std::fs::read_to_string(&count).map_or(0, |c| c.lines().count());
+
+        let repo = Repo::discover(local.path()).unwrap();
+        let origin = Source::Remote("origin".into());
+        let mut one = pull(1, &base, &head);
+        let pushed = |before: &str, after: &str| TimelineItem {
+            at: "t".into(),
+            actor: None,
+            event: Event::ForcePushed {
+                before: Some(before.into()),
+                after: Some(after.into()),
+            },
+        };
+        let gone = "0123456789012345678901234567890123456789";
+        one.reviewed_oid = Some(heads[0].clone());
+        one.timeline = vec![
+            pushed(&heads[0], &heads[1]),
+            pushed(gone, &heads[2]),
+            pushed(&heads[3], &heads[4]),
+        ];
+        repo.fetch_pull(&origin, &one).unwrap();
+        let before = connections();
+        assert_eq!(repo.fetch_earlier(&origin, &one), [gone.to_owned()]);
+        assert!(heads.iter().all(|oid| repo.has_commit(oid)));
+        let made = connections() - before;
+        assert!((3..=8).contains(&made), "{made} connections");
+        // With nothing missing but what is gone, it is asked for once; with nothing, not at all.
+        let before = connections();
+        repo.fetch_earlier(&origin, &one);
+        assert_eq!(connections() - before, 1);
+        one.timeline.remove(1);
+        repo.fetch_earlier(&origin, &one);
+        assert_eq!(connections() - before, 1);
     }
 
     /// How many objects the repository at `dir` holds.
