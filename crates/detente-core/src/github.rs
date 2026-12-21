@@ -1018,6 +1018,14 @@ pub fn installations(host: &str, token: &str) -> Result<u64, String> {
     }
 }
 
+/// Whether the keychain can be used for `host`'s token: asked before signing in, so a locked
+/// one is found before the code is entered, not after.
+pub fn keychain_ready(host: &str) -> Result<(), String> {
+    stored_token(host).map(|_| ()).map_err(|e| {
+        format!("{e}: unlock the keychain (the desktop's login keyring) and run this again")
+    })
+}
+
 /// What the keychain keeps for `host`: a token, or a GitHub App's token and its refresh token.
 fn stored_token(host: &str) -> Result<Option<String>, String> {
     match keychain_entry(host)?.get_password() {

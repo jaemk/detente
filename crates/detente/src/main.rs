@@ -848,8 +848,8 @@ fn auth(action: Auth) -> ExitCode {
             );
             if !installed {
                 said.push_str(
-                    "\nnote that the GitHub App is not installed on any repository: install it \
-                     on the ones to review, else private ones cannot be read and none written",
+                    "\nnote that the GitHub App is not installed on any repository yet: install \
+                     it on the ones to review, else private ones cannot be read and none written",
                 );
             }
             said + &unused(&host)
@@ -1025,8 +1025,12 @@ fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String
             ));
         }
     };
+    // detente's own app, when no other is named: it can be installed from here.
+    let slug = (client_id == github_app::CLIENT_ID).then_some(github_app::SLUG);
+    github::keychain_ready(host)?;
     let code = github_app::start(host, &client_id)?;
     eprintln!("open {} and enter the code {}", code.uri, code.user_code);
+    open_browser(&code.uri);
     eprintln!("waiting for GitHub...");
     let until = Instant::now() + code.expires_in;
     let mut wait = code.interval;
@@ -1044,9 +1048,53 @@ fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String
     let login = github::viewer_login(host, &token.token).map_err(|why| match why {
         github::Unconfirmed::Refused(said) | github::Unconfirmed::Unasked(said) => said,
     })?;
-    github::store_token(host, &token.to_stored())?;
-    let installed = github::installations(host, &token.token).map_or(true, |n| n > 0);
-    Ok((login, installed))
+    github::store_token(host, &token.to_stored())
+        .map_err(|e| format!("signed in as {login}, but the token was not kept: {e}"))?;
+    let installed = |token: &str| github::installations(host, token).map_or(true, |n| n > 0);
+    if installed(&token.token) {
+        return Ok((login, true));
+    }
+    let Some(slug) = slug else {
+        return Ok((login, false));
+    };
+    // Without an installation, private repositories cannot be read and nothing written.
+    let install = github_app::install_url(host, slug);
+    eprintln!("signed in as {login}; now install the GitHub App on the repositories to review:");
+    eprintln!("{install}");
+    open_browser(&install);
+    eprintln!("waiting for it to be installed (ctrl-c to do it later)...");
+    let until = Instant::now() + Duration::from_secs(15 * 60);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_secs(5));
+        if installed(&token.token) {
+            return Ok((login, true));
+        }
+    }
+    Ok((login, false))
+}
+
+/// Opens `url` in the default browser, when one can be.
+fn open_browser(url: &str) {
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("cmd");
+        command.args(["/c", "start", ""]);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+    let opened = (command.arg(url).stdin(Stdio::null()))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    // Reaped when it ends, so it is no zombie meanwhile.
+    if let Ok(mut child) = opened {
+        std::thread::spawn(move || child.wait());
+    }
 }
 
 fn read_token() -> Result<String, String> {

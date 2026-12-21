@@ -8,6 +8,14 @@ use std::time::Duration;
 /// The client id of detente's GitHub App, for github.com.
 pub const CLIENT_ID: &str = "Iv23liaFMCZOWDHLgPUH";
 
+/// The name of detente's GitHub App in its URL, github.com/apps/detente-app.
+pub const SLUG: &str = "detente-app";
+
+/// Where the app `slug` is installed on repositories of `host`.
+pub fn install_url(host: &str, slug: &str) -> String {
+    site(host, &format!("/apps/{slug}/installations/new"))
+}
+
 /// A token is renewed this long before it expires.
 const EARLY_SECS: i64 = 120;
 

@@ -8,7 +8,7 @@ The simplest is to sign in through detente's GitHub App:
 detente auth login
 ```
 
-It prints a code to enter at github.com/login/device, then keeps the token in the keychain (as [a stored token](#storing-a-personal-access-token) is), where it renews itself: GitHub's tokens of the app last 8 hours, and a refresh token gets the next. The app reads and writes only the repositories it is installed on, so install it on the ones to review; `login` says when it is installed nowhere. On a [GitHub Enterprise host](#github-enterprise), `--client-id` names an app there that allows the device flow.
+It opens github.com/login/device in the browser with a code to enter there, then keeps the token in the keychain (as [a stored token](#storing-a-personal-access-token) is), where it renews itself: GitHub's tokens of the app last 8 hours, and a refresh token gets the next. The app reads and writes only the repositories it is installed on, so install it on the ones to review: when it is installed nowhere, `login` opens its install page and waits until it is. On a [GitHub Enterprise host](#github-enterprise), `--client-id` names an app there that allows the device flow.
 
 The `[github]` table of the [settings file](settings.md) picks where the token comes from:
 
