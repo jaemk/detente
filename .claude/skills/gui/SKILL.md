@@ -63,6 +63,7 @@ To add a scenario, add a `scenario_NAME` function to `scripts/acceptance.sh` and
 bash scripts/gui.sh start                       # build, start Xvfb if needed, start the app
 bash scripts/gui.sh cli open src/lib.rs:40-52   # any `detente` command, against this app
 bash scripts/gui.sh cli review 34               # a real pull request (uses your gh token)
+GUI_CWD=../other bash scripts/gui.sh cli review 7   # `cli` runs there, not in this repository
 bash scripts/gui.sh send '{"command":"get_layout"}'
 bash scripts/gui.sh click 900 600               # screen coordinates; gives keyboard focus
 bash scripts/gui.sh drag 133 248 180 317        # press at one position, release at another

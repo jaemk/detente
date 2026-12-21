@@ -598,6 +598,17 @@ impl Workspace {
     /// and one that fails ends it, as the next would likely fail too.
     fn read_ahead(&mut self, cx: &mut Context<Self>) {
         let dir = cx.default_global::<crate::diff::PullCopies>().0.clone();
+        if let (Some(dir), Some(list)) = (dir.clone(), self.pull_list.as_ref()) {
+            // The commits of pull requests closed long ago are no longer kept.
+            let repo = list.repo.clone();
+            cx.background_spawn(async move {
+                let pruned = saved::prune(&dir, &repo);
+                if pruned > 0 {
+                    log::info!("{pruned} pull requests' commits are no longer kept");
+                }
+            })
+            .detach();
+        }
         let wanted = crate::settings::settings(cx).github.read_ahead;
         let connect = cx.default_global::<GitHub>().clone();
         let (Some(dir), Some(list), true) = (dir, self.pull_list.as_mut(), wanted) else {

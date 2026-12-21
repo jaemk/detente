@@ -30,9 +30,10 @@ pub fn path() -> Option<PathBuf> {
     crate::recent::path().map(|p| p.with_file_name("pulls"))
 }
 
-/// The file in `dir` of pull request `number` of `repository`, named in lowercase as GitHub's
-/// names ignore case; `None` for a name GitHub does not give, which could name another file.
-fn file(dir: &Path, repository: &Repository, number: u64) -> Option<PathBuf> {
+/// The names `repository` is filed under, in lowercase as GitHub's names ignore case: its
+/// owner (`OWNER@HOST` for a host other than github.com) and its name; `None` for a name
+/// GitHub does not give, which could name another file.
+pub(crate) fn names(repository: &Repository) -> Option<(String, String)> {
     let plain = |name: &str| {
         !name.starts_with('.')
             && !name.is_empty()
@@ -45,11 +46,38 @@ fn file(dir: &Path, repository: &Repository, number: u64) -> Option<PathBuf> {
     if host != github::GITHUB {
         owner = format!("{owner}@{host}");
     }
-    named.then(|| {
-        dir.join(owner)
-            .join(repository.name.to_ascii_lowercase())
-            .join(format!("{number}.json"))
-    })
+    named.then(|| (owner, repository.name.to_ascii_lowercase()))
+}
+
+/// The file in `dir` of pull request `number` of `repository` ([`names`]).
+fn file(dir: &Path, repository: &Repository, number: u64) -> Option<PathBuf> {
+    let (owner, name) = names(repository)?;
+    Some(dir.join(owner).join(name).join(format!("{number}.json")))
+}
+
+/// How long the commits of a pull request that is closed stay named in its repository
+/// ([`prune`]).
+const CLOSED_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Whether the commits of pull request `number` of `repository` need no longer be kept: it
+/// has no copy in `dir` (it was read long ago, or never shown), or the copy is of one closed
+/// or merged and was written over 30 days before `now`.
+fn stale(dir: &Path, repository: &Repository, number: u64, now: SystemTime) -> bool {
+    let Some(copy) = load(dir, repository, number) else {
+        return true;
+    };
+    let written =
+        file(dir, repository, number).and_then(|path| path.metadata().ok()?.modified().ok());
+    let old = written.is_none_or(|at| now.duration_since(at).is_ok_and(|age| age > CLOSED_KEPT));
+    copy.pull.state != github::PullState::Open && old
+}
+
+/// Removes from `repo` the refs kept of the pull requests fetched into it
+/// ([`Repo::fetch_pull`]) that are [`stale`] by the copies in `dir`. Returns how many pull
+/// requests'.
+pub fn prune(dir: &Path, repo: &Repo) -> usize {
+    let now = SystemTime::now();
+    repo.prune_pulls(|repository, number| stale(dir, repository, number, now))
 }
 
 /// The copy in `dir` of pull request `number` of `repository`; `None` when there is none, or
@@ -251,6 +279,24 @@ mod tests {
             [left("b", 1), left("a", 2), left("b", 3), left("a", 4)],
             [false, false, true, true]
         );
+    }
+
+    #[test]
+    fn commits_are_kept_while_a_pull_request_is_open_or_lately_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository("o", "n");
+        let now = SystemTime::now();
+        let later = now + CLOSED_KEPT + std::time::Duration::from_secs(60);
+        assert!(stale(dir.path(), &repo, 1, now), "no copy");
+        let mut open = copy(repo.clone(), 1);
+        open.pull.state = github::PullState::Open;
+        save(dir.path(), &open).unwrap();
+        assert!(!stale(dir.path(), &repo, 1, now) && !stale(dir.path(), &repo, 1, later));
+        let mut merged = copy(repo.clone(), 2);
+        merged.pull.state = github::PullState::Merged;
+        save(dir.path(), &merged).unwrap();
+        assert!(!stale(dir.path(), &repo, 2, now), "read lately");
+        assert!(stale(dir.path(), &repo, 2, later));
     }
 
     #[test]

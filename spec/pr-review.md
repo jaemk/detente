@@ -9,7 +9,17 @@ and recently viewed. `detente review 1234` opens one from the CLI.
 
 Built: `detente review` (CLI-4), the command `open_pr`, and the MCP tool `open_pr`. The client
 (the CLI or the MCP server) reads the pull request and fetches its base and head commits
-(`detente_core::github::load`), so the app only reads git. The window shows it as a diff view
+(`detente_core::github::load`), so the app only reads git. A pull request of a repository
+named in full (`OWNER/NAME#N`, a URL) belongs in the first work tree with a remote of that
+repository: the one the command ran in, then the folders opened lately. With none, it is
+fetched by URL into the first of them that shares history with it (a fork, or a fork's
+upstream: one of the pull request's commits, or a commit a branch or tag there is at, is
+here); when none does, nothing is fetched and the error names the pull request's page, so a
+repository is never downloaded into an unrelated one. The base and head fetched are kept under
+`refs/detente/pull/OWNER/NAME/N/{base,head}` (in no branch list, never pushed), so a later
+fetch brings only what is new and `git gc` keeps them; when the lists are read, those of pull
+requests with no kept copy (ARCH-5), or closed with a copy over 30 days old, are removed
+(`detente_core::saved::prune`). The window shows it as a diff view
 (WORKSP-8) from the merge base to the head, under a header with its state, number, title,
 author, branches, and file and line counts; its description is the first card of the
 conversation (REVIEW-2), which opens with the pull request when it has one, so the diff starts

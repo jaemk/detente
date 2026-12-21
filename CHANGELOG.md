@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `detente review OWNER/NAME#N` run in another repository's work tree downloaded all of
+  OWNER/NAME into that repository, again on every open. A pull request now opens from the
+  work tree, or a folder opened lately, that has its repository (or shares history with it,
+  as a fork does); when none does, nothing is fetched and the error says so.
+- The commits fetched for a pull request are kept under `refs/detente/pull/`, so a later open
+  fetches only what is new, and `git gc` does not remove a pull request under review.
+
 ## [0.12.1] - 2026-12-20
 
 ### Added
