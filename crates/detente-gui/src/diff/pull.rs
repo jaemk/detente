@@ -40,6 +40,8 @@ pub struct PullViewState {
     pub opening: Option<Opening>,
     /// Whether the pull request is being read, for the first time or again.
     pub refreshing: bool,
+    /// The pull request's earlier heads, fetched after its diff shows.
+    pub earlier: Earlier,
     /// Counts each write to GitHub's start and end, and is held by each write in flight: a
     /// refresh that read the pull request while one ran may be missing it.
     pub(super) writes: Rc<std::cell::Cell<u64>>,
@@ -119,6 +121,35 @@ pub struct PullViewState {
     pub unpushed: Option<usize>,
 }
 
+/// The commits a pull request's head was at before (the one the viewer reviewed, and the ends
+/// of force-pushes): fetched in the background once its diff shows, as only "Since my review"
+/// and the force-pushes' ranges need them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Earlier {
+    /// Not asked for by this view: the client that opened it fetched what it could.
+    #[default]
+    Unasked,
+    /// Being fetched, for this head.
+    Fetching(String),
+    /// Fetched for this head, but for those GitHub no longer serves.
+    Here { head: String, missing: Vec<String> },
+}
+
+impl Earlier {
+    /// Why a diff from or to `oids` cannot be shown now, if it cannot.
+    pub fn unready(&self, oids: &[&str]) -> Option<&'static str> {
+        match self {
+            Earlier::Fetching(_) => Some("fetching earlier commits..."),
+            Earlier::Here { missing, .. }
+                if oids.iter().any(|oid| missing.iter().any(|m| m == oid)) =>
+            {
+                Some("that commit is no longer on GitHub")
+            }
+            _ => None,
+        }
+    }
+}
+
 impl PullViewState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<DiffView>) -> Self {
         PullViewState {
@@ -133,6 +164,7 @@ impl PullViewState {
             thread_rows: Vec::new(),
             opening: None,
             refreshing: false,
+            earlier: Earlier::default(),
             writes: Rc::default(),
             updated_seen: None,
             held: false,
@@ -470,6 +502,42 @@ impl DiffView {
         Ok(())
     }
 
+    /// Fetches `pull`'s earlier heads off the UI thread, once for each head, after its base
+    /// and head were ([`Repo::fetch_earlier`]).
+    fn fetch_earlier(&mut self, pull: &PullRequest, cx: &mut Context<Self>) {
+        let head = pull.head_oid.clone();
+        let asked = match &self.pr.earlier {
+            Earlier::Fetching(head) | Earlier::Here { head, .. } => Some(head),
+            Earlier::Unasked => None,
+        };
+        if asked == Some(&head) || (pull.reviewed_oid.is_none() && !pull.force_pushed()) {
+            return;
+        }
+        self.pr.earlier = Earlier::Fetching(head.clone());
+        let (repo, pull) = (self.repo.clone(), pull.clone());
+        let fetched = cx.background_spawn(async move {
+            let started = std::time::Instant::now();
+            let source = github::source_for(&repo, &pull.repository);
+            let missing = repo.fetch_earlier(&source, &pull);
+            log::info!(
+                "#{}: earlier commits in {:?}",
+                pull.number,
+                started.elapsed()
+            );
+            missing
+        });
+        cx.spawn(async move |this, cx| {
+            let missing = fetched.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.pr.earlier == Earlier::Fetching(head.clone()) {
+                    this.pr.earlier = Earlier::Here { head, missing };
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Takes what [`DiffView::refresh_pull`] read, begun when the view had counted `writes`
     /// writes and had `seen` the pull request change last.
     fn refreshed(
@@ -499,6 +567,7 @@ impl DiffView {
         if self.in_front.get() {
             super::opening::record_viewed(&pull, cx);
         }
+        self.fetch_earlier(&pull, cx);
         // A write ran meanwhile: what was read may be from before it, and would undo what the
         // view shows of it.
         let wrote = self.pr.writes.get() != writes;
@@ -1322,45 +1391,50 @@ impl DiffView {
             });
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
-        let range = if self.pr.full_range.is_some() {
-            Some(
-                h_flex()
-                    .flex_none()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_color(theme.warning)
-                            .child(format!("showing {}", self.revs())),
-                    )
-                    .child(
-                        Button::new("all-changes")
-                            .ghost()
-                            .xsmall()
-                            .label("All changes")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let result = this.limit(None, window, cx);
-                                this.report(result, cx);
-                            })),
-                    ),
-            )
-        } else {
-            pull.reviewed_oid
-                .as_ref()
-                .filter(|oid| **oid != pull.head_oid)
-                .map(|_| {
-                    h_flex().child(
-                        Button::new("since-review")
-                            .ghost()
-                            .xsmall()
-                            .label("Since my review")
-                            .tooltip("Changes from the commit you last reviewed to the head")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let result = this.since_review(window, cx);
-                                this.report(result, cx);
-                            })),
-                    )
-                })
-        };
+        let range =
+            if self.pr.full_range.is_some() {
+                Some(
+                    h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_color(theme.warning)
+                                .child(format!("showing {}", self.revs())),
+                        )
+                        .child(
+                            Button::new("all-changes")
+                                .ghost()
+                                .xsmall()
+                                .label("All changes")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let result = this.limit(None, window, cx);
+                                    this.report(result, cx);
+                                })),
+                        ),
+                )
+            } else {
+                pull.reviewed_oid
+                    .as_ref()
+                    .filter(|oid| **oid != pull.head_oid)
+                    .map(|reviewed| {
+                        let unready = self.pr.earlier.unready(&[reviewed.as_str()]);
+                        h_flex().child(
+                            Button::new("since-review")
+                                .ghost()
+                                .xsmall()
+                                .label("Since my review")
+                                .disabled(unready.is_some())
+                                .tooltip(unready.unwrap_or(
+                                    "Changes from the commit you last reviewed to the head",
+                                ))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let result = this.since_review(window, cx);
+                                    this.report(result, cx);
+                                })),
+                        )
+                    })
+            };
         // A line of the header that its button dismisses.
         let message = |id: &'static str, text: String, color: gpui::Hsla, clear: fn(&mut Self)| {
             h_flex()
@@ -1868,5 +1942,29 @@ impl DiffView {
                     .child(crate::chrome::send_hint(cx)),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Earlier;
+
+    #[test]
+    fn earlier_commits_are_waited_for_and_missing_ones_said() {
+        let (reviewed, other) = ("r1", "r2");
+        assert_eq!(Earlier::Unasked.unready(&[reviewed]), None);
+        assert_eq!(
+            Earlier::Fetching("h".into()).unready(&[reviewed]),
+            Some("fetching earlier commits...")
+        );
+        let here = Earlier::Here {
+            head: "h".into(),
+            missing: vec![reviewed.into()],
+        };
+        assert_eq!(
+            here.unready(&[other, reviewed]),
+            Some("that commit is no longer on GitHub")
+        );
+        assert_eq!(here.unready(&[other]), None);
     }
 }
