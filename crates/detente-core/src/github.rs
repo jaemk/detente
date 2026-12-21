@@ -314,6 +314,54 @@ pub struct Permalink {
     pub unpushed: Option<String>,
 }
 
+/// Where a pull request's commits are fetched from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// A remote of the repository, by name: git's own credentials and negotiation apply.
+    Remote(String),
+    /// A URL no remote names (a fork's upstream, or a fork): fetched from only into a
+    /// repository that shares history with it.
+    Url(String),
+}
+
+impl Source {
+    fn as_str(&self) -> &str {
+        match self {
+            Source::Remote(name) => name,
+            Source::Url(url) => url,
+        }
+    }
+}
+
+/// What is said of a pull request whose repository is in none of the folders tried.
+fn elsewhere(pull: &PullRequest) -> String {
+    format!(
+        "{} is not in a folder opened here, and shares no history with this one: open a \
+         folder of it first, or see {}",
+        pull.repository, pull.url
+    )
+}
+
+/// The refs kept of the pull requests fetched ([`Repo::fetch_pull`]).
+const PULL_REFS: &str = "refs/detente/pull/";
+
+/// The refs `REFS/head` and `REFS/base` kept of pull request `number` of `repository`; `None`
+/// for a name GitHub does not give.
+fn pull_refs(repository: &Repository, number: u64) -> Option<String> {
+    let (owner, name) = crate::saved::names(repository)?;
+    Some(format!("{PULL_REFS}{owner}/{name}/{number}"))
+}
+
+/// The pull request the ref `name` is kept of ([`pull_refs`]).
+fn kept_pull(name: &str) -> Option<(Repository, u64)> {
+    let mut parts = name.strip_prefix(PULL_REFS)?.split('/');
+    let (owner, name, number) = (parts.next()?, parts.next()?, parts.next()?);
+    let (owner, host) = owner.split_once('@').unwrap_or((owner, GITHUB));
+    let mut repository = Repository::new(owner, name);
+    repository.host = host.to_owned();
+    Some((repository, number.parse().ok()?))
+}
+
 impl Repo {
     /// The link to `path`'s `lines` (from 1, inclusive) at the commit `rev` names, or `HEAD`'s
     /// for the work tree, on the repository [`Repo::github`] finds.
@@ -343,9 +391,9 @@ impl Repo {
         })
     }
 
-    /// The work tree's repository on GitHub and the remote naming it: `upstream` first (where
-    /// a fork's pull requests live), then `origin`, then the other remotes in order.
-    pub fn github(&self) -> Result<(String, Repository), String> {
+    /// The remotes that name a repository on GitHub, with it: `upstream` first (where a
+    /// fork's pull requests live), then `origin`, then the others in order.
+    fn github_remotes(&self) -> Result<Vec<(String, Repository)>, String> {
         let out = self.git(&["remote"]).map_err(|e| e.to_string())?;
         let mut remotes: Vec<String> = String::from_utf8_lossy(&out)
             .lines()
@@ -357,13 +405,18 @@ impl Repo {
             _ => 2,
         };
         remotes.sort_by_key(rank);
-        for remote in remotes {
-            let Ok(url) = self.git(&["remote", "get-url", "--", &remote]) else {
-                continue;
-            };
-            if let Some(repository) = named_repository(&String::from_utf8_lossy(&url)) {
-                return Ok((remote, repository));
-            }
+        let named = remotes.into_iter().filter_map(|remote| {
+            let url = self.git(&["remote", "get-url", "--", &remote]).ok()?;
+            Some((remote, named_repository(&String::from_utf8_lossy(&url))?))
+        });
+        Ok(named.collect())
+    }
+
+    /// The work tree's repository on GitHub and the remote naming it, the first of
+    /// `upstream`, `origin`, and the other remotes in order.
+    pub fn github(&self) -> Result<(String, Repository), String> {
+        if let Some(first) = self.github_remotes()?.into_iter().next() {
+            return Ok(first);
         }
         let on = match listed_hosts().is_empty() {
             true => GITHUB,
@@ -372,11 +425,75 @@ impl Repo {
         Err(format!("{} has no {on} remote", self.root().display()))
     }
 
-    /// Fetches `pull`'s base and head commits from `source` (a remote name or URL) when they
-    /// are not here: by commit, else by `refs/pull/N/head` and the base branch. Returns the
-    /// merge base the pull request's diff starts from.
-    pub fn fetch_pull(&self, source: &str, pull: &PullRequest) -> Result<String, String> {
+    /// The remote that names `repository`, when one does.
+    pub fn remote_naming(&self, repository: &Repository) -> Option<String> {
+        let remotes = self.github_remotes().ok()?;
+        (remotes.into_iter()).find_map(|(remote, named)| named.same(repository).then_some(remote))
+    }
+
+    /// Fetches `pull`'s base and head commits from `source` when they are not here: by
+    /// commit, else by `refs/pull/N/head` and the base branch. Returns the merge base the pull
+    /// request's diff starts from.
+    pub fn fetch_pull(&self, source: &Source, pull: &PullRequest) -> Result<String, String> {
         self.fetch_commits(source, pull, &[])
+    }
+
+    /// What the repository at `url` offers: the commits its branches and tags are at, one a
+    /// line; `None` when it cannot be asked.
+    fn advertised(&self, url: &str) -> Option<Vec<u8>> {
+        let mut args = self.ssh_options();
+        args.extend(["ls-remote", "--heads", "--tags", "--", url]);
+        let out = self.git(&args).ok()?;
+        let tips = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .fold(String::new(), |tips, oid| tips + oid + "\n");
+        Some(tips.into_bytes())
+    }
+
+    /// Whether this repository shares history with the one at `url`, which `pull` is of: one
+    /// of the pull request's commits is here, or a commit a branch or tag there is at
+    /// (`tips`, read from `url` once and kept). Fetching from a repository that shares none
+    /// would download all of it, into a repository it has nothing to do with.
+    fn shares_history(&self, url: &str, pull: &PullRequest, tips: &mut Option<Vec<u8>>) -> bool {
+        if self.has_commit(&pull.base_oid) || self.has_commit(&pull.head_oid) {
+            return true;
+        }
+        let tips = tips.get_or_insert_with(|| self.advertised(url).unwrap_or_default());
+        if tips.is_empty() {
+            return false;
+        }
+        (self.git_with(&["cat-file", "--batch-check"], &[], tips)).is_ok_and(|out| {
+            (String::from_utf8_lossy(&out).lines()).any(|line| !line.ends_with(" missing"))
+        })
+    }
+
+    /// Names `pull`'s base and head under `refs/detente/pull/`, so the next fetch offers them
+    /// as commits it has, and `git gc` keeps a pull request under review. Best effort.
+    fn keep_pull(&self, pull: &PullRequest) {
+        let Some(refs) = pull_refs(&pull.repository, pull.number) else {
+            return;
+        };
+        for (name, oid) in [("base", &pull.base_oid), ("head", &pull.head_oid)] {
+            let _ = self.git(&["update-ref", "--", &format!("{refs}/{name}"), oid]);
+        }
+    }
+
+    /// Removes the refs [`Self::fetch_pull`] keeps of the pull requests `stale` says are no
+    /// longer of use, leaving their commits to `git gc`. Returns how many pull requests'.
+    pub fn prune_pulls(&self, stale: impl Fn(&Repository, u64) -> bool) -> usize {
+        let listed = self.git(&["for-each-ref", "--format=%(refname)", PULL_REFS]);
+        let listed = String::from_utf8_lossy(&listed.unwrap_or_default()).into_owned();
+        let mut pruned = std::collections::BTreeSet::new();
+        for name in listed.lines() {
+            let Some((repository, number)) = kept_pull(name) else {
+                continue;
+            };
+            if stale(&repository, number) && self.git(&["update-ref", "-d", "--", name]).is_ok() {
+                pruned.insert((repository.to_string(), number));
+            }
+        }
+        pruned.len()
     }
 
     /// The options for a git command that connects to a remote. ssh asks for a passphrase or a
@@ -396,10 +513,16 @@ impl Repo {
     /// Fetches as [`Self::fetch_pull`] does, with `options` given to each `git fetch`.
     fn fetch_commits(
         &self,
-        source: &str,
+        source: &Source,
         pull: &PullRequest,
         options: &[&str],
     ) -> Result<String, String> {
+        if let Source::Url(url) = source
+            && !self.shares_history(url, pull, &mut None)
+        {
+            return Err(elsewhere(pull));
+        }
+        let source = source.as_str();
         // Each fetch is a connection to the remote, so commits are fetched together when they
         // can be, and one by one when that fails (one of them is not served).
         let batch = self.ssh_options();
@@ -429,6 +552,7 @@ impl Repo {
         if let Some((oid, _)) = wanted.iter().find(|(oid, _)| !self.has_commit(oid)) {
             return Err(format!("could not fetch {oid} from {source}"));
         }
+        self.keep_pull(pull);
         // Earlier heads, for diffs since a review and across force-pushes (REVIEW-7): fetched
         // when they can be, as a force-push may have left them unreachable.
         let pushed = pull.timeline.iter().flat_map(|item| match &item.event {
@@ -795,8 +919,8 @@ pub struct Loaded {
 }
 
 /// Reads pull request `arg` (as [`parse_pull`] takes) with `client` and fetches its commits
-/// into the work tree at `dir`. A pull request of another repository than the work tree's
-/// GitHub remote is fetched by URL.
+/// into the work tree at `dir`, or into a folder opened lately when the pull request is of
+/// another repository than that work tree's ([`read_pull`]).
 pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loaded, String> {
     read_pull(dir, arg, client)?.fetch()
 }
@@ -806,8 +930,11 @@ pub fn load(dir: &std::path::Path, arg: &str, client: &mut Client) -> Result<Loa
 pub struct Unfetched {
     pub repo: Repo,
     pub pull: PullRequest,
-    /// The remote its commits are fetched from.
-    source: String,
+    /// Where its commits are fetched from.
+    source: Source,
+    /// The other work trees its commits may belong in, when `repo` has no remote of its
+    /// repository: the first that shares history with it is fetched into.
+    others: Vec<Repo>,
 }
 
 impl Unfetched {
@@ -823,29 +950,80 @@ impl Unfetched {
     }
 
     fn fetch_with(self, options: &[&str]) -> Result<Loaded, String> {
-        let base = (self.repo).fetch_commits(&self.source, &self.pull, options)?;
+        let repo = self.home()?;
+        let base = repo.fetch_commits(&self.source, &self.pull, options)?;
         Ok(Loaded {
-            repo: self.repo,
+            repo,
             pull: self.pull,
             base,
         })
     }
 }
 
-/// Reads pull request `arg` (as [`parse_pull`] takes) with `client`, fetching nothing.
+impl Unfetched {
+    /// The work tree the pull request's commits belong in: the one it was read for when a
+    /// remote of it names the pull request's repository, else the first of it and the others
+    /// that shares history with that repository. With none, nothing is fetched: a repository
+    /// is never downloaded into one it has nothing to do with.
+    fn home(&self) -> Result<Repo, String> {
+        let Source::Url(url) = &self.source else {
+            return Ok(self.repo.clone());
+        };
+        let mut tips = None;
+        (std::iter::once(&self.repo).chain(&self.others))
+            .find(|repo| repo.shares_history(url, &self.pull, &mut tips))
+            .cloned()
+            .ok_or_else(|| elsewhere(&self.pull))
+    }
+}
+
+/// Reads pull request `arg` (as [`parse_pull`] takes) with `client`, fetching nothing. One
+/// of a repository named in `arg` belongs in the work tree at `dir` or in a folder opened
+/// lately ([`crate::recent::load_folders`]), whichever has that repository.
 pub fn read_pull(
     dir: &std::path::Path,
     arg: &str,
     client: &mut Client,
 ) -> Result<Unfetched, String> {
-    let (repo, source, repository, number) = named_pull(dir, arg)?;
-    let pull = client.pull_request(&repository, number)?;
-    Ok(Unfetched { repo, pull, source })
+    let lately = (crate::recent::folders_path())
+        .map(|path| crate::recent::load_folders(&path))
+        .unwrap_or_default();
+    read_pull_among(dir, &lately, arg, client)
 }
 
-/// The host pull request `arg` of the work tree at `dir` is on, for the client to read it with.
+/// Reads as [`read_pull`] does, with `others` the folders tried after `dir`.
+pub fn read_pull_among(
+    dir: &std::path::Path,
+    others: &[std::path::PathBuf],
+    arg: &str,
+    client: &mut Client,
+) -> Result<Unfetched, String> {
+    let named = named_pull(dir, others, arg)?;
+    let pull = client.pull_request(&named.repository, named.number)?;
+    Ok(Unfetched {
+        repo: named.repo,
+        pull,
+        source: named.source,
+        others: named.others,
+    })
+}
+
+/// The host pull request `arg` is on, for the client to read it with: the one `arg` names,
+/// else that of the repository of the work tree at `dir`.
 pub fn pull_host(dir: &std::path::Path, arg: &str) -> Result<String, String> {
-    named_pull(dir, arg).map(|(_, _, repository, _)| repository.host)
+    match parse_pull(arg).and_then(|named| named.repository) {
+        Some(repository) => Ok(repository.host),
+        None => named_pull(dir, &[], arg).map(|named| named.repository.host),
+    }
+}
+
+/// A pull request named by the user, and where it belongs ([`named_pull`]).
+struct Named {
+    repo: Repo,
+    source: Source,
+    others: Vec<Repo>,
+    repository: Repository,
+    number: u64,
 }
 
 /// The host of the repository of the work tree at `dir` ([`Repo::github`]).
@@ -854,21 +1032,58 @@ pub fn repo_host(dir: &std::path::Path) -> Result<String, String> {
     repo.github().map(|(_, repository)| repository.host)
 }
 
-/// The work tree at `dir`, and of pull request `arg`: the remote its commits are fetched from,
-/// its repository, and its number.
-fn named_pull(dir: &std::path::Path, arg: &str) -> Result<(Repo, String, Repository, u64), String> {
+/// Pull request `arg`, with the work tree its commits belong in and where they are fetched
+/// from. One with no repository named is the work tree at `dir`'s. One of a named repository
+/// belongs in the first of `dir` and `others` with a remote of that repository; with none,
+/// it is fetched by URL into the first that shares history with it (a fork, or a fork's
+/// upstream), which is found once the pull request is read.
+fn named_pull(
+    dir: &std::path::Path,
+    others: &[std::path::PathBuf],
+    arg: &str,
+) -> Result<Named, String> {
     let named = parse_pull(arg).ok_or(format!(
         "{arg}: not a pull request (N, #N, OWNER/NAME#N, or a URL)"
     ))?;
-    let repo = Repo::discover(dir).map_err(|e| e.to_string())?;
-    let remote = repo.github();
-    let (source, repository) = match (named.repository, remote) {
-        (Some(named), Ok((remote, own))) if named.same(&own) => (remote, own),
-        (Some(named), _) => (format!("{}.git", named.url()), named),
-        (None, Ok((remote, own))) => (remote, own),
-        (None, Err(error)) => return Err(error),
+    let here = Repo::discover(dir).map_err(|e| e.to_string());
+    let Some(repository) = named.repository else {
+        let repo = here?;
+        let (remote, repository) = repo.github()?;
+        return Ok(Named {
+            repo,
+            source: Source::Remote(remote),
+            others: Vec::new(),
+            repository,
+            number: named.number,
+        });
     };
-    Ok((repo, source, repository, named.number))
+    let mut repos: Vec<Repo> = here.iter().cloned().collect();
+    for other in others {
+        if let Ok(repo) = Repo::discover(other)
+            && !repos.iter().any(|known| known.root() == repo.root())
+        {
+            repos.push(repo);
+        }
+    }
+    let home = (repos.iter()).find_map(|repo| Some((repo, repo.remote_naming(&repository)?)));
+    let (repo, source, others) = match home {
+        Some((repo, remote)) => (repo.clone(), Source::Remote(remote), Vec::new()),
+        None => {
+            let mut repos = repos.into_iter();
+            let Some(first) = repos.next() else {
+                return Err(here.err().unwrap_or_default());
+            };
+            let url = format!("{}.git", repository.url());
+            (first, Source::Url(url), repos.collect())
+        }
+    };
+    Ok(Named {
+        repo,
+        source,
+        others,
+        repository,
+        number: named.number,
+    })
 }
 
 /// The user's token for github.com: [`token_for`] it.
@@ -5496,7 +5711,8 @@ mod tests {
         let ahead = Unfetched {
             repo: repo.clone(),
             pull: pull(9, &base, &fork),
-            source: "origin".into(),
+            source: Source::Remote("origin".into()),
+            others: Vec::new(),
         };
         assert_eq!(ahead.fetch_ahead().unwrap().base, fork);
         assert!(repo.has_commit(&base));
@@ -5511,7 +5727,8 @@ mod tests {
                 after: Some(head.clone()),
             },
         }];
-        assert_eq!(repo.fetch_pull("origin", &seven), Ok(fork));
+        let origin = Source::Remote("origin".into());
+        assert_eq!(repo.fetch_pull(&origin, &seven), Ok(fork));
         assert!(repo.has_commit(&base) && repo.has_commit(&head));
         assert!(
             repo.has_commit(&reviewed),
@@ -5519,8 +5736,191 @@ mod tests {
         );
         let missing = "0123456789012345678901234567890123456789";
         assert_eq!(
-            repo.fetch_pull("origin", &pull(8, &base, missing)),
+            repo.fetch_pull(&origin, &pull(8, &base, missing)),
             Err(format!("could not fetch {missing} from origin"))
+        );
+        // What was fetched is named, so the next fetch starts from it and gc keeps it.
+        let kept = |name: &str| git(local.path(), &["rev-parse", name]);
+        assert_eq!(kept("refs/detente/pull/o/n/7/head"), head);
+        assert_eq!(kept("refs/detente/pull/o/n/7/base"), base);
+        assert_eq!(kept("refs/detente/pull/o/n/9/base"), base);
+        let branches = git(local.path(), &["branch", "-a", "--format=%(refname)"]);
+        assert!(!branches.contains("detente"), "{branches}");
+        // Only the pull requests said to be stale lose theirs.
+        assert_eq!(
+            repo.prune_pulls(|repository, number| {
+                assert_eq!(repository, &Repository::new("o", "n"));
+                number == 9
+            }),
+            1
+        );
+        let left = git(
+            local.path(),
+            &["for-each-ref", "--format=%(refname)", PULL_REFS],
+        );
+        assert_eq!(
+            left,
+            "refs/detente/pull/o/n/7/base\nrefs/detente/pull/o/n/7/head"
+        );
+    }
+
+    /// How many objects the repository at `dir` holds.
+    fn objects(dir: &std::path::Path) -> usize {
+        let counted = git(dir, &["count-objects", "-v"]);
+        let field = |name: &str| {
+            let line = counted.lines().find_map(|line| line.strip_prefix(name));
+            line.unwrap().trim().parse::<usize>().unwrap()
+        };
+        field("count:") + field("in-pack:")
+    }
+
+    #[test]
+    fn a_repository_that_shares_no_history_is_not_fetched() {
+        let (theirs, ours, fork) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let t = theirs.path();
+        git(t, &["init", "-q", "-b", "main"]);
+        commit(t, "a.rs", "one\n");
+        git(t, &["tag", "v1"]);
+        // A fork made at the first commit, which has not followed since.
+        git(fork.path(), &["clone", "-q", t.to_str().unwrap(), "."]);
+        let base = commit(t, "a.rs", "two\n");
+        git(t, &["checkout", "-q", "-b", "fix"]);
+        let head = commit(t, "a.rs", "three\n");
+        git(t, &["checkout", "-q", "main"]);
+        git(t, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        git(ours.path(), &["init", "-q", "-b", "main"]);
+        commit(ours.path(), "b.rs", "ours\n");
+
+        let url = Source::Url(t.to_str().unwrap().to_owned());
+        let mut one = pull(1, &base, &head);
+        one.url = "https://github.com/o/n/pull/1".into();
+        let unrelated = Repo::discover(ours.path()).unwrap();
+        let before = objects(ours.path());
+        let refused = unrelated.fetch_pull(&url, &one).unwrap_err();
+        assert_eq!(
+            refused,
+            "o/n is not in a folder opened here, and shares no history with this one: open a \
+             folder of it first, or see https://github.com/o/n/pull/1"
+        );
+        assert_eq!(objects(ours.path()), before, "nothing was downloaded");
+        let refs = git(ours.path(), &["for-each-ref", PULL_REFS]);
+        assert_eq!(refs, "");
+
+        // The fork has neither commit, but the tag both have: only what is new comes.
+        let forked = Repo::discover(fork.path()).unwrap();
+        let before = objects(fork.path());
+        assert_eq!(forked.fetch_pull(&url, &one), Ok(base.clone()));
+        assert_eq!(
+            objects(fork.path()),
+            before + 6,
+            "two commits, trees, and files"
+        );
+
+        // Read from the unrelated work tree, it goes to the folder that has its history.
+        let read = Unfetched {
+            repo: unrelated.clone(),
+            pull: one.clone(),
+            source: url.clone(),
+            others: vec![forked.clone()],
+        };
+        assert_eq!(read.fetch().unwrap().repo.root(), forked.root());
+        let nowhere = Unfetched {
+            repo: unrelated,
+            pull: one,
+            source: url,
+            others: Vec::new(),
+        };
+        assert_eq!(nowhere.fetch().unwrap_err(), refused);
+    }
+
+    #[test]
+    fn a_later_fetch_brings_only_what_is_new() {
+        let (remote, local) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let r = remote.path();
+        git(r, &["init", "-q", "-b", "main"]);
+        let base = commit(r, "a.rs", "one\n");
+        git(local.path(), &["clone", "-q", r.to_str().unwrap(), "."]);
+        git(r, &["checkout", "-q", "-b", "fix"]);
+        let head = commit(r, "a.rs", "two\n");
+        git(r, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let repo = Repo::discover(local.path()).unwrap();
+        let origin = Source::Remote("origin".into());
+        repo.fetch_pull(&origin, &pull(2, &base, &head)).unwrap();
+        // Nothing but the kept ref names the head here.
+        git(local.path(), &["gc", "-q", "--prune=now"]);
+        assert!(
+            repo.has_commit(&head),
+            "gc keeps a pull request under review"
+        );
+        let before = objects(local.path());
+        let next = commit(r, "a.rs", "three\n");
+        repo.fetch_pull(&origin, &pull(2, &base, &next)).unwrap();
+        assert_eq!(
+            objects(local.path()),
+            before + 3,
+            "one commit, tree, and file"
+        );
+        assert_eq!(
+            git(local.path(), &["rev-parse", "refs/detente/pull/o/n/2/head"]),
+            next
+        );
+    }
+
+    #[test]
+    fn a_named_pull_request_belongs_where_a_remote_names_its_repository() {
+        let (here, there, none) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        for (dir, url) in [
+            (&here, "https://github.com/o/n.git"),
+            (&there, "git@github.com:X/Y"),
+        ] {
+            git(dir.path(), &["init", "-q", "-b", "main"]);
+            git(
+                dir.path(),
+                &["remote", "add", "fork", "https://github.com/me/fork"],
+            );
+            git(dir.path(), &["remote", "add", "origin", url]);
+        }
+        let others = [none.path().to_path_buf(), there.path().to_path_buf()];
+        let root = |dir: &tempfile::TempDir| Repo::discover(dir.path()).unwrap().root().to_owned();
+        let named = named_pull(here.path(), &others, "x/y#4").unwrap();
+        assert_eq!(named.repo.root(), root(&there));
+        assert_eq!(named.source, Source::Remote("origin".into()));
+        // A remote that is not the first names it too.
+        let named = named_pull(here.path(), &others, "me/fork#1").unwrap();
+        assert_eq!(named.repo.root(), root(&here));
+        assert_eq!(named.source, Source::Remote("fork".into()));
+        // No folder has it: by URL, into whichever shares its history.
+        let named = named_pull(here.path(), &others, "a/b#2").unwrap();
+        assert_eq!(
+            named.source,
+            Source::Url("https://github.com/a/b.git".into())
+        );
+        assert_eq!(named.repo.root(), root(&here));
+        let tried: Vec<_> = named
+            .others
+            .iter()
+            .map(|repo| repo.root().to_owned())
+            .collect();
+        assert_eq!(tried, [root(&there)]);
+        // Outside a repository, one named is found in the other folders.
+        let named = named_pull(none.path(), &others, "x/y#4").unwrap();
+        assert_eq!(named.repo.root(), root(&there));
+        assert!(named_pull(none.path(), &[], "x/y#4").is_err());
+        assert!(
+            named_pull(none.path(), &others, "#4").is_err(),
+            "the work tree's own"
+        );
+        assert_eq!(
+            pull_host(none.path(), "ghe.example.com/x/y#4").unwrap(),
+            "ghe.example.com"
         );
     }
 
@@ -5561,7 +5961,9 @@ mod tests {
             (3, base.as_str())
         );
         assert_eq!(loaded.pull.state, PullState::Merged);
-        let other = load(d, "x/y#4", &mut client).unwrap();
+        // Its commits are here, so another repository's is shown from this work tree.
+        let read = read_pull_among(d, &[], "x/y#4", &mut client).unwrap();
+        let other = read.fetch().unwrap();
         assert_eq!(other.pull.repository.to_string(), "x/y");
         let sent = sent.lock().unwrap();
         assert_eq!(

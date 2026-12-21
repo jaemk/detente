@@ -26,6 +26,8 @@
 #   GUI_SCREEN   screen of an Xvfb this starts (default 1600x1000x24; windows are 1400x860)
 #   GUI_OFFLINE  when 1, the app gets no GitHub token, so nothing reaches GitHub
 #   GUI_PROFILE  the cargo profile to build and run: debug (default) or release, for timing
+#   GUI_CWD      the directory `cli` runs in (default the repository root): a pull request is
+#                fetched into the work tree `review` runs in, so name that repository's clone
 #
 set -euo pipefail
 
@@ -125,7 +127,7 @@ case "$cmd" in
     shift
     "$bin" send "$@" "$json"
     ;;
-  cli) "$bin" "$@" ;;
+  cli) (cd "${GUI_CWD:-$root}" && "$bin" "$@") ;;
   shot) shot "$@" ;;
   # Not `xdotool key`, which adds Alt to function keys under Xvfb (see scripts/xkey.py).
   key) python3 "$root/scripts/xkey.py" "$@" ;;
