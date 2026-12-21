@@ -27,6 +27,9 @@
 [diff]
 # side_by_side = false  # true: diffs open with the old and new versions side by side
 
+[web]                  # the site that shows a pull request on a phone ("Copy Phone Link")
+# url = "https://detente.kominick.com"  # "": none
+
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"

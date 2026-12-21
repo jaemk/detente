@@ -721,6 +721,20 @@ pub fn checks_text(state: &str) -> &'static str {
     }
 }
 
+/// Check or review state `state` in the words the lists use: `passed`, `failed`, `running`.
+pub fn check_word(state: &str) -> String {
+    match state {
+        "success" => "passed".into(),
+        "failure" | "error" => "failed".into(),
+        "pending" | "queued" | "in_progress" | "waiting" | "requested" | "expected" => {
+            "running".into()
+        }
+        "startup_failure" => "failed to start".into(),
+        "action_required" => "needs action".into(),
+        other => other.replace('_', " "),
+    }
+}
+
 /// The fields of a searched pull request [`read_item`] reads.
 fn pull_item_fields() -> String {
     format!(
