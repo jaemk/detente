@@ -2111,7 +2111,7 @@ impl Workspace {
         } = show.clone();
         let connect = cx.default_global::<crate::diff::GitHub>().clone();
         let path = crate::code::log_path(job, &name);
-        let reading = cx.background_spawn(async move {
+        let reading = crate::busy::spawn("Reading the log...", cx, async move {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
             let log = connect.0(&repository.host)?.check_log(&repository, job)?;
             Ok::<_, String>((repo, log))
@@ -4537,9 +4537,12 @@ impl Render for Workspace {
         v_flex()
             .key_context(WORKSPACE_CONTEXT)
             .track_focus(&focus)
+            .relative()
             .size_full()
             .bg(bg)
             .text_color(fg)
+            // What is being waited for from GitHub or git, over the views (WORKSP-15).
+            .children(crate::busy::indicator(cx))
             .children(menus)
             .children(bar)
             .children(notice)

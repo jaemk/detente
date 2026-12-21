@@ -421,7 +421,7 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Posting comment...", cx, async move {
             if in_review {
                 send_in_review(connect, &pull, review, |client, review| {
                     client.add_thread(review, &new)
@@ -516,7 +516,7 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Posting comments...", cx, async move {
             send_in_review(connect, &pull, review, |client, review| {
                 let results: Vec<_> = new.iter().map(|n| client.add_thread(review, n)).collect();
                 Ok(results)
@@ -670,7 +670,7 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Sending review...", cx, async move {
             send_in_review(connect, &pull, review, |client, review| {
                 client.submit_review(review, event, &body)
             })
@@ -725,7 +725,9 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
-        let sent = cx.background_spawn(async move { connect.client()?.discard_review(&review) });
+        let sent = crate::busy::spawn("Discarding review...", cx, async move {
+            connect.client()?.discard_review(&review)
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).

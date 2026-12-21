@@ -508,7 +508,8 @@ impl Workspace {
         let read_id = shown.read_id;
         let connect = cx.default_global::<GitHub>().clone();
         let at = root.clone();
-        let read = cx.background_spawn(async move {
+        let reading = format!("Reading issue #{number} from GitHub...");
+        let read = crate::busy::spawn(reading, cx, async move {
             let repo = Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
             let mut client = connect.0(&repository.host)?;
@@ -823,10 +824,9 @@ impl Workspace {
         let id = issue.id.clone();
         let connect = cx.default_global::<GitHub>().clone();
         let at = root.clone();
-        let changed =
-            cx.background_spawn(
-                async move { change(&mut connect.0(&github::repo_host(&at)?)?, &id) },
-            );
+        let changed = crate::busy::spawn("Saving to GitHub...", cx, async move {
+            change(&mut connect.0(&github::repo_host(&at)?)?, &id)
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
             let changed = changed.await;
@@ -890,7 +890,7 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let sent = body.clone();
         let at = root.clone();
-        let posted = cx.background_spawn(async move {
+        let posted = crate::busy::spawn("Posting comment...", cx, async move {
             connect.0(&github::repo_host(&at)?)?.add_comment(&id, &sent)
         });
         cx.notify();
@@ -1169,8 +1169,9 @@ impl Workspace {
         let id = id.to_owned();
         let connect = cx.default_global::<GitHub>().clone();
         let at = key.0.clone();
-        let changed =
-            cx.background_spawn(async move { change(&mut connect.0(&github::repo_host(&at)?)?) });
+        let changed = crate::busy::spawn("Saving to GitHub...", cx, async move {
+            change(&mut connect.0(&github::repo_host(&at)?)?)
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let changed = changed.await;

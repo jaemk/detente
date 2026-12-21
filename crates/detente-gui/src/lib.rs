@@ -14,6 +14,7 @@
 pub mod activity;
 pub mod appearance;
 pub mod assets;
+pub mod busy;
 pub mod chrome;
 pub mod code;
 mod comments;
@@ -1224,6 +1225,7 @@ pub const ISSUES_URL: &str = "https://github.com/jaemk/detente/issues";
 /// Initializes GPUI Kit and registers key bindings, the menus, and app-wide actions.
 pub fn init(cx: &mut App) {
     gpui::init(cx);
+    busy::init(cx);
     // Notifications are sent under this name.
     cx.set_app_identity("detente", "detente");
     cx.bind_keys(key_bindings());
