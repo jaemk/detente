@@ -470,7 +470,8 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let root = list.repo.root().to_path_buf();
         // Those of the listed repository's host; github.com's when it has none.
-        let read = cx.background_spawn(async move {
+        let reading = "Reading review requests...";
+        let read = crate::busy::spawn_when(!quiet, reading, cx, async move {
             let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
             connect.0(&host)?.review_requests(ITEM_LIMIT)
         });
@@ -521,7 +522,8 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let recent = cx.default_global::<Recent>().0.clone();
         let root = repo.root().to_path_buf();
-        let read = cx.background_spawn(async move {
+        let reading = "Reading pull requests...";
+        let read = crate::busy::spawn_when(!quiet, reading, cx, async move {
             // The recently viewed are kept here, so they list without GitHub (offline, or
             // without a token).
             let (_, repository) = repo.github()?;
@@ -872,6 +874,7 @@ impl Workspace {
             if this.update(cx, |this, _| stale(this, id)).unwrap_or(true) {
                 return;
             }
+            let waiting = cx.update(|_, cx| crate::busy::start("Searching GitHub...", cx));
             let found = cx
                 .background_executor()
                 .spawn(async move {
@@ -880,6 +883,7 @@ impl Workspace {
                     github::search(&root, kind, open, &text, page, &mut client)
                 })
                 .await;
+            drop(waiting);
             let _ = this.update(cx, |this, cx| {
                 if stale(this, id) {
                     return;
@@ -927,7 +931,7 @@ impl Workspace {
         let root = list.repo.root().to_path_buf();
         let connect = cx.default_global::<GitHub>().clone();
         cx.notify();
-        let found = cx.background_spawn(async move {
+        let found = crate::busy::spawn("Reading more from GitHub...", cx, async move {
             let page = Page {
                 limit: ITEM_LIMIT,
                 after: Some(after),

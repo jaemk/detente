@@ -771,3 +771,23 @@ selected rows. Their key context is `VimDiff` beside `Diff`.
 Searches and marks are motions for an operator too: `d/text` deletes up to what the search
 finds, and `d'a` the lines to mark `a` (`crates/detente-gui/tests/code.rs`). The conflict view
 takes vim keys of its own (CONFLI-4, `VimConflicts`).
+
+## WORKSP-15 Activity indicator
+
+A call to GitHub, or a git command that uses the network, says it is under way: a spinner
+with a short label ("Reading o/r#7 from GitHub...", "Fetching the commits of #7...",
+"Posting comment...", "Sending review...", "Reading the log...") shows at the foot of the
+window, at its left, once the call has lasted 150 ms, and stays at least 300 ms so it can be
+read. With several under way the newest is said. Reads the app makes of itself (the lists
+read again in the background) say nothing.
+
+Built (`crates/detente-gui/src/busy.rs`; tests there and in `crates/detente-gui/tests/busy.rs`):
+`busy::spawn(label, cx, work)` runs `work` as `background_spawn` does and shows `label` while
+it lasts; `busy::start` gives a guard for work made of several steps. A pull request's read,
+fetch, earlier commits, comments, replies, reviews, suggestions, viewed marks, thread
+resolution, actions, and pushes go through it, as do issue reads and changes, searches, the
+lists when asked for, and a check's log.
+
+Planned: stages and progress of a fetch, the pressed button showing the wait, placeholders
+where content will be, cancelling a slow call, and an assertion that no network call runs on
+the UI thread.

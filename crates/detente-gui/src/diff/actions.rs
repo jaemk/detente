@@ -217,7 +217,9 @@ impl DiffView {
         let branch = checkout_branch(&pull);
         let base = pull.base_ref.clone();
         let (repo, into) = (self.repo.clone(), branch.clone());
-        let merged = cx.background_spawn(async move { repo.merge_pull_base(&into, &pull) });
+        let merged = crate::busy::spawn("Merging the base into the branch...", cx, async move {
+            repo.merge_pull_base(&into, &pull)
+        });
         cx.spawn(async move |this, cx| {
             let merged = merged.await;
             let _ = this.update(cx, |this, cx| {
@@ -259,7 +261,11 @@ impl DiffView {
         cx.notify();
         let branch = checkout_branch(&pull);
         let (repo, from) = (self.repo.clone(), branch.clone());
-        let pushed = cx.background_spawn(async move { repo.push_pull(&from, &pull) });
+        let pushed = crate::busy::spawn(
+            "Pushing...",
+            cx,
+            async move { repo.push_pull(&from, &pull) },
+        );
         cx.spawn_in(window, async move |this, cx| {
             let pushed = pushed.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -405,7 +411,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let deleting = delete.is_some();
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Sending to GitHub...", cx, async move {
             let mut client = connect.client()?;
             match action {
                 PullAction::Merge(method) => {
@@ -511,8 +517,9 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (user, sent_user) = (user.to_owned(), user.to_owned());
-        let sent =
-            cx.background_spawn(async move { connect.client()?.request_review(&id, &sent_user) });
+        let sent = crate::busy::spawn("Requesting a review...", cx, async move {
+            connect.client()?.request_review(&id, &sent_user)
+        });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).

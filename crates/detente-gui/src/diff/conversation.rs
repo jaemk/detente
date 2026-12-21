@@ -161,8 +161,9 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let posted = body.clone();
-        let sent =
-            cx.background_spawn(async move { connect.client()?.add_comment(&pull, &posted) });
+        let sent = crate::busy::spawn("Posting comment...", cx, async move {
+            connect.client()?.add_comment(&pull, &posted)
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).

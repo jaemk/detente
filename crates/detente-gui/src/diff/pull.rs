@@ -458,7 +458,8 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, host) = (cx.default_global::<GitHub>().clone(), self.host());
-        let read = cx.background_spawn(async move {
+        let reading = format!("Reading {named} from GitHub...");
+        let read = crate::busy::spawn(reading, cx, async move {
             let started = std::time::Instant::now();
             let read = github::read_pull(&root, &named, &mut connect.0(&host)?);
             log::info!("{named}: read in {:?}", started.elapsed());
@@ -474,6 +475,10 @@ impl DiffView {
                     let Ok(opening) = opening else {
                         return;
                     };
+                    let number = unfetched.pull.number;
+                    let waiting = cx.update(|_, cx| {
+                        crate::busy::start(format!("Fetching the commits of #{number}..."), cx)
+                    });
                     let fetched = cx.background_executor().spawn(async move {
                         let started = std::time::Instant::now();
                         let loaded = unfetched.fetch()?;
@@ -490,7 +495,9 @@ impl DiffView {
                         );
                         Ok::<_, String>((loaded.pull, loaded.base, read))
                     });
-                    fetched.await
+                    let fetched = fetched.await;
+                    drop(waiting);
+                    fetched
                 }
                 Err(error) => Err(error),
             };
@@ -515,7 +522,7 @@ impl DiffView {
         }
         self.pr.earlier = Earlier::Fetching(head.clone());
         let (repo, pull) = (self.repo.clone(), pull.clone());
-        let fetched = cx.background_spawn(async move {
+        let fetched = crate::busy::spawn("Fetching earlier commits...", cx, async move {
             let started = std::time::Instant::now();
             let source = github::source_for(&repo, &pull.repository);
             let missing = repo.fetch_earlier(&source, &pull);
@@ -770,8 +777,9 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let path = shown.clone();
-        let sent =
-            cx.background_spawn(async move { connect.client()?.set_viewed(&id, &path, viewed) });
+        let sent = crate::busy::spawn("Saving the viewed mark...", cx, async move {
+            connect.client()?.set_viewed(&id, &path, viewed)
+        });
         cx.spawn(async move |this, cx| {
             let sent = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -951,8 +959,9 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let thread = id.clone();
-        let sent =
-            cx.background_spawn(async move { connect.client()?.set_resolved(&thread, resolved) });
+        let sent = crate::busy::spawn("Saving the thread...", cx, async move {
+            connect.client()?.set_resolved(&thread, resolved)
+        });
         Ok(cx.spawn(async move |this, cx| {
             let sent = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -1051,7 +1060,7 @@ impl DiffView {
         self.notice = None;
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Committing suggestion...", cx, async move {
             let text = repo
                 .read(Some(&head), Path::new(&path))
                 .map_err(|e| e.to_string())?;
@@ -1279,7 +1288,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let thread = id.clone();
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Posting reply...", cx, async move {
             if in_review {
                 review::send_in_review(connect, &pull, review, |client, review| {
                     client.reply(&thread, &body, Some(review))
