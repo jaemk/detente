@@ -148,3 +148,27 @@ fn an_empty_token_is_not_stored() {
         .code(2)
         .stderr("error: no token given\n");
 }
+
+#[test]
+fn signing_in_to_another_host_needs_its_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = "[github.hosts.\"ghe.example.com\"]\ntoken = \"keychain\"\n";
+    let out = auth(&dir, hosts, &["login", "--host", "ghe.example.com"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("ghe.example.com needs --client-id"), "{said}");
+}
+
+/// No Secret Service here, as with a locked keychain: found before a code is asked for.
+#[cfg(target_os = "linux")]
+#[test]
+fn signing_in_stops_first_when_the_keychain_cannot_be_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = auth(&dir, "", &["login"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("unlock the keychain"), "{said}");
+    assert!(!said.contains("enter the code"), "{said}");
+}

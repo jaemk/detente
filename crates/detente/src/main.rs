@@ -234,6 +234,17 @@ enum Command {
 /// What `detente auth` does.
 #[derive(Debug, Subcommand)]
 enum Auth {
+    /// Sign in through detente's GitHub App in the browser (the device flow), and keep its token
+    /// in the system keychain, where it renews itself.
+    Login {
+        /// The host to sign in to: github.com, or one listed in `[github.hosts]`.
+        #[arg(long, default_value = "github.com")]
+        host: String,
+        /// The client id of the GitHub App to sign in through, with the device flow allowed.
+        /// Needed on a host other than github.com.
+        #[arg(long)]
+        client_id: Option<String>,
+    },
     /// Store a GitHub token (a personal access token) in the system keychain, read from
     /// standard input or typed at a hidden prompt.
     SetToken {
@@ -818,23 +829,38 @@ fn auth(action: Auth) -> ExitCode {
         true => String::new(),
         false => format!(" for {host}"),
     };
+    // A note when the settings read another source than the keychain.
+    let unused = |host: &str| match github::token_setting(&settings.github, host) {
+        Ok((TokenSource::Keychain | TokenSource::Auto, _)) => String::new(),
+        Ok((other, _)) => format!(
+            "\nnote that the settings read the token from {}; set `token = \"keychain\"` to use \
+             this one",
+            source(other, host)
+        ),
+        Err(why) => format!("\nnote that {why}"),
+    };
     let result = match action {
+        Auth::Login { host, client_id } => login(&host, client_id).map(|(login, installed)| {
+            let mut said = format!(
+                "signed in{} as {login} through the GitHub App; its token is in the keychain and \
+                 renews itself",
+                of(&host)
+            );
+            if !installed {
+                said.push_str(
+                    "\nnote that the GitHub App is not installed on any repository yet: install \
+                     it on the ones to review, else private ones cannot be read and none written",
+                );
+            }
+            said + &unused(&host)
+        }),
         Auth::SetToken { host } => read_token().and_then(|token| {
             if token.trim().is_empty() {
                 return Err("no token given".into());
             }
             github::store_token(&host, &token)?;
-            let mut said = format!("stored the GitHub token{} in the keychain", of(&host));
-            match github::token_setting(&settings.github, &host) {
-                Ok((TokenSource::Keychain | TokenSource::Auto, _)) => {}
-                Ok((other, _)) => said.push_str(&format!(
-                    "\nnote that the settings read the token from {}; set `token = \"keychain\"` \
-                     to use this one",
-                    source(other, &host)
-                )),
-                Err(why) => said.push_str(&format!("\nnote that {why}")),
-            }
-            Ok(said)
+            let said = format!("stored the GitHub token{} in the keychain", of(&host));
+            Ok(said + &unused(&host))
         }),
         Auth::ClearToken { host } => github::delete_token(&host).map(|deleted| {
             if deleted {
@@ -983,6 +1009,94 @@ fn config(action: Config) -> ExitCode {
 }
 
 /// A token from a hidden prompt when standard input is a terminal, else its first line.
+/// Signs in to `host` through a GitHub App with the device flow and keeps its token: the login
+/// it is of, and whether the app is installed anywhere (true when that is not known).
+fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String> {
+    use detente_core::{github, github_app, github_app::Polled};
+    use std::time::{Duration, Instant};
+
+    let client_id = match client_id {
+        Some(id) => id,
+        None if host.eq_ignore_ascii_case(github::GITHUB) => github_app::CLIENT_ID.to_owned(),
+        None => {
+            return Err(format!(
+                "{host} needs --client-id: the client id of a GitHub App there that allows the \
+                 device flow"
+            ));
+        }
+    };
+    // detente's own app, when no other is named: it can be installed from here.
+    let slug = (client_id == github_app::CLIENT_ID).then_some(github_app::SLUG);
+    github::keychain_ready(host)?;
+    let code = github_app::start(host, &client_id)?;
+    eprintln!("open {} and enter the code {}", code.uri, code.user_code);
+    open_browser(&code.uri);
+    eprintln!("waiting for GitHub...");
+    let until = Instant::now() + code.expires_in;
+    let mut wait = code.interval;
+    let token = loop {
+        if Instant::now() >= until {
+            return Err("the code expired: run `detente auth login` again".into());
+        }
+        std::thread::sleep(wait);
+        match github_app::poll(host, &client_id, &code, github_app::now())? {
+            Polled::Waiting => {}
+            Polled::SlowDown => wait += Duration::from_secs(5),
+            Polled::Done(token) => break token,
+        }
+    };
+    let login = github::viewer_login(host, &token.token).map_err(|why| match why {
+        github::Unconfirmed::Refused(said) | github::Unconfirmed::Unasked(said) => said,
+    })?;
+    github::store_token(host, &token.to_stored())
+        .map_err(|e| format!("signed in as {login}, but the token was not kept: {e}"))?;
+    let installed = |token: &str| github::installations(host, token).map_or(true, |n| n > 0);
+    if installed(&token.token) {
+        return Ok((login, true));
+    }
+    let Some(slug) = slug else {
+        return Ok((login, false));
+    };
+    // Without an installation, private repositories cannot be read and nothing written.
+    let install = github_app::install_url(host, slug);
+    eprintln!("signed in as {login}; now install the GitHub App on the repositories to review:");
+    eprintln!("{install}");
+    open_browser(&install);
+    eprintln!("waiting for it to be installed (ctrl-c to do it later)...");
+    let until = Instant::now() + Duration::from_secs(15 * 60);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_secs(5));
+        if installed(&token.token) {
+            return Ok((login, true));
+        }
+    }
+    Ok((login, false))
+}
+
+/// Opens `url` in the default browser, when one can be.
+fn open_browser(url: &str) {
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("cmd");
+        command.args(["/c", "start", ""]);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+    let opened = (command.arg(url).stdin(Stdio::null()))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    // Reaped when it ends, so it is no zombie meanwhile.
+    if let Ok(mut child) = opened {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
 fn read_token() -> Result<String, String> {
     use std::io::IsTerminal;
 

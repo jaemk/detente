@@ -2,6 +2,14 @@
 
 Pull request commands (`detente review`, `open_pr`, and the review actions) read and write GitHub with a token, on `github.com` and on the [GitHub Enterprise hosts](#github-enterprise) the settings list. An ssh remote may name a host by a `Host` alias from `~/.ssh/config`, e.g. `git@github-work:OWNER/NAME.git`.
 
+The simplest is to sign in through detente's GitHub App:
+
+```sh
+detente auth login
+```
+
+It opens github.com/login/device in the browser with a code to enter there, then keeps the token in the keychain (as [a stored token](#storing-a-personal-access-token) is), where it renews itself: GitHub's tokens of the app last 8 hours, and a refresh token gets the next. The app reads and writes only the repositories it is installed on, so install it on the ones to review: when it is installed nowhere, `login` opens its install page and waits until it is. On a [GitHub Enterprise host](#github-enterprise), `--client-id` names an app there that allows the device flow.
+
 The `[github]` table of the [settings file](settings.md) picks where the token comes from:
 
 ```toml
@@ -15,7 +23,7 @@ token_env = "GITHUB_TOKEN"
 | `auto` (default) | the keychain, else `gh auth token`, else the variable `token_env` names |
 | `gh` | `gh auth token` only |
 | `env` | the variable `token_env` names only |
-| `keychain` | the system keychain only |
+| `keychain` | the system keychain only (`detente auth login` or `set-token`) |
 
 With a single source, the error names what is missing, for example `no GitHub token in GITHUB_TOKEN`.
 
