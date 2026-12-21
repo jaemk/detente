@@ -3651,7 +3651,8 @@ impl Workspace {
                         .map(|p| {
                             let branch =
                                 (!p.head_ref.is_empty()).then(|| crate::diff::checkout_branch(p));
-                            (p.url.clone(), p.number, branch)
+                            let phone = crate::settings::settings(cx).web.pull_link(&p.url);
+                            (p.url.clone(), p.number, branch, phone)
                         });
                     let file = tab.view.code().map(|c| {
                         let c = c.read(cx);
@@ -3682,12 +3683,14 @@ impl Workspace {
                                 .menu("Copy Relative Path", Box::new(text(relative)))
                                 .menu("Reveal in File Tree", Box::new(reveal));
                         }
-                        if let Some((url, number, branch)) = &pull {
+                        if let Some((url, number, branch, phone)) = &pull {
                             let text = |text: String| Box::new(crate::CopyText { text });
-                            menu = menu
-                                .separator()
-                                .menu("Copy Link", text(url.clone()))
-                                .menu("Copy Number", text(format!("#{number}")));
+                            menu = menu.separator().menu("Copy Link", text(url.clone()));
+                            // The same pull request on the site for phones.
+                            if let Some(phone) = phone {
+                                menu = menu.menu("Copy Phone Link", text(phone.clone()));
+                            }
+                            menu = menu.menu("Copy Number", text(format!("#{number}")));
                             if let Some(branch) = branch {
                                 menu = menu.menu("Copy Branch", text(branch.clone()));
                             }

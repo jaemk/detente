@@ -870,7 +870,10 @@ impl DiffView {
                     h_flex()
                         .gap_2()
                         .child(heading("Checks"))
-                        .child(crate::chrome::chip(state.clone(), state_color(&state, cx)))
+                        .child(crate::chrome::chip(
+                            detente_core::github::check_word(&state),
+                            state_color(&state, cx),
+                        ))
                         .child(div().flex_1())
                         .children(rerun),
                 )
@@ -929,7 +932,7 @@ impl DiffView {
                                 .flex_none()
                                 .text_xs()
                                 .text_color(color)
-                                .child(check.state.replace('_', " ")),
+                                .child(detente_core::github::check_word(&check.state)),
                         )
                         .children(log)
                 }))
@@ -1236,6 +1239,27 @@ fn side_section(section: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_states_are_said_in_the_lists_words() {
+        let said = [
+            ("success", "passed"),
+            ("failure", "failed"),
+            ("error", "failed"),
+            ("pending", "running"),
+            ("in_progress", "running"),
+            ("expected", "running"),
+            ("startup_failure", "failed to start"),
+            ("action_required", "needs action"),
+            ("timed_out", "timed out"),
+            ("cancelled", "cancelled"),
+            ("skipped", "skipped"),
+            ("none", "none"),
+        ];
+        for (state, word) in said {
+            assert_eq!(detente_core::github::check_word(state), word, "{state}");
+        }
+    }
 
     #[test]
     fn check_states_have_their_icons() {

@@ -8,6 +8,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- "Copy Phone Link" in a pull request's tab menu: its page on the site for phones
+  (`[web] url` in the settings, `https://detente.kominick.com` by default, `""` for none).
 - `detente auth logout`, another name for `detente auth clear-token`. Removing a GitHub App's
   token says that the app stays authorized on GitHub until it is revoked there.
 - `detente auth status` says whether the keychain's token is a personal access token or the
@@ -17,6 +19,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A check's state is said in the words the lists use (passed, failed, running), where the
+  conversation said `success` and `failure`.
 - A pull request's diff no longer waits for the commits its branch was at before (the one
   you reviewed, and the ends of force-pushes). They are fetched after it shows, in 8
   connections at most, where a branch pushed many times took one connection for each commit
