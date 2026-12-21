@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A pull request's diff no longer waits for the commits its branch was at before (the one
+  you reviewed, and the ends of force-pushes). They are fetched after it shows, in 8
+  connections at most, where a branch pushed many times took one connection for each commit
+  once one of them was gone.
+
 ### Fixed
 
 - `detente review OWNER/NAME#N` run in another repository's work tree downloaded all of
