@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-20
+
 ### Added
 
 - `detente auth login` signs in through detente's GitHub App in the browser (the device flow)
