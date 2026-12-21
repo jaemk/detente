@@ -1147,7 +1147,7 @@ pub fn find_token(
     host: &str,
     gh: impl FnOnce(&str) -> Option<String>,
     env: impl FnOnce(&str) -> Option<String>,
-    keychain: impl FnOnce(&str) -> Result<Option<String>, String>,
+    keychain: impl FnOnce(&str) -> Result<Option<String>, Unkept>,
 ) -> Result<(String, TokenSource), String> {
     let found =
         |token: Option<String>| token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
@@ -1167,7 +1167,7 @@ pub fn find_token(
         TokenSource::Env => found(name.and_then(env))
             .map(|t| (t, TokenSource::Env))
             .ok_or_else(|| format!("no GitHub token in {}", name.unwrap_or("token_env"))),
-        TokenSource::Keychain => found(keychain(host)?)
+        TokenSource::Keychain => found(keychain(host).map_err(|e| e.to_string())?)
             .map(|t| (t, TokenSource::Keychain))
             .ok_or_else(|| {
                 format!(
@@ -1176,8 +1176,13 @@ pub fn find_token(
                 )
             }),
         TokenSource::Auto => {
-            // A keychain that cannot be read is no token here.
-            if let Some(token) = found(keychain(host).ok().flatten()) {
+            // A keychain that cannot be read is no token here. A sign in kept there that
+            // has ended is said: the next source may be another account's token.
+            let kept = match keychain(host) {
+                Err(Unkept::Ended(error)) => return Err(error),
+                kept => kept.ok().flatten(),
+            };
+            if let Some(token) = found(kept) {
                 return Ok((token, TokenSource::Keychain));
             }
             if let Some(token) = found(gh(host)) {
@@ -1195,6 +1200,33 @@ pub fn find_token(
     }
 }
 
+/// Why the keychain gave no token ([`keychain_token`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unkept {
+    /// The keychain cannot be read.
+    Unread(String),
+    /// It holds a GitHub App sign in that could not be renewed.
+    Ended(String),
+}
+
+impl std::fmt::Display for Unkept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Unkept::Unread(error) | Unkept::Ended(error)) = self;
+        f.write_str(error)
+    }
+}
+
+/// Holds the lock file beside the kept pull requests while a sign in is renewed, so two
+/// programs (the app, a command, an MCP server) do not both spend its refresh token. `None`
+/// when there is no such directory or it cannot be locked: the renewal still runs.
+fn renewal_lock() -> Option<std::fs::File> {
+    let path = crate::recent::path()?.with_file_name("renew.lock");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let file = std::fs::File::create(path).ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
 /// The keychain entry `host`'s token is stored in.
 fn keychain_entry(host: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new("detente", &host.to_ascii_lowercase())
@@ -1203,10 +1235,10 @@ fn keychain_entry(host: &str) -> Result<keyring::Entry, String> {
 
 /// The token for `host` stored in the system keychain, if there is one. One of the GitHub App
 /// (`detente auth login`) is renewed when it is due.
-pub fn keychain_token(host: &str) -> Result<Option<String>, String> {
+pub fn keychain_token(host: &str) -> Result<Option<String>, Unkept> {
     use crate::github_app::{self, AppToken};
 
-    let Some(stored) = stored_token(host)? else {
+    let Some(stored) = stored_token(host).map_err(Unkept::Unread)? else {
         return Ok(None);
     };
     let Some(app) = AppToken::parse(&stored) else {
@@ -1215,7 +1247,9 @@ pub fn keychain_token(host: &str) -> Result<Option<String>, String> {
     let now = github_app::now();
     let renew = |old: &AppToken| github_app::renew(host, old, now);
     let store = |new: &AppToken| store_token(host, &new.to_stored());
-    github_app::usable(app, now, || stored_token(host), renew, store).map(Some)
+    github_app::usable(app, now, renewal_lock, || stored_token(host), renew, store)
+        .map(Some)
+        .map_err(Unkept::Ended)
 }
 
 /// How many installations of the GitHub App the token of `host` can use.
@@ -1558,12 +1592,13 @@ fn minutes(seconds: u64) -> String {
 }
 
 /// The connections to GitHub for an app: an agent whose connections are reused, and each
-/// host's token, read once and again after the host refuses it, so each request does not run
-/// `gh auth token` or read the keychain.
+/// host's token, so each request does not run `gh auth token` or read the keychain. A token
+/// is read again 5 minutes after it was read (a GitHub App's expires, and is renewed when
+/// read), and at once when the host does not know it.
 pub struct Connection {
     agent: ureq::Agent,
-    /// By host, in lowercase.
-    tokens: std::sync::Mutex<HashMap<String, String>>,
+    /// By host, in lowercase, with when each was read.
+    tokens: std::sync::Mutex<HashMap<String, (String, std::time::Instant)>>,
     read_token: fn(&str) -> Result<String, String>,
 }
 
@@ -1584,44 +1619,72 @@ impl Connection {
         })
     }
 
+    /// How long a token is used before it is read again.
+    const TOKEN_KEPT: Duration = Duration::from_secs(5 * 60);
+
     /// `host`'s token, read when none is kept.
     fn token(&self, host: &str) -> Result<String, String> {
+        self.token_at(host, std::time::Instant::now())
+    }
+
+    /// `host`'s token at `now`: the kept one, or read when that is none or an old one.
+    fn token_at(&self, host: &str, now: std::time::Instant) -> Result<String, String> {
         let mut kept = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(token) = kept.get(host) {
+        if let Some((token, read)) = kept.get(host)
+            && now.saturating_duration_since(*read) < Self::TOKEN_KEPT
+        {
             return Ok(token.clone());
         }
         let token = (self.read_token)(host)?;
-        kept.insert(host.to_owned(), token.clone());
+        kept.insert(host.to_owned(), (token.clone(), now));
         Ok(token)
     }
 
-    /// A client of `host`, sending over this connection.
+    /// What `send` answers with `host`'s token. When the host does not know the token (it
+    /// expired, or was replaced), it is read again, and a new one is sent once more.
+    fn sent<T>(&self, host: &str, send: impl Fn(&str) -> Result<T, Refused>) -> Result<T, String> {
+        let token = self.token(host)?;
+        let why = match send(&token) {
+            Err(why) if why.unauthorized => why,
+            other => return other.map_err(|why| why.message),
+        };
+        self.forget(host, &token);
+        match self.token(host) {
+            Ok(fresh) if fresh != token => send(&fresh).map_err(|why| {
+                if why.unauthorized {
+                    self.forget(host, &fresh);
+                }
+                why.message
+            }),
+            _ => Err(why.message),
+        }
+    }
+
+    /// Drops `host`'s kept token when it is `token`, so the next request reads it again.
+    fn forget(&self, host: &str, token: &str) {
+        let mut kept = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.get(host).is_some_and(|(kept, _)| kept == token) {
+            kept.remove(host);
+        }
+    }
+
+    /// A client of `host`, sending over this connection. Fails when the host has no token.
     pub fn client(self: &std::sync::Arc<Self>, host: &str) -> Result<Client, String> {
         let host = host.to_ascii_lowercase();
-        let token = self.token(&host)?;
+        self.token(&host)?;
         let (connection, rest) = (self.clone(), self.clone());
-        let (rest_host, rest_token) = (host.clone(), token.clone());
-        let at = host.clone();
+        let (at, rest_host) = (host.clone(), host.clone());
         let graphql = Box::new(move |body: Value| {
-            send(&connection.agent, &at, &token, &body).map_err(|why| connection.refused(&at, why))
+            connection.sent(&at, |token| send(&connection.agent, &at, token, &body))
         });
         let client = Client::new(graphql).with_host(&host);
         let more = self.clone();
         let client = client.with_more(Box::new(move || more.client(&host)));
         Ok(client.with_rest(Box::new(move |method, path| {
-            send_rest(&rest.agent, &rest_host, &rest_token, &method, path)
-                .map_err(|why| rest.refused(&rest_host, why))
+            rest.sent(&rest_host, |token| {
+                send_rest(&rest.agent, &rest_host, token, &method, path)
+            })
         })))
-    }
-
-    /// What `why` says, dropping `host`'s kept token when the host does not know it.
-    fn refused(&self, host: &str, why: Refused) -> String {
-        if why.unauthorized {
-            // Read the token again next time: it may have been replaced.
-            let mut kept = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
-            kept.remove(host);
-        }
-        why.message
     }
 }
 
@@ -3636,7 +3699,7 @@ mod tests {
                 GITHUB,
                 |_| gh,
                 |name| var.filter(|(n, _)| *n == name).map(|(_, v)| v.to_owned()),
-                |_| keychain,
+                |_| keychain.map_err(Unkept::Unread),
             )
         };
         let all = |g: crate::settings::GitHub| {
@@ -3672,6 +3735,17 @@ mod tests {
             ),
             "only the named variable counts, and an unreadable keychain is none"
         );
+
+        // A sign in kept there that ended is said, not passed over for `gh`'s token, which
+        // may be another account's.
+        let ended = find_token(
+            &auto,
+            GITHUB,
+            |_| panic!("gh was asked"),
+            |_| panic!("the environment was read"),
+            |_| Err(Unkept::Ended("the GitHub sign in expired".into())),
+        );
+        assert_eq!(ended, Err("the GitHub sign in expired".into()));
 
         assert_eq!(
             all(github(TokenSource::Env, "PAT")),
@@ -5295,15 +5369,76 @@ mod tests {
         connection.client("ghe.example.com").unwrap();
         assert_eq!((reads(), other.host()), (2, "ghe.example.com"));
         let kept = connection.tokens.lock().unwrap().clone();
-        assert_eq!(kept["ghe.example.com"], "token of ghe.example.com");
-        assert_eq!(kept[GITHUB], "token of github.com");
+        assert_eq!(kept["ghe.example.com"].0, "token of ghe.example.com");
+        assert_eq!(kept[GITHUB].0, "token of github.com");
         connection.tokens.lock().unwrap().clear();
         connection.client(GITHUB).unwrap();
         assert_eq!(reads(), 3);
+        // An old one is read again: a GitHub App's expires, and reading renews it.
+        let read = kept[GITHUB].1;
+        let soon = read + Connection::TOKEN_KEPT - Duration::from_secs(1);
+        connection.token_at(GITHUB, soon).unwrap();
+        assert_eq!(reads(), 3);
+        connection
+            .token_at(GITHUB, soon + Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(reads(), 4);
         let failing = Connection::with_token(|_| Err("no GitHub token".into()));
         assert_eq!(
             failing.client(GITHUB).err().as_deref(),
             Some("no GitHub token")
+        );
+    }
+
+    #[test]
+    fn a_request_is_sent_again_with_a_new_token_after_a_401() {
+        static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn read(_: &str) -> Result<String, String> {
+            let n = READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // The third read finds the same token again: nothing replaced it.
+            Ok(format!("t{}", n.min(1)))
+        }
+        let unknown = || Refused {
+            message: "GitHub answered 401".into(),
+            unauthorized: true,
+            refused: true,
+        };
+        let connection = Connection::with_token(read);
+        let sent = std::cell::RefCell::new(Vec::new());
+        let send = |token: &str| {
+            sent.borrow_mut().push(token.to_owned());
+            match token {
+                "t0" => Err(unknown()),
+                _ => Ok(7),
+            }
+        };
+        assert_eq!(connection.sent(GITHUB, send), Ok(7));
+        assert_eq!(*sent.borrow(), ["t0", "t1"]);
+        // The new one is kept for what follows.
+        assert_eq!(connection.sent(GITHUB, send), Ok(7));
+        assert_eq!(sent.borrow().len(), 3);
+        // Refused with the new one too, or with no other to read: said, sent no more.
+        sent.borrow_mut().clear();
+        let never = |token: &str| {
+            sent.borrow_mut().push(token.to_owned());
+            Err::<u8, _>(unknown())
+        };
+        assert_eq!(
+            connection.sent(GITHUB, never),
+            Err("GitHub answered 401".into())
+        );
+        assert_eq!(*sent.borrow(), ["t1"], "the token read again is the same");
+        // Other failures are not sent again.
+        let down = |_: &str| {
+            Err::<u8, _>(Refused {
+                message: "could not reach GitHub".into(),
+                unauthorized: false,
+                refused: false,
+            })
+        };
+        assert_eq!(
+            connection.sent(GITHUB, down),
+            Err("could not reach GitHub".into())
         );
     }
 

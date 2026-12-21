@@ -24,8 +24,13 @@ again, `Client::rerun_failed_jobs`, which needs write access). The token comes f
 keychain, as the settings choose. The keychain holds a personal access token (`detente auth
 set-token`) or the user token of a GitHub App (`detente auth login`: the device flow, through
 detente's app on github.com, or `--client-id`'s), kept as json with its expiry and refresh token
-and renewed when two minutes or less are left, one thread at a time, without the app's secret
-(`detente_core::github_app`). The remote's
+and renewed when two minutes or less are left, without the app's secret
+(`detente_core::github_app`). A refresh token works once, so one renews at a time: threads
+wait for each other and programs hold `renew.lock` in the state directory; one whose renewal
+is refused uses the token another stored meanwhile, and a renewed token the keychain will not
+store is used until the program ends. A sign in that cannot be renewed is an error, not a
+reason to use `gh`'s token. A connection keeps each host's token for 5 minutes, and sends a
+request GitHub answers 401 once more with a token read anew (`Connection::sent`). The remote's
 URL on github.com or a listed host picks the repository; an ssh remote with another host counts
 when `ssh -G HOST` (two seconds at most, asked once per run) names one of those (or
 `ssh.github.com`) as its `hostname`, so aliases in ssh's configuration work.
