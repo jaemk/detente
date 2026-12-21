@@ -253,6 +253,7 @@ enum Auth {
         host: String,
     },
     /// Remove the token from the system keychain.
+    #[command(alias = "logout")]
     ClearToken {
         /// The host whose token to remove.
         #[arg(long, default_value = "github.com")]
@@ -862,13 +863,25 @@ fn auth(action: Auth) -> ExitCode {
             let said = format!("stored the GitHub token{} in the keychain", of(&host));
             Ok(said + &unused(&host))
         }),
-        Auth::ClearToken { host } => github::delete_token(&host).map(|deleted| {
-            if deleted {
-                format!("removed the GitHub token{} from the keychain", of(&host))
-            } else {
-                format!("no GitHub token{} was stored in the keychain", of(&host))
-            }
-        }),
+        Auth::ClearToken { host } => {
+            // Said before it is gone: a GitHub App's sign in stays authorized on GitHub.
+            let app = matches!(
+                github::kept_token(&host),
+                Ok(Some(github::Kept::App { .. }))
+            );
+            github::delete_token(&host).map(|deleted| match (deleted, app) {
+                (true, true) => format!(
+                    "removed the GitHub App's token{} from the keychain; the app stays \
+                     authorized on GitHub until it is revoked there (Settings, Applications, \
+                     Authorized GitHub Apps)",
+                    of(&host)
+                ),
+                (true, false) => {
+                    format!("removed the GitHub token{} from the keychain", of(&host))
+                }
+                (false, _) => format!("no GitHub token{} was stored in the keychain", of(&host)),
+            })
+        }
         Auth::Status { offline, host } => {
             let found = github::find_token(
                 &settings.github,
@@ -884,6 +897,9 @@ fn auth(action: Auth) -> ExitCode {
                         of(&host),
                         source(from, &host)
                     );
+                    if from == TokenSource::Keychain {
+                        say_kept(&host, &token, offline);
+                    }
                     // Each token is checked with its own host only.
                     if offline {
                         ExitCode::SUCCESS
@@ -1012,7 +1028,7 @@ fn config(action: Config) -> ExitCode {
 /// Signs in to `host` through a GitHub App with the device flow and keeps its token: the login
 /// it is of, and whether the app is installed anywhere (true when that is not known).
 fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String> {
-    use detente_core::{github, github_app, github_app::Polled};
+    use detente_core::{github, github_app};
     use std::time::{Duration, Instant};
 
     let client_id = match client_id {
@@ -1029,22 +1045,27 @@ fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String
     let slug = (client_id == github_app::CLIENT_ID).then_some(github_app::SLUG);
     github::keychain_ready(host)?;
     let code = github_app::start(host, &client_id)?;
-    eprintln!("open {} and enter the code {}", code.uri, code.user_code);
+    let copied = match copy_to_clipboard(&code.user_code) {
+        true => " (copied to the clipboard)",
+        false => "",
+    };
+    eprintln!(
+        "open {} and enter the code {}{copied}",
+        code.uri, code.user_code
+    );
     open_browser(&code.uri);
     eprintln!("waiting for GitHub...");
     let until = Instant::now() + code.expires_in;
-    let mut wait = code.interval;
-    let token = loop {
-        if Instant::now() >= until {
-            return Err("the code expired: run `detente auth login` again".into());
-        }
-        std::thread::sleep(wait);
-        match github_app::poll(host, &client_id, &code, github_app::now())? {
-            Polled::Waiting => {}
-            Polled::SlowDown => wait += Duration::from_secs(5),
-            Polled::Done(token) => break token,
-        }
-    };
+    let token = github_app::wait(
+        code.interval,
+        || github_app::poll(host, &client_id, &code, github_app::now()),
+        std::thread::sleep,
+        || Instant::now() >= until,
+    )?;
+    // Said, as the token it takes the place of may be one the user typed in.
+    if matches!(github::kept_token(host), Ok(Some(github::Kept::Personal))) {
+        eprintln!("the personal access token stored in the keychain is replaced");
+    }
     let login = github::viewer_login(host, &token.token).map_err(|why| match why {
         github::Unconfirmed::Refused(said) | github::Unconfirmed::Unasked(said) => said,
     })?;
@@ -1071,6 +1092,69 @@ fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String
         }
     }
     Ok((login, false))
+}
+
+/// Says what the keychain's token is: a personal one, or a GitHub App's with when it is next
+/// renewed, and unless `offline`, whether the app is installed anywhere.
+fn say_kept(host: &str, token: &str, offline: bool) {
+    use detente_core::{github, github_app};
+
+    match github::kept_token(host) {
+        Ok(Some(github::Kept::Personal)) => println!("it is a personal access token"),
+        Ok(Some(github::Kept::App { expires })) => {
+            let renewed = match expires.map(|at| at - github_app::now()) {
+                Some(left) if left > 0 => {
+                    format!(", renewed in {} minutes", left.div_euclid(60) + 1)
+                }
+                Some(_) => ", renewed when next used".to_owned(),
+                None => String::new(),
+            };
+            println!("it is the GitHub App's{renewed}");
+            if offline {
+                return;
+            }
+            match github::installations(host, token) {
+                Ok(0) => println!(
+                    "the GitHub App is not installed on any repository: install it at {}",
+                    github_app::install_url(host, github_app::SLUG)
+                ),
+                Ok(n) => println!("the GitHub App is installed for {n} account(s)"),
+                Err(_) => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Puts `text` on the clipboard with the system's own command, when it has one. Whether it did.
+fn copy_to_clipboard(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    let commands: [&[&str]; 1] = [&["pbcopy"]];
+    #[cfg(not(target_os = "macos"))]
+    let commands: [&[&str]; 3] = [
+        &["wl-copy"],
+        &["xclip", "-selection", "clipboard"],
+        &["xsel", "--clipboard", "--input"],
+    ];
+    commands.iter().any(|command| {
+        let child = Command::new(command[0])
+            .args(&command[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else {
+            return false;
+        };
+        let written =
+            (child.stdin.take()).is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+        // Some keep running to serve the selection: not waited for.
+        std::thread::spawn(move || child.wait());
+        written
+    })
 }
 
 /// Opens `url` in the default browser, when one can be.

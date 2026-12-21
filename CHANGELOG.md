@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `detente auth logout`, another name for `detente auth clear-token`. Removing a GitHub App's
+  token says that the app stays authorized on GitHub until it is revoked there.
+- `detente auth status` says whether the keychain's token is a personal access token or the
+  GitHub App's, when the app's is next renewed, and whether the app is installed anywhere.
+- `detente auth login` copies the code to the clipboard (`pbcopy`, `wl-copy`, `xclip`, or
+  `xsel`), and says when it replaces a stored personal access token.
+
 ### Changed
 
 - A pull request's diff no longer waits for the commits its branch was at before (the one
@@ -15,6 +24,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `detente auth login` ended when GitHub could not be reached while it waited. It keeps
+  waiting until the code expires.
+- GitHub's "Resource not accessible by integration" is reported as the GitHub App not being
+  installed on the repository, with where to install it.
 - `detente review OWNER/NAME#N` run in another repository's work tree downloaded all of
   OWNER/NAME into that repository, again on every open. A pull request now opens from the
   work tree, or a folder opened lately, that has its repository (or shares history with it,

@@ -54,11 +54,21 @@ default) tries the keychain, then `gh auth token`, then the variable `token_env`
 (`GITHUB_TOKEN` by default); `"gh"`, `"env"`, and `"keychain"` use only that one and say what is missing.
 `detente auth set-token` stores a token in the keychain (the platform's: Keychain Services,
 the Credential Manager, or the Secret Service, through `keyring`), from a hidden prompt or
-standard input; `detente auth clear-token` removes it; `detente auth status` names where the
-token comes from without printing it (`detente_core::github::find_token`), then asks GitHub
+standard input; `detente auth clear-token` (or `logout`) removes it, and says that a GitHub
+App stays authorized on GitHub; `detente auth status` names where the
+token comes from without printing it (`detente_core::github::find_token`), says of a keychain
+token whether it is a personal one or the GitHub App's (`kept_token`), with when it is next
+renewed and whether the app is installed anywhere, then asks GitHub
 whose it is (`viewer_login`) and exits 1 when GitHub refuses it; `--offline` does not ask, and
 not reaching GitHub is not a failure (tests in `github.rs` and
 `crates/detente/tests/auth.rs`).
+
+`detente auth login` prints the code, copies it to the clipboard when the system has a
+command for that, opens the browser, and waits (`github_app::wait`): a poll that does not
+reach GitHub is tried again until the code expires. It says when it replaces a stored
+personal access token. An error of "Resource not accessible by integration" (what GitHub
+answers a GitHub App's token where the app is not installed, or lacks the permission) is
+reported with where to install the app (`github::explained`).
 
 A GitHub Enterprise host has a `[github.hosts."HOST"]` table with its own `token` and
 `token_env` (no variable by default), and `detente auth --host HOST`. Its token comes from
