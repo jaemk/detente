@@ -381,6 +381,7 @@ the list, only the files not viewed, and marking the shown one and going on. A m
 of the file's text then (`diff/local_viewed.rs`): each check of the work tree compares the marked
 files whose size or time changed, off the UI thread, and one with another text shows as changed
 since viewed. The marks are kept by repository and base for the app's run, not on disk.
+One from `HEAD` also stages, discards, and commits its changes (GITOPS-1, GITOPS-2).
 Keys, in the `Diff` key context:
 
 | Action | Keys |

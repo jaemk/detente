@@ -8,6 +8,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A diff of the work tree from `HEAD` stages, discards, and commits: a box per file, `alt-i` for
+  the selected lines or the change at the cursor, `alt-backspace` to discard them (with Put
+  Back), and a commit message under the file list with Amend and Sign off.
 - `get_layout` says what the side panel shows (`side`: the section in front, whether it is
   hidden, and the pull request list's row at the keys).
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
@@ -56,6 +59,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Errors and notices of a diff that is not a pull request's were never shown. They are over the
+  diff, as a pull request's are.
 - With the side panel hidden, listing pull requests or issues, or starting a new one, opened
   it inside the hidden panel, where it was neither seen nor took keys. It shows the panel.
 - A sign in to a GitHub Enterprise host that expired named the command to sign in to

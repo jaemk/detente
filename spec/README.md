@@ -11,6 +11,6 @@ tests, and other specs refer to. A requirement marked *(planned)* is not built y
 | [conflict-resolution.md](conflict-resolution.md) | CONFLI | merge conflicts and the magic wand |
 | [code-navigation.md](code-navigation.md) | NAVIGA | click-through, search, and basic editing |
 | [pr-review.md](pr-review.md) | REVIEW | GitHub pull request review |
-| [git-operations.md](git-operations.md) | GITOPS | stage, commit, branch, merge, rebase, stash, ... (paused) |
+| [git-operations.md](git-operations.md) | GITOPS | stage, commit, branch, merge, rebase, stash, ... |
 | [cli.md](cli.md) | CLI | the `detente` command |
 | [macos-packaging.md](macos-packaging.md) | MACOSP | the app bundle, its icon, the Homebrew cask, and the release build |

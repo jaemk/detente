@@ -1,0 +1,755 @@
+//! Staging, discarding, and committing changes (GITOPS-1, GITOPS-2). A change is one of the work
+//! tree from `HEAD`, as a work tree diff shows it: the index has all of a file's, some of its
+//! lines', or none.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::diff::{Diff, Row};
+use crate::git::{Error, Repo};
+
+/// How much of a changed file is staged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Staged {
+    No,
+    /// Some of its changes, or it was edited after it was staged.
+    Part,
+    All,
+    /// It has a conflict to resolve, so it cannot be.
+    Conflict,
+}
+
+/// Changed lines of a file, from 1: those of `HEAD`'s version removed, and those of the work
+/// tree's added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangedLines {
+    pub removed: BTreeSet<usize>,
+    pub added: BTreeSet<usize>,
+}
+
+impl ChangedLines {
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.added.is_empty()
+    }
+
+    /// The changed lines among `rows`.
+    pub fn of(rows: &[Row]) -> Self {
+        let mut lines = Self::default();
+        for row in rows {
+            match row {
+                Row::Removed { old } => lines.removed.insert(*old),
+                Row::Added { new } => lines.added.insert(*new),
+                Row::Same { .. } => false,
+            };
+        }
+        lines
+    }
+
+    pub fn has(&self, row: &Row) -> bool {
+        match row {
+            Row::Removed { old } => self.removed.contains(old),
+            Row::Added { new } => self.added.contains(new),
+            Row::Same { .. } => false,
+        }
+    }
+
+    fn with(&self, other: &Self) -> Self {
+        ChangedLines {
+            removed: &self.removed | &other.removed,
+            added: &self.added | &other.added,
+        }
+    }
+
+    fn without(&self, other: &Self) -> Self {
+        ChangedLines {
+            removed: &self.removed - &other.removed,
+            added: &self.added - &other.added,
+        }
+    }
+}
+
+/// How many places [`staged_rows`] looks at before it gives up on a file.
+const PLACES: usize = 2_000_000;
+
+/// The text between `head` and `work`, whose diff is `rows`, that has the changes `taken`. A
+/// line both have is as `head` has it.
+fn compose(rows: &[Row], head: &str, work: &str, taken: &ChangedLines) -> String {
+    let head: Vec<&str> = head.split_inclusive('\n').collect();
+    let work: Vec<&str> = work.split_inclusive('\n').collect();
+    let mut text = String::new();
+    for row in rows {
+        let line = match row {
+            Row::Same { old, .. } => head.get(old - 1),
+            Row::Removed { old } if !taken.has(row) => head.get(old - 1),
+            Row::Added { new } if taken.has(row) => work.get(new - 1),
+            _ => None,
+        };
+        // A last line without a line break can come before others.
+        if line.is_some() && !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(line.unwrap_or(&""));
+    }
+    text
+}
+
+/// Which of the changes `rows` from `head` to `work` are in `index`, a text between them;
+/// `None` when it is not one: it has lines neither has, as when a file staged is edited again.
+fn staged_rows(rows: &[Row], head: &str, work: &str, index: &str) -> Option<ChangedLines> {
+    let head: Vec<&str> = head.lines().collect();
+    let work: Vec<&str> = work.lines().collect();
+    let index: Vec<&str> = index.lines().collect();
+    // For each row, the places in `index` that can come after it, with whether the row's line
+    // is the one before the place.
+    let mut after: Vec<HashMap<usize, bool>> = Vec::with_capacity(rows.len());
+    let mut places: Vec<usize> = vec![0];
+    let mut seen = 0;
+    for row in rows {
+        let (line, may_skip) = match row {
+            Row::Same { old, .. } => (head.get(old - 1)?, false),
+            Row::Removed { old } => (head.get(old - 1)?, true),
+            Row::Added { new } => (work.get(new - 1)?, true),
+        };
+        let mut next = HashMap::new();
+        for &at in &places {
+            if index.get(at) == Some(line) {
+                next.insert(at + 1, true);
+            }
+            if may_skip {
+                next.entry(at).or_insert(false);
+            }
+        }
+        places = next.keys().copied().collect();
+        seen += places.len();
+        if places.is_empty() || seen > PLACES {
+            return None;
+        }
+        after.push(next);
+    }
+    let mut at = index.len();
+    let mut staged = ChangedLines::default();
+    for (row, places) in rows.iter().zip(&after).rev() {
+        let there = *places.get(&at)?;
+        match row {
+            Row::Removed { old } if !there => {
+                staged.removed.insert(*old);
+            }
+            Row::Added { new } if there => {
+                staged.added.insert(*new);
+            }
+            _ => {}
+        }
+        at -= usize::from(there);
+    }
+    (at == 0).then_some(staged)
+}
+
+/// A file's versions, as the repository stores them; one that is missing is empty.
+struct Versions {
+    head: String,
+    index: String,
+    work: String,
+}
+
+/// A change of a work tree diff: a file, with its path in `HEAD` when it was renamed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedPath {
+    pub path: PathBuf,
+    pub old: Option<PathBuf>,
+}
+
+impl ChangedPath {
+    fn paths(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.path.as_path()).chain(self.old.as_deref())
+    }
+}
+
+impl Repo {
+    /// How much of each changed file is staged. A renamed file git finds only by comparing is
+    /// here as two, its old path and its new one ([`staged_of`]).
+    pub fn staged(&self) -> Result<BTreeMap<PathBuf, Staged>, Error> {
+        let status = ["status", "--porcelain=v1", "--no-renames", "-z"];
+        let out = self.git(&[&status[..], &["--untracked-files=all"]].concat())?;
+        let entries = out.split(|b| *b == 0).filter_map(|entry| {
+            let path = String::from_utf8_lossy(entry.get(3..)?).into_owned();
+            let staged = match (entry[0], entry[1]) {
+                (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => Staged::Conflict,
+                (b' ' | b'?', _) => Staged::No,
+                (_, b' ') => Staged::All,
+                _ => Staged::Part,
+            };
+            Some((PathBuf::from(path), staged))
+        });
+        Ok(entries.collect())
+    }
+
+    /// Stages all that changed in `files`.
+    pub fn stage(&self, files: &[ChangedPath]) -> Result<(), Error> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        // Not `add` alone: a path that is in neither the work tree nor the index any more, as
+        // the old one of a rename already staged, is an error to it.
+        self.on_index(
+            &["update-index", "--add", "--remove", "-z", "--stdin"],
+            files,
+        )
+    }
+
+    /// Takes all that is staged of `files` out of the index, leaving the work tree.
+    pub fn unstage(&self, files: &[ChangedPath]) -> Result<(), Error> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let reset = ["reset", "--quiet", "--pathspec-from-file=-"];
+        self.on_index(&[&reset[..], &["--pathspec-file-nul"]].concat(), files)
+    }
+
+    /// Runs `git args`, which reads paths ended by NUL, on the paths of `files`.
+    fn on_index(&self, args: &[&str], files: &[ChangedPath]) -> Result<(), Error> {
+        let args = [&["--literal-pathspecs"], args].concat();
+        let mut paths = Vec::new();
+        for path in files.iter().flat_map(ChangedPath::paths) {
+            paths.extend_from_slice(path.as_os_str().as_encoded_bytes());
+            paths.push(0);
+        }
+        self.git_with(&args, &[], &paths).map(drop)
+    }
+
+    /// Which of the lines `file` changed are staged; `None` when the index has another text of
+    /// it than some of them make, as when it was edited after it was staged.
+    pub fn staged_lines(&self, file: &ChangedPath) -> Result<Option<ChangedLines>, String> {
+        let versions = self.versions(file)?;
+        let rows = Diff::lines(&versions.head, &versions.work).rows;
+        let Versions { head, index, work } = &versions;
+        Ok(staged_rows(&rows, head, work, index))
+    }
+
+    fn versions(&self, file: &ChangedPath) -> Result<Versions, String> {
+        let text = |bytes: Vec<u8>| {
+            String::from_utf8(bytes).map_err(|_| "the file is not text: stage all of it")
+        };
+        let blob = |of: &str| self.git(&["cat-file", "blob", of]).unwrap_or_default();
+        let (path, old) = (&file.path, file.old.as_ref().unwrap_or(&file.path));
+        let at = self.root().join(path);
+        let work = match std::fs::symlink_metadata(&at) {
+            Ok(meta) if !meta.is_file() => return Err("not a regular file: stage all of it".into()),
+            Ok(_) => self.cleaned(path).map_err(|e| e.to_string())?,
+            Err(_) => Vec::new(),
+        };
+        Ok(Versions {
+            head: text(blob(&format!("HEAD:{}", old.display())))?,
+            index: text(blob(&format!(":0:{}", path.display())))?,
+            work: text(work)?,
+        })
+    }
+
+    /// Stages the lines `lines` of `file`'s changes, or with `stage` false takes them out of
+    /// the index.
+    pub fn stage_lines(
+        &self,
+        file: &ChangedPath,
+        lines: &ChangedLines,
+        stage: bool,
+    ) -> Result<(), String> {
+        let versions = self.versions(file)?;
+        let rows = Diff::lines(&versions.head, &versions.work).rows;
+        let all = ChangedLines::of(&rows);
+        if lines.is_empty() || !lines.without(&all).is_empty() {
+            return Err("the file changed: select its lines again".into());
+        }
+        let Versions { head, index, work } = &versions;
+        let staged = staged_rows(&rows, head, work, index).ok_or_else(|| {
+            let path = file.path.display();
+            format!("{path} was edited after it was staged: stage or unstage all of it")
+        })?;
+        let wanted = match stage {
+            true => staged.with(lines),
+            false => staged.without(lines),
+        };
+        let files = std::slice::from_ref(file);
+        if wanted == all {
+            return self.stage(files).map_err(|e| e.to_string());
+        }
+        if wanted.is_empty() {
+            return self.unstage(files).map_err(|e| e.to_string());
+        }
+        if file.old.is_some() {
+            return Err("a renamed file is staged as a whole".into());
+        }
+        let text = compose(&rows, head, work, &wanted);
+        self.put_in_index(&file.path, &text)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Makes `text` the index's version of the file at `path`, of the mode it has there, in
+    /// `HEAD`, or in the work tree.
+    fn put_in_index(&self, path: &Path, text: &str) -> Result<(), Error> {
+        let id = self.git_with(&["hash-object", "-w", "--stdin"], &[], text.as_bytes())?;
+        let id = String::from_utf8_lossy(&id).trim().to_owned();
+        let shown = path.to_string_lossy();
+        let mode_in = |args: &[&str]| {
+            let out = self.git(&[args, &["--", &shown]].concat()).ok()?;
+            let line = String::from_utf8_lossy(&out).into_owned();
+            Some(line.split_whitespace().next()?.to_owned())
+        };
+        let mode = mode_in(&["--literal-pathspecs", "ls-files", "--stage"])
+            .or_else(|| mode_in(&["--literal-pathspecs", "ls-tree", "--full-tree", "HEAD"]))
+            .unwrap_or_else(|| new_file_mode(&self.root().join(path)).into());
+        let entry = format!("{mode},{id},{shown}");
+        self.git(&["update-index", "--add", "--cacheinfo", &entry])
+            .map(drop)
+    }
+
+    /// Puts `files` back as `HEAD` has them, in the index and the work tree; one it does not
+    /// have is deleted. Returns where what was discarded is kept, for [`Self::undiscard`].
+    pub fn discard(&self, files: &[ChangedPath]) -> Result<PathBuf, String> {
+        self.keeping(files, || {
+            self.unstage(files).map_err(|e| e.to_string())?;
+            for path in files.iter().flat_map(ChangedPath::paths) {
+                let object = format!("HEAD:{}", path.display());
+                if self.git(&["cat-file", "-e", &object]).is_ok() {
+                    let shown = path.to_string_lossy();
+                    self.git(&["--literal-pathspecs", "checkout", "HEAD", "--", &shown])
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    match std::fs::remove_file(self.root().join(path)) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                            return Err(format!("could not delete {}: {e}", path.display()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Puts the lines `lines` of `file`'s changes back as `HEAD` has them, as
+    /// [`Self::discard`] does a file.
+    pub fn discard_lines(
+        &self,
+        file: &ChangedPath,
+        lines: &ChangedLines,
+    ) -> Result<PathBuf, String> {
+        let versions = self.versions(file)?;
+        let Versions { head, index, work } = &versions;
+        let rows = Diff::lines(head, work).rows;
+        let all = ChangedLines::of(&rows);
+        if lines.is_empty() || !lines.without(&all).is_empty() {
+            return Err("the file changed: select its lines again".into());
+        }
+        let files = std::slice::from_ref(file);
+        let kept = all.without(lines);
+        if kept.is_empty() {
+            return self.discard(files);
+        }
+        let staged = staged_rows(&rows, head, work, index);
+        self.keeping(files, || {
+            let text = compose(&rows, head, work, &kept);
+            let text = (self.smudged(&file.path, text.as_bytes())).map_err(|e| e.to_string())?;
+            std::fs::write(self.root().join(&file.path), text)
+                .map_err(|e| format!("could not write {}: {e}", file.path.display()))?;
+            // Those staged leave the index too, when it is known which are.
+            match staged.map(|staged| (staged.without(lines), staged)) {
+                Some((left, was)) if left != was && file.old.is_none() => {
+                    let text = compose(&rows, head, work, &left);
+                    self.put_in_index(&file.path, &text)
+                        .map_err(|e| e.to_string())
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+
+    /// Does `work`, which changes `files` in the work tree, and keeps a patch that takes that
+    /// back in the repository's directory.
+    fn keeping(
+        &self,
+        files: &[ChangedPath],
+        work: impl FnOnce() -> Result<(), String>,
+    ) -> Result<PathBuf, String> {
+        static KEPT: AtomicU64 = AtomicU64::new(0);
+        let before = self.tree_with(files)?;
+        work()?;
+        let after = self.tree_with(files)?;
+        let patch = self
+            .git(&["diff", "--binary", "--no-renames", &after, &before, "--"])
+            .map_err(|e| e.to_string())?;
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let name = format!(
+            "detente/discarded/{}-{}.patch",
+            since.unwrap_or_default().as_millis(),
+            KEPT.fetch_add(1, Ordering::Relaxed)
+        );
+        let at = self.git_file(&name)?;
+        let dir = at.parent().unwrap_or(self.root());
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&at, patch))
+            .map_err(|e| format!("could not keep what was discarded: {e}"))?;
+        Ok(at)
+    }
+
+    /// Where git keeps file `name` of the repository's own.
+    fn git_file(&self, name: &str) -> Result<PathBuf, String> {
+        let path = self.git(&["rev-parse", "--git-path", name]);
+        let path = path.map_err(|e| e.to_string())?;
+        Ok(self.root().join(String::from_utf8_lossy(&path).trim_end()))
+    }
+
+    /// A tree of `HEAD` with `files` as the work tree has them.
+    fn tree_with(&self, files: &[ChangedPath]) -> Result<String, String> {
+        static INDEXES: AtomicU64 = AtomicU64::new(0);
+        let count = INDEXES.fetch_add(1, Ordering::Relaxed);
+        let index = self.git_file(&format!("detente-index-{}-{count}", std::process::id()))?;
+        let tree = (|| {
+            let env = [("GIT_INDEX_FILE", index.as_path())];
+            let from = match self.has_commit("HEAD") {
+                true => "HEAD",
+                false => "--empty",
+            };
+            self.git_with(&["read-tree", from], &env, b"")?;
+            let mut paths = Vec::new();
+            for path in files.iter().flat_map(ChangedPath::paths) {
+                paths.extend_from_slice(path.as_os_str().as_encoded_bytes());
+                paths.push(0);
+            }
+            let update = ["update-index", "--add", "--remove", "-z", "--stdin"];
+            self.git_with(&update, &env, &paths)?;
+            self.git_with(&["write-tree"], &env, b"")
+        })();
+        let _ = std::fs::remove_file(&index);
+        let tree = tree.map_err(|e: Error| e.to_string())?;
+        Ok(String::from_utf8_lossy(&tree).trim().to_owned())
+    }
+
+    /// Puts what a discard kept at `patch` back in the work tree; fails, changing nothing, when
+    /// the files were edited there since.
+    pub fn undiscard(&self, patch: &Path) -> Result<(), String> {
+        let name = patch.to_string_lossy();
+        self.git(&["apply", "--whitespace=nowarn", "--", &name])
+            .map_err(|e| format!("could not put it back: {}", e.message))?;
+        let _ = std::fs::remove_file(patch);
+        Ok(())
+    }
+
+    /// Commits what is staged with `message`, in place of the last commit with `amend`, and
+    /// returns the commit. Signed as git is configured. A hook that refuses it fails with what
+    /// the hook said.
+    pub fn commit_staged(
+        &self,
+        message: &str,
+        amend: bool,
+        signoff: bool,
+    ) -> Result<String, String> {
+        if message.trim().is_empty() {
+            return Err("the commit needs a message".into());
+        }
+        let nothing = self.git(&["diff", "--cached", "--quiet"]).is_ok();
+        if nothing && !amend && self.operation().is_none() {
+            return Err("nothing is staged".into());
+        }
+        let mut args = vec!["commit", "--quiet", "--file=-", "--cleanup=whitespace"];
+        args.extend(amend.then_some("--amend"));
+        args.extend(signoff.then_some("--signoff"));
+        self.git_with(&args, &[], message.as_bytes())
+            .map_err(|e| match e.message.is_empty() {
+                true => "git did not commit, and did not say why".into(),
+                false => e.message,
+            })?;
+        self.head_id()
+            .ok_or_else(|| "git said it committed, and HEAD has no commit".into())
+    }
+
+    /// The last commit's message, which amending it starts from.
+    pub fn last_message(&self) -> Option<String> {
+        let out = self.git(&["log", "-1", "--format=%B"]).ok()?;
+        Some(String::from_utf8_lossy(&out).trim_end().to_owned())
+    }
+}
+
+/// How much of `file` is staged, by what [`Repo::staged`] read.
+pub fn staged_of(staged: &BTreeMap<PathBuf, Staged>, file: &ChangedPath) -> Staged {
+    let mut of = file.paths().filter_map(|path| staged.get(path).copied());
+    let Some(first) = of.next() else {
+        return Staged::No;
+    };
+    of.fold(first, |all, one| match (all, one) {
+        (Staged::Conflict, _) | (_, Staged::Conflict) => Staged::Conflict,
+        (all, one) if all == one => all,
+        _ => Staged::Part,
+    })
+}
+
+#[cfg(unix)]
+fn new_file_mode(path: &Path) -> &'static str {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path).map_or(0, |meta| meta.permissions().mode());
+    match mode & 0o100 != 0 {
+        true => "100755",
+        false => "100644",
+    }
+}
+
+#[cfg(not(unix))]
+fn new_file_mode(_: &Path) -> &'static str {
+    "100644"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn repo(files: &[(&str, &str)]) -> (tempfile::TempDir, Repo) {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        for (name, value) in [("user.name", "Me"), ("user.email", "me@example.com")] {
+            git(d, &["config", name, value]);
+        }
+        for (path, text) in files {
+            std::fs::write(d.join(path), text).unwrap();
+        }
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let repo = Repo::discover(d).unwrap();
+        (dir, repo)
+    }
+
+    fn at(path: &str) -> ChangedPath {
+        ChangedPath {
+            path: path.into(),
+            old: None,
+        }
+    }
+
+    fn lines(removed: &[usize], added: &[usize]) -> ChangedLines {
+        ChangedLines {
+            removed: removed.iter().copied().collect(),
+            added: added.iter().copied().collect(),
+        }
+    }
+
+    #[test]
+    fn files_are_staged_and_unstaged() {
+        let (dir, repo) = repo(&[("a", "1\n"), ("gone", "1\n"), ("old", "a\nb\nc\n")]);
+        let d = dir.path();
+        std::fs::write(d.join("a"), "2\n").unwrap();
+        std::fs::write(d.join("new [x]*"), "n\n").unwrap();
+        std::fs::remove_file(d.join("gone")).unwrap();
+        std::fs::rename(d.join("old"), d.join("moved")).unwrap();
+        let moved = ChangedPath {
+            path: "moved".into(),
+            old: Some("old".into()),
+        };
+        let files = [at("a"), at("new [x]*"), at("gone"), moved.clone()];
+        let said = || {
+            let staged = repo.staged().unwrap();
+            files.each_ref().map(|file| staged_of(&staged, file))
+        };
+        assert_eq!(said(), [Staged::No; 4]);
+        repo.stage(&files).unwrap();
+        assert_eq!(said(), [Staged::All; 4]);
+        // Again, with the old path of the rename in neither the index nor the work tree.
+        repo.stage(&files).unwrap();
+        std::fs::write(d.join("a"), "3\n").unwrap();
+        std::fs::write(d.join("moved"), "a\nb\nc\nd\n").unwrap();
+        let (part, all) = (Staged::Part, Staged::All);
+        assert_eq!(said(), [part, all, all, part]);
+        repo.unstage(&files[..2]).unwrap();
+        assert_eq!(said(), [Staged::No, Staged::No, all, part]);
+        repo.unstage(&files).unwrap();
+        assert_eq!(said(), [Staged::No; 4]);
+        repo.stage(&[]).unwrap();
+        repo.unstage(&[]).unwrap();
+        assert_eq!(staged_of(&BTreeMap::new(), &moved), Staged::No);
+    }
+
+    #[test]
+    fn before_the_first_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a"), "1\n2\n").unwrap();
+        let repo = Repo::discover(d).unwrap();
+        repo.stage_lines(&at("a"), &lines(&[], &[2]), true).unwrap();
+        assert_eq!(git(d, &["show", ":a"]), "2\n");
+        repo.unstage(&[at("a")]).unwrap();
+        assert_eq!(repo.staged().unwrap()[Path::new("a")], Staged::No);
+        let kept = repo.discard(&[at("a")]).unwrap();
+        assert!(!d.join("a").exists());
+        repo.undiscard(&kept).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "1\n2\n");
+    }
+
+    #[test]
+    fn lines_are_staged_and_unstaged() {
+        let (dir, repo) = repo(&[("a", "1\n\n3\n\n5\n6\n")]);
+        let d = dir.path();
+        std::fs::write(d.join("a"), "one\n\n3\n\n\n5\nx\n6\n").unwrap();
+        let file = at("a");
+        assert_eq!(repo.staged_lines(&file), Ok(Some(lines(&[], &[]))));
+        let index = || git(d, &["show", ":a"]);
+
+        repo.stage_lines(&file, &lines(&[], &[7]), true).unwrap();
+        assert_eq!(index(), "1\n\n3\n\n5\nx\n6\n");
+        assert_eq!(repo.staged_lines(&file), Ok(Some(lines(&[], &[7]))));
+        // Both sides of a changed line, then only the new one.
+        repo.stage_lines(&file, &lines(&[1], &[1]), true).unwrap();
+        assert_eq!(index(), "one\n\n3\n\n5\nx\n6\n");
+        repo.stage_lines(&file, &lines(&[1], &[]), false).unwrap();
+        assert_eq!(index(), "1\none\n\n3\n\n5\nx\n6\n");
+        assert_eq!(repo.staged_lines(&file), Ok(Some(lines(&[], &[1, 7]))));
+
+        // All of them is the file, and none is none of it.
+        let diff = Diff::lines("1\n\n3\n\n5\n6\n", "one\n\n3\n\n\n5\nx\n6\n");
+        let all = ChangedLines::of(&diff.rows);
+        repo.stage_lines(&file, &all, true).unwrap();
+        assert_eq!(repo.staged().unwrap()[Path::new("a")], Staged::All);
+        assert_eq!(repo.staged_lines(&file), Ok(Some(all.clone())));
+        repo.stage_lines(&file, &all, false).unwrap();
+        assert_eq!(repo.staged().unwrap()[Path::new("a")], Staged::No);
+
+        // Lines that did not change, or none.
+        for wrong in [lines(&[3], &[]), lines(&[], &[])] {
+            let error = repo.stage_lines(&file, &wrong, true).unwrap_err();
+            assert_eq!(error, "the file changed: select its lines again");
+        }
+        // Staged, then edited.
+        repo.stage(std::slice::from_ref(&file)).unwrap();
+        std::fs::write(d.join("a"), "uno\n\n3\n\n5\n6\n").unwrap();
+        assert_eq!(repo.staged_lines(&file), Ok(None));
+        let error = (repo.stage_lines(&file, &lines(&[1], &[1]), true)).unwrap_err();
+        assert!(error.contains("edited after it was staged"), "{error}");
+    }
+
+    #[test]
+    fn the_last_line_without_a_break_and_what_is_not_text() {
+        let (dir, repo) = repo(&[("a", "1\n2"), ("b", "1\n")]);
+        let d = dir.path();
+        std::fs::write(d.join("a"), "1\n2\n3").unwrap();
+        repo.stage_lines(&at("a"), &lines(&[], &[3]), true).unwrap();
+        assert_eq!(git(d, &["show", ":a"]), "1\n2\n3");
+        std::fs::write(d.join("a"), "1\nx\ny").unwrap();
+        repo.unstage(&[at("a")]).unwrap();
+        repo.stage_lines(&at("a"), &lines(&[], &[3]), true).unwrap();
+        assert_eq!(git(d, &["show", ":a"]), "1\n2\ny");
+        std::fs::write(d.join("b"), b"1\n\xff\n").unwrap();
+        let error = repo.staged_lines(&at("b")).unwrap_err();
+        assert_eq!(error, "the file is not text: stage all of it");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_files_mode_stays_and_a_new_one_has_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = repo(&[("a", "1\n")]);
+        let d = dir.path();
+        std::fs::write(d.join("a"), "1\n2\n3\n").unwrap();
+        std::fs::write(d.join("run"), "1\n2\n").unwrap();
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(d.join("run"), mode).unwrap();
+        for (path, line) in [("a", 2), ("run", 1)] {
+            let one = lines(&[], &[line]);
+            repo.stage_lines(&at(path), &one, true).unwrap();
+        }
+        let modes = git(d, &["ls-files", "--format=%(objectmode) %(path)"]);
+        assert_eq!(modes, "100644 a\n100755 run\n");
+    }
+
+    #[test]
+    fn what_is_discarded_can_be_put_back() {
+        let (dir, repo) = repo(&[("a", "1\n2\n3\n"), ("gone", "g\n"), ("old", "a\nb\n")]);
+        let d = dir.path();
+        let read = |name: &str| std::fs::read(d.join(name)).ok();
+        std::fs::write(d.join("a"), "one\n2\nthree\n").unwrap();
+        std::fs::write(d.join("new"), b"\0\xff").unwrap();
+        std::fs::remove_file(d.join("gone")).unwrap();
+        std::fs::rename(d.join("old"), d.join("moved")).unwrap();
+        let moved = ChangedPath {
+            path: "moved".into(),
+            old: Some("old".into()),
+        };
+        let files = [at("a"), at("new"), at("gone"), moved];
+        repo.stage(&files[..3]).unwrap();
+        let kept = repo.discard(&files).unwrap();
+        assert_eq!(git(d, &["status", "--porcelain"]), "");
+        repo.undiscard(&kept).unwrap();
+        assert!(!kept.exists());
+        assert_eq!(read("a").unwrap(), b"one\n2\nthree\n");
+        assert_eq!(read("new").unwrap(), b"\0\xff");
+        assert_eq!((read("gone"), read("old")), (None, None));
+        assert_eq!(read("moved").unwrap(), b"a\nb\n");
+
+        // A change of one line, staged with the other.
+        repo.stage(&files[..1]).unwrap();
+        let kept = (repo.discard_lines(&files[0], &lines(&[1], &[1]))).unwrap();
+        assert_eq!(read("a").unwrap(), b"1\n2\nthree\n");
+        assert_eq!(git(d, &["show", ":a"]), "1\n2\nthree\n");
+        // It does not go back over another edit.
+        std::fs::write(d.join("a"), "uno\n2\nthree\n").unwrap();
+        let error = repo.undiscard(&kept).unwrap_err();
+        assert!(error.starts_with("could not put it back"), "{error}");
+        std::fs::write(d.join("a"), "1\n2\nthree\n").unwrap();
+        repo.undiscard(&kept).unwrap();
+        assert_eq!(read("a").unwrap(), b"one\n2\nthree\n");
+        // The last change of a file discards the file's.
+        let all = lines(&[1, 3], &[1, 3]);
+        repo.discard_lines(&files[0], &all).unwrap();
+        assert_eq!(read("a").unwrap(), b"1\n2\n3\n");
+    }
+
+    #[test]
+    fn what_is_staged_is_committed() {
+        let (dir, repo) = repo(&[("a", "1\n")]);
+        let d = dir.path();
+        std::fs::write(d.join("a"), "2\n").unwrap();
+        let commit = |message: &str, amend, signoff| repo.commit_staged(message, amend, signoff);
+        assert_eq!(
+            commit(" \n", false, false).unwrap_err(),
+            "the commit needs a message"
+        );
+        assert_eq!(
+            commit("two", false, false).unwrap_err(),
+            "nothing is staged"
+        );
+        repo.stage(&[at("a")]).unwrap();
+
+        // A hook refuses it, and says why.
+        let hook = d.join(".git/hooks/commit-msg");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\necho 'no ticket'\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(commit("two", false, false).unwrap_err(), "no ticket");
+        }
+        std::fs::remove_file(&hook).unwrap();
+
+        let made = commit("two\n\nwhy\n", false, true).unwrap();
+        assert_eq!(repo.head_id(), Some(made.clone()));
+        let message = "two\n\nwhy\n\nSigned-off-by: Me <me@example.com>";
+        assert_eq!(repo.last_message().as_deref(), Some(message));
+        // Amending takes nothing staged.
+        let amended = commit("second\n\n#5 is why", true, false).unwrap();
+        assert_eq!(repo.last_message().as_deref(), Some("second\n\n#5 is why"));
+        assert_ne!(amended, made);
+        assert_eq!(git(d, &["log", "--format=%s"]), "second\none\n");
+    }
+}
