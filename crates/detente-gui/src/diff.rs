@@ -664,7 +664,11 @@ pub fn compute(
         (Err(error), _) | (_, Err(error)) if error.message == NOT_TEXT => {
             Err("not UTF-8 text, diff not shown".into())
         }
-        (Err(_), Err(error)) => Err(error.to_string()),
+        // No text of a submodule can be read: the commits it was and is at are its change.
+        (Err(_), Err(error)) => match repo.submodule_change(base, rev, path) {
+            Ok(Some((old, new))) => Ok(Some(Diff::lines(&old, &new))),
+            _ => Err(error.to_string()),
+        },
         (old, new) => {
             let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
             if how.limit && old.len().max(new.len()) > LARGE_BYTES {
@@ -3783,6 +3787,10 @@ impl DiffView {
             .when(file.binary, |d| {
                 d.child(div().text_color(muted).child("binary"))
             });
+        // Said in the list too when it is all that changed.
+        let mode = (file.mode)
+            .filter(|_| lines == 0 && !file.binary)
+            .map(|mode| div().flex_none().text_xs().text_color(muted).child(mode));
         let icon = div()
             .id(("change", i))
             .flex_none()
@@ -3828,6 +3836,7 @@ impl DiffView {
             .when(file.generated, |d| {
                 d.child(crate::chrome::chip("gen", muted))
             })
+            .children(mode)
             .children(comments)
             .child(counts)
             .children(discard.map(|b| {
@@ -4010,6 +4019,7 @@ impl Render for DiffView {
         });
         let shown = self.files.get(self.selected);
         let lines_counted = all || shown.is_some_and(|f| !f.binary);
+        let mode = shown.filter(|_| !all).and_then(|file| file.mode);
         let view = cx.entity().downgrade();
         let rows = list(self.lines.clone(), move |i, window, cx| {
             view.upgrade().map_or_else(
@@ -4132,6 +4142,7 @@ impl Render for DiffView {
                         d.child(count(green, format!("+{added}")))
                             .child(count(red, format!("-{removed}")))
                     })
+                    .children(mode.map(|mode| crate::chrome::chip(mode, muted)))
                     .child(div().flex_1())
                     .children(changes)
                     .children(comment_on_file)

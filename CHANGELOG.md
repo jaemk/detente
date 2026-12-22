@@ -35,6 +35,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A work tree diff matches what is staged to its files once it is read, not in every frame.
 - An entry of the activity list for a comment, reply, resolved thread, or viewed mark goes to its
   thread or file, not only to the pull request.
+- A diff says when a file became executable or a symbolic link, or stopped being one, shows the
+  commits a submodule was and is at, and says that an empty file is empty.
+- A file in a directory that took the place of a file can be staged.
 
 ## [0.13.0] - 2026-12-22
 

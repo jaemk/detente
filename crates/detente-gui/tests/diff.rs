@@ -229,6 +229,49 @@ fn a_change_no_line_shows_is_named(cx: &mut TestAppContext) {
     assert_eq!(folded, Some("Only line endings changed"));
 }
 
+#[gpui::test]
+fn an_empty_file_a_mode_and_a_submodule_are_shown(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    git(d, &["checkout", "-q", "a.rs"]);
+    let sub = d.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    git(&sub, &["init", "-q"]);
+    git(&sub, &["commit", "-qm", "one", "--allow-empty"]);
+    git(d, &["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+    git(d, &["commit", "-qm", "sub"]);
+    git(&sub, &["commit", "-qm", "two", "--allow-empty"]);
+    std::fs::write(d.join("empty"), "").unwrap();
+    let executable = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(d.join("a.rs"), executable).unwrap();
+
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let modes = cx.update(|cx| {
+        let view = w.workspace.read(cx).diff(1).unwrap().read(cx);
+        let of = |f: &detente_core::diff::Changed| (f.path.clone(), f.mode);
+        view.files.iter().map(of).collect::<Vec<_>>()
+    });
+    let expected = [
+        ("a.rs".into(), Some("now executable")),
+        ("empty".into(), None),
+        ("sub".into(), None),
+    ];
+    assert_eq!(modes, expected);
+    assert_eq!(run(cx, diff(d, "empty", None, None)), opened(2));
+    let folded = cx.update(|cx| w.workspace.read(cx).diff(2).unwrap().read(cx).folded());
+    assert_eq!(folded, Some("Empty file"));
+    // The commit it was at, and the one it is at.
+    assert_eq!(run(cx, diff(d, "sub", None, None)), opened(3));
+    let (text, rows, _) = shown(cx, 3);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!((lines.len(), rows.len()), (2, 2), "{text}");
+    assert_ne!(lines[0], lines[1]);
+    assert!(lines.iter().all(|l| l.starts_with("Subproject commit ")));
+}
+
 #[test]
 fn shown_columns_map_back_to_the_lines_bytes() {
     use detente_gui::diff::source_offset;

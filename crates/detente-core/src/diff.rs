@@ -36,6 +36,24 @@ pub struct Changed {
     /// Whether the file is generated, vendored, or a lock file (REVIEW-3): by the work tree's
     /// `linguist-generated` or `linguist-vendored` attribute, else by its name.
     pub generated: bool,
+    /// What it became when it is another kind of file than it was, e.g. `now executable`.
+    pub mode: Option<&'static str>,
+}
+
+/// What a file with git's mode `old` became with `new`; `None` when it is of the same kind, or
+/// on one side only.
+fn mode_change(old: &str, new: &str) -> Option<&'static str> {
+    let none = |mode: &str| mode.bytes().all(|b| b == b'0');
+    if old == new || none(old) || none(new) {
+        return None;
+    }
+    Some(match (old, new) {
+        (_, "120000") => "now a symbolic link",
+        (_, "160000") => "now a submodule",
+        ("120000" | "160000", _) => "now a file",
+        (_, "100755") => "now executable",
+        _ => "no longer executable",
+    })
 }
 
 impl Repo {
@@ -52,7 +70,7 @@ impl Repo {
         let rev = rev.map(|rev| self.revision("diff", rev)).transpose()?;
         // A path, not a pattern: `:gen` or `app/[id]` are names.
         let scope = scope.map(|s| format!(":(literal){}", s.to_string_lossy()));
-        let mut args = vec!["diff", "--name-status", "-z", "-M", base];
+        let mut args = vec!["diff", "--raw", "-z", "-M", base];
         args.extend(rev);
         args.push("--");
         args.extend(scope.as_deref());
@@ -69,6 +87,38 @@ impl Repo {
         changed.sort_by(|a, b| a.path.cmp(&b.path));
         self.mark_generated(&mut changed)?;
         Ok(changed)
+    }
+
+    /// The commits submodule `path` was at in `base` and is at in `rev` (the work tree when
+    /// `None`), each as the line git diffs it as, empty where it is not a submodule; `None` when
+    /// it is one in neither, or did not change.
+    pub fn submodule_change(
+        &self,
+        base: &str,
+        rev: Option<&str>,
+        path: &Path,
+    ) -> Result<Option<(String, String)>, Error> {
+        let base = self.revision("diff", base)?;
+        let rev = rev.map(|rev| self.revision("diff", rev)).transpose()?;
+        let path = format!(":(literal){}", path.to_string_lossy());
+        let options = ["--submodule=short", "--no-ext-diff", "--no-color"];
+        let mut args = vec!["diff"];
+        args.extend(options);
+        args.push(base);
+        args.extend(rev);
+        args.extend(["--", &path]);
+        let out = self.git(&args)?;
+        let out = String::from_utf8_lossy(&out);
+        let of = |sign: char| {
+            let line = (out.lines())
+                .filter_map(|line| line.strip_prefix(sign))
+                .find(|line| line.starts_with("Subproject commit "));
+            line.map(|line| format!("{line}\n"))
+        };
+        Ok(match (of('-'), of('+')) {
+            (None, None) => None,
+            (old, new) => Some((old.unwrap_or_default(), new.unwrap_or_default())),
+        })
     }
 
     /// Runs `diff`, a diff of the work tree within the pathspec `scope`, with the environment
@@ -141,14 +191,21 @@ impl Repo {
         let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
         let mut changed = Vec::new();
         let path = |bytes: &[u8]| PathBuf::from(String::from_utf8_lossy(bytes).into_owned());
-        while let (Some(status), Some(first)) = (fields.next(), fields.next()) {
-            let status = match status.first() {
+        while let (Some(about), Some(first)) = (fields.next(), fields.next()) {
+            // `:<old mode> <new mode> <old blob> <new blob> <status>`.
+            let about = String::from_utf8_lossy(about);
+            let about: Vec<&str> = about.trim_start_matches(':').split(' ').collect();
+            let mode = mode_change(
+                about.first().copied().unwrap_or_default(),
+                about.get(1).copied().unwrap_or_default(),
+            );
+            let status = match about.last().and_then(|status| status.bytes().next()) {
                 Some(b'A') => Status::Added,
                 Some(b'D') => Status::Deleted,
                 Some(b'R') => Status::Renamed,
                 _ => Status::Modified,
             };
-            // A rename is `R<score>`, the old path, and the new one.
+            // A rename is `R<score>`, with the old path and the new one.
             let new = match status {
                 Status::Renamed => fields.next(),
                 _ => None,
@@ -166,6 +223,7 @@ impl Repo {
                 deletions,
                 binary,
                 generated: false,
+                mode,
             });
         }
         Ok(changed)
@@ -327,8 +385,8 @@ pub struct Diff {
     pub rows: Vec<Row>,
     /// The byte range in `text` of each row, without its line break.
     pub spans: Vec<Range<usize>>,
-    /// What changed when the versions differ but no line does: line rows compare lines
-    /// without their breaks.
+    /// What there is to say when there is no row to show a change: the versions differ but no
+    /// line does (line rows compare lines without their breaks), or both have no text.
     pub unseen: Option<&'static str>,
     /// Whether the new version's lines end in CRLF (the old version's when there is no new).
     pub crlf: bool,
@@ -371,6 +429,9 @@ pub(crate) fn shared(algorithm: Algorithm, old: &[&str], new: &[&str]) -> Vec<(u
 /// What changed from `old` to `new` that `diff`, of their lines, shows no row for.
 fn unseen_change(old: &str, new: &str, diff: &Diff) -> Option<&'static str> {
     let changed = (diff.rows.iter()).any(|row| !matches!(row, Row::Same { .. }));
+    if old.is_empty() && new.is_empty() {
+        return Some("Empty file");
+    }
     if changed || old == new {
         return None;
     }
@@ -687,6 +748,8 @@ mod tests {
             Some("Only the line break at the end changed")
         );
         assert_eq!(Diff::lines("a\n", "a\n").unseen, None, "nothing changed");
+        assert_eq!(Diff::lines("", "").unseen, Some("Empty file"));
+        assert_eq!(Diff::lines("", "a").unseen, None);
         assert_eq!(Diff::lines("a\r\n", "b\n").unseen, None, "a line changed");
     }
 
@@ -921,6 +984,76 @@ mod tests {
         assert_eq!(repo.git(&["status", "--porcelain"]).unwrap(), status);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_change_of_kind_and_a_submodules_commits_are_told() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("main");
+        let sub = d.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        for at in [&d, &sub] {
+            git(at, &["init", "-q"]);
+            git(at, &["config", "user.name", "t"]);
+            git(at, &["config", "user.email", "t@example.com"]);
+        }
+        let commit = |text: &str| {
+            std::fs::write(sub.join("s"), text).unwrap();
+            git(&sub, &["add", "."]);
+            git(&sub, &["commit", "-qm", text]);
+            let head = Repo::at(sub.clone()).git(&["rev-parse", "HEAD"]).unwrap();
+            format!("Subproject commit {}", String::from_utf8(head).unwrap())
+        };
+        let one = commit("one");
+        for (name, text) in [("run", "a\n"), ("plain", "b\n"), ("link", "c\n")] {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+        let mode = |name: &str, mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(d.join(name), mode).unwrap();
+        };
+        mode("plain", 0o755);
+        git(&d, &["-c", "advice.addEmbeddedRepo=false", "add", "."]);
+        git(&d, &["commit", "-qm", "one"]);
+        let two = commit("two");
+        mode("run", 0o755);
+        mode("plain", 0o644);
+        std::fs::remove_file(d.join("link")).unwrap();
+        symlink("run", d.join("link")).unwrap();
+        std::fs::write(d.join("new"), "").unwrap();
+
+        let repo = Repo::at(d.clone());
+        let check = |base: &str, rev: Option<&str>| {
+            let changed = repo.changed(base, rev, None).unwrap();
+            let kinds: Vec<_> = changed
+                .iter()
+                .map(|c| (c.path.to_str().unwrap(), c.status, c.mode))
+                .collect();
+            assert_eq!(
+                kinds,
+                [
+                    ("link", Status::Modified, Some("now a symbolic link")),
+                    ("new", Status::Added, None),
+                    ("plain", Status::Modified, Some("no longer executable")),
+                    ("run", Status::Modified, Some("now executable")),
+                    ("sub", Status::Modified, None),
+                ]
+            );
+            let of = |path: &str| repo.submodule_change(base, rev, Path::new(path)).unwrap();
+            assert_eq!(of("sub"), Some((one.clone(), two.clone())));
+            assert_eq!(of("run"), None);
+        };
+        check("HEAD", None);
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-qm", "two"]);
+        check("HEAD^", Some("HEAD"));
+        // Taken away, it was at a commit and is at none.
+        git(&d, &["rm", "-qf", "--cached", "sub"]);
+        git(&d, &["commit", "-qm", "three"]);
+        let gone = repo.submodule_change("HEAD^", Some("HEAD"), Path::new("sub"));
+        assert_eq!(gone.unwrap(), Some((two, String::new())));
+    }
+
     #[test]
     fn renamed_files_are_one_entry_with_the_old_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -1030,6 +1163,6 @@ mod tests {
         assert_eq!(added.counts(), (0, 2));
         let same = Diff::lines("one\n", "one\n");
         assert!(same.changes().is_empty());
-        assert_eq!(Diff::lines("", ""), Diff::default());
+        assert!(Diff::lines("", "").rows.is_empty());
     }
 }

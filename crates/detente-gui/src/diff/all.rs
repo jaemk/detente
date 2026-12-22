@@ -863,6 +863,7 @@ impl DiffView {
             .when(file.generated, |d| {
                 d.child(crate::chrome::chip("gen", muted))
             })
+            .children(file.mode.map(|mode| crate::chrome::chip(mode, muted)))
             .child(div().flex_1())
             .children(comment)
             .children(self.viewed_button(index, cx))

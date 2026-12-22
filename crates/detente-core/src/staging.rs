@@ -339,11 +339,10 @@ impl Repo {
             return Ok(());
         }
         // Not `add` alone: a path that is in neither the work tree nor the index any more, as
-        // the old one of a rename already staged, is an error to it.
-        self.on_index(
-            &["update-index", "--add", "--remove", "-z", "--stdin"],
-            files,
-        )
+        // the old one of a rename already staged, is an error to it. The index has no file and
+        // directory of one name: staging one takes the other out.
+        let update = ["update-index", "--add", "--remove", "--replace"];
+        self.on_index(&[&update[..], &["-z", "--stdin"]].concat(), files)
     }
 
     /// Takes all that is staged of `files` out of the index, leaving the work tree.
@@ -913,6 +912,29 @@ mod tests {
         repo.stage(&[]).unwrap();
         repo.unstage(&[]).unwrap();
         assert_eq!(staged_of(&BTreeMap::new(), &moved), Staged::No);
+    }
+
+    #[test]
+    fn a_file_that_became_a_directory_is_staged() {
+        let (dir, repo) = repo(&[("d", "1\n")]);
+        let d = dir.path();
+        std::fs::remove_file(d.join("d")).unwrap();
+        std::fs::create_dir(d.join("d")).unwrap();
+        std::fs::write(d.join("d/f"), "2\n").unwrap();
+        let staged = || {
+            let staged = repo.staged().unwrap();
+            [at("d"), at("d/f")].map(|file| staged_of(&staged, &file))
+        };
+        // The index cannot have both, so the file goes with the one in the directory.
+        repo.stage(&[at("d/f")]).unwrap();
+        assert_eq!(staged(), [Staged::All; 2]);
+        repo.unstage(&[at("d"), at("d/f")]).unwrap();
+        assert_eq!(staged(), [Staged::No; 2]);
+        repo.stage(&[at("d"), at("d/f")]).unwrap();
+        assert_eq!(staged(), [Staged::All; 2]);
+        // As the file is in the index again.
+        repo.unstage(&[at("d")]).unwrap();
+        assert_eq!(staged(), [Staged::No; 2]);
     }
 
     #[test]
