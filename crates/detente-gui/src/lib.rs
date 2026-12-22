@@ -24,6 +24,7 @@ mod complete;
 pub mod conflicts;
 pub mod diff;
 pub mod findings;
+pub mod first_run;
 pub mod follow;
 pub mod graph;
 pub mod guard;

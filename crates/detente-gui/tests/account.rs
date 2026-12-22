@@ -68,6 +68,73 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}");
 }
 
+/// Has no token anywhere.
+struct NoToken;
+
+impl Service for NoToken {
+    fn read(&self, _: &Settings) -> Result<Account, String> {
+        Err("no GitHub token".into())
+    }
+
+    fn sign_out(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn used(&self, _: &mut App) {}
+}
+
+#[gpui::test]
+fn the_welcome_page_has_the_next_steps_until_a_repository_was_opened(cx: &mut TestAppContext) {
+    use detente_gui::start::RecentFolders;
+    let fake = Arc::new(Fake::default());
+    let recent = |folders| RecentFolders {
+        file: None,
+        folders,
+    };
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        cx.set_global(recent(vec![]));
+        detente_gui::account::init_with(fake.clone(), cx);
+    });
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command: Command::Start { path: None },
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    cx.foreground_executor().block_test(running).unwrap();
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    assert_eq!(*fake.did.lock().unwrap(), ["read"], "once");
+    assert!(vcx.debug_bounds("signed-in").is_some());
+    assert!(vcx.debug_bounds("first-sign-in").is_none());
+    click(vcx, "copy-connect");
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some(detente_gui::first_run::CONNECT));
+
+    // Not signed in, it offers to.
+    vcx.update(|_, cx| {
+        detente_gui::account::init_with(Arc::new(NoToken), cx);
+        cx.refresh_windows();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("signed-in").is_none());
+    assert!(vcx.debug_bounds("first-sign-in").is_some());
+
+    vcx.update(|_, cx| {
+        cx.set_global(recent(vec!["/r".into()]));
+        cx.refresh_windows();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("welcome").is_some());
+    assert!(vcx.debug_bounds("first-steps").is_none());
+}
+
 /// A window on a repository of github.com where every request to GitHub is refused, as the app
 /// is not installed there.
 fn window<'a>(
