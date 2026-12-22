@@ -918,6 +918,13 @@ pub enum Choice {
     Text(Text, String),
     /// [`Tests::repositories`]: a repository's name and its command, `None` to take it out.
     RepositoryTests(String, Option<String>),
+    /// [`Settings::keys`]: `keys` in `context` and the action they are bound to, empty to remove
+    /// their bindings, `None` to take what the file says of them out.
+    Key {
+        context: String,
+        keys: String,
+        action: Option<String>,
+    },
     /// [`GitHub::hosts`]: a host's name, and where its token is from, `None` to take it out.
     Host(String, Option<Host>),
 }
@@ -998,6 +1005,7 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
     let unread = |e: String| format!("the settings cannot be read: {e}");
     Settings::parse(&text).map_err(unread)?;
     let font: &[&str] = &["font"];
+    let context_table;
     let hosts: &[&str] = &["github", "hosts"];
     // Taken out when there is no value.
     let (table, key, value): (&[&str], &str, Option<toml_edit::Item>) = match choice {
@@ -1075,6 +1083,14 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
             }
             let command = command.as_ref().map(toml_edit::value);
             (&["tests", "repositories"], name, command)
+        }
+        Choice::Key {
+            context,
+            keys,
+            action,
+        } => {
+            context_table = ["keys", context.as_str()];
+            (&context_table, keys, action.as_ref().map(toml_edit::value))
         }
         Choice::Host(name, None) => (hosts, name, None),
         Choice::Host(name, Some(host)) => {
@@ -1708,6 +1724,33 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         write_choice(&path, &Choice::DontAsk("gopls".into())).unwrap();
         assert_eq!(Settings::load(&path).unwrap().lsp.dont_ask, ["gopls"]);
+    }
+
+    #[test]
+    fn key_bindings_are_written_by_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[keys.Diff]\nj = \"LineDown\" # mine\n").unwrap();
+        let put = |context: &str, keys: &str, action: Option<&str>| {
+            let (context, keys) = (context.to_owned(), keys.to_owned());
+            let action = action.map(str::to_owned);
+            let choice = Choice::Key {
+                context,
+                keys,
+                action,
+            };
+            write_choice(&path, &choice).unwrap();
+        };
+        put("Diff", "j", Some("LineUp"));
+        put("(Code && !Vim)", "<leader> f", Some(""));
+        put("Diff", "k", None);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[keys.Diff]\nj = \"LineUp\" # mine\n\n\
+             [keys.\"(Code && !Vim)\"]\n\"<leader> f\" = \"\"\n"
+        );
+        put("Diff", "j", None);
+        assert!(Settings::load(&path).unwrap().keys["Diff"].is_empty());
     }
 
     #[test]

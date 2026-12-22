@@ -589,11 +589,40 @@ fn key_errors_stay_until_the_keys_change(cx: &mut TestAppContext) {
     set(cx, bad);
     let error = cx.update(|cx| settings::error(cx)).unwrap();
     assert!(error.contains("keys.Workspace.\"alt-q\""), "{error}");
+    // A context that is not one is said too.
+    set(
+        cx,
+        "[keys.\"Workspase > Input\"]\n\"alt-q\" = \"FindEverywhere\"\n",
+    );
+    let error = cx.update(|cx| settings::error(cx)).unwrap();
+    assert!(error.contains("no key context `Workspase`"), "{error}");
+    set(cx, bad);
     // Read again unchanged (as a reload of the file is), the error is still said.
     set(cx, bad);
     assert!(cx.update(|cx| settings::error(cx)).is_some());
     set(cx, "");
     assert_eq!(cx.update(|cx| settings::error(cx)), None);
+}
+
+#[gpui::test]
+fn the_key_contexts_of_the_docs_exist(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let docs = include_str!("../../../docs/src/settings.md");
+    let (_, listed) = docs.split_once("The contexts are ").unwrap();
+    let (listed, _) = listed.split_once(". `<leader>`").unwrap();
+    let names: Vec<&str> = listed.split('`').skip(1).step_by(2).collect();
+    assert!(names.contains(&"Workspace") && names.contains(&"VimConflicts"));
+    let keys = names
+        .iter()
+        .map(|name| (name.to_string(), [("alt-q".into(), "Save".into())].into()));
+    let settings = Settings {
+        keys: keys.collect(),
+        ..Settings::default()
+    };
+    cx.update(|cx| {
+        settings::set(settings, cx);
+        assert_eq!(settings::error(cx), None);
+    });
 }
 
 #[gpui::test]
@@ -825,6 +854,76 @@ fn colors_are_typed_and_picked_in_the_settings_tab(cx: &mut TestAppContext) {
     assert_ne!(picked, own.0);
     let written = format!("focus = \"{}\"", picked.to_lowercase());
     assert!(read().contains(&written), "{}", read());
+}
+
+#[gpui::test]
+fn key_bindings_are_found_recorded_and_removed_in_the_settings_tab(cx: &mut TestAppContext) {
+    let text = "[keys.Diff]\nj = \"LineDown\" # mine\n";
+    let (_dir, path, vcx) = settings_tab(text, cx);
+    let read = || std::fs::read_to_string(&path).unwrap();
+    let keys = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| settings::settings(cx).keys);
+    // What `keys` in the workspace do.
+    let does = |vcx: &mut gpui::VisualTestContext, keys: &str| {
+        vcx.update(|_, cx| {
+            let os = cx.platform_info().os;
+            let keys: Vec<_> = (keys.split(' '))
+                .map(|key| gpui::Keystroke::parse_with_os(key, os).unwrap())
+                .collect();
+            let context = gpui::KeyContext::parse("Workspace").unwrap();
+            let (bound, _) = (cx.key_bindings().borrow()).bindings_for_input(&keys, &[context]);
+            bound.first().map(|b| b.action().name().to_owned())
+        })
+    };
+
+    // The file's own are listed, and one's keys are changed to those pressed.
+    click(vcx, "settings-key-change-Diff-j-LineDown");
+    press(vcx, "ctrl-k ctrl-j");
+    click(vcx, "settings-keys-save");
+    assert!(vcx.debug_bounds("settings-keys-keys").is_none());
+    assert_eq!(read(), "[keys.Diff]\n\"ctrl-k ctrl-j\" = \"LineDown\"\n");
+    // Keys pressed after are not taken.
+    click(vcx, "settings-key-add-Diff-ctrl-k ctrl-j-LineDown");
+    press(vcx, "x");
+    click(vcx, "settings-keys-record");
+    click(vcx, "settings-keys-cancel");
+    let remove = "settings-key-remove-Diff-ctrl-k ctrl-j-LineDown";
+    click(vcx, remove);
+    assert!(keys(vcx)["Diff"].is_empty());
+    assert!(vcx.debug_bounds(remove).is_none());
+
+    // A default is found by its action, and what its keys did is removed with it.
+    let default = does(vcx, "secondary-shift-p");
+    assert_eq!(default.as_deref(), Some("detente::CommandPalette"));
+    put(vcx, "settings-keys-find", "command palette workspace");
+    let os = vcx.update(|_, cx| cx.platform_info().os);
+    let p = gpui::Keystroke::parse_with_os("secondary-shift-p", os).unwrap();
+    let p = format!("Workspace-{}", p.unparse(os));
+    click(
+        vcx,
+        format!("settings-key-change-{p}-CommandPalette").leak(),
+    );
+    click(vcx, "settings-keys-record");
+    put(vcx, "settings-keys-keys", "ctl-p");
+    press(vcx, "enter");
+    assert!(refused(vcx), "not keys");
+    put(vcx, "settings-keys-context", "Workspase");
+    put(vcx, "settings-keys-keys", "<leader> p");
+    press(vcx, "enter");
+    assert!(refused(vcx), "not a context");
+    put(vcx, "settings-keys-context", "Workspace");
+    press(vcx, "enter");
+    assert!(!refused(vcx));
+    assert_eq!(does(vcx, "secondary-shift-p"), None);
+    assert_eq!(does(vcx, "\\ p"), default);
+    // Removing both gives the default back.
+    put(vcx, "settings-keys-find", "");
+    click(vcx, format!("settings-key-remove-{p}-").leak());
+    click(
+        vcx,
+        "settings-key-remove-Workspace-<leader> p-CommandPalette",
+    );
+    assert!(keys(vcx).values().all(|keys| keys.is_empty()));
+    assert_eq!(does(vcx, "secondary-shift-p"), default);
 }
 
 #[gpui::test]

@@ -3,6 +3,7 @@
 
 mod colors;
 mod fields;
+mod keys;
 mod servers;
 
 use detente_core::settings::{
@@ -31,6 +32,7 @@ pub struct SettingsView {
     scroll: ScrollHandle,
     /// The section to be scrolled to once it is drawn.
     go_to: Option<&'static str>,
+    keys: keys::Keys,
 }
 
 /// The section of the account, the token, and the hosts.
@@ -52,6 +54,7 @@ impl SettingsView {
         cx.observe_global_in::<AppSettings>(window, Self::sync)
             .detach();
         let adding = fields::Adding::new(window, cx);
+        let keys = keys::Keys::new(window, cx);
         let mut view = SettingsView {
             focus: cx.focus_handle(),
             fields: Vec::new(),
@@ -61,6 +64,7 @@ impl SettingsView {
             picked: None,
             scroll: ScrollHandle::new(),
             go_to: None,
+            keys,
         };
         view.sync(window, cx);
         view
@@ -394,7 +398,6 @@ impl Render for SettingsView {
             cx,
         ));
         starting.push(note("Read when the app starts.".into()).into_any_element());
-        let in_file = vec![note("Key bindings are edited in the file.".into()).into_any_element()];
         let sections = [
             ("Appearance", appearance),
             ("Colors", self.colors(cx)),
@@ -408,7 +411,7 @@ impl Render for SettingsView {
             ("Language servers", servers),
             ("Updates", updates),
             ("Starting", starting),
-            ("In the file", in_file),
+            ("Key bindings", self.key_bindings(cx)),
         ];
         if let Some(title) = self.go_to.take()
             && let Some(at) = sections.iter().position(|(known, _)| *known == title)

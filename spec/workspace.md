@@ -618,9 +618,12 @@ opens a box of its `[lsp.settings.NAME]` table as TOML (`server_settings`), comm
 not saved over settings the file was given since. The programs of `lsp.dont_ask` are listed, each
 with Offer Again. The theme's colors, and with Colors by token kind the syntax ones, have a picker
 and a box of the color's hex for each theme (`settings_view/colors.rs`); an empty box shows the
-theme's own, and a picker's color is written once it is left alone for 200 ms. A text that cannot be
-one is not written, and why is said under its box. Key bindings are edited in the file, and Open
-File opens it. The file stays the source: a change is
+theme's own, and a picker's color is written once it is left alone for 200 ms. The file's key
+bindings are listed (`settings_view/keys.rs`), and those of the defaults and the actions without
+keys that a box finds by action, keys, or context. Change and Add Keys take the keys pressed
+(Record) or typed, and the context, and say what the keys did before; Unbind has a default do
+nothing (`""`), as changing one does with its old keys, and Remove takes out what the file says. A
+text that cannot be one is not written, and why is said under its box. Open File opens the file. The file stays the source: a change is
 written to it, on the line where the sample has the setting commented out, keeping the rest and
 its comments (`Choice`, `write_choice`), and the tab shows the file's edits, but not over what is
 being typed. While the file does not parse, the tab shows why and offers no changes
