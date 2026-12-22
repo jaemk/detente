@@ -5,7 +5,7 @@
 # only; needs the packages in .claude/skills/gui/SKILL.md. Nothing reaches GitHub.
 #
 # Usage: scripts/acceptance.sh [SCENARIO...]   (default: all)
-# Scenarios: open diff pull list question tour findings patch settings session agent docs
+# Scenarios: open diff staging pull list question tour findings patch settings session agent docs
 #
 # Writes local/acceptance/: report.md (each screenshot and what it should show), the
 # screenshots, and each scenario's app log. Exits 1 when a check fails.
@@ -192,6 +192,58 @@ scenario_diff() {
   gui click 588 142
   sleep 0.5
   shot tree "Tree checked: the file list shows 'v src/' with lib.rs and new.rs indented under it, new.rs selected"
+}
+
+# Waits up to 10s for what is staged in `staging`'s repository to be the changed lines said.
+staged_is() { # staged_is DESCRIPTION LINES
+  local r
+  for _ in $(seq 50); do
+    r=$(staging_git diff --cached -U0 | grep '^[-+] ' || true)
+    [ "$r" = "$2" ] && break
+    sleep 0.2
+  done
+  check "$1" "$(jq -nc --arg got "$r" --arg want "$2" '{got: $got, want: $want}')" '.got == .want'
+}
+
+staging_git() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$out/staging" "$@"
+}
+
+scenario_staging() {
+  local r own="$out/staging"
+  # A copy, so the work tree of the other scenarios stays as it is.
+  cp -r "$repo" "$own"
+  staging_git config user.name acceptance
+  staging_git config user.email acceptance@example.com
+  staging_git config commit.gpgsign false
+  sed -i 's/    x + 5$/    x * 5/; s/    x + 9$/    x * 9/' "$own/src/lib.rs"
+  printf 'later\n' >"$own/TODO.md"
+  r=$(gui send "$(jq -nc --arg repo "$own" '{command:"open_diff", repo:$repo}')")
+  check "open_diff answers with a view" "$r" '.outcome == "opened"'
+  focus
+  key F8
+  reaches "F8 shows src/lib.rs" '.views[0].path == "src/lib.rs"'
+  key alt+i
+  staged_is "alt-i stages the change at the cursor" "$(printf '%s\n' '-    x + 5' '+    x * 5')"
+  shot part "diff of src/lib.rs: ticks beside the numbers of the removed and added lines of f5, none at f9; in the list at the left lib.rs's box is dashed and TODO.md's empty; under the list a message box, Amend and Sign off unticked, and a pale button 'Commit 1 file'"
+  key F7
+  key alt+BackSpace
+  shot discard "over the diff, a question whether to discard changed lines of src/lib.rs, with Discard and Cancel; the diff under it still has f9's change"
+  check "nothing is discarded unasked" "$(grep -c 'x \* 9' "$own/src/lib.rs")" '. == 1'
+  key alt+m
+  gui type "multiply in f5"
+  sleep 0.5
+  shot message "'multiply in f5' in the message box under the list, the button 'Commit 1 file' now filled"
+  key ctrl+Return
+  for _ in $(seq 50); do
+    r=$(staging_git log -1 --format=%s)
+    [ "$r" = "multiply in f5" ] && break
+    sleep 0.2
+  done
+  check "ctrl-enter commits what is staged" "\"$r\"" '. == "multiply in f5"'
+  staged_is "nothing is staged any more" ""
+  sleep 2
+  shot committed "a notice that the commit was made over the diff of src/lib.rs, which has only f9's change left; the message box is empty, and TODO.md is still listed with an empty box"
 }
 
 scenario_pull() {
@@ -557,7 +609,7 @@ scenario_docs() {
   kill "$app" 2>/dev/null || true
 }
 
-all=(open diff pull list question tour findings patch settings session agent docs)
+all=(open diff staging pull list question tour findings patch settings session agent docs)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 

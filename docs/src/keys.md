@@ -115,6 +115,10 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-f8` | `PreviousFile` | Show the previous file of a diff. |
 | `alt-v` | `ToggleViewed` | Mark the shown file of a pull request or work tree diff viewed, or unviewed when it is (REVIEW-3). |
 | `alt-shift-v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
+| `alt-i` | `ToggleStaged` | Stage the selected changed lines of a work tree diff, or the change its cursor is in; unstage them when they are (GITOPS-1). |
+| `alt-shift-i` | `ToggleFileStaged` | Stage the shown file of a work tree diff, or unstage it when it is (GITOPS-1). |
+| `alt-backspace` | `DiscardLines` | Ask to put the selected changed lines of a work tree diff, or the change its cursor is in, back as `HEAD` has them (GITOPS-1). |
+| `alt-m` | `WriteCommit` | Go to the box the message of a commit is written in (GITOPS-2). |
 | `f5` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
 | `secondary-r` | `RefreshPull` | Read the shown pull request from GitHub again (REVIEW-1). |
 | `f12` | `OpenInCode` | Show the definitions of the identifier at a diff's caret, or without one the line its cursor is on in a code view, at its revision (REVIEW-8). |

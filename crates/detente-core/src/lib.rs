@@ -32,6 +32,7 @@ pub mod recent;
 pub mod resolution;
 pub mod saved;
 pub mod settings;
+pub mod staging;
 pub mod ui_thread;
 pub mod vim;
 pub mod wait;

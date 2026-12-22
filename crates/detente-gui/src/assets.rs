@@ -49,6 +49,9 @@ gpui::assets::icon_assets!(
         Pilcrow,
         Settings,
         BookOpen,
+        Square,
+        SquareCheck,
+        SquareMinus,
         X
     ]
 );
@@ -159,6 +162,9 @@ mod tests {
             IconName::ArrowUp,
             IconName::Settings,
             IconName::BookOpen,
+            IconName::Square,
+            IconName::SquareCheck,
+            IconName::SquareMinus,
         ];
         for icon in drawn {
             let path = icon.path();

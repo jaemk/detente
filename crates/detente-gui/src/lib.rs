@@ -253,6 +253,18 @@ actions!(
         /// one not viewed
         /// (REVIEW-3).
         MarkViewedAndNext,
+        /// Stage the selected changed lines of a work tree diff, or the change its cursor is in;
+        /// unstage them when they are (GITOPS-1).
+        ToggleStaged,
+        /// Stage the shown file of a work tree diff, or unstage it when it is (GITOPS-1).
+        ToggleFileStaged,
+        /// Ask to put the selected changed lines of a work tree diff, or the change its cursor
+        /// is in, back as `HEAD` has them (GITOPS-1).
+        DiscardLines,
+        /// Ask to put the shown file of a work tree diff back as `HEAD` has it (GITOPS-1).
+        DiscardFile,
+        /// Go to the box the message of a commit is written in (GITOPS-2).
+        WriteCommit,
         /// Read the shown pull request from GitHub again (REVIEW-1).
         RefreshPull,
         /// Show the definitions of the identifier at a diff's caret, or without one the line
@@ -711,6 +723,10 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("shift-f8", PreviousFile, d),
         KeyBinding::new("alt-v", ToggleViewed, d),
         KeyBinding::new("alt-shift-v", MarkViewedAndNext, d),
+        KeyBinding::new("alt-i", ToggleStaged, d),
+        KeyBinding::new("alt-shift-i", ToggleFileStaged, d),
+        KeyBinding::new("alt-backspace", DiscardLines, d),
+        KeyBinding::new("alt-m", WriteCommit, d),
         KeyBinding::new("f5", RefreshPull, d),
         KeyBinding::new(secondary("cmd-r", "ctrl-r"), RefreshPull, d),
         KeyBinding::new("f12", OpenInCode, d),
@@ -1157,6 +1173,12 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Changes Since Reviewed", ChangesSinceReviewed),
                 MenuItem::action("Compare With...", CompareWith),
                 MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
+                MenuItem::separator(),
+                MenuItem::action("Stage or Unstage Lines", ToggleStaged),
+                MenuItem::action("Stage or Unstage File", ToggleFileStaged),
+                MenuItem::action("Discard Lines...", DiscardLines),
+                MenuItem::action("Discard File...", DiscardFile),
+                MenuItem::action("Write Commit Message", WriteCommit),
                 MenuItem::separator(),
                 MenuItem::action("Next Tour Step", NextStep),
                 MenuItem::action("Previous Tour Step", PreviousStep),

@@ -51,6 +51,7 @@ mod people;
 mod pull;
 mod range;
 mod review;
+mod staging;
 mod tree;
 
 pub use crate::picker::Pick;
@@ -63,6 +64,7 @@ pub use opening::{Opening, PullCopies};
 pub use people::PeopleChange;
 pub use pull::PullViewState;
 pub use review::new_thread;
+pub use staging::{Discard, StagingState};
 pub use tree::ListRow;
 
 /// How often a pull request in a window in use is checked for a change on GitHub.
@@ -488,6 +490,8 @@ pub struct DiffView {
     /// Set while every file shows in one scroll ([`all`]); the shown file is the one the cursor
     /// is in.
     all: Option<all::AllFiles>,
+    /// What a work tree diff knows of the index ([`staging`]).
+    pub staging: StagingState,
 }
 
 /// Where the mouse button went down on a diff's rows.
@@ -863,6 +867,7 @@ impl DiffView {
             kind: Default::default(),
             loaded: false,
             all: None,
+            staging: StagingState::new(window, cx),
         };
         view.follow_scrolling(cx);
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
@@ -1003,6 +1008,7 @@ impl DiffView {
             Some(computed) => view.show(0, computed, window, cx),
             None => view.select(0, window, cx),
         }
+        view.read_staging(cx);
         view
     }
 
@@ -1315,7 +1321,9 @@ impl DiffView {
         let shown = self.path().to_path_buf();
         let marked = self.marked_viewed();
         let others = self.other_stamps();
+        let staging = self.staging_wanted();
         let read = cx.background_spawn(async move {
+            let staged = staging.map(|(shown, known)| staging::read(&repo, &shown, known));
             let files = changed(&repo, &base, None, scope.as_deref());
             let found = local_viewed::compare(repo.root(), marked);
             let edited: Vec<PathBuf> = (others.into_iter())
@@ -1323,14 +1331,17 @@ impl DiffView {
                 .map(|(path, _)| path)
                 .collect();
             let stamp = stamp(&repo.root().join(&shown));
-            (files, stamp, shown, found, edited)
+            (files, stamp, shown, found, edited, staged)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (files, stamp, shown, found, edited) = read.await;
+            let (files, stamp, shown, found, edited, staged) = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.checking = false;
                 this.others_edited(&edited, cx);
                 this.took_marked(found, cx);
+                if let Some(staged) = staged {
+                    this.took_staging(staged, cx);
+                }
                 this.took_work_tree(files, stamp, &shown, window, cx);
             });
         })
@@ -2209,6 +2220,7 @@ impl DiffView {
             || self.unsaved_edit(cx)
             || self.merge_edited(cx)
             || self.unsaved_pull_edit(cx)
+            || (!self.staging.amend && written(&self.staging.message))
     }
 
     /// Why the shown file's diff is folded, if it is: it is generated, vendored, or a lock
@@ -3061,6 +3073,12 @@ impl DiffView {
             (comment, Box::new(NewComment)),
             ("Copy", Box::new(CopyRows)),
         ]];
+        if self.stages() {
+            groups.push(vec![
+                ("Stage or Unstage Lines", Box::new(crate::ToggleStaged)),
+                ("Discard Lines...", Box::new(crate::DiscardLines)),
+            ]);
+        }
         if self.caret_word().is_some() {
             groups.push(vec![
                 ("Go to Definition", Box::new(crate::OpenInCode)),
@@ -3211,6 +3229,15 @@ impl DiffView {
             .text_color(theme.muted_foreground)
             .when(touched, |d| {
                 d.bg(theme.info.opacity(0.25)).text_color(theme.foreground)
+            })
+            .when(line.is_some() && self.row_staged(row), |d| {
+                let tick = Icon::from(IconName::Check).xsmall();
+                d.relative().child(
+                    tick.absolute()
+                        .left(px(2.))
+                        .top(px(3.))
+                        .text_color(theme.success),
+                )
             })
             .child(line.map(|n| n.to_string()).unwrap_or_default())
     }
@@ -3543,6 +3570,11 @@ impl DiffView {
 
     fn file_row(&self, i: usize, depth: usize, cx: &mut Context<Self>) -> AnyElement {
         let check = self.viewed_button(i, cx);
+        let stage = self.stages().then(|| {
+            let boxed = self.stage_box(("stage", i), vec![i], cx);
+            boxed.debug_selector(move || format!("stage-{i}"))
+        });
+        let discard = self.stages().then(|| self.discard_button(i, cx));
         let theme = cx.theme();
         let file = &self.files[i];
         let name = file
@@ -3634,6 +3666,7 @@ impl DiffView {
             .group(group.clone())
             .when(i == self.selected, |d| d.bg(theme.list_active))
             .when(self.loading == Some(i), |d| d.bg(theme.list_hover))
+            .children(stage)
             .child(icon)
             .child(
                 h_flex()
@@ -3665,6 +3698,13 @@ impl DiffView {
             })
             .children(comments)
             .child(counts)
+            .children(discard.map(|b| {
+                div()
+                    .flex_none()
+                    .opacity(0.)
+                    .group_hover(group.clone(), |s| s.opacity(1.))
+                    .child(b)
+            }))
             .children(check.map(|c| {
                 div()
                     .flex_none()
@@ -3873,7 +3913,16 @@ impl Render for DiffView {
                 .overflow_y_scroll()
                 .children(items)
         });
-        let body = if all {
+        let body = if self.files.is_empty() && self.pull.is_none() {
+            v_flex()
+                .debug_selector(|| "nothing-changed".into())
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .text_color(muted)
+                .child("Nothing changed since the last commit.")
+                .into_any_element()
+        } else if all {
             body.into_any_element()
         } else if let Some(images) = self.images() {
             self.draw_images(images, window, cx)
@@ -4068,7 +4117,10 @@ impl Render for DiffView {
                             cx,
                         )),
                 );
-        let header = self.pull.clone().map(|pull| self.pull_header(&pull, cx));
+        let header = match self.pull.clone() {
+            Some(pull) => Some(self.pull_header(&pull, cx).into_any_element()),
+            None => self.local_header(cx),
+        };
         let diff = match self.opening_body(cx) {
             Some(opening) => opening,
             None => diff.into_any_element(),
@@ -4162,6 +4214,29 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &MarkViewedAndNext, window, cx| {
                 this.mark_viewed_and_next(window, cx)
             }))
+            .when(self.stages(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::ToggleStaged, window, cx| {
+                    let result = this.toggle_staged_lines(window, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(
+                    cx.listener(|this, _: &crate::ToggleFileStaged, window, cx| {
+                        let result = this.toggle_staged(&[this.selected], window, cx);
+                        this.report(result, cx);
+                    }),
+                )
+                .on_action(cx.listener(|this, _: &crate::DiscardLines, _, cx| {
+                    let result = this.ask_discard_lines(cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(|this, _: &crate::DiscardFile, _, cx| {
+                    let result = this.ask_discard_file(this.selected, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(
+                    |this, _: &crate::WriteCommit, window, cx| this.focus_commit(window, cx),
+                ))
+            })
             .on_action(cx.listener(|this, _: &RefreshPull, window, cx| {
                 let result = this.refresh_pull(window, cx);
                 this.report(result, cx);
@@ -4202,6 +4277,10 @@ impl Render for DiffView {
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                // A question over the diff is answered no first.
+                if this.staging.asking.take().is_some() {
+                    return cx.notify();
+                }
                 // With nothing selected, escape closes the find bar's fills.
                 match this.anchor.is_none() && this.find.open {
                     true => this.close_find(window, cx),
@@ -4230,7 +4309,7 @@ impl Render for DiffView {
 impl DiffView {
     /// Whether the diff lists its files: it has more than one, or is a pull request's.
     pub fn has_file_list(&self) -> bool {
-        self.files.len() > 1 || self.pull.is_some()
+        self.files.len() > 1 || self.pull.is_some() || self.stages()
     }
 
     /// The list of changed files, with the viewed progress and the filter: drawn by the window
@@ -4264,15 +4343,24 @@ impl DiffView {
         let (success, track) = (cx.theme().success, cx.theme().border);
         let tree = self.tree;
         let unviewed_only = self.pr.unviewed_only;
+        let stages = self.stages();
+        let stage_all = stages.then(|| {
+            let boxed = self.stage_box("stage-all", self.listed(cx), cx);
+            boxed.debug_selector(|| "stage-all".into())
+        });
         let progress = v_flex()
             .child(
                 h_flex()
                     .h(px(28.))
                     .gap_1()
-                    .pl_3()
+                    .map(|d| match stages {
+                        true => d.pl_1(),
+                        false => d.pl_3(),
+                    })
                     .pr_1()
                     .text_xs()
                     .text_color(muted)
+                    .children(stage_all)
                     .child(
                         div()
                             .id("progress")
@@ -4355,6 +4443,7 @@ impl DiffView {
                 .child(progress)
                 .child(filters)
                 .child(list)
+                .when(stages, |d| d.child(self.commit_box(cx)))
                 .into_any_element(),
         )
     }

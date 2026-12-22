@@ -1,0 +1,725 @@
+//! Staging, discarding, and committing the changes of a work tree diff (GITOPS-1, GITOPS-2):
+//! each listed file has a box that says how much of it is staged and stages it, the shown file's
+//! staged lines are ticked, and the message to commit them with is written under the list.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use detente_core::history::is_empty_tree;
+use detente_core::staging::{ChangedLines, ChangedPath, Staged, staged_of};
+use gpui::component::checkbox::Checkbox;
+use gpui::component::input::Textarea;
+
+use super::*;
+
+/// What [`DiffView::read_staging`] read the shown file's staged lines from: its path, and the
+/// stamps of it and of the index.
+type LinesOf = (PathBuf, Stamp, Stamp);
+
+/// Changes to discard, of files or of lines of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Discard {
+    Files(Vec<ChangedPath>),
+    Lines(ChangedPath, ChangedLines),
+}
+
+impl Discard {
+    /// `the changes of a.rs`, `3 lines of a.rs`.
+    fn what(&self) -> String {
+        match self {
+            Discard::Files(files) => match &files[..] {
+                [file] => format!("the changes of {}", file.path.display()),
+                files => format!("the changes of {} files", files.len()),
+            },
+            Discard::Lines(file, lines) => {
+                let path = file.path.display();
+                match lines.removed.len() + lines.added.len() {
+                    1 => format!("a changed line of {path}"),
+                    count => format!("{count} changed lines of {path}"),
+                }
+            }
+        }
+    }
+}
+
+/// What a work tree diff knows of the index, and the commit being written.
+pub struct StagingState {
+    /// How much of each changed file is staged.
+    pub files: BTreeMap<PathBuf, Staged>,
+    /// The shown file's staged lines, when only some are: `None` when the index has another
+    /// text of it.
+    pub lines: Option<ChangedLines>,
+    lines_of: Option<LinesOf>,
+    pub message: Entity<TextareaState>,
+    /// Whether the commit replaces the last one.
+    pub amend: bool,
+    pub signoff: bool,
+    /// Whether the index or the work tree is being changed, or a commit made.
+    pub working: bool,
+    /// Why the last commit was not made, as git or its hook said it.
+    pub error: Option<String>,
+    /// What is asked to be discarded, until that is confirmed or not.
+    pub asking: Option<Discard>,
+    /// What was discarded last, and the patch that puts it back.
+    pub discarded: Option<(String, PathBuf)>,
+}
+
+impl StagingState {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<DiffView>) -> Self {
+        let message = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .placeholder("Commit message")
+        });
+        cx.subscribe_in(&message, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter {
+                secondary: true, ..
+            } => {
+                let result = this.commit(window, cx);
+                this.report(result, cx);
+            }
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        })
+        .detach();
+        StagingState {
+            files: BTreeMap::new(),
+            lines: None,
+            lines_of: None,
+            message,
+            amend: false,
+            signoff: false,
+            working: false,
+            error: None,
+            asking: None,
+            discarded: None,
+        }
+    }
+}
+
+/// What was read of the index.
+pub(super) struct ReadStaging {
+    files: Result<BTreeMap<PathBuf, Staged>, String>,
+    /// The shown file's staged lines, when they were read again.
+    lines: Option<(LinesOf, Option<ChangedLines>)>,
+}
+
+/// Reads what is staged, and the lines that are of `shown` unless they were read from the same
+/// as `known`. Not on the UI thread.
+pub(super) fn read(repo: &Repo, shown: &ChangedPath, known: Option<LinesOf>) -> ReadStaging {
+    let files = repo.staged().map_err(|e| e.to_string());
+    let part = (files.as_ref()).is_ok_and(|files| staged_of(files, shown) == Staged::Part);
+    let of = part.then(|| {
+        let index = repo.index_path().ok().and_then(|at| stamp(&at));
+        let work = stamp(&repo.root().join(&shown.path));
+        (shown.path.clone(), work, index)
+    });
+    let lines = of.filter(|of| known.as_ref() != Some(of)).map(|of| {
+        // One that is not text has none.
+        let lines = repo.staged_lines(shown).unwrap_or_default();
+        (of, lines)
+    });
+    ReadStaging { files, lines }
+}
+
+/// How many lines of `text`'s summary are over the length git's log shows whole.
+const SUMMARY: usize = 72;
+
+impl DiffView {
+    /// Whether this is a diff of the work tree from `HEAD`, whose changes can be staged.
+    pub fn stages(&self) -> bool {
+        self.local() && (self.base == "HEAD" || is_empty_tree(&self.base))
+    }
+
+    fn changed_path(&self, index: usize) -> Option<ChangedPath> {
+        let file = self.files.get(index)?;
+        Some(ChangedPath {
+            path: file.path.clone(),
+            old: file.from.clone(),
+        })
+    }
+
+    /// The shown file, for [`read`], with what its staged lines were read from.
+    pub(super) fn staging_wanted(&self) -> Option<(ChangedPath, Option<LinesOf>)> {
+        let shown = self.changed_path(self.selected).or_else(|| {
+            let (path, old) = (PathBuf::new(), None);
+            self.files.is_empty().then_some(ChangedPath { path, old })
+        })?;
+        (self.stages()).then(|| (shown, self.staging.lines_of.clone()))
+    }
+
+    /// Reads what is staged again, off the UI thread.
+    pub(super) fn read_staging(&mut self, cx: &mut Context<Self>) {
+        let Some((shown, known)) = self.staging_wanted() else {
+            return;
+        };
+        let repo = self.repo.clone();
+        let reading = cx.background_spawn(async move { read(&repo, &shown, known) });
+        cx.spawn(async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update(cx, |this, cx| this.took_staging(read, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn took_staging(&mut self, read: ReadStaging, cx: &mut Context<Self>) {
+        // Not an answer from before what is being done now.
+        if self.staging.working {
+            return;
+        }
+        if let Ok(files) = read.files
+            && files != self.staging.files
+        {
+            self.staging.files = files;
+            cx.notify();
+        }
+        if let Some((of, lines)) = read.lines
+            && of.0 == self.path()
+        {
+            self.staging.lines_of = Some(of);
+            self.staging.lines = lines;
+            cx.notify();
+        }
+    }
+
+    /// How much of file `index` is staged.
+    pub fn staged(&self, index: usize) -> Staged {
+        self.changed_path(index)
+            .map_or(Staged::No, |file| staged_of(&self.staging.files, &file))
+    }
+
+    /// Whether changed row `row` of the shown diff is staged.
+    pub fn row_staged(&self, row: usize) -> bool {
+        let Some(at) = self.diff.rows.get(row) else {
+            return false;
+        };
+        if matches!(at, Row::Same { .. }) || !self.stages() {
+            return false;
+        }
+        match self.staged(self.selected) {
+            Staged::All => true,
+            Staged::Part => {
+                let of = self.staging.lines_of.as_ref();
+                of.is_some_and(|(path, _, _)| path == self.path())
+                    && (self.staging.lines.as_ref()).is_some_and(|lines| lines.has(at))
+            }
+            Staged::No | Staged::Conflict => false,
+        }
+    }
+
+    /// The changed rows the selection has, or without one those of the change the cursor is in.
+    fn chosen_lines(&self) -> Result<ChangedLines, String> {
+        if self.ignore_whitespace {
+            return Err("show whitespace changes to stage or discard lines".into());
+        }
+        let rows = &self.diff.rows;
+        let rows = match self.anchor.is_some() {
+            true => rows.get(self.selected_rows()).unwrap_or_default(),
+            false => {
+                let same = |row: &Row| matches!(row, Row::Same { .. });
+                let (before, after) = rows.split_at_checked(self.cursor).unwrap_or((rows, &[]));
+                let start = before.iter().rposition(same).map_or(0, |at| at + 1);
+                match after.iter().position(same).unwrap_or(after.len()) {
+                    // It is on a line that did not change, maybe one after a change.
+                    0 => &[],
+                    end => &rows[start..before.len() + end],
+                }
+            }
+        };
+        let lines = ChangedLines::of(rows);
+        match lines.is_empty() {
+            true => Err("no changed line is selected, or at the cursor".into()),
+            false => Ok(lines),
+        }
+    }
+
+    fn shown_changes(&self) -> Result<ChangedPath, String> {
+        if !self.stages() {
+            return Err("only the changes of the work tree from HEAD can be staged".into());
+        }
+        let shown = self.changed_path(self.selected);
+        shown.ok_or_else(|| "no changed file is shown".into())
+    }
+
+    /// Stages the selected changed lines, or the change the cursor is in; takes them out of the
+    /// index when all of them are staged.
+    pub fn toggle_staged_lines(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let file = self.shown_changes()?;
+        let lines = self.chosen_lines()?;
+        let staged = (0..self.diff.rows.len())
+            .filter(|&row| lines.has(&self.diff.rows[row]))
+            .all(|row| self.row_staged(row));
+        self.change_index(window, cx, move |repo| {
+            repo.stage_lines(&file, &lines, !staged)
+        })
+    }
+
+    /// Stages all of the files at `indexes`, or takes them out of the index when they are.
+    pub fn toggle_staged(
+        &mut self,
+        indexes: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.shown_changes()?;
+        let staged = indexes.iter().all(|&i| self.staged(i) == Staged::All);
+        let conflict = |i: &&usize| self.staged(**i) == Staged::Conflict;
+        if let Some(&at) = indexes.iter().find(conflict) {
+            let path = self.files[at].path.display();
+            return Err(format!("{path} has a conflict: resolve it first"));
+        }
+        let files: Vec<ChangedPath> = (indexes.iter())
+            .filter_map(|&i| self.changed_path(i))
+            .collect();
+        self.change_index(window, cx, move |repo| {
+            let done = match staged {
+                true => repo.unstage(&files),
+                false => repo.stage(&files),
+            };
+            done.map_err(|e| e.to_string())
+        })
+    }
+
+    /// Runs `change`, which changes the index or the work tree, off the UI thread, then reads
+    /// both again.
+    fn change_index(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&Repo) -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        self.work_on(window, cx, change, |_, (), _| {})
+    }
+
+    /// [`Self::change_index`], then `done` with what `work` made.
+    fn work_on<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) -> Result<(), String> {
+        if self.staging.working {
+            return Err("the last change to the index is not done yet".into());
+        }
+        self.staging.working = true;
+        self.pr.sync_error = None;
+        cx.notify();
+        let repo = self.repo.clone();
+        let working = cx.background_spawn(async move { work(&repo) });
+        cx.spawn_in(window, async move |this, cx| {
+            let worked = working.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.staging.working = false;
+                match worked {
+                    Ok(made) => done(this, made, cx),
+                    Err(error) => this.pr.sync_error = Some(error),
+                }
+                this.read_staging(cx);
+                this.check_work_tree(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Asks whether to discard the selected changed lines, or the change the cursor is in.
+    pub fn ask_discard_lines(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let lines = Discard::Lines(self.shown_changes()?, self.chosen_lines()?);
+        self.staging.asking = Some(lines);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Asks whether to discard all changes of the file at `index`.
+    pub fn ask_discard_file(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
+        self.shown_changes()?;
+        if self.staged(index) == Staged::Conflict {
+            return Err("it has a conflict: resolve it, or abort the merge".into());
+        }
+        let file = self.changed_path(index).ok_or("no such file")?;
+        self.staging.asking = Some(Discard::Files(vec![file]));
+        cx.notify();
+        Ok(())
+    }
+
+    /// Discards what [`Self::ask_discard_lines`] or [`Self::ask_discard_file`] asked about.
+    pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let asked = self.staging.asking.clone();
+        let asked = asked.ok_or("nothing is asked to be discarded")?;
+        let what = asked.what();
+        self.work_on(
+            window,
+            cx,
+            move |repo| match &asked {
+                Discard::Files(files) => repo.discard(files),
+                Discard::Lines(file, lines) => repo.discard_lines(file, lines),
+            },
+            move |this, kept, _| this.staging.discarded = Some((what, kept)),
+        )?;
+        self.staging.asking = None;
+        Ok(())
+    }
+
+    /// Puts what was discarded last back in the work tree.
+    pub fn undo_discard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let kept = self.staging.discarded.clone();
+        let (_, patch) = kept.ok_or("nothing was discarded here")?;
+        let undo = move |repo: &Repo| repo.undiscard(&patch);
+        self.work_on(window, cx, undo, |this, (), _| {
+            this.staging.discarded = None;
+        })
+    }
+
+    /// Sets whether the commit replaces the last one: its message is given to edit when none is
+    /// written, and taken away again.
+    pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.staging.amend = amend;
+        cx.notify();
+        let repo = self.repo.clone();
+        let reading = cx.background_spawn(async move { repo.last_message() });
+        cx.spawn_in(window, async move |this, cx| {
+            let last = reading.await.unwrap_or_default();
+            let _ = this.update_in(cx, |this, window, cx| {
+                let written = this.staging.message.read(cx).value().to_string();
+                let text = match this.staging.amend {
+                    true if written.trim().is_empty() => last,
+                    false if written == last => String::new(),
+                    _ => return,
+                };
+                (this.staging.message).update(cx, |state, cx| state.set_value(text, window, cx));
+            });
+        })
+        .detach();
+    }
+
+    /// How many files have something staged.
+    fn staged_count(&self) -> usize {
+        (0..self.files.len())
+            .filter(|&i| matches!(self.staged(i), Staged::All | Staged::Part))
+            .count()
+    }
+
+    /// Why nothing can be committed now, when it cannot.
+    pub fn uncommittable(&self, cx: &App) -> Option<&'static str> {
+        let blank = (self.staging.message.read(cx).value().trim()).is_empty();
+        let conflict = self.staging.files.values().any(|s| *s == Staged::Conflict);
+        if self.staging.working {
+            Some("the index is being changed")
+        } else if conflict {
+            Some("resolve the conflicts first")
+        } else if self.staged_count() == 0 && !self.staging.amend {
+            Some("nothing is staged")
+        } else if blank {
+            Some("the commit needs a message")
+        } else {
+            None
+        }
+    }
+
+    /// Commits what is staged with the message written, off the UI thread. The message is kept
+    /// when it fails, as when a hook refuses it.
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        self.shown_changes().or_else(|error| {
+            // Amending the last commit's message needs no change.
+            match self.stages() && self.files.is_empty() {
+                true => Ok(ChangedPath {
+                    path: PathBuf::new(),
+                    old: None,
+                }),
+                false => Err(error),
+            }
+        })?;
+        if let Some(why) = self.uncommittable(cx) {
+            return Err(why.into());
+        }
+        let message = self.staging.message.read(cx).value().to_string();
+        let (amend, signoff) = (self.staging.amend, self.staging.signoff);
+        self.staging.working = true;
+        self.staging.error = None;
+        self.pr.sync_error = None;
+        cx.notify();
+        let (repo, sent) = (self.repo.clone(), message.clone());
+        // A hook can take a while: the tests, a formatter.
+        let made = crate::busy::spawn("Committing...", cx, async move {
+            repo.commit_staged(&sent, amend, signoff)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = made.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.staging.working = false;
+                match made {
+                    Ok(commit) => {
+                        this.staging.amend = false;
+                        this.staging.discarded = None;
+                        this.staging.asking = None;
+                        // Not text written since.
+                        if this.staging.message.read(cx).value() == message {
+                            (this.staging.message)
+                                .update(cx, |state, cx| state.set_value("", window, cx));
+                        }
+                        let short = commit.get(..8).unwrap_or(&commit);
+                        let subject = message.trim().lines().next().unwrap_or_default();
+                        this.say_done(format!("committed {short} {subject}"), cx);
+                        this.reload_committed(window, cx);
+                    }
+                    Err(error) => this.staging.error = Some(error),
+                }
+                this.read_staging(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Lists what is still changed once a commit was made: nothing, when all of it was.
+    fn reload_committed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The first commit gives the work tree a `HEAD` to be compared with.
+        self.base = "HEAD".into();
+        let (repo, scope) = (self.repo.clone(), self.scope.clone());
+        let reading =
+            cx.background_spawn(async move { repo.changed("HEAD", None, scope.as_deref()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                Ok(files) if files.is_empty() => {
+                    this.loading = None;
+                    this.files = files;
+                    this.selected = 0;
+                    this.take_prepared(Prepared::or_empty(Ok(None)).0, None, false);
+                    this.lay_out_from_top();
+                    cx.notify();
+                }
+                Ok(files) => this.reload_with(files, window, cx),
+                Err(error) => this.report(Err(error.to_string()), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Goes to the box the commit message is written in.
+    pub fn focus_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self.staging.message.clone();
+        message.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    /// The box beside a file, or over the list for all of them (`indexes`), that says how much
+    /// is staged and stages it.
+    pub(super) fn stage_box(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        indexes: Vec<usize>,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let theme = cx.theme();
+        let (mut some, mut all) = (false, !indexes.is_empty());
+        for &i in &indexes {
+            let staged = self.staged(i);
+            some |= matches!(staged, Staged::All | Staged::Part);
+            all &= staged == Staged::All;
+        }
+        let (icon, tooltip) = match (all, some) {
+            (true, _) => (IconName::SquareCheck, "Staged: click to unstage"),
+            (false, true) => (IconName::SquareMinus, "Staged in part: click to stage all"),
+            (false, false) => (IconName::Square, "Stage"),
+        };
+        let color = match some || all {
+            true => theme.success,
+            false => theme.muted_foreground,
+        };
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(Icon::from(icon).text_color(color))
+            .tooltip(tooltip)
+            .disabled(self.staging.working || indexes.is_empty())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let result = this.toggle_staged(&indexes, window, cx);
+                this.report(result, cx);
+            }))
+    }
+
+    /// The button that asks to discard file `index`.
+    pub(super) fn discard_button(&self, index: usize, cx: &mut Context<Self>) -> Button {
+        Button::new(("discard", index))
+            .ghost()
+            .xsmall()
+            .icon(Icon::from(IconName::Undo2).text_color(cx.theme().muted_foreground))
+            .tooltip("Discard its changes...")
+            .debug_selector(move || format!("discard-{index}"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let result = this.ask_discard_file(index, cx);
+                this.report(result, cx);
+            }))
+    }
+
+    /// What is said over a diff that is not a pull request's: an error, what was done, what is
+    /// asked to be discarded, and the offer to put back what was.
+    pub(super) fn local_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let said = self.header_messages(cx);
+        let muted = cx.theme().muted_foreground;
+        let line = || h_flex().gap_2().px_3().pb_2().text_sm();
+        let asking = self.staging.asking.as_ref().map(|asked| {
+            line()
+                .debug_selector(|| "ask-discard".into())
+                .child(format!("Discard {}?", asked.what()))
+                .child(
+                    Button::new("discard-yes")
+                        .danger()
+                        .xsmall()
+                        .label("Discard")
+                        .debug_selector(|| "discard-yes".into())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let result = this.discard(window, cx);
+                            this.report(result, cx);
+                        })),
+                )
+                .child(
+                    Button::new("discard-no")
+                        .ghost()
+                        .xsmall()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.staging.asking = None;
+                            cx.notify();
+                        })),
+                )
+        });
+        let discarded = self.staging.discarded.as_ref().map(|(what, _)| {
+            line()
+                .debug_selector(|| "discarded".into())
+                .text_color(muted)
+                .child(format!("discarded {what}"))
+                .child(
+                    Button::new("undo-discard")
+                        .outline()
+                        .xsmall()
+                        .label("Put back")
+                        .disabled(self.staging.working)
+                        .debug_selector(|| "undo-discard".into())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let result = this.undo_discard(window, cx);
+                            this.report(result, cx);
+                        })),
+                )
+                .child(
+                    Button::new("forget-discard")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.staging.discarded = None;
+                            cx.notify();
+                        })),
+                )
+        });
+        let any = !said.is_empty() || asking.is_some() || discarded.is_some();
+        any.then(|| {
+            v_flex()
+                .pt_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .children(said)
+                .children(asking)
+                .children(discarded)
+                .into_any_element()
+        })
+    }
+
+    /// The commit message and its button, under the list of changed files.
+    pub(super) fn commit_box(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, warning, red) = (theme.muted_foreground, theme.warning, theme.red);
+        let text = self.staging.message.read(cx).value().to_string();
+        let long = text.lines().next().unwrap_or_default().chars().count();
+        let why = self.uncommittable(cx);
+        let count = self.staged_count();
+        let label = match (self.staging.amend, count) {
+            (true, _) => "Amend".to_string(),
+            (false, 0) => "Commit".into(),
+            (false, 1) => "Commit 1 file".into(),
+            (false, count) => format!("Commit {count} files"),
+        };
+        let committing = self.staging.working && !text.trim().is_empty() && why.is_some();
+        v_flex()
+            .debug_selector(|| "commit-box".into())
+            .flex_none()
+            .gap_1p5()
+            .p_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .children(self.staging.error.clone().map(|error| {
+                div()
+                    .id("commit-error")
+                    .debug_selector(|| "commit-error".into())
+                    .max_h(px(160.))
+                    .overflow_y_scroll()
+                    .text_xs()
+                    .text_color(red)
+                    .child(error)
+            }))
+            .child(Textarea::new(&self.staging.message))
+            .when(long > SUMMARY, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(warning)
+                        .child(format!("the first line has {long} characters")),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap_3()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(
+                        Checkbox::new("amend")
+                            .label("Amend")
+                            .xsmall()
+                            .checked(self.staging.amend)
+                            .on_click(cx.listener(|this, on: &bool, window, cx| {
+                                this.set_amend(*on, window, cx)
+                            })),
+                    )
+                    .child(
+                        Checkbox::new("signoff")
+                            .label("Sign off")
+                            .xsmall()
+                            .checked(self.staging.signoff)
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                this.staging.signoff = *on;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                Button::new("commit")
+                    .primary()
+                    .small()
+                    .w_full()
+                    .label(label)
+                    .loading(committing)
+                    .disabled(why.is_some())
+                    .debug_selector(|| "commit".into())
+                    .when_some(why, |b, why| b.tooltip(why))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let result = this.commit(window, cx);
+                        this.report(result, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+}

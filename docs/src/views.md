@@ -78,6 +78,17 @@ The files changed between two revisions, or a revision and the work tree, listed
 - A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.
 - In a diff of the work tree, `alt-v` or a file's check marks it viewed, and `alt-shift-v` marks it and goes to the next one not viewed. A file changed since shows as not viewed, with a dot. The marks last while the app runs.
 
+### Staging and committing
+
+A diff of the work tree from `HEAD` (Review > Show Changes, or `detente diff`) stages, discards, and commits what it shows.
+
+- The box beside a file stages it, or takes it out of the index; the one over the list does all of them. A dashed box is a file staged in part. `alt-shift-i` is the shown file's.
+- `alt-i` stages the selected lines, or the change the cursor is in, and unstages them when they are. A staged line has a tick beside its number.
+- `alt-backspace` puts the selected lines, or the change the cursor is in, back as the last commit has them, and Review > Discard File... the whole file, once you confirm. Put Back undoes the last discard; each is also kept as a patch in `.git/detente/discarded/`.
+- `alt-m` goes to the commit message under the list, and `secondary-enter` in it commits. Amend replaces the last commit, starting from its message. Hooks and signing run as git is configured, and what a hook says when it refuses shows over the message.
+
+What is staged elsewhere (a terminal, an agent) shows within 2 seconds.
+
 Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. A file that is not UTF-8 text shows an error in place of its diff.
 
 ## Highlights and annotations

@@ -1,0 +1,284 @@
+//! Staging, discarding, and committing in a work tree diff (GITOPS-1, GITOPS-2), in gpui's
+//! headless test platform.
+
+use std::path::Path;
+use std::process::Command as Std;
+
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_core::staging::Staged;
+use detente_gui::diff::DiffView;
+use detente_gui::instance::Instance;
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Std::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn run(cx: &mut TestAppContext, command: Command) -> Result<Outcome, String> {
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command,
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let result = cx.foreground_executor().block_test(running);
+    cx.run_until_parked();
+    result
+}
+
+/// A repository with `a.rs` and `b.rs` changed in its work tree and `new.rs` untracked.
+fn changed_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    for (name, value) in [("user.name", "Me"), ("user.email", "me@example.com")] {
+        git(d, &["config", name, value]);
+    }
+    let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(d.join("a.rs"), &lines).unwrap();
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let edited = lines
+        .replace("line 2\n", "line two\n")
+        .replace("line 18\n", "line 18\nafter\n");
+    std::fs::write(d.join("a.rs"), edited).unwrap();
+    std::fs::write(d.join("b.rs"), "bb\n").unwrap();
+    std::fs::write(d.join("new.rs"), "new\n").unwrap();
+    dir
+}
+
+/// Shows the work tree diff of `d`.
+fn open<'a>(cx: &'a mut TestAppContext, d: &Path) -> (Entity<DiffView>, &'a mut VisualTestContext) {
+    cx.update(detente_gui::init);
+    let command = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        base: None,
+        rev: None,
+        path: None,
+        pane: None,
+    };
+    run(cx, command).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let ws = w.workspace.clone();
+    let diff = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().diff().unwrap().clone());
+    vcx.update(|window, cx| {
+        let focus = gpui::Focusable::focus_handle(diff.read(cx), cx);
+        window.focus(&focus, cx);
+    });
+    (diff, vcx)
+}
+
+fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = vcx
+        .debug_bounds(name)
+        .unwrap_or_else(|| panic!("no {name}"));
+    vcx.simulate_click(at.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+}
+
+fn staged(vcx: &mut VisualTestContext, diff: &Entity<DiffView>) -> Vec<Staged> {
+    vcx.update(|_, cx| {
+        let diff = diff.read(cx);
+        (0..diff.files.len()).map(|i| diff.staged(i)).collect()
+    })
+}
+
+fn error(vcx: &mut VisualTestContext, diff: &Entity<DiffView>) -> Option<String> {
+    vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone())
+}
+
+fn write(vcx: &mut VisualTestContext, diff: &Entity<DiffView>, text: &str) {
+    vcx.update(|window, cx| {
+        let message = diff.read(cx).staging.message.clone();
+        message.update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let (no, part, all) = (Staged::No, Staged::Part, Staged::All);
+    assert_eq!(staged(vcx, &diff), [no, no, no]);
+
+    // The box of a file, then the one of all of them.
+    click(vcx, "stage-1");
+    assert_eq!(staged(vcx, &diff), [no, all, no]);
+    click(vcx, "stage-1");
+    assert_eq!(staged(vcx, &diff), [no, no, no]);
+    click(vcx, "stage-all");
+    assert_eq!(staged(vcx, &diff), [all, all, all]);
+    click(vcx, "stage-all");
+    assert_eq!(staged(vcx, &diff), [no, no, no]);
+
+    // The change at the cursor, the first of the shown file: both lines of it.
+    vcx.dispatch_action(detente_gui::ToggleStaged);
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [part, no, no]);
+    let ticked = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let diff = diff.read(cx);
+            (0..diff.diff.rows.len())
+                .filter(|&row| diff.row_staged(row))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(ticked(vcx), [1, 2]);
+    let index = git(d, &["show", ":a.rs"]);
+    assert!(index.contains("line two") && !index.contains("after"));
+    vcx.dispatch_action(detente_gui::NextChange);
+    vcx.dispatch_action(detente_gui::ToggleStaged);
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [all, no, no]);
+    assert_eq!(ticked(vcx), [1, 2, 19]);
+    vcx.dispatch_action(detente_gui::ToggleStaged);
+    vcx.run_until_parked();
+    assert_eq!(ticked(vcx), [1, 2]);
+    // Not where nothing changed.
+    vcx.dispatch_action(detente_gui::LineDown);
+    vcx.dispatch_action(detente_gui::ToggleStaged);
+    vcx.run_until_parked();
+    let none = "no changed line is selected, or at the cursor";
+    assert_eq!(error(vcx, &diff).as_deref(), Some(none));
+    assert!(vcx.debug_bounds("dismiss-pull-error").is_some(), "it shows");
+
+    // Committed once there is a message; the rest stays changed.
+    let why = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).uncommittable(cx));
+    assert_eq!(why(vcx), Some("the commit needs a message"));
+    write(vcx, &diff, "change line two");
+    assert!(vcx.update(|_, cx| diff.read(cx).has_unsent(cx)));
+    assert_eq!(why(vcx), None);
+    click(vcx, "commit");
+    assert_eq!(git(d, &["log", "-1", "--format=%s"]), "change line two\n");
+    assert_eq!(staged(vcx, &diff), [no, no, no]);
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone().unwrap());
+    assert!(notice.ends_with(" change line two"), "{notice}");
+    assert!(!vcx.update(|_, cx| diff.read(cx).has_unsent(cx)));
+    assert_eq!(why(vcx), Some("nothing is staged"));
+
+    // Amended: the last message is given to edit.
+    click(vcx, "stage-all");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(true, window, cx)));
+    vcx.run_until_parked();
+    let text = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| diff.read(cx).staging.message.read(cx).value().to_string())
+    };
+    assert_eq!(text(vcx), "change line two");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(false, window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(text(vcx), "");
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.set_amend(true, window, cx)));
+    write(vcx, &diff, "change all of it");
+    click(vcx, "commit");
+    assert_eq!(git(d, &["log", "--format=%s"]), "change all of it\none\n");
+    // Nothing is left.
+    assert_eq!(git(d, &["status", "--porcelain"]), "");
+    assert_eq!(staged(vcx, &diff), []);
+    assert!(vcx.debug_bounds("nothing-changed").is_some());
+    assert!(vcx.debug_bounds("commit-box").is_some());
+
+    // A change made then is listed.
+    std::fs::write(d.join("b.rs"), "bbb\n").unwrap();
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_work_tree(window, cx)));
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [no]);
+    assert!(vcx.debug_bounds("nothing-changed").is_none());
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = changed_repo();
+    let d = dir.path();
+    let hook = d.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho 'not formatted: a.rs'\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (diff, vcx) = open(cx, d);
+    click(vcx, "stage-all");
+    write(vcx, &diff, "change");
+    click(vcx, "commit");
+    let said = vcx.update(|_, cx| {
+        let staging = &diff.read(cx).staging;
+        let message = staging.message.read(cx).value().to_string();
+        (staging.error.clone(), message, staging.working)
+    });
+    let error = Some("not formatted: a.rs".to_string());
+    assert_eq!(said, (error, "change".into(), false));
+    assert!(vcx.debug_bounds("commit-error").is_some());
+    assert_eq!(git(d, &["log", "--format=%s"]), "one\n");
+}
+
+#[gpui::test]
+fn changes_are_discarded_once_confirmed_and_put_back(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).ok();
+    let edited = read("a.rs").unwrap();
+
+    vcx.dispatch_action(detente_gui::DiscardLines);
+    vcx.run_until_parked();
+    assert_eq!(read("a.rs").unwrap(), edited, "asked first");
+    vcx.dispatch_action(detente_gui::ClearSelection);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("ask-discard").is_none(), "escape is no");
+    assert_eq!(read("a.rs").unwrap(), edited);
+    vcx.dispatch_action(detente_gui::DiscardLines);
+    vcx.run_until_parked();
+    click(vcx, "discard-yes");
+    let left = read("a.rs").unwrap();
+    assert!(left.contains("line 2\n") && left.contains("after"));
+    assert!(vcx.debug_bounds("ask-discard").is_none());
+    click(vcx, "undo-discard");
+    assert_eq!(read("a.rs").unwrap(), edited);
+    assert!(vcx.debug_bounds("discarded").is_none());
+
+    // An untracked file is deleted, and comes back too.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.ask_discard_file(2, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    click(vcx, "discard-yes");
+    assert_eq!(read("new.rs"), None);
+    click(vcx, "undo-discard");
+    assert_eq!(read("new.rs").as_deref(), Some("new\n"));
+}
+
+#[gpui::test]
+fn only_a_diff_from_head_stages(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    git(d, &["commit", "-qam", "two"]);
+    std::fs::write(d.join("b.rs"), "bbb\n").unwrap();
+    let (diff, vcx) = open(cx, d);
+    assert!(vcx.debug_bounds("commit-box").is_some());
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            d.base = "HEAD~1".into();
+            d.reload(window, cx).unwrap();
+        })
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("commit-box").is_none());
+    assert!(vcx.debug_bounds("stage-0").is_none());
+    let refused = vcx.update(|window, cx| diff.update(cx, |d, cx| d.commit(window, cx)));
+    let why = "only the changes of the work tree from HEAD can be staged";
+    assert_eq!(refused, Err(why.to_string()));
+}

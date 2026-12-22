@@ -1,20 +1,49 @@
 # Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails. Only GITOPS-6 is built; the rest is *(planned)*.
-
-Paused: an agent working beside detente runs git with its own tools, and detente shows that
-work (WORKSP-*, AGENT-*) rather than repeating it. GITOPS-1 to GITOPS-5, GITOPS-7, and
-GITOPS-8 wait until a gap shows.
+error output when it fails. GITOPS-1, GITOPS-2, and GITOPS-6 are built; the rest is *(planned)*.
 
 ## GITOPS-1 Status and staging
 
-Changed, staged, and untracked files, with stage/unstage/discard per file, hunk, and selected
+Changed, staged, and untracked files, with stage/unstage/discard per file, change, and selected
 lines.
+
+Built (`detente_core::staging`, `crates/detente-gui/src/diff/staging.rs`): a diff of the work
+tree from `HEAD` (WORKSP-8) is where changes are staged. It keeps one list of changed files,
+from `HEAD` to the work tree, and says of each what is staged, in place of a staged list and an
+unstaged one: a box per file, and one over the list for all, is empty, dashed when some of the
+file is staged, or ticked, and clicking it stages the file or takes it out of the index. In the
+shown file, a staged line has a tick beside its number. ToggleStaged stages the selected changed
+lines, or the change the cursor is in, and unstages them when all are staged; ToggleFileStaged
+does the shown file. Lines are staged by writing the index's text of the file with those lines
+changed, so nothing depends on a patch applying.
+
+DiscardLines and DiscardFile put lines or a file back as `HEAD` has them, in the index too, once
+confirmed over the diff (escape is no). An untracked file is deleted. What was discarded is first written as a
+patch under `.git/detente/discarded/`, and Put Back applies it.
+
+What is staged is read again with the work tree, every 2 seconds, so an agent's or a terminal's
+`git add` shows. Once nothing is changed, the tab stays and says so, and lists what changes next.
+Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and the acceptance suite's
+`staging`.
+
+| Action | Keys |
+|--------|------|
+| ToggleStaged | alt-i |
+| ToggleFileStaged | alt-shift-i |
+| DiscardLines | alt-backspace |
+| DiscardFile | (Review menu) |
 
 ## GITOPS-2 Commit
 
 Commit the index with a message; amend; sign-off and signing follow git config.
+
+Built: a box under the list of a work tree diff's changed files holds the message (WriteCommit,
+alt-m, goes to it; secondary-enter in it commits), with Amend and Sign off, and a button that says how many files it commits
+and, when it cannot, why. Amend gives the last commit's message to edit when none is written. The
+commit runs `git commit --file=-` off the UI thread, so hooks and signing run as configured; what
+git or a hook says when it fails shows over the message, which is kept. A first line over 72
+characters is counted. A message not committed counts as unsent when the tab is closed.
 
 ## GITOPS-3 Remotes
 

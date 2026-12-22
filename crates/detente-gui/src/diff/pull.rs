@@ -1421,6 +1421,53 @@ impl DiffView {
         }))
     }
 
+    /// The lines of the header that say why the last thing asked for failed, and what was done.
+    pub(super) fn header_messages(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let (muted, red) = (theme.muted_foreground, theme.red);
+        // A line of the header that its button dismisses.
+        let message = |id: &'static str,
+                       text: SharedString,
+                       button: Option<AnyElement>,
+                       color: gpui::Hsla,
+                       clear: fn(&mut Self)| {
+            h_flex()
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .text_sm()
+                .text_color(color)
+                .child(div().flex_1().min_w_0().child(text))
+                .children(button)
+                .child(
+                    Button::new(id)
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Dismiss")
+                        .debug_selector(move || id.into())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            clear(this);
+                            cx.notify();
+                        })),
+                )
+        };
+        let error = self.pr.sync_error.clone().map(|error| {
+            let (text, button) = crate::sign_in::said("pull-sign-in", &error);
+            message("dismiss-pull-error", text, button, red, |this| {
+                this.pr.sync_error = None;
+            })
+        });
+        let notice = self.notice.clone().map(|notice| {
+            message("dismiss-pull-notice", notice.into(), None, muted, |this| {
+                this.notice = None;
+            })
+        });
+        (error.into_iter().chain(notice))
+            .map(IntoElement::into_any_element)
+            .collect()
+    }
+
     /// The pull request's title, state, and branches.
     pub(super) fn pull_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> AnyElement {
         let (review, finish) = (self.review_button(cx), self.finish_panel(cx));
@@ -1523,44 +1570,7 @@ impl DiffView {
                         )
                     })
             };
-        // A line of the header that its button dismisses.
-        let message = |id: &'static str,
-                       text: SharedString,
-                       button: Option<AnyElement>,
-                       color: gpui::Hsla,
-                       clear: fn(&mut Self)| {
-            h_flex()
-                .gap_2()
-                .px_3()
-                .pb_2()
-                .text_sm()
-                .text_color(color)
-                .child(div().flex_1().min_w_0().child(text))
-                .children(button)
-                .child(
-                    Button::new(id)
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::X)
-                        .tooltip("Dismiss")
-                        .debug_selector(move || id.into())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            clear(this);
-                            cx.notify();
-                        })),
-                )
-        };
-        let sync_error = self.pr.sync_error.clone().map(|error| {
-            let (text, button) = crate::sign_in::said("pull-sign-in", &error);
-            message("dismiss-pull-error", text, button, red, |this| {
-                this.pr.sync_error = None;
-            })
-        });
-        let notice = self.notice.clone().map(|notice| {
-            message("dismiss-pull-notice", notice.into(), None, muted, |this| {
-                this.notice = None;
-            })
-        });
+        let messages = self.header_messages(cx);
         let url = pull.url.clone();
         let github = Button::new("open-on-github")
             .ghost()
@@ -1679,8 +1689,7 @@ impl DiffView {
             )
             // Its own line, so it is not cut short.
             .children(range.map(|range| range.px_3().pb_2().text_sm()))
-            .children(sync_error)
-            .children(notice)
+            .children(messages)
             .children(actions_panel)
             .children(finish)
             .into_any_element()
