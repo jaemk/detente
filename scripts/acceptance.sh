@@ -44,15 +44,19 @@ check() { # check DESCRIPTION JSON JQ_FILTER
   fi
 }
 
-# Waits up to 10s for the layout to be as said, then checks that it is.
-reaches() { # reaches DESCRIPTION JQ_FILTER
+# Waits up to 10s for a command's answer to be as said, then checks that it is.
+answers() { # answers DESCRIPTION COMMAND JQ_FILTER
   local r=null
   for _ in $(seq 50); do
-    r=$(gui send '{"command":"get_layout"}')
-    jq -e "$2" >/dev/null <<<"$r" && break
+    r=$(gui send "$2")
+    jq -e "$3" >/dev/null <<<"$r" && break
     sleep 0.2
   done
-  check "$1" "$r" "$2"
+  check "$1" "$r" "$3"
+}
+
+reaches() { # reaches DESCRIPTION JQ_FILTER, of the layout
+  answers "$1" '{"command":"get_layout"}' "$2"
 }
 
 shot() { # shot NAME WHAT_IT_SHOULD_SHOW
@@ -67,10 +71,14 @@ shot() { # shot NAME WHAT_IT_SHOULD_SHOW
 }
 
 # Clicks in the app window's editor area: without a window manager, keys reach the app only
-# after a click (moving the pointer is not enough).
+# after a click (moving the pointer is not enough). Not before the view is drawn: what is there
+# until then is the start page, with links.
 focus() {
   local id
   id=$(xdotool search --classname detente | tail -1)
+  # The empty end of the menu bar, which gives the window the keys and makes it draw.
+  xdotool mousemove --window "$id" 1200 12 click 1
+  sleep 1
   xdotool mousemove --window "$id" 900 600 click 1
   sleep 0.3
 }
@@ -186,8 +194,7 @@ scenario_diff() {
   shot diff-find "a bar under the path bar with a box holding 'x + 2', '3 of 11' beside it, up and down arrows, and a close button at the right; enter went from removed line 80 (x + 20, its 'x + 2' filled grey) to line 84 (x + 21), its fold opened, the row outlined and its 'x + 2' filled in the selection color; the lines below (x + 22 ...) have theirs filled grey"
   key Escape
   key F8
-  r=$(gui send '{"command":"get_layout"}')
-  check "F8 shows the next file" "$r" '.views[0].path == "src/new.rs"'
+  reaches "F8 shows the next file" '.views[0].path == "src/new.rs"'
   shot new "diff of src/new.rs, all added; src/new.rs selected in the file list"
   gui click 588 142
   sleep 0.5
@@ -246,6 +253,36 @@ scenario_staging() {
   staged_is "nothing is staged any more" ""
   sleep 2
   shot committed "a notice that the commit was made over the diff of src/lib.rs, which has only f9's change left; the message box is empty, and TODO.md is still listed with an empty box"
+}
+
+scenario_graph() {
+  local r own="$out/graph"
+  cp -r "$repo" "$own"
+  graph_git() { git -C "$own" -c user.name=acceptance -c user.email=acceptance@example.com -c commit.gpgsign=false "$@"; }
+  graph_git stash -q -u || true
+  graph_git switch -qc main-line
+  graph_git switch -qc topic
+  graph_git commit -q --allow-empty -m "start the topic"
+  graph_git commit -q --allow-empty -m "finish the topic"
+  graph_git switch -q main-line
+  graph_git commit -q --allow-empty -m "work beside the topic"
+  graph_git merge -q --no-ff -m "merge the topic" topic
+  graph_git tag v9
+  graph_git switch -qc later
+  graph_git commit -q --allow-empty -m "go on elsewhere"
+  graph_git switch -q main-line
+  r=$(gui send "$(jq -nc --arg repo "$own" '{command:"open", repo:$repo, path:"src/lib.rs"}')")
+  check "open answers with a view" "$r" '.outcome == "opened"'
+  shot opened "src/lib.rs in a code view"
+  focus
+  key ctrl+alt+g
+  reaches "ctrl-alt-g shows the commit graph" '[.views[].path] | index("commit graph") != null'
+  sleep 1
+  shot graph "a tab of commits: 'go on elsewhere' (later) at the top, 'merge the topic' under it with main-line in bold and the tag v9, and the lines parting into two lanes, the topic's two commits in one and 'work beside the topic' in the other, joined again below; each row with author, date, and hash"
+  key Down
+  key Return
+  sleep 1
+  shot commit "the graph with the second commit selected, and a notice that nothing changed in it, with short hashes"
 }
 
 scenario_pull() {
@@ -414,8 +451,8 @@ scenario_tour() {
   shot step1 "tour panel 'Step 1 of 2' with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
   focus
   key F9
-  r=$(gui send "{\"command\":\"get_tour\",\"tour\":$t}")
-  check "F9 moves to the second step" "$r" '.step == 1 and .status == "pending"'
+  answers "F9 moves to the second step" "{\"command\":\"get_tour\",\"tour\":$t}" \
+    '.step == 1 and .status == "pending"'
   reaches "the second step's file is shown" '[.views[].path] | index("src/new.rs") != null'
   shot step2 "tour panel 'Step 2 of 2', Done instead of Next; the diff of src/new.rs"
 }
@@ -435,9 +472,8 @@ scenario_findings() {
   local id
   id=$(xdotool search --classname detente | tail -1)
   xdotool mousemove --window "$id" 1087 73 click 1
-  sleep 0.4
-  r=$(gui send '{"command":"list_findings"}')
-  check "ticking Overflow's box chooses it (accepted), oldest first" "$r" '[.findings[].status] == ["open", "accepted"]'
+  answers "ticking Overflow's box chooses it (accepted), oldest first" '{"command":"list_findings"}' \
+    '[.findings[].status] == ["open", "accepted"]'
   xdotool mousemove --window "$id" 1180 75 click 1
   sleep 0.4
   r=$(gui send '{"command":"list_findings"}')
@@ -496,9 +532,7 @@ scenario_session() {
   reaches "the message box is in front" '.side.section == "messages"'
   shot message "the side panel's 'Message the agent' shows 'src/lib.rs:1', the note box with 'Why is this public?', and Send and Cancel"
   key ctrl+Return
-  sleep 0.3
-  r=$(gui send '{"command":"get_messages"}')
-  check "get_messages returns the note and selection" "$r" \
+  answers "get_messages returns the note and selection" '{"command":"get_messages"}' \
     '.messages[0].note == "Why is this public?" and .messages[0].selection.path == "src/lib.rs"'
 }
 
@@ -611,7 +645,7 @@ scenario_docs() {
   kill "$app" 2>/dev/null || true
 }
 
-all=(open diff staging pull list question tour findings patch settings session agent docs)
+all=(open diff staging graph pull list question tour findings patch settings session agent docs)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 
@@ -643,6 +677,10 @@ for scenario in "${wanted[@]}"; do
   printf '\n## %s\n\n' "$scenario" >>"$report"
   gui start >/dev/null
   "scenario_$scenario" || { echo "  FAILED: $scenario stopped early"; failed=1; }
+  if [ -e "$GUI_STATE/opened.log" ]; then
+    echo "  FAILED: $scenario opened a browser at $(<"$GUI_STATE/opened.log")"
+    failed=1
+  fi
   cp "$GUI_STATE/app.log" "$out/$scenario.log"
   gui stop >/dev/null
   # What one scenario hides or resizes is not the next one's.

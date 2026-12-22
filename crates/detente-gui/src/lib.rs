@@ -24,6 +24,7 @@ pub mod conflicts;
 pub mod diff;
 pub mod findings;
 pub mod follow;
+pub mod graph;
 pub mod guard;
 pub mod highlights;
 pub mod instance;
@@ -278,6 +279,12 @@ actions!(
         /// Ask to push the shown repository's branch in place of what its upstream has
         /// (GITOPS-3).
         ForcePush,
+        /// Show the shown repository's commit graph (GITOPS-8).
+        ShowGraph,
+        /// List branches to merge one into the one checked out (GITOPS-5).
+        MergeBranch,
+        /// List branches to rebase the one checked out onto one (GITOPS-5).
+        RebaseBranch,
         /// List the shown repository's branches to switch to one, or make one of the name typed
         /// (GITOPS-4).
         SwitchBranch,
@@ -585,6 +592,9 @@ pub const PULL_SEARCH_CONTEXT: &str = "PullSearch";
 /// The list's search box.
 const PULL_SEARCH_INPUT_CONTEXT: &str = "PullSearch > Input";
 
+/// Key context of the commit graph.
+pub const GRAPH_CONTEXT: &str = "CommitGraph";
+
 /// Key context of the definition picker.
 pub const PICKER_CONTEXT: &str = "Picker";
 
@@ -735,6 +745,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         // Over the box's own keys (on macOS, line moves).
         KeyBinding::new("ctrl-n", SelectNext, Some(PICKER_INPUT_CONTEXT)),
         KeyBinding::new("ctrl-p", SelectPrevious, Some(PICKER_INPUT_CONTEXT)),
+        KeyBinding::new("up", SelectPrevious, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("enter", Confirm, Some(GRAPH_CONTEXT)),
         KeyBinding::new("f7", NextChange, d),
         KeyBinding::new("alt-down", NextChange, d),
         KeyBinding::new("shift-f7", PreviousChange, d),
@@ -817,6 +830,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-o", "ctrl-alt-o"), ListIssues, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
+        KeyBinding::new(secondary("cmd-alt-g", "ctrl-alt-g"), ShowGraph, w),
         KeyBinding::new("alt-h", ToggleHighlight, w),
         KeyBinding::new("alt-g", GoToAgent, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
@@ -1229,6 +1243,9 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("New Branch...", NewBranch),
                 MenuItem::action("Rename Branch...", RenameBranch),
                 MenuItem::action("Delete Branch...", DeleteBranch),
+                MenuItem::action("Merge Branch...", MergeBranch),
+                MenuItem::action("Rebase onto Branch...", RebaseBranch),
+                MenuItem::action("Commit Graph", ShowGraph),
                 MenuItem::separator(),
                 MenuItem::action("Stash Changes...", StashChanges),
                 MenuItem::action("Stashes...", ListStashes),

@@ -147,12 +147,28 @@ impl Repo {
         }
     }
 
+    /// Checks out commit `rev`, and no branch.
+    pub fn switch_detached(&self, rev: &str) -> Result<Switched, String> {
+        let short = rev.get(..8).unwrap_or(rev);
+        let failed = |e: Error| format!("could not check out {short}: {}", plain(e));
+        let rev = self.revision("switch", rev).map_err(failed)?;
+        match self.git(&["switch", "--quiet", "--detach", rev]) {
+            Ok(_) => Ok(Switched::Done(format!(
+                "checked out {short}, and no branch: commits made now are on none"
+            ))),
+            Err(error) if error.message.contains("would be overwritten") => Ok(Switched::WouldLose),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
     /// Makes branch `name` at `from` (`HEAD` when `None`) and checks it out.
     pub fn create_branch(&self, name: &str, from: Option<&str>) -> Result<Switched, String> {
         let failed = |why: String| format!("could not make branch {name}: {why}");
         if !self.is_branch_name(name) {
             return Err(failed("git does not take that name".into()));
         }
+        let from = from.map(|from| self.revision("switch", from));
+        let from = from.transpose().map_err(|e| failed(plain(e)))?;
         // From a remote's branch, it is a new one, not that one's copy.
         let mut args = vec!["switch", "--quiet", "--no-track", "--create", name];
         args.extend(from);
@@ -474,7 +490,10 @@ mod tests {
         // The older one, and only it.
         assert!(repo.apply_stash(&all[1].oid, true).is_ok());
         assert_eq!(read(), "first\n");
-        assert_eq!(repo.stashes().unwrap(), all[..1]);
+        let left = repo.stashes().unwrap();
+        // Not the ages, which go on.
+        let oids = |all: &[Stash]| all.iter().map(|s| s.oid.clone()).collect::<Vec<_>>();
+        assert_eq!(oids(&left), oids(&all[..1]));
         assert!(repo.drop_stash(&all[1].oid).is_err());
         git(d, &["checkout", "-q", "."]);
         assert_eq!(

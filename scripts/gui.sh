@@ -82,7 +82,10 @@ start() {
     # it from the token `detente auth set-token` stored in the keychain.
     mkdir -p "$state/offline"
     printf '#!/bin/sh\necho "offline: no GitHub token" >&2\nexit 1\n' >"$state/offline/gh"
-    chmod +x "$state/offline/gh"
+    # A browser would take the keyboard: what it would show is written down instead.
+    printf '#!/bin/sh\necho "$@" >>"%s"\n' "$state/opened.log" >"$state/offline/xdg-open"
+    rm -f "$state/opened.log"
+    chmod +x "$state/offline/gh" "$state/offline/xdg-open"
     env -u GH_TOKEN -u GITHUB_TOKEN PATH="$state/offline:$PATH" RUST_LOG="${RUST_LOG:-info}" \
       DBUS_SESSION_BUS_ADDRESS="unix:path=$state/offline/no-bus" \
       "$bin" serve >"$state/app.log" 2>&1 &

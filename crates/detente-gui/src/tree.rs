@@ -529,6 +529,11 @@ impl Workspace {
     pub(crate) fn read_marks_now(&mut self, cx: &mut Context<Self>) {
         self.tree.marks_read = None;
         self.refresh_marks(cx);
+        for tab in self.panes().iter().flat_map(|pane| &pane.tabs) {
+            if let Some(graph) = tab.view.graph().cloned() {
+                graph.update(cx, |graph, cx| graph.check(cx));
+            }
+        }
         cx.notify();
     }
 

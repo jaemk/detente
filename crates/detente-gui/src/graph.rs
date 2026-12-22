@@ -1,0 +1,540 @@
+//! The commit graph tab (GITOPS-8): a repository's commits, newest first, with lanes joining each
+//! to its parents and what points at it. Its rows show what a commit changed, and their menu
+//! starts what git does with one (GITOPS-4, GITOPS-5).
+
+use std::ops::Range;
+use std::time::Duration;
+
+use detente_core::branches::Branch;
+use detente_core::git::Repo;
+use detente_core::graph::{Commit, Label, Lanes, lanes};
+use detente_core::operation::Operation;
+use gpui::assets::IconName;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::checkbox::Checkbox;
+use gpui::component::native_menu::NativeMenu;
+use gpui::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui::{
+    AnyElement, Context, FocusHandle, Hsla, MouseButton, MouseDownEvent, PathBuilder,
+    ScrollStrategy, UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
+};
+
+use crate::branches::{Choice, GitChoice};
+use crate::workspace::{View, Workspace};
+use crate::{Confirm, GRAPH_CONTEXT, SelectNext, SelectPrevious};
+
+/// How many commits are read at first, and how many more each time the end is reached.
+const PAGE: usize = 500;
+/// How often the repository is looked at for commits made and branches moved.
+const EVERY: Duration = Duration::from_secs(2);
+/// A row's height, a lane's width, and the most lanes drawn: what is further right is cut off.
+const ROW: f32 = 24.;
+const LANE: f32 = 14.;
+const MOST_LANES: usize = 16;
+
+pub struct GraphView {
+    repo: Repo,
+    pub(crate) focus: FocusHandle,
+    /// Whether every branch's commits are listed, not only those of the one checked out.
+    pub all: bool,
+    pub commits: Vec<Commit>,
+    lanes: Vec<Lanes>,
+    /// How many commits are asked for, and whether there are more.
+    count: usize,
+    more: bool,
+    /// The hash of the commit the keys act on.
+    pub selected: Option<String>,
+    /// What the graph was read from ([`Repo::graph_state`]).
+    state: Option<String>,
+    reading: bool,
+    /// Whether to read again once what is being read is.
+    again: bool,
+    pub error: Option<String>,
+    scroll: UniformListScrollHandle,
+    pub(crate) in_front: std::cell::Cell<bool>,
+}
+
+impl GraphView {
+    pub(crate) fn new(repo: Repo, cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EVERY).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.in_front.get() {
+                        this.check(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let mut view = GraphView {
+            repo,
+            focus: cx.focus_handle(),
+            all: true,
+            commits: Vec::new(),
+            lanes: Vec::new(),
+            count: PAGE,
+            more: false,
+            selected: None,
+            state: None,
+            reading: false,
+            again: false,
+            error: None,
+            scroll: UniformListScrollHandle::new(),
+            in_front: std::cell::Cell::new(true),
+        };
+        view.read(cx);
+        view
+    }
+
+    pub fn repo(&self) -> &Repo {
+        &self.repo
+    }
+
+    pub fn title(&self) -> String {
+        let name = self.repo.root().file_name().map(|n| n.to_string_lossy());
+        format!("{} commits", name.unwrap_or_default())
+    }
+
+    /// Reads the graph again when a branch moved or another is checked out.
+    pub(crate) fn check(&mut self, cx: &mut Context<Self>) {
+        if self.reading {
+            return;
+        }
+        let repo = self.repo.clone();
+        let state = cx.background_spawn(async move { repo.graph_state().ok() });
+        cx.spawn(async move |this, cx| {
+            let state = state.await;
+            let _ = this.update(cx, |this, cx| {
+                if state.is_some() && state != this.state {
+                    this.read(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the graph off the UI thread, keeping the one shown until then.
+    pub(crate) fn read(&mut self, cx: &mut Context<Self>) {
+        if self.reading {
+            self.again = true;
+            return;
+        }
+        self.reading = true;
+        let (repo, all, count) = (self.repo.clone(), self.all, self.count);
+        let reading = cx.background_spawn(async move {
+            // Before the commits: one made meanwhile is found by the next look.
+            let state = repo.graph_state().map_err(|e| e.to_string())?;
+            // One more than listed says whether there are older ones.
+            let mut commits = repo.graph(all, count + 1).map_err(|e| e.to_string())?;
+            let more = commits.len() > count;
+            commits.truncate(count);
+            let lanes = lanes(&commits);
+            Ok::<_, String>((state, commits, lanes, more))
+        });
+        cx.spawn(async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading = false;
+                match read {
+                    Ok((state, commits, lanes, more)) => {
+                        this.state = Some(state);
+                        (this.commits, this.lanes, this.more) = (commits, lanes, more);
+                        this.error = None;
+                        if this.selected_row().is_none() {
+                            this.selected = this.commits.first().map(|c| c.hash.clone());
+                        }
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                if std::mem::take(&mut this.again) {
+                    this.read(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        let hash = self.selected.as_ref()?;
+        self.commits.iter().position(|c| c.hash == *hash)
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(last) = self.commits.len().checked_sub(1) else {
+            return;
+        };
+        let at = self
+            .selected_row()
+            .unwrap_or(0)
+            .saturating_add_signed(by)
+            .min(last);
+        self.selected = Some(self.commits[at].hash.clone());
+        self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    fn show_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(rev) = self.selected.clone() {
+            window.dispatch_action(Box::new(crate::ShowCommitDiff { rev }), cx);
+        }
+    }
+
+    /// The branch checked out, when its commit is listed.
+    fn branch(&self) -> Option<&str> {
+        let mut labels = self.commits.iter().flat_map(|c| &c.labels);
+        labels.find_map(|label| match label {
+            Label::Branch(name, true) => Some(name.as_str()),
+            _ => None,
+        })
+    }
+
+    /// What a right click on `commit` offers: `(title, action)`, with `None` between groups.
+    pub fn menu(&self, commit: &Commit) -> Vec<Option<(String, Box<dyn gpui::Action>)>> {
+        let choice = |title: String, choice| -> Option<(String, Box<dyn gpui::Action>)> {
+            Some((title, Box::new(GitChoice(choice))))
+        };
+        let hash = commit.hash.clone();
+        let show = crate::ShowCommitDiff { rev: hash.clone() };
+        let copy = crate::CopyText { text: hash.clone() };
+        let mut items = vec![
+            Some((
+                "Show Changes".to_owned(),
+                Box::new(show) as Box<dyn gpui::Action>,
+            )),
+            Some((
+                "Copy Hash".to_owned(),
+                Box::new(copy) as Box<dyn gpui::Action>,
+            )),
+            None,
+        ];
+        let current = commit
+            .labels
+            .iter()
+            .any(|label| matches!(label, Label::Head | Label::Branch(_, true)));
+        // A branch here, which git names the commit by in what it says of a merge.
+        let mut named = None;
+        for label in &commit.labels {
+            let (name, remote) = match label {
+                Label::Branch(name, false) => (name.clone(), None),
+                Label::Remote(full) => match full.split_once('/') {
+                    Some((remote, name)) => (name.to_owned(), Some(remote.to_owned())),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let local = |label: &Label| matches!(label, Label::Branch(n, _) if *n == name);
+            if remote.is_some() && self.commits.iter().flat_map(|c| &c.labels).any(local) {
+                continue;
+            }
+            let branch = Branch {
+                name,
+                remote,
+                current: false,
+                subject: String::new(),
+                age: String::new(),
+            };
+            named.get_or_insert(branch.rev());
+            items.push(choice(
+                format!("Switch to {}", branch.rev()),
+                Choice::Switch(branch),
+            ));
+        }
+        if !current {
+            let detach = Choice::Detach(hash.clone());
+            items.push(choice("Check Out Commit".into(), detach));
+        }
+        items.push(choice(
+            "New Branch Here...".into(),
+            Choice::NameAt(hash.clone()),
+        ));
+        items.push(None);
+        if let (Some(branch), false) = (self.branch(), current) {
+            let rev = named.unwrap_or_else(|| hash.clone());
+            let shown = crate::short_rev(&rev);
+            items.push(choice(
+                format!("Merge {shown} into {branch}"),
+                Choice::Start(Operation::Merge, rev.clone()),
+            ));
+            items.push(choice(
+                format!("Rebase {branch} onto {shown}"),
+                Choice::Start(Operation::Rebase, rev),
+            ));
+        }
+        if !current {
+            let pick = Choice::Start(Operation::CherryPick, hash.clone());
+            items.push(choice("Cherry-Pick".into(), pick));
+        }
+        items.push(choice(
+            "Revert".into(),
+            Choice::Start(Operation::Revert, hash),
+        ));
+        items
+    }
+
+    fn open_menu(
+        &mut self,
+        at: usize,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(commit) = self.commits.get(at) else {
+            return;
+        };
+        let mut menu = NativeMenu::new();
+        for item in self.menu(commit) {
+            menu = match item {
+                Some((title, action)) => menu.menu(title, action),
+                None => menu.separator(),
+            };
+        }
+        self.selected = Some(commit.hash.clone());
+        window.focus(&self.focus, cx);
+        menu.show(event.position, window, cx);
+        cx.notify();
+    }
+
+    fn row(&self, at: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (commit, lanes) = (self.commits.get(at)?, self.lanes.get(at)?);
+        let theme = cx.theme();
+        let (muted, active, hover) = (theme.muted_foreground, theme.list_active, theme.list_hover);
+        let label = |label: &Label| {
+            let (icon, name, color, bold) = match label {
+                Label::Head => (IconName::GitCommitHorizontal, "HEAD", theme.warning, true),
+                Label::Branch(name, on) => (IconName::GitBranch, name.as_str(), theme.green, *on),
+                Label::Remote(name) => (IconName::Cloud, name.as_str(), theme.blue, false),
+                Label::Tag(name) => (IconName::Tag, name.as_str(), theme.yellow, false),
+            };
+            h_flex()
+                .flex_none()
+                .gap_0p5()
+                .px_1()
+                .rounded_sm()
+                .text_xs()
+                .bg(color.opacity(if bold { 0.3 } else { 0.12 }))
+                .when(bold, |d| d.font_weight(gpui::FontWeight::BOLD))
+                .child(Icon::new(icon).xsmall().text_color(color))
+                .child(crate::truncate(name, 40))
+        };
+        let row = h_flex()
+            .id(("commit", at))
+            .debug_selector(move || format!("commit-{at}"))
+            .h(px(ROW))
+            .w_full()
+            .pr_3()
+            .gap_2()
+            .cursor_pointer()
+            .hover(|d| d.bg(hover))
+            .when(self.selected.as_ref() == Some(&commit.hash), |d| {
+                d.bg(active)
+            })
+            .child(drawn(lanes.clone(), colors(cx)))
+            .children(commit.labels.iter().map(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(commit.subject.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(140.))
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(commit.author.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(crate::code::history::date(commit.time)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .font_family(theme.mono_font_family.clone())
+                    .text_xs()
+                    .text_color(muted)
+                    .child(crate::short_rev(&commit.hash)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| this.open_menu(at, event, window, cx)),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.selected = this.commits.get(at).map(|c| c.hash.clone());
+                window.focus(&this.focus, cx);
+                this.show_selected(window, cx);
+                cx.notify();
+            }));
+        Some(row.into_any_element())
+    }
+}
+
+/// The lanes' colors, by turns.
+fn colors(cx: &gpui::App) -> [Hsla; 6] {
+    let theme = cx.theme();
+    [
+        theme.blue,
+        theme.green,
+        theme.magenta,
+        theme.yellow,
+        theme.cyan,
+        theme.red,
+    ]
+}
+
+/// The part of the graph in one row.
+fn drawn(lanes: Lanes, colors: [Hsla; 6]) -> impl IntoElement {
+    let width = LANE * (lanes.width().clamp(1, MOST_LANES) as f32 + 0.5);
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let x = |lane: usize| bounds.left() + px(LANE * (lane as f32 + 0.75));
+            let (top, foot) = (bounds.top(), bounds.bottom());
+            let middle = top + (foot - top) / 2.;
+            let color = |lane: usize| colors[lane % colors.len()];
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                let above = lanes.above.iter().map(|&line| (line, top, middle));
+                let below = lanes.below.iter().map(|&line| (line, middle, foot));
+                for ((from, to), start, end) in above.chain(below) {
+                    let mut path = PathBuilder::stroke(px(1.5));
+                    path.move_to(point(x(from), start));
+                    match from == to {
+                        true => path.line_to(point(x(to), end)),
+                        // Out of the row's edge straight, and into the commit from its side.
+                        false if start == top => {
+                            path.curve_to(point(x(to), end), point(x(from), end))
+                        }
+                        false => path.curve_to(point(x(to), end), point(x(to), start)),
+                    }
+                    if let Ok(path) = path.build() {
+                        // As the lane it leads to or comes from beside the commit's own.
+                        let lane = if from == lanes.commit { to } else { from };
+                        window.paint_path(path, color(lane));
+                    }
+                }
+                let radius = px(4.);
+                let at = point(x(lanes.commit) - radius, middle - radius);
+                let dot = gpui::Bounds::new(at, gpui::size(radius * 2., radius * 2.));
+                window.paint_quad(gpui::fill(dot, color(lanes.commit)).corner_radii(radius));
+            });
+        },
+    )
+    .flex_none()
+    .h_full()
+    .w(px(width))
+}
+
+impl Render for GraphView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (muted, danger, border) = {
+            let theme = cx.theme();
+            (theme.muted_foreground, theme.danger, theme.border)
+        };
+        let shown = match self.commits.len() {
+            0 if self.reading => "reading...".to_owned(),
+            0 => "no commits yet".into(),
+            1 => "1 commit".into(),
+            n if self.more => format!("the newest {n} commits"),
+            n => format!("{n} commits"),
+        };
+        let header = h_flex()
+            .flex_none()
+            .gap_3()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(border)
+            .text_sm()
+            .child(
+                Checkbox::new("graph-all")
+                    .label("All branches")
+                    .small()
+                    .checked(self.all)
+                    .debug_selector(|| "graph-all".into())
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.all = *on;
+                        this.count = PAGE;
+                        this.read(cx);
+                    })),
+            )
+            .child(div().flex_1().text_color(muted).child(shown))
+            .child(
+                Button::new("graph-fetch")
+                    .ghost()
+                    .xsmall()
+                    .label("Fetch")
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(crate::FetchBranch), cx)
+                    }),
+            );
+        let rows = uniform_list(
+            "graph",
+            self.commits.len(),
+            cx.processor(|this, range: Range<usize>, _, cx| {
+                if this.more && !this.reading && range.end + 50 > this.commits.len() {
+                    this.count += PAGE;
+                    this.read(cx);
+                }
+                range.filter_map(|at| this.row(at, cx)).collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .flex_1()
+        .min_h_0();
+        v_flex()
+            .id("graph-view")
+            .debug_selector(|| "graph-view".into())
+            .track_focus(&self.focus)
+            .key_context(GRAPH_CONTEXT)
+            .size_full()
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &Confirm, window, cx| this.show_selected(window, cx)))
+            .child(header)
+            .children(
+                (self.error.clone())
+                    .map(|error| div().px_3().py_1().text_color(danger).child(error)),
+            )
+            .child(rows)
+    }
+}
+
+impl Workspace {
+    /// Shows the shown repository's commit graph, in its tab when it has one.
+    pub fn show_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repo) = self.git_repo(cx) else {
+            return;
+        };
+        let found = self.panes().into_iter().find_map(|pane| {
+            let of = |view: &View| {
+                view.graph()
+                    .is_some_and(|graph| graph.read(cx).repo().root() == repo.root())
+            };
+            let index = pane.tabs.iter().position(|tab| of(&tab.view))?;
+            Some((pane.id, index))
+        });
+        let (pane, index) = match found {
+            Some(at) => at,
+            None => {
+                let view = View::Graph(cx.new(|cx| GraphView::new(repo, cx)));
+                match self.add_tab(self.focused, view) {
+                    Ok((pane, index, _)) => (pane, index),
+                    Err(error) => return self.tell(error, cx),
+                }
+            }
+        };
+        self.activate(pane, index, window, cx);
+    }
+}

@@ -746,8 +746,9 @@ pub fn changed(
             .map(|s| format!(" in {}", s.display()))
             .unwrap_or_default();
         return Err(format!(
-            "nothing changed from {base} to {}{within}",
-            rev.unwrap_or("the work tree")
+            "nothing changed from {} to {}{within}",
+            crate::short_rev(base),
+            rev.map_or("the work tree".into(), crate::short_rev)
         ));
     }
     Ok(files)

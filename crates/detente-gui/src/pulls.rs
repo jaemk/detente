@@ -359,7 +359,7 @@ impl Workspace {
         let repo = |view: &crate::workspace::View| match (view.code(), view.diff()) {
             (Some(code), _) => Some(code.read(cx).repo().clone()),
             (_, Some(diff)) => Some(diff.read(cx).repo().clone()),
-            _ => None,
+            _ => view.graph().map(|graph| graph.read(cx).repo().clone()),
         };
         self.active_view()
             .and_then(repo)

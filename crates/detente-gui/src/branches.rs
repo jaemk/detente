@@ -3,6 +3,7 @@
 
 use detente_core::branches::{Applied, Branch, Deleted, Stash, Switched};
 use detente_core::git::Repo;
+use detente_core::operation::{Operation, Started};
 use gpui::{AppContext as _, Context, PromptLevel, Window};
 
 use crate::palette::Entry;
@@ -24,6 +25,12 @@ pub enum Choice {
     Rename(String, String),
     /// Delete this branch, also with commits no other has when `true`.
     Delete(String, bool),
+    /// Ask for the name of a branch to make at this revision.
+    NameAt(String),
+    /// Check out this commit, and no branch.
+    Detach(String),
+    /// Start this operation with this branch or commit (GITOPS-5).
+    Start(Operation, String),
     /// Set the changes aside, as this message.
     Stash(String),
     /// [`Choice::Stash`], then another.
@@ -56,6 +63,10 @@ pub enum Pick {
     Switch,
     Rename,
     Delete,
+    /// Into the one checked out.
+    Merge,
+    /// To put the one checked out on.
+    Rebase,
 }
 
 impl Workspace {
@@ -104,6 +115,7 @@ impl Workspace {
                     Pick::Switch => true,
                     Pick::Rename => b.remote.is_none(),
                     Pick::Delete => b.remote.is_none() && !b.current,
+                    Pick::Merge | Pick::Rebase => !b.current,
                 })
                 .map(|b| {
                     let (rev, doc) = (b.rev(), about(&b));
@@ -111,6 +123,8 @@ impl Workspace {
                         Pick::Switch => Choice::Switch(b),
                         Pick::Rename => Choice::AskRename(b.name),
                         Pick::Delete => Choice::Delete(b.name, false),
+                        Pick::Merge => Choice::Start(Operation::Merge, b.rev()),
+                        Pick::Rebase => Choice::Start(Operation::Rebase, b.rev()),
                     };
                     entry(choice, rev, doc)
                 })
@@ -119,6 +133,8 @@ impl Workspace {
                 Pick::Switch => "Switch to a branch, or type a new one's name",
                 Pick::Rename => "The branch to rename",
                 Pick::Delete => "The branch to delete",
+                Pick::Merge => "The branch to merge into the one checked out",
+                Pick::Rebase => "The branch to rebase the one checked out onto",
             };
             this.palette_show(entries, placeholder, "no branches match", window, cx);
             if pick == Pick::Switch {
@@ -263,6 +279,29 @@ impl Workspace {
                     },
                 );
             }
+            Choice::NameAt(rev) => self.name_branch(Some(rev), window, cx),
+            Choice::Detach(ref rev) => {
+                let rev = rev.clone();
+                let work = move |repo: &Repo| repo.switch_detached(&rev);
+                self.with_repo(window, cx, work, |this, done, _, window, cx| {
+                    this.switched(done, choice, window, cx)
+                });
+            }
+            Choice::Start(op, rev) => {
+                let work = move |repo: &Repo| repo.start_operation(op, &rev);
+                self.with_repo(
+                    window,
+                    cx,
+                    work,
+                    |this, done, repo, window, cx| match done {
+                        Started::Done(said) => this.did(said, repo, window, cx),
+                        Started::Conflicts => {
+                            this.read_marks_now(cx);
+                            this.show_conflicts_of(repo, window, cx)
+                        }
+                    },
+                );
+            }
             Choice::Stash(message) => {
                 let work = move |repo: &Repo| repo.stash(&message);
                 self.with_repo(window, cx, work, Self::did);
@@ -358,6 +397,7 @@ impl Workspace {
                 let to = match &choice {
                     Choice::Switch(branch) => branch.name.clone(),
                     Choice::Create(name, _) => name.clone(),
+                    Choice::Detach(rev) => crate::short_rev(rev),
                     _ => String::new(),
                 };
                 self.ask_choice(

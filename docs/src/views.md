@@ -78,6 +78,8 @@ The files changed between two revisions, or a revision and the work tree, listed
 - A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.
 - In a diff of the work tree, `alt-v` or a file's check marks it viewed, and `alt-shift-v` marks it and goes to the next one not viewed. A file changed since shows as not viewed, with a dot. The marks last while the app runs.
 
+Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. A file that is not UTF-8 text shows an error in place of its diff.
+
 ### Staging and committing
 
 A diff of the work tree from `HEAD` (Review > Show Changes, or `detente diff`) stages, discards, and commits what it shows.
@@ -101,7 +103,11 @@ A pull merges or rebases as git is configured (`pull.rebase`), and opens the [co
 
 Git > Stash Changes... sets the work tree's changes aside, untracked files too. Git > Stashes... lists what was stashed: choose one to see what it changes, apply it, or drop it.
 
-Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. A file that is not UTF-8 text shows an error in place of its diff.
+### Commit graph
+
+`secondary-alt-g` (Git > Commit Graph) opens a tab with the repository's commits, newest first, joined to their parents by lines, with the branches and tags at each. Untick All branches for only the commits of what is checked out. Up and down select a commit, and enter or a click shows what it changed.
+
+Right-click a commit to copy its hash, switch to a branch there, check it out, make a branch at it, merge it, rebase onto it, cherry-pick it, or revert it. Git > Merge Branch... and Git > Rebase onto Branch... choose from a list of branches instead. What stops for conflicts opens the [conflicts](conflicts.md), with Continue and Abort.
 
 ## Highlights and annotations
 

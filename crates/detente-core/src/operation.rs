@@ -28,6 +28,25 @@ impl Operation {
         }
     }
 
+    /// What doing it with `rev` is called: `merge fix`, `rebase onto main`.
+    fn describe(self, rev: &str) -> String {
+        match self {
+            Operation::Rebase => format!("rebase onto {rev}"),
+            op => format!("{op} {rev}"),
+        }
+    }
+
+    /// What is said once it is done with `rev`.
+    fn done(self, rev: &str) -> String {
+        match self {
+            Operation::Merge => format!("merged {rev}"),
+            Operation::Rebase => format!("rebased onto {rev}"),
+            Operation::CherryPick => format!("cherry-picked {rev}"),
+            Operation::Revert => format!("reverted {rev}"),
+            Operation::Am => format!("applied {rev}"),
+        }
+    }
+
     /// Whether the operation can skip the commit it stopped on. A merge has only one.
     pub fn can_skip(self) -> bool {
         self != Operation::Merge
@@ -40,7 +59,61 @@ impl fmt::Display for Operation {
     }
 }
 
+/// What starting an operation did (GITOPS-5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Started {
+    /// It went through; said in a line.
+    Done(String),
+    /// It stopped for conflicts, to be resolved and continued.
+    Conflicts,
+}
+
 impl Repo {
+    /// Starts `op` with `rev`: merges it, rebases the branch checked out onto it, or makes what
+    /// it changed, or the opposite, a commit. One that fails without conflicts leaves things as
+    /// they were.
+    pub fn start_operation(&self, op: Operation, rev: &str) -> Result<Started, String> {
+        // A full hash is said by its start.
+        let full = rev.len() >= 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
+        let shown = if full { &rev[..8] } else { rev };
+        let failed = |why: String| format!("could not {}: {why}", op.describe(shown));
+        if let Some(other) = self.operation() {
+            return Err(failed(format!("a {other} is in progress")));
+        }
+        let rev = self.revision(op.command(), rev);
+        let rev = rev.map_err(|e| failed(e.message))?;
+        let merge = self.has_commit(&format!("{rev}^2"));
+        let mut args = vec![op.command()];
+        match op {
+            Operation::Merge | Operation::Revert => args.push("--no-edit"),
+            Operation::Rebase => args.push("--quiet"),
+            _ => {}
+        }
+        if merge && matches!(op, Operation::CherryPick | Operation::Revert) {
+            // What it changed in the branch it was merged into.
+            args.extend(["--mainline", "1"]);
+        }
+        args.push(rev);
+        let before = self.head_id();
+        let Err(error) = self.git(&args) else {
+            return Ok(Started::Done(match self.head_id() == before {
+                true => format!("nothing to do: {shown} is in the branch already"),
+                false => op.done(shown),
+            }));
+        };
+        let Some(op) = self.operation() else {
+            return Err(failed(error.message.trim().to_owned()));
+        };
+        if self.unmerged().is_ok_and(|files| !files.is_empty()) {
+            return Ok(Started::Conflicts);
+        }
+        self.abort_operation(op).map_err(|e| failed(e.message))?;
+        Err(failed(match op {
+            Operation::CherryPick | Operation::Revert => "that changes nothing here".into(),
+            _ => error.message.trim().to_owned(),
+        }))
+    }
+
     /// The operation in progress, if any. A rebase (or `git am`) is checked first, since its
     /// steps can leave the refs of the other operations behind.
     pub fn operation(&self) -> Option<Operation> {
@@ -231,6 +304,67 @@ mod tests {
     fn nothing_in_progress() {
         let (_dir, repo) = diverged();
         assert_eq!(repo.operation(), None);
+    }
+
+    #[test]
+    fn operations_start_and_say_what_they_did() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        let done = |said: &str| Ok(Started::Done(said.into()));
+        assert_eq!(
+            repo.start_operation(Operation::CherryPick, "topic"),
+            done("cherry-picked topic")
+        );
+        assert_eq!(head(d), "topic g");
+        assert_eq!(
+            repo.start_operation(Operation::Revert, "HEAD"),
+            done("reverted HEAD")
+        );
+        assert_eq!(std::fs::read_to_string(d.join("g")).unwrap(), "g\n");
+        git(d, &["switch", "-qc", "clean", "HEAD~2"]);
+        assert_eq!(
+            repo.start_operation(Operation::Rebase, "main"),
+            done("rebased onto main")
+        );
+        assert_eq!(
+            repo.start_operation(Operation::Merge, "main"),
+            done("nothing to do: main is in the branch already")
+        );
+        // What a merge brought is picked from its first parent's side.
+        git(d, &["switch", "-qc", "other", "topic"]);
+        git(d, &["commit", "-q", "--allow-empty", "-m", "empty"]);
+        git(d, &["switch", "-qC", "merged", "topic~2"]);
+        assert_eq!(
+            repo.start_operation(Operation::Merge, "topic"),
+            done("merged topic")
+        );
+        git(d, &["merge", "-q", "--no-ff", "--no-edit", "other"]);
+        git(d, &["switch", "-qC", "clean", "topic"]);
+        let nothing = repo.start_operation(Operation::CherryPick, "merged");
+        assert_eq!(
+            nothing,
+            Err("could not cherry-pick merged: that changes nothing here".into())
+        );
+        assert_eq!(repo.operation(), None);
+        let refused = repo.start_operation(Operation::Merge, "no-such");
+        assert!(
+            refused
+                .unwrap_err()
+                .starts_with("could not merge no-such: ")
+        );
+        assert!(repo.start_operation(Operation::Merge, "--abort").is_err());
+    }
+
+    #[test]
+    fn an_operation_that_conflicts_stops_for_them() {
+        for op in [Operation::Merge, Operation::Rebase] {
+            let (_dir, repo) = diverged();
+            assert_eq!(repo.start_operation(op, "topic"), Ok(Started::Conflicts));
+            assert_eq!(repo.operation(), Some(op));
+            let refused = repo.start_operation(Operation::Merge, "topic");
+            let why = format!("could not merge topic: a {op} is in progress");
+            assert_eq!(refused, Err(why));
+        }
     }
 
     #[test]
