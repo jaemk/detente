@@ -58,6 +58,7 @@ pub mod settings_view;
 pub mod sign_in;
 pub mod start;
 pub mod start_agent;
+pub mod test_run;
 pub mod tours;
 pub mod tree;
 pub mod unsent;
@@ -309,6 +310,9 @@ actions!(
         /// Ask to push the shown repository's branch in place of what its upstream has
         /// (GITOPS-3).
         ForcePush,
+        /// Run the tests of the pull request in front, else of the shown repository's work tree,
+        /// in a tab (REVIEW-12).
+        RunTests,
         /// Show the shown repository's commit graph (GITOPS-8).
         ShowGraph,
         /// List branches to merge one into the one checked out (GITOPS-5).
@@ -694,6 +698,7 @@ const PULL_SEARCH_INPUT_CONTEXT: &str = "PullSearch > Input";
 
 /// Key context of the commit graph.
 pub const GRAPH_CONTEXT: &str = "CommitGraph";
+pub const TEST_RUN_CONTEXT: &str = "TestRun";
 
 /// Key context of the commits of a rebase being edited, in the commit graph's tab.
 pub const REBASE_CONTEXT: &str = "Rebase";
@@ -856,6 +861,9 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("up", SelectPrevious, Some(GRAPH_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(GRAPH_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("up", SelectPrevious, Some(TEST_RUN_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(TEST_RUN_CONTEXT)),
+        KeyBinding::new("enter", Confirm, Some(TEST_RUN_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(REBASE_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(REBASE_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(REBASE_CONTEXT)),
@@ -1322,6 +1330,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Show Threads", ShowThreads),
                 MenuItem::action("Check Out Pull Request", CheckOutPull),
                 MenuItem::action("Start or Stop Language Server on It", TogglePullServer),
+                MenuItem::action("Run Tests", RunTests),
                 MenuItem::action("Merge or Close Pull Request...", MergePull),
                 MenuItem::separator(),
                 MenuItem::action("Show Changes", ShowChanges),

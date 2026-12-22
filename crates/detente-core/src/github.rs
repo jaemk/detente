@@ -1497,17 +1497,24 @@ fn plain_log(log: &str) -> String {
             Some((stamp, text)) if is_timestamp(stamp) => text,
             _ => line,
         };
-        let mut chars = text.chars();
-        while let Some(c) = chars.next() {
-            match c {
-                // An escape sequence ends at its first letter.
-                '\u{1b}' => {
-                    chars.find(char::is_ascii_alphabetic);
-                }
-                c => plain.push(c),
-            }
-        }
+        plain.push_str(&without_escapes(text));
         plain.push('\n');
+    }
+    plain
+}
+
+/// `text` without terminal colors.
+pub(crate) fn without_escapes(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            // An escape sequence ends at its first letter.
+            '\u{1b}' => {
+                chars.find(char::is_ascii_alphabetic);
+            }
+            c => plain.push(c),
+        }
     }
     plain
 }

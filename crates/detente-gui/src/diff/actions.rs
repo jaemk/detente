@@ -921,6 +921,12 @@ impl DiffView {
                 let result = this.toggle_pull_server(window, cx);
                 this.report(result, cx);
             }));
+        let tests = Button::new("run-tests")
+            .ghost()
+            .small()
+            .label("Run tests")
+            .tooltip("Run the tests of the pull request's code, in a copy beside your work tree")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::RunTests), cx));
         let cancel = Button::new("close-actions")
             .ghost()
             .small()
@@ -959,6 +965,7 @@ impl DiffView {
                         .children(close)
                         .child(checkout)
                         .child(server)
+                        .child(tests)
                         .child(div().child(cancel)),
                 )
                 .into_any_element(),

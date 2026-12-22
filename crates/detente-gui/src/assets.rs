@@ -37,6 +37,7 @@ gpui::assets::icon_assets!(
         FileImage,
         FileLock,
         FileTerminal,
+        FlaskConical,
         Columns2,
         GalleryVertical,
         Pencil,

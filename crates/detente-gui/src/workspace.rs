@@ -32,6 +32,7 @@ use crate::remotes::Sync;
 use crate::reopen::Reopen;
 use crate::restore::Waiting;
 use crate::settings_view::SettingsView;
+use crate::test_run::TestRun;
 use crate::tours::Touring;
 use crate::{
     AcceptFinding, CloseTab, DismissFinding, GoBack, GoForward, MessageAgent, MoveTabToNextPane,
@@ -131,6 +132,8 @@ pub enum View {
     Settings(Entity<SettingsView>),
     /// A repository's commit graph (GITOPS-8).
     Graph(Entity<GraphView>),
+    /// A run of a repository's tests (REVIEW-12).
+    TestRun(Entity<TestRun>),
     /// A tab kept from the last run and not read yet (WORKSP-1).
     Waiting(Entity<Waiting>),
 }
@@ -146,6 +149,7 @@ impl View {
             View::Issue(v) => v.read(cx).focus.clone(),
             View::Settings(v) => v.read(cx).focus.clone(),
             View::Graph(v) => v.read(cx).focus.clone(),
+            View::TestRun(v) => v.read(cx).focus.clone(),
         }
     }
 
@@ -157,6 +161,7 @@ impl View {
             View::Issue(v) => v.read(cx).title.clone(),
             View::Settings(_) => "Settings".to_owned(),
             View::Graph(v) => v.read(cx).title(),
+            View::TestRun(v) => v.read(cx).title(),
             View::Waiting(v) => v.read(cx).title.clone(),
         }
     }
@@ -167,7 +172,11 @@ impl View {
             View::Code(v) => v.read(cx).in_front.set(front),
             View::Diff(v) => v.read(cx).in_front.set(front),
             View::Graph(v) => v.read(cx).in_front.set(front),
-            View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => {}
+            View::Conflicts(_)
+            | View::Issue(_)
+            | View::Settings(_)
+            | View::TestRun(_)
+            | View::Waiting(_) => {}
         }
     }
 
@@ -184,7 +193,11 @@ impl View {
             View::Diff(v) => v.read(cx).has_unsent(cx),
             View::Conflicts(v) => v.read(cx).has_unwritten(),
             // What is written on an issue is kept when its tab closes.
-            View::Issue(_) | View::Settings(_) | View::Graph(_) | View::Waiting(_) => false,
+            View::Issue(_)
+            | View::Settings(_)
+            | View::Graph(_)
+            | View::TestRun(_)
+            | View::Waiting(_) => false,
         }
     }
 
@@ -229,6 +242,7 @@ impl View {
             View::Issue(v) => v.clone().into_any_element(),
             View::Settings(v) => v.clone().into_any_element(),
             View::Graph(v) => v.clone().into_any_element(),
+            View::TestRun(v) => v.clone().into_any_element(),
             View::Waiting(v) => v.clone().into_any_element(),
         }
     }
@@ -1377,6 +1391,7 @@ impl Workspace {
             View::Issue(_) => return Err(format!("view {} shows an issue", tab.id)),
             View::Settings(_) => return Err(format!("view {} shows the settings", tab.id)),
             View::Graph(_) => return Err(format!("view {} shows the commit graph", tab.id)),
+            View::TestRun(_) => return Err(format!("view {} shows a run of tests", tab.id)),
             View::Waiting(_) => return Err(format!("view {} is not read yet", tab.id)),
             View::Conflicts(_) => {
                 return Err(format!(
@@ -1458,6 +1473,7 @@ impl Workspace {
                     | View::Issue(_)
                     | View::Settings(_)
                     | View::Graph(_)
+                    | View::TestRun(_)
                     | View::Waiting(_) => None,
                 };
                 Some(command::Visible {
@@ -1515,6 +1531,7 @@ impl Workspace {
             (View::Issue(_), _, _) => Err(format!("view {view} shows an issue")),
             (View::Settings(_), _, _) => Err(format!("view {view} shows the settings")),
             (View::Graph(_), _, _) => Err(format!("view {view} shows the commit graph")),
+            (View::TestRun(_), _, _) => Err(format!("view {view} shows a run of tests")),
             (View::Waiting(_), _, _) => Err(format!("view {view} is not read yet; focus it first")),
             (View::Conflicts(_), _, _) => Err(format!(
                 "view {view} shows conflicts; go to one with resolve_conflict"
@@ -3358,6 +3375,7 @@ impl Workspace {
                 View::Issue(_) => format!("view {view} shows an issue"),
                 View::Settings(_) => format!("view {view} shows the settings"),
                 View::Graph(_) => format!("view {view} shows the commit graph"),
+                View::TestRun(_) => format!("view {view} shows a run of tests"),
                 View::Waiting(_) => format!("view {view} is not read yet"),
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
@@ -4141,6 +4159,7 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
         View::Issue(_) => IconName::CircleDot,
         View::Settings(_) => IconName::Settings,
         View::Graph(_) => IconName::GitGraph,
+        View::TestRun(_) => IconName::FlaskConical,
         View::Waiting(waiting) => match &waiting.read(cx).what {
             Reopen::Code { path, .. } => {
                 let name = path.file_name().map(|n| n.to_string_lossy());
@@ -4299,6 +4318,14 @@ impl Workspace {
                     agent,
                 }
             }
+            View::TestRun(view) => ViewInfo {
+                view: tab.id,
+                repo: view.read(cx).repo().root().to_path_buf(),
+                path: "tests".into(),
+                rev: None,
+                base: None,
+                agent,
+            },
             View::Graph(view) => ViewInfo {
                 view: tab.id,
                 repo: view.read(cx).repo().root().to_path_buf(),
@@ -4560,6 +4587,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
         View::Issue(view) => crate::truncate(&view.read(cx).title, 40),
         View::Settings(_) => "Settings".to_owned(),
         View::Graph(view) => view.read(cx).title(),
+        View::TestRun(view) => view.read(cx).title(),
         View::Waiting(view) => view.read(cx).title.clone(),
     }
 }
@@ -5099,6 +5127,9 @@ impl Render for Workspace {
                 cx.listener(|this, _: &crate::ForcePush, window, cx| {
                     this.ask_force_push(window, cx)
                 }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::RunTests, window, cx| this.run_tests(window, cx)),
             )
             .on_action(cx.listener(|this, _: &crate::ShowGraph, window, cx| {
                 this.show_graph(window, cx);

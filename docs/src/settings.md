@@ -46,6 +46,12 @@ ssh = false          # true: ssh is tried before https; the other is tried when 
 command = "claude"   # what starts it, run by your shell in the repository
 terminal = ""        # e.g. "kitty", or "iTerm" on macOS; "": the system's
 
+[tests]              # Run Tests; see "Running the tests" in "Pull requests"
+command = ""         # run by your shell at the repository's root; "": by its files (cargo test)
+
+[tests.repositories] # a repository's own, by its name on GitHub or its directory's
+"owner/name" = "make test"
+
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"

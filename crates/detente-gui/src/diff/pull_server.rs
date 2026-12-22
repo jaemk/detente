@@ -38,6 +38,11 @@ impl PullServer {
 }
 
 impl DiffView {
+    /// Whether the pull request's commits are still being fetched.
+    pub(crate) fn commits_awaited(&self) -> bool {
+        self.pr.opening.is_some()
+    }
+
     /// The directory the language servers read the diff's new version in: the work tree, or
     /// the hidden tree of the pull request's head.
     pub(super) fn server_root(&self, cx: &gpui::App) -> Option<PathBuf> {
@@ -61,7 +66,7 @@ impl DiffView {
         if !crate::settings::settings(cx).lsp.enabled {
             return Err("language servers are off in the settings".into());
         }
-        if self.pr.opening.is_some() {
+        if self.commits_awaited() {
             return Err("the pull request's commits are not here yet".into());
         }
         if pull.viewer_is_author {
