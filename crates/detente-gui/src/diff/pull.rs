@@ -67,6 +67,8 @@ pub struct PullViewState {
     pub(super) reply: Entity<TextareaState>,
     /// Whether the box submitting the review is open.
     pub finishing: bool,
+    /// What `secondary-enter` in that box submits the review as, whose button leads.
+    pub finish: Finish,
     /// Whether discarding the pending review waits to be confirmed.
     pub discarding: bool,
     /// The box the review's summary is typed in.
@@ -185,6 +187,7 @@ impl PullViewState {
                     .placeholder("Reply to this thread")
             }),
             finishing: false,
+            finish: Finish::Comment,
             discarding: false,
             summary: cx.new(|cx| {
                 TextareaState::new(window, cx)

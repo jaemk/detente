@@ -13,7 +13,7 @@ use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Task, Window, div, prelude::*, px};
 
-use super::{DiffView, Item, Writer};
+use super::{DiffView, Finish, Item, Writer};
 use crate::activity::{Did, UserDid};
 
 const OWN_PULL: &str = "GitHub does not take this on your own pull request";
@@ -580,6 +580,7 @@ impl DiffView {
             window.focus(&self.focus, cx);
         }
         self.pr.finishing = open;
+        self.pr.finish = Finish::Comment;
         if open && self.pr.actions_open {
             self.show_actions(false, cx);
         }
@@ -607,7 +608,7 @@ impl DiffView {
     }
 
     /// Why GitHub would not take a review submitted as `event` with `body` as its summary.
-    fn refused(&self, event: ReviewEvent, body: &str) -> Option<&'static str> {
+    pub(super) fn refused(&self, event: ReviewEvent, body: &str) -> Option<&'static str> {
         let own = self.pull.as_ref().is_some_and(|p| p.viewer_is_author);
         match event {
             ReviewEvent::Comment if body.is_empty() && self.pending_count() == 0 => {
@@ -619,20 +620,22 @@ impl DiffView {
     }
 
     /// Submits the review as its box's buttons and `secondary-enter` do, telling the activity
-    /// list once GitHub has it.
-    pub(super) fn submit_from_box(
-        &mut self,
-        event: ReviewEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let number = self.pull.as_ref().map_or(0, |p| p.number);
+    /// list once GitHub has it, and then merges the pull request when `finish` does.
+    pub fn submit_from_box(&mut self, finish: Finish, window: &mut Window, cx: &mut Context<Self>) {
+        let event = finish.event();
+        let (number, head) =
+            (self.pull.as_ref()).map_or_else(Default::default, |p| (p.number, p.head_oid.clone()));
         // Listed as the user's once GitHub has it.
         let result = self.submit_review(event, window, cx).map(|sent| {
-            cx.spawn(async move |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
                 if sent.await {
                     let did = Did::Submitted { number, event };
-                    let _ = this.update(cx, |_, cx| cx.emit(UserDid { path: None, did }));
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        cx.emit(UserDid { path: None, did });
+                        if let Finish::Merge(method) = finish {
+                            this.merge_approved(head, method, window, cx);
+                        }
+                    });
                 }
             })
             .detach()
@@ -960,27 +963,69 @@ impl DiffView {
         }
         let sending = self.sending;
         let summary = self.summary_text(cx);
-        let submit = |id: &'static str, label: &'static str, event: ReviewEvent| {
-            let why = self.refused(event, summary.trim());
+        let leads = self.pr.finish;
+        let submit = |id: &'static str, label: String, finish: Finish| {
+            let why = self.refused(finish.event(), summary.trim());
             Button::new(id)
                 .debug_selector(move || id.into())
                 .small()
+                .when(finish == leads, |button| match finish {
+                    Finish::Merge(_) => button.danger(),
+                    _ => button.primary(),
+                })
                 .label(label)
                 .loading(self.pending(id))
                 .disabled(sending || why.is_some())
                 .when_some(why, |button, why| button.tooltip(why))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.submit_from_box(event, window, cx);
+                    this.submit_from_box(finish, window, cx);
                     this.pressed(id, Ok(()), cx);
                 }))
         };
-        let comment = submit("submit-comment", "Comment", ReviewEvent::Comment).primary();
-        let approve = submit("submit-approve", "Approve", ReviewEvent::Approve);
-        let request = submit(
-            "submit-request-changes",
-            "Request changes",
-            ReviewEvent::RequestChanges,
-        );
+        // Merging cannot be taken back, so it asks first, saying how.
+        let submits = match leads {
+            Finish::Merge(method) => {
+                let how = super::actions::merge_label(method).to_lowercase();
+                let confirm = format!("Confirm: approve, then {how}");
+                let back = Button::new("not-merge")
+                    .debug_selector(|| "not-merge".into())
+                    .ghost()
+                    .small()
+                    .label("Not yet")
+                    .disabled(sending)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.pr.finish = Finish::Comment;
+                        cx.notify();
+                    }));
+                vec![submit("submit-approve-merge", confirm, leads), back]
+            }
+            _ => {
+                let request = submit(
+                    "submit-request-changes",
+                    "Request changes".into(),
+                    Finish::RequestChanges,
+                );
+                let merge = self.can_approve_and_merge().is_ok().then(|| {
+                    Button::new("approve-merge")
+                        .debug_selector(|| "approve-merge".into())
+                        .small()
+                        .label("Approve and merge")
+                        .tooltip("Merge it once it is approved, now or when its checks pass")
+                        .disabled(sending)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let result = this.ask_approve_and_merge(window, cx);
+                            this.report(result, cx);
+                        }))
+                });
+                let mut buttons = vec![
+                    submit("submit-comment", "Comment".into(), Finish::Comment),
+                    submit("submit-approve", "Approve".into(), Finish::Approve),
+                    request,
+                ];
+                buttons.extend(merge);
+                buttons
+            }
+        };
         let has_pending = self
             .pull
             .as_ref()
@@ -1036,9 +1081,7 @@ impl DiffView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(comment)
-                        .child(approve)
-                        .child(request)
+                        .children(submits)
                         .children(discard)
                         .children(confirm_discard)
                         .child(cancel)

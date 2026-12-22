@@ -382,18 +382,19 @@ of the file's text then (`diff/local_viewed.rs`): each check of the work tree co
 files whose size or time changed, off the UI thread, and one with another text shows as changed
 since viewed. The marks are kept by repository and base for the app's run, not on disk.
 One from `HEAD` also stages, discards, and commits its changes (GITOPS-1, GITOPS-2).
-Keys, in the `Diff` key context:
+Keys, in the `Diff` key context (the single letters, space, and `?` in `DiffRows`, while no box
+in the diff has the focus):
 
 | Action | Keys |
 |--------|------|
 | LineDown / LineUp | down / up |
 | PageDown / PageUp (20 rows) | pagedown / pageup |
-| NextChange (the next file's first after the last) | f7, alt-down |
-| PreviousChange (the previous file's last before the first) | shift-f7, alt-up |
+| NextChange (the next file's first after the last) | f7, alt-down, space |
+| PreviousChange (the previous file's last before the first) | shift-f7, alt-up, shift-space |
 | NextComment / PreviousComment (a pull request's unresolved threads, across files and around, REVIEW-5) | f6 / shift-f6 |
 | NextFile / PreviousFile | f8 / shift-f8 |
 | ToggleViewed (the shown file of a pull request or work tree diff, REVIEW-3) | alt-v |
-| MarkViewedAndNext (then the next file not viewed, REVIEW-3) | alt-shift-v |
+| MarkViewedAndNext (then the next file not viewed, REVIEW-3) | alt-shift-v, v |
 | RefreshPull (read the shown pull request again, REVIEW-1) | f5, secondary-r |
 | ToggleSidePanel (hide the side panel to a strip, or show it, WORKSP-10) | secondary-alt-b |
 | OpenInCode (the definitions of the caret's identifier, or the cursor's line in a code view, REVIEW-8) | f12 |

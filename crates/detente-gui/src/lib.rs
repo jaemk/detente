@@ -345,6 +345,19 @@ actions!(
         NewComment,
         /// Open the box submitting or discarding the pull request review (REVIEW-6).
         FinishReview,
+        /// Open the box submitting the pull request review with Approve leading, so that
+        /// `secondary-enter` approves (REVIEW-6).
+        ApprovePull,
+        /// Ask to approve the pull request and merge it, now or once its checks pass
+        /// (REVIEW-6).
+        ApproveAndMerge,
+        /// Resolve every unresolved thread on lines a pull request has changed since
+        /// (REVIEW-5).
+        ResolveOutdatedThreads,
+        /// Mark every generated, vendored, and lock file of the diff viewed (REVIEW-3).
+        MarkGeneratedViewed,
+        /// Mark every file the file list shows, those its filter matches, viewed (REVIEW-3).
+        MarkListedViewed,
         /// Reply to the pull request thread at a diff's cursor (REVIEW-5).
         ReplyToThread,
         /// Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5).
@@ -822,8 +835,16 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
             FinishReview,
             d,
         ),
+        // Reviewing with one key each, while no box has the focus (REVIEW-3).
+        KeyBinding::new("space", NextChange, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("shift-space", PreviousChange, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("v", MarkViewedAndNext, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("c", NewComment, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("r", ReplyToThread, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("shift-r", ResolveThread, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("e", ResolveThread, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("a", ApprovePull, Some(DIFF_ROWS_CONTEXT)),
+        KeyBinding::new("?", CommandPalette, Some(DIFF_ROWS_CONTEXT)),
         KeyBinding::new("escape", ClearSelection, d),
         KeyBinding::new(secondary("cmd-c", "ctrl-c"), CopyRows, d),
         KeyBinding::new(secondary("cmd-f", "ctrl-f"), FindInDiff, d),
@@ -1237,11 +1258,16 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
                 MenuItem::action("Mark File Viewed and Go to Next", MarkViewedAndNext),
+                MenuItem::action("Mark Generated Files Viewed", MarkGeneratedViewed),
+                MenuItem::action("Mark Listed Files Viewed", MarkListedViewed),
                 MenuItem::action("Comment on Lines", NewComment),
                 MenuItem::action("Suggest a Change", SuggestChange),
                 MenuItem::action("Reply to Thread", ReplyToThread),
                 MenuItem::action("Resolve or Unresolve Thread", ResolveThread),
+                MenuItem::action("Resolve Outdated Threads", ResolveOutdatedThreads),
                 MenuItem::action("Finish Review...", FinishReview),
+                MenuItem::action("Approve...", ApprovePull),
+                MenuItem::action("Approve and Merge...", ApproveAndMerge),
                 MenuItem::separator(),
                 MenuItem::action("Show Conversation", ShowConversation),
                 MenuItem::action("Show Threads", ShowThreads),

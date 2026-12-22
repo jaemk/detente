@@ -413,10 +413,15 @@ scenario_pull() {
   # The header's Threads button, left of Conversation (which is open and takes its place).
   gui click 865 168
   reaches "the header's button shows the threads" '.side.section == "threads"'
-  shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
+  shot threads "the header's threads button (now selected) replaced the conversation in the side panel (its tabs now Threads, selected, and Activity) with a panel of only the threads: a bold 'Threads' heading, '2 open of 3', Resolve outdated, Show all (the filter is still on), then under a 'src/lib.rs 2' heading src/lib.rs:12 (open) and src/lib.rs:5 (outdated, so last); no checks, reviewers, or timeline"
   gui click 1045 168
   sleep 0.5
   shot actions "the header's Actions opened a row under it: 'It conflicts with main: resolve the conflicts to merge it.' in grey, then Resolve conflicts (filled), Rebase and merge and Squash and merge (both greyed out, no Merge commit), Close, Check out fix, and Cancel"
+  # A line of the diff, which gives it the keys.
+  gui click 680 420
+  key a
+  sleep 0.5
+  shot approve "a on the diff closed that row and opened the review box, still holding 'Mostly fine.', with Approve filled, between Comment and Request changes (no Approve and merge: it conflicts)"
 }
 
 # The pull request list on keys: offline it lists the recently viewed, which gui.sh keeps in

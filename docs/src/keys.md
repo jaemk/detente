@@ -168,8 +168,15 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 
 | Keys | Action | Does |
 |------|--------|------|
+| `space` | `NextChange` | Go to the next change: of a diff, across files (WORKSP-8), or in a work tree file, of its changes from HEAD (WORKSP-3). |
+| `shift-space` | `PreviousChange` | Go to the previous change. |
+| `v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
+| `c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
 | `r` | `ReplyToThread` | Reply to the pull request thread at a diff's cursor (REVIEW-5). |
 | `shift-r` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5). |
+| `e` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5). |
+| `a` | `ApprovePull` | Open the box submitting the pull request review with Approve leading, so that `secondary-enter` approves (REVIEW-6). |
+| `?` | `CommandPalette` | List the actions the focused view can take, with their keys, to run one by typing its name (WORKSP-12). |
 
 ## `DiffFind`
 
