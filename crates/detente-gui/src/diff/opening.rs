@@ -49,6 +49,7 @@ impl DiffView {
         }
         view.set_pull(pull, window, cx);
         view.read_left(cx);
+        view.take_unsent(window, cx);
         match base {
             Some(base) => view.show_copy(base, window, cx),
             None => view.find_copy(window, cx),
@@ -309,6 +310,7 @@ impl DiffView {
         self.read_left(cx);
         self.go_to_left(window, cx);
         self.count_since_left(cx);
+        self.take_unsent(window, cx);
     }
 
     /// Shows the file the user was at when they left, at their line: whether it is still changed.

@@ -53,6 +53,7 @@ pub mod sign_in;
 pub mod start;
 pub mod tours;
 pub mod tree;
+pub mod unsent;
 pub mod update;
 pub mod vim;
 pub mod workspace;
@@ -1561,6 +1562,13 @@ fn serve_socket(_cx: &mut App) -> anyhow::Result<bool> {
     Ok(false)
 }
 
+/// Has panics written to the crash log (`detente_core::crash`).
+fn crash_log() {
+    if let Some(log) = detente_core::crash::path() {
+        detente_core::crash::install(log);
+    }
+}
+
 fn application() -> gpui::Application {
     let application = gpui::application()
         .with_assets(assets::Assets)
@@ -1609,6 +1617,7 @@ pub fn serve() -> anyhow::Result<()> {
         start::init_recent(cx);
         layout::init(cx);
         restore::init(cx);
+        crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
@@ -1616,7 +1625,7 @@ pub fn serve() -> anyhow::Result<()> {
         account::init(cx);
         update::watch(cx);
         match serve_socket(cx) {
-            Ok(true) => {}
+            Ok(true) => unsent::init(cx),
             Ok(false) => cx.quit(),
             Err(error) => {
                 *report.borrow_mut() = Some(error);
@@ -1712,14 +1721,18 @@ pub fn run(path: Option<&Path>) {
         start::init_recent(cx);
         layout::init(cx);
         restore::init(cx);
+        crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
         account::init(cx);
         update::watch(cx);
-        if let Err(error) = serve_socket(cx) {
-            log::error!("not serving the socket: {error:#}");
+        match serve_socket(cx) {
+            Ok(true) => unsent::init(cx),
+            // Another app keeps what is written in its windows there.
+            Ok(false) => {}
+            Err(error) => log::error!("not serving the socket: {error:#}"),
         }
         let opening = start.open(cx);
         cx.spawn(async move |cx| {

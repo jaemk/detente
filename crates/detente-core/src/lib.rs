@@ -14,6 +14,7 @@
 pub mod branches;
 pub mod command;
 pub mod conflict;
+pub mod crash;
 pub mod diff;
 pub mod filetree;
 pub mod git;
@@ -38,6 +39,7 @@ pub mod saved;
 pub mod settings;
 pub mod staging;
 pub mod ui_thread;
+pub mod unsent;
 pub mod update;
 pub mod vim;
 pub mod wait;

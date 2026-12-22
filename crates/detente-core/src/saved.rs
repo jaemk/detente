@@ -137,7 +137,7 @@ pub fn left(dir: &Path, repository: &Repository, number: u64) -> Option<Left> {
 }
 
 /// Writes `bytes` to `path` for the user alone, in directories made for it.
-fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         create_private(parent)?;
     }

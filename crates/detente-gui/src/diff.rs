@@ -55,6 +55,7 @@ mod range;
 mod review;
 mod staging;
 mod tree;
+mod unsent;
 
 pub use crate::picker::Pick;
 pub use actions::{PullAction, checkout_branch};
@@ -464,6 +465,8 @@ pub struct DiffView {
     pub marks: Vec<Mark>,
     /// The rows the new comment box is on; empty for a comment on the whole file.
     pub drafting: Option<Range<usize>>,
+    /// The lines its box was opened on last (`src/a.rs:12`).
+    pub(crate) draft_on: String,
     draft: Entity<TextareaState>,
     /// What the last change sent to GitHub did, when it is worth saying.
     pub notice: Option<String>,
@@ -853,6 +856,7 @@ impl DiffView {
             dragged: false,
             marks: Vec::new(),
             drafting: None,
+            draft_on: String::new(),
             draft: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(4)
@@ -907,6 +911,7 @@ impl DiffView {
             }
         })
         .detach();
+        view.watch_unsent(cx);
         // secondary-enter in a box sends it as its leading button does: into the pending
         // review when there is one, else at once.
         let sent = |event: &InputEvent| {

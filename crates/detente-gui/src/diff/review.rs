@@ -326,6 +326,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         // The box keeps its text: Cancel and posting clear it.
+        self.draft_on = self.lines_said(&rows);
         self.drafting = Some(rows);
         self.lay_out();
         if let Some(item) = self.items.iter().position(|item| *item == Item::Draft) {
@@ -333,6 +334,21 @@ impl DiffView {
         }
         self.draft.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
+    }
+
+    /// The shown file and the lines `rows` are, in words: `src/a.rs:12`.
+    fn lines_said(&self, rows: &std::ops::Range<usize>) -> String {
+        let path = self.path().display();
+        let line = |row: &Row| match *row {
+            Row::Same { new, .. } | Row::Added { new } => new,
+            Row::Removed { old } => old,
+        };
+        let on = &self.diff.rows[rows.clone()];
+        match (on.first().map(line), on.last().map(line)) {
+            (Some(first), Some(last)) if first != last => format!("{path}:{first}-{last}"),
+            (Some(line), _) => format!("{path}:{line}"),
+            _ => path.to_string(),
+        }
     }
 
     /// Closes the new comment box, dropping its text.

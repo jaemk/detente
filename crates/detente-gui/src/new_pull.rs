@@ -242,6 +242,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let root = repo.root().to_path_buf();
+        // Made first, as it may hold what the user wrote before a crash.
+        self.make_new_pull(&root, window, cx);
         if let Some(form) = self.new_pulls.get(&root) {
             if form.sending {
                 return Err("a pull request is being opened".into());
@@ -253,7 +255,6 @@ impl Workspace {
         if (self.pull_list.as_ref()).is_none_or(|list| list.repo.root() != repo.root()) {
             self.list_pulls_of(repo, cx);
         }
-        self.make_new_pull(&root, window, cx);
         if let Some(form) = self.new_pulls.get_mut(&root) {
             let Drafted {
                 title,
@@ -286,6 +287,10 @@ impl Workspace {
                     .auto_grow(6, 20)
                     .placeholder("Description, in Markdown")
             });
+            if let Some((left_title, left_body)) = crate::unsent::take_new_pull(root, cx) {
+                title.update(cx, |state, cx| state.set_value(left_title, window, cx));
+                body.update(cx, |state, cx| state.set_value(left_body, window, cx));
+            }
             cx.observe(&title, |_, _, cx| cx.notify()).detach();
             cx.observe(&body, |_, _, cx| cx.notify()).detach();
             // secondary-enter in either box opens it.

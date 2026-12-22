@@ -13,7 +13,7 @@ pub fn claim() {
 }
 
 /// Whether this is the thread that draws.
-fn is_current() -> bool {
+pub(crate) fn is_current() -> bool {
     UI.get() == Some(&std::thread::current().id())
 }
 
