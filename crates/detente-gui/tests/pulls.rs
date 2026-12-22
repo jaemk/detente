@@ -95,6 +95,8 @@ fn pull(base_oid: &str, head_oid: &str, title: &str) -> PullRequest {
         can_disable_auto_merge: false,
         can_edit: false,
         assignees: Vec::new(),
+        rules: Default::default(),
+        can_write: false,
     }
 }
 
@@ -3140,6 +3142,124 @@ fn new_comments_are_on_the_side_of_their_last_line() {
         new_thread("a.rs", &[], "b"),
         Err("no lines are selected".into())
     );
+}
+
+#[gpui::test]
+fn a_review_is_dismissed_with_a_reason_by_those_who_can_write(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let record = sent.clone();
+    // GitHub refuses the first time.
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            let record = record.clone();
+            Ok(Client::new(Box::new(move |body: Value| {
+                if !(body["query"].as_str().unwrap()).contains("dismissPullRequestReview") {
+                    return Err("not read".into());
+                }
+                let mut record = record.lock().unwrap();
+                record.push(body["variables"].clone());
+                match record.len() {
+                    1 => Err("not allowed".into()),
+                    _ => Ok(json!({"data": {}})),
+                }
+            })))
+        })))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    let review = |id: &str, state: &str| TimelineItem {
+        at: "2026-12-01T00:00:00Z".into(),
+        actor: Some("bo".into()),
+        event: Event::Review {
+            id: id.into(),
+            state: state.into(),
+            body: String::new(),
+            url: String::new(),
+        },
+    };
+    pull.timeline = vec![
+        review("R_0", "commented"),
+        review("R_1", "changes_requested"),
+    ];
+    pull.checks = ["test", "docs"]
+        .map(|name| Check {
+            name: name.into(),
+            state: "success".into(),
+            url: None,
+            job: None,
+            run: None,
+        })
+        .into();
+    pull.checks_state = Some("success".into());
+    pull.rules.checks = vec!["test".into()];
+    run(
+        cx,
+        Command::OpenPr {
+            repo: d.to_path_buf(),
+            pull: Box::new(pull),
+            base: fork,
+            pane: None,
+        },
+    )
+    .unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pr.conversation = true;
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+
+    // The checks that must pass are marked: the failed come first, else they are as read.
+    assert!(vcx.debug_bounds("check-required-0").is_some());
+    assert!(vcx.debug_bounds("check-required-1").is_none());
+
+    // Only those who can write may.
+    assert!(vcx.debug_bounds("dismiss-1").is_none());
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, cx| {
+            d.pull.as_mut().unwrap().can_write = true;
+            cx.notify();
+        })
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("dismiss-0").is_none(), "only a comment");
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let at = vcx.debug_bounds(name).unwrap().center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let error =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).pr.sync_error.clone());
+    click(vcx, "dismiss-1");
+    let dismissed = vcx.update(|window, cx| diff.update(cx, |d, cx| d.dismiss_review(window, cx)));
+    assert_eq!(dismissed, Err("say why the review is dismissed".into()));
+
+    vcx.simulate_input("Fixed since");
+    click(vcx, "dismiss-review");
+    let refused = "could not dismiss the review: not allowed";
+    assert_eq!(error(vcx).as_deref(), Some(refused));
+    assert!(
+        vcx.debug_bounds("dismiss-review").is_some(),
+        "the box stays"
+    );
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("dismiss-review").is_none());
+    let one = json!({"review": "R_1", "why": "Fixed since"});
+    assert_eq!(*sent.lock().unwrap(), [one.clone(), one]);
+
+    click(vcx, "dismiss-1");
+    click(vcx, "cancel-dismiss");
+    assert!(vcx.debug_bounds("dismiss-review").is_none());
+    assert_eq!(sent.lock().unwrap().len(), 2);
 }
 
 #[gpui::test]

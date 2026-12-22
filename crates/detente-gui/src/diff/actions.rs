@@ -102,8 +102,14 @@ pub(super) fn merge_note(pull: &PullRequest) -> Option<(Option<&'static str>, St
         MergeState::Blocked if pull.draft => return None,
         MergeState::Blocked => (
             Some("blocked"),
-            "Merging is blocked: a required review or check is missing, or a rule forbids it."
-                .into(),
+            match pull.missing() {
+                missing if missing.is_empty() => {
+                    "Merging is blocked: a required review or check is missing, or a rule forbids \
+                     it."
+                    .into()
+                }
+                missing => format!("Merging is blocked: {}.", missing.join("; ")),
+            },
         ),
         MergeState::Unstable => (
             None,

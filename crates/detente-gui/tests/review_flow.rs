@@ -325,6 +325,15 @@ fn what_is_approved_is_merged_when_github_says_it_can_be(cx: &mut TestAppContext
     let (merged, auto, error) = run(vcx, &shown, &["BLOCKED"]);
     assert_eq!((merged.len(), auto.len()), (0, 0));
     assert!(error.unwrap().contains("Merging is blocked"));
+
+    // What is known to be missing is named, but not reviews: they were read before this one.
+    let mut ruled = shown.clone();
+    ruled.rules.approvals = 1;
+    ruled.rules.checks = vec!["test".into()];
+    let (_, _, error) = run(vcx, &ruled, &["BLOCKED"]);
+    let said =
+        "approved, but not merged: Merging is blocked: required check test has not finished.";
+    assert_eq!(error.as_deref(), Some(said));
 }
 
 #[gpui::test]
