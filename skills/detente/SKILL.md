@@ -79,6 +79,12 @@ Keep the `view` id: later calls name it.
 - `clear`: `{"owner": "agent"}` removes your highlights and leaves the user's.
 - `layout`, `focus`, `scroll`, `close`, `raise` arrange the window.
 
+- `get_status` reads the branch and what is changed and staged.
+- `stage`: `{"paths": ["src/auth.rs"], "start_line": 40, "end_line": 52}` stages only the changes
+  at those lines. Without lines it stages whole files and directories.
+- `commit`: `{"message": "handle the empty list"}` commits what is staged and lists the commit in
+  the window. Commit when you would with git: when the user asked for it.
+
 A result with `"held": true` means the user was using the window, so it did not move; it shows a
 bar the user can follow. Do not repeat the call.
 

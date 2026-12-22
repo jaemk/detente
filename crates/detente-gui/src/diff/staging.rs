@@ -451,14 +451,15 @@ impl DiffView {
         let (repo, sent) = (self.repo.clone(), message.clone());
         // A hook can take a while: the tests, a formatter.
         let made = crate::busy::spawn("Committing...", cx, async move {
-            repo.commit_staged(&sent, amend, signoff)
+            let commit = repo.commit_staged(&sent, amend, signoff)?;
+            Ok::<_, String>((repo.parent_or_empty(&commit), commit))
         });
         cx.spawn_in(window, async move |this, cx| {
             let made = made.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.staging.working = false;
                 match made {
-                    Ok(commit) => {
+                    Ok((base, commit)) => {
                         this.staging.amend = false;
                         this.staging.discarded = None;
                         this.staging.asking = None;
@@ -470,6 +471,12 @@ impl DiffView {
                         let short = commit.get(..8).unwrap_or(&commit);
                         let subject = message.trim().lines().next().unwrap_or_default();
                         this.say_done(format!("committed {short} {subject}"), cx);
+                        let did = crate::activity::Did::Committed {
+                            base,
+                            subject: subject.to_owned(),
+                            commit,
+                        };
+                        cx.emit(crate::activity::UserDid { path: None, did });
                         this.reload_committed(window, cx);
                     }
                     Err(error) => this.staging.error = Some(error),

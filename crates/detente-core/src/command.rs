@@ -602,6 +602,15 @@ pub enum Command {
     /// (WORKSP-9), which changes neither the work tree nor the index. A diff with base
     /// `reviewed` then shows what changed since.
     MarkReviewed { repo: PathBuf },
+    /// Lists commit `commit`, which the agent made in the repository at `repo`, in the window's
+    /// activity list: it changed `base` to `commit`, and `subject` is its message's first line
+    /// (AGENT-8).
+    Committed {
+        repo: PathBuf,
+        base: String,
+        commit: String,
+        subject: String,
+    },
     /// Asks the language server of work tree file `path` of the repository at `repo` (ARCH-4)
     /// about the symbol at `line` and `column` (from 1, the column in characters), in the text
     /// a code view shows of the file, else the file's. Starts the server when it is not
@@ -934,6 +943,10 @@ pub enum Outcome {
     /// Diagnostics the language servers published.
     Diagnostics {
         diagnostics: Vec<Diagnostic>,
+    },
+    /// The window that listed what it was told of.
+    Recorded {
+        window: u64,
     },
     /// The review snapshot recorded, and the one before it.
     Snapshot {
