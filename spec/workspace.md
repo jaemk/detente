@@ -875,3 +875,33 @@ bar offers to clone it or to open its page; nothing is cloned without that click
 bundle registers the scheme (`CFBundleURLTypes`), `detente install-desktop` does on Linux (CLI-15), and `detente LINK` hands one to the running
 app; both use the window in front (`crates/detente-gui/src/links.rs`,
 `crates/detente-gui/tests/links.rs`).
+
+## WORKSP-18 File operations
+
+The file tree makes, renames, copies, moves, and trashes the files of the work tree it lists.
+
+Built: NewFile, NewFolder, RenameFile, DuplicateFile, and TrashFile, in a row's right-click menu
+(which gives the tree the keys), the File menu, and the command palette. They are of the row at the
+tree's cursor when the tree has the keys, else of the shown file. The first four ask for a path from the
+repository's root in the palette, with the start of one typed (the directory for a new file, the
+file's own path to rename it, a free `NAME copy.EXT` for a copy); a path out of the repository or
+into `.git` makes no entry. TrashFile asks to confirm, as does a row dragged onto a directory, or onto a
+file for the directory it is in, or beside the rows for the root (`Workspace::drop_file`),
+which gives the tree the keys.
+
+`Workspace::change_files` makes the change off the UI thread (`detente_core::files`), making the
+directories a path needs and refusing one something is at, a change of case aside. The tree then
+lists the files again with its cursor on what was made and the directories open that were; a new
+directory is listed while it is empty, though git knows no file in it, until the tree shows
+another repository. A new file or copy opens, code views of a file moved show it at its new path
+with their cursor kept, and those of one trashed close. A file with unsaved edits in a code view
+is neither moved nor trashed. Nothing is staged, so a tracked file moved is listed as deleted
+where it was. The trash is `NSFileManager`'s on macOS, else that of the freedesktop.org Trash
+specification: the user's, or on another file system the one at its top directory
+(`crates/detente-gui/src/files.rs`, `crates/detente-gui/tests/files.rs`).
+
+| Action | Keys, in the tree | With vim mode |
+|--------|-------------------|---------------|
+| NewFile / NewFolder | | a / shift-a |
+| RenameFile | f2 | r |
+| TrashFile | delete, secondary-backspace | d |

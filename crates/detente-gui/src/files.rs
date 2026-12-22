@@ -1,0 +1,403 @@
+//! Making, renaming, copying, moving, and trashing files from the file tree (WORKSP-18).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use detente_core::files;
+use detente_core::navigate::Location;
+use gpui::{AppContext as _, Context, Entity, PromptLevel, Window};
+
+use crate::code::CodeView;
+use crate::palette::{Entry, Typed};
+use crate::workspace::Workspace;
+
+/// Change the files of the listed work tree: the choice made in the palette's list.
+#[derive(Debug, Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct ChangeFiles(pub Change);
+
+/// A change to the files of a work tree, by paths from its root.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    File(PathBuf),
+    Folder(PathBuf),
+    /// Move the first to the second.
+    Rename(PathBuf, PathBuf),
+    /// Copy the first to the second.
+    Copy(PathBuf, PathBuf),
+    Trash(PathBuf),
+}
+
+/// What asks for a change to the files, with what the tree's cursor or the shown view is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    File,
+    Folder,
+    Rename,
+    Copy,
+    Trash,
+}
+
+/// Moves the file or directory at an absolute path to the trash.
+type TrashFn = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
+
+/// What moves a file to the trash. The system's; another in tests.
+#[derive(Clone)]
+pub struct Trash(pub Arc<TrashFn>);
+
+impl gpui::Global for Trash {}
+
+impl Default for Trash {
+    fn default() -> Self {
+        Trash(Arc::new(|path| {
+            let now = jiff::ZonedDateTime::now();
+            files::trash(path, &now.strftime("%Y-%m-%dT%H:%M:%S").to_string())
+        }))
+    }
+}
+
+/// A row of the file tree being dragged into a directory.
+#[derive(Clone)]
+pub struct DraggedFile {
+    /// From the repository root.
+    pub path: PathBuf,
+}
+
+impl Change {
+    /// Makes the change in the work tree at `root`, and says what was done.
+    fn make(&self, root: &Path, trash: &Trash) -> Result<String, String> {
+        match self {
+            Change::File(path) => {
+                files::create_file(root, path)?;
+                Ok(format!("made {}", path.display()))
+            }
+            Change::Folder(path) => {
+                files::create_folder(root, path)?;
+                Ok(format!("made {}/", path.display()))
+            }
+            Change::Rename(from, to) => {
+                files::rename(root, from, to)?;
+                Ok(format!("moved {} to {}", from.display(), to.display()))
+            }
+            Change::Copy(from, to) => {
+                files::copy(root, from, to)?;
+                Ok(format!("copied {} to {}", from.display(), to.display()))
+            }
+            Change::Trash(path) => {
+                (trash.0)(&root.join(path)).map_err(|error| {
+                    format!("could not move {} to the trash: {error}", path.display())
+                })?;
+                Ok(format!("moved {} to the trash", path.display()))
+            }
+        }
+    }
+
+    /// What is taken from where it was.
+    fn takes(&self) -> Option<&Path> {
+        match self {
+            Change::Rename(path, _) | Change::Trash(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// What is there after it.
+    fn leaves(&self) -> Option<&Path> {
+        match self {
+            Change::File(path)
+            | Change::Folder(path)
+            | Change::Rename(_, path)
+            | Change::Copy(_, path) => Some(path),
+            Change::Trash(_) => None,
+        }
+    }
+}
+
+/// The entry that makes the change `change` gives for a path typed.
+fn typed(verb: &'static str, change: impl Fn(PathBuf) -> Option<Change> + 'static) -> Typed {
+    Box::new(move |text| match files::typed_path(text) {
+        Ok(path) => {
+            let title = format!("{verb} {}", path.display());
+            Some(Entry::new(ChangeFiles(change(path)?), title, None))
+        }
+        Err(_) => None,
+    })
+}
+
+impl Workspace {
+    /// The work tree the file tree lists, saying so when it lists none.
+    fn files_root(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let root = self.tree_repo().map(|repo| repo.root().to_path_buf());
+        if root.is_none() {
+            self.tell("the file tree lists no work tree to change files in", cx);
+        }
+        root
+    }
+
+    /// Asks for what `ask` needs, for the row at the tree's cursor when the tree has the keys,
+    /// else the shown file.
+    pub fn ask_files(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.files_root(cx) else {
+            return;
+        };
+        let at = self.file_at(window, cx);
+        if matches!(ask, Ask::File | Ask::Folder) {
+            let folder = match &at {
+                Some((path, true)) => Some(path.as_path()),
+                Some((path, false)) => path.parent(),
+                None => None,
+            };
+            let start = folder
+                .filter(|folder| !folder.as_os_str().is_empty())
+                .map_or_else(String::new, |folder| format!("{}/", folder.display()));
+            return match ask {
+                Ask::File => self.ask_path(
+                    "The new file's path",
+                    &start,
+                    typed("New file", |path| Some(Change::File(path))),
+                    window,
+                    cx,
+                ),
+                _ => self.ask_path(
+                    "The new folder's path",
+                    &start,
+                    typed("New folder", |path| Some(Change::Folder(path))),
+                    window,
+                    cx,
+                ),
+            };
+        }
+        let Some((path, dir)) = at else {
+            return self.tell("no file is chosen in the file tree", cx);
+        };
+        match ask {
+            Ask::Copy if dir => self.tell("only a file can be duplicated", cx),
+            Ask::Copy => {
+                let start = files::copy_name(&root, &path);
+                let copy = move |to: PathBuf| Some(Change::Copy(path.clone(), to));
+                let start = start.display().to_string();
+                self.ask_path(
+                    "The copy's path",
+                    &start,
+                    typed("Copy to", copy),
+                    window,
+                    cx,
+                );
+            }
+            Ask::Trash => {
+                let what = path.display().to_string();
+                let detail = match dir {
+                    true => "The folder goes with everything in it, ignored files too.",
+                    false => "It can be put back from there.",
+                };
+                self.confirm_files(
+                    format!("Move {what} to the trash?"),
+                    detail,
+                    "Move to Trash",
+                    Change::Trash(path),
+                    window,
+                    cx,
+                );
+            }
+            _ => {
+                let start = path.display().to_string();
+                let rename =
+                    move |to: PathBuf| (to != path).then(|| Change::Rename(path.clone(), to));
+                self.ask_path("Its new path", &start, typed("Move to", rename), window, cx);
+            }
+        }
+    }
+
+    /// Asks for a path in the palette, with `start` typed already.
+    fn ask_path(
+        &mut self,
+        placeholder: &'static str,
+        start: &str,
+        make: Typed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let empty = "type a path from the repository's root";
+        self.palette_show(Vec::new(), placeholder, empty, window, cx);
+        self.palette_types(start, make, window, cx);
+    }
+
+    /// Asks `title`, and makes `change` when `yes` is the answer.
+    fn confirm_files(
+        &mut self,
+        title: String,
+        detail: &str,
+        yes: &'static str,
+        change: Change,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answers = [yes, "Cancel"];
+        let answer = window.prompt(PromptLevel::Info, &title, Some(detail), &answers, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ =
+                    this.update_in(cx, |this, window, cx| this.change_files(change, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Asks to move the row dragged into the directory `into`, from the repository root (empty
+    /// for the root itself).
+    pub fn drop_file(
+        &mut self,
+        dragged: &DraggedFile,
+        into: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = &dragged.path;
+        let Some(name) = from.file_name() else {
+            return;
+        };
+        let to = into.join(name);
+        // Let go of where it was, or over itself.
+        if to == *from || into.starts_with(from) || self.files_root(cx).is_none() {
+            return;
+        }
+        // The keys are then the moved row's, not those of the file in front.
+        window.focus(&self.tree_focus(cx), cx);
+        let place = match into.as_os_str().is_empty() {
+            true => "the repository's root".to_owned(),
+            false => into.display().to_string(),
+        };
+        self.confirm_files(
+            format!("Move {} to {place}?", name.to_string_lossy()),
+            "Nothing is staged by it.",
+            "Move",
+            Change::Rename(from.clone(), to),
+            window,
+            cx,
+        );
+    }
+
+    /// The code views of files at or in `path` of the work tree at `root`.
+    fn views_in(&self, root: &Path, path: &Path, cx: &gpui::App) -> Vec<(u64, Entity<CodeView>)> {
+        self.tabs()
+            .filter_map(|tab| Some((tab.id, tab.view.code()?.clone())))
+            .filter(|(_, view)| {
+                let view = view.read(cx);
+                view.rev.is_none()
+                    && view.outside().is_none()
+                    && view.repo().root() == root
+                    && view.location.path.starts_with(path)
+            })
+            .collect()
+    }
+
+    /// Makes `change` in the work tree the tree lists, off the UI thread, then lists it again
+    /// with the cursor on what it made. Views of a file moved follow it, and those of one
+    /// trashed close. A file with unsaved edits is neither moved nor trashed.
+    pub fn change_files(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.files_root(cx) else {
+            return;
+        };
+        if let Some(taken) = change.takes() {
+            let unsaved = self
+                .tabs()
+                .filter_map(|tab| tab.view.code())
+                .find_map(|view| {
+                    let view = view.read(cx);
+                    let ours = view.rev.is_none() && view.repo().root() == root;
+                    ours.then(|| view.unsaved_in(taken, cx)).flatten()
+                });
+            if let Some(unsaved) = unsaved {
+                let why = format!("{} has unsaved edits: save it first", unsaved.display());
+                return self.tell(why, cx);
+            }
+        }
+        let trash = cx.default_global::<Trash>().clone();
+        let making = {
+            let (change, root) = (change.clone(), root.clone());
+            cx.background_spawn(async move { change.make(&root, &trash) })
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let made = making.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match made {
+                    Ok(said) => {
+                        this.files_changed(&change, &root, window, cx);
+                        this.tell(said, cx);
+                    }
+                    Err(error) => this.tell(error, cx),
+                };
+            });
+        })
+        .detach();
+    }
+
+    /// Brings the tree and the views up to `change`, just made in the work tree at `root`.
+    fn files_changed(
+        &mut self,
+        change: &Change,
+        root: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tree_changed(change, cx);
+        match change {
+            Change::Rename(from, to) => {
+                for (_, view) in self.views_in(root, from, cx) {
+                    view.update(cx, |view, cx| view.follow(from, to, window, cx));
+                }
+            }
+            Change::Trash(path) => {
+                for (id, _) in self.views_in(root, path, cx) {
+                    if let Err(error) = self.close(id, window, cx) {
+                        self.tell(error, cx);
+                    }
+                }
+            }
+            Change::File(path) | Change::Copy(_, path) => {
+                self.open_from_tree(path.clone(), window, cx)
+            }
+            Change::Folder(_) => {}
+        }
+    }
+}
+
+impl CodeView {
+    /// A file at or in `path` with unsaved edits, shown here or navigated away from.
+    fn unsaved_in(&self, path: &Path, cx: &gpui::App) -> Option<PathBuf> {
+        let shown = (self.modified(cx)).then_some(&self.location.path);
+        (shown.into_iter().chain(self.unsaved.keys()))
+            .find(|file| file.starts_with(path))
+            .cloned()
+    }
+
+    /// Shows the file at its new path, once `from` has moved to `to`, with the cursor where it
+    /// was. Going back and forward finds it there too.
+    fn follow(&mut self, from: &Path, to: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        for place in self.back.iter_mut().chain(&mut self.forward) {
+            if let Some(path) = files::moved(&place.path, from, to) {
+                place.path = path;
+            }
+        }
+        let here = self.here(cx);
+        if let Some(path) = files::moved(&here.path, from, to) {
+            self.show_moved(Location { path, ..here }, window, cx);
+        }
+    }
+}
+
+impl Change {
+    /// The directories open or made in the tree at `dirs`, once it is made.
+    pub(crate) fn applied(&self, dirs: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+        let follow = |dir: PathBuf| match self {
+            Change::Rename(from, to) => files::moved(&dir, from, to).or(Some(dir)),
+            Change::Trash(path) => Some(dir).filter(|dir| !dir.starts_with(path)),
+            _ => Some(dir),
+        };
+        dirs.into_iter().filter_map(follow).collect()
+    }
+
+    /// The row to put the tree's cursor on, and whether it is a new, empty directory.
+    pub(crate) fn row(&self) -> Option<(&Path, bool)> {
+        Some((self.leaves()?, matches!(self, Change::Folder(_))))
+    }
+}

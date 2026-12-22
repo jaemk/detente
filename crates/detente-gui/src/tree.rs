@@ -20,6 +20,7 @@ use gpui::{
 };
 
 use crate::branches::Pick;
+use crate::files::{Change, DraggedFile};
 use crate::workspace::{View, Workspace};
 
 /// The most files tried to find one to start a search from.
@@ -84,6 +85,8 @@ pub struct FileTree {
     shown: Option<(PathBuf, Option<String>)>,
     /// Every file of the repository, from its root.
     files: Vec<PathBuf>,
+    /// The directories made here, listed though git knows no file in them.
+    made: Vec<PathBuf>,
     /// The directories that are open, from the repository root.
     pub expanded: HashSet<PathBuf>,
     /// What the tree lists: `files` with the open directories' contents.
@@ -101,6 +104,10 @@ pub struct FileTree {
     scroll: UniformListScrollHandle,
     /// The repository root and revision being listed off the UI thread.
     listing: Option<(PathBuf, Option<String>)>,
+    /// Counts the listings, so one begun before a change made here is dropped.
+    listings: u64,
+    /// The row to put the cursor on once the files are listed again.
+    reveal: Option<PathBuf>,
     /// When the marks were last read, and whether a read is running.
     marks_read: Option<std::time::Instant>,
     reading_marks: bool,
@@ -217,6 +224,7 @@ impl Default for FileTree {
             width: TREE_WIDTH,
             shown: None,
             files: Vec::new(),
+            made: Vec::new(),
             expanded: HashSet::new(),
             rows: Vec::new(),
             revealed: None,
@@ -226,6 +234,8 @@ impl Default for FileTree {
             error: None,
             scroll: UniformListScrollHandle::new(),
             listing: None,
+            listings: 0,
+            reveal: None,
             marks_read: None,
             reading_marks: false,
             stale: false,
@@ -248,7 +258,7 @@ impl FileTree {
     }
 
     fn rebuild(&mut self) {
-        self.rows = filetree::rows(&self.files, &self.expanded);
+        self.rows = filetree::rows(&self.files, &self.made, &self.expanded);
     }
 
     /// Whether the files listed may differ from those `marks` were read with: a marked file
@@ -458,13 +468,15 @@ impl Workspace {
             // Listed off the UI thread; the tree keeps its rows until the list arrives.
             if self.tree.listing.as_ref() != Some(&key) {
                 self.tree.listing = Some(key.clone());
+                self.tree.listings += 1;
+                let nth = self.tree.listings;
                 let (wanted_root, wanted_rev) = key.clone();
                 let listed =
                     cx.background_spawn(async move { list(&wanted_root, wanted_rev.as_deref()) });
                 cx.spawn(async move |this, cx| {
                     let listed = listed.await;
                     let _ = this.update(cx, |this, cx| {
-                        if this.tree.listing.as_ref() != Some(&key) {
+                        if this.tree.listing.as_ref() != Some(&key) || this.tree.listings != nth {
                             return;
                         }
                         this.tree.listing = None;
@@ -515,13 +527,54 @@ impl Workspace {
         }
         if !same_repo {
             self.tree.expanded.clear();
+            self.tree.made.clear();
             self.tree.revealed = None;
         }
+        self.tree.made.retain(|dir| key.0.join(dir).is_dir());
         self.tree.stale = false;
         self.tree.shown = Some(key);
         self.tree.marks_read = Some(cx.background_executor().now());
         self.tree.rebuild();
+        if (self.tree.reveal.take()).is_some_and(|path| self.tree.cursor == Some(path)) {
+            self.scroll_tree_to_cursor();
+        }
         cx.notify();
+    }
+
+    /// Lists the files again after `change` was made to them, with the cursor on what it made
+    /// and the directories open that were.
+    pub(crate) fn tree_changed(&mut self, change: &Change, cx: &mut Context<Self>) {
+        let tree = &mut self.tree;
+        tree.expanded = change.applied(tree.expanded.drain()).into_iter().collect();
+        tree.made = change.applied(tree.made.drain(..));
+        if let Some((path, folder)) = change.row() {
+            tree.expanded.extend(filetree::parents(path));
+            if folder {
+                tree.made.push(path.to_path_buf());
+            }
+            tree.cursor = Some(path.to_path_buf());
+            tree.reveal = tree.cursor.clone();
+        }
+        // One being read may be from before.
+        tree.listing = None;
+        tree.stale = true;
+        cx.notify();
+    }
+
+    /// What a change to the files is asked for: the row at the cursor (and whether it is a
+    /// directory) when the tree has the keys, else the shown file.
+    pub(crate) fn file_at(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(PathBuf, bool)> {
+        if self.tree_focus(cx).contains_focused(window, cx) {
+            let row = &self.tree.rows[self.tree_cursor_at()?];
+            return Some((row.path.clone(), row.dir));
+        }
+        let (root, rev, path) = self.tree_subject(cx)?;
+        let listed = self.tree.shown.as_ref() == Some(&(root, rev));
+        (listed && !path.as_os_str().is_empty()).then_some((path, false))
     }
 
     /// The repository whose work tree is listed.
@@ -975,6 +1028,10 @@ impl Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::Cancel, window, cx| this.focus_pane(0, window, cx)),
             )
+            // Let go of beside the rows, a file goes to the root.
+            .on_drop(cx.listener(|this, file: &DraggedFile, window, cx| {
+                this.drop_file(file, Path::new(""), window, cx)
+            }))
             .w(px(self.tree.width))
             .child(resize)
             .children(switch)
@@ -1167,6 +1224,7 @@ impl Workspace {
         .text_color(muted);
         let base = h_flex()
             .id(SharedString::from(format!("tree-{}", row.path.display())))
+            .debug_selector(|| format!("tree-{}", row.path.display()))
             .h(px(ROW_HEIGHT))
             .w_full()
             .pl_1()
@@ -1184,11 +1242,34 @@ impl Workspace {
             .on_mouse_down(gpui::MouseButton::Right, {
                 let (path, dir) = (row.path.clone(), row.dir);
                 let absolute = root.map(|root| root.join(&row.path));
+                let editable = self.tree_repo().is_some();
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     this.tree.cursor = Some(path.clone());
-                    tree_menu(&path, absolute.as_deref(), dir).show(event.position, window, cx);
+                    // The menu's changes are to the row at the cursor.
+                    window.focus(&this.tree_focus(cx), cx);
+                    tree_menu(&path, absolute.as_deref(), dir, editable).show(
+                        event.position,
+                        window,
+                        cx,
+                    );
                     cx.stop_propagation();
                     cx.notify();
+                })
+            })
+            .on_drag(
+                DraggedFile {
+                    path: row.path.clone(),
+                },
+                |file, _, _, cx| cx.new(|_| file.clone()),
+            )
+            .drag_over::<DraggedFile>(move |style, _, _, _| style.bg(active))
+            .on_drop({
+                let into = match row.dir {
+                    true => row.path.clone(),
+                    false => row.path.parent().unwrap_or(Path::new("")).to_path_buf(),
+                };
+                cx.listener(move |this, file: &DraggedFile, window, cx| {
+                    this.drop_file(file, &into, window, cx)
                 })
             });
         let name = div()
@@ -1217,12 +1298,31 @@ impl Workspace {
     }
 }
 
+impl Render for DraggedFile {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.list_active)
+            .text_sm()
+            .text_color(theme.foreground)
+            .child(name.into_owned())
+    }
+}
+
 /// A tree row's right-click menu: for a file, opening it here or beside; for both, copying
-/// its path and showing it in the system's file manager.
+/// its path, showing it in the system's file manager, and when the work tree is listed
+/// (`editable`), changing its files.
 pub fn tree_menu(
     path: &Path,
     absolute: Option<&Path>,
     dir: bool,
+    editable: bool,
 ) -> gpui::component::native_menu::NativeMenu {
     let mut menu = gpui::component::native_menu::NativeMenu::new();
     if !dir {
@@ -1255,6 +1355,18 @@ pub fn tree_menu(
         menu = menu
             .separator()
             .menu("Reveal in File Manager", Box::new(reveal));
+    }
+    if editable {
+        menu = menu
+            .separator()
+            .menu("New File...", Box::new(crate::NewFile))
+            .menu("New Folder...", Box::new(crate::NewFolder))
+            .separator()
+            .menu("Rename...", Box::new(crate::RenameFile));
+        if !dir {
+            menu = menu.menu("Duplicate...", Box::new(crate::DuplicateFile));
+        }
+        menu = menu.menu("Move to Trash...", Box::new(crate::TrashFile));
     }
     menu
 }

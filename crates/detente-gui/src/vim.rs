@@ -494,6 +494,10 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("l", crate::OpenDirectory, Some(TREE_CONTEXT)),
         KeyBinding::new("h", crate::CloseDirectory, Some(TREE_CONTEXT)),
         KeyBinding::new("o", crate::Confirm, Some(TREE_CONTEXT)),
+        KeyBinding::new("a", crate::NewFile, Some(TREE_CONTEXT)),
+        KeyBinding::new("shift-a", crate::NewFolder, Some(TREE_CONTEXT)),
+        KeyBinding::new("r", crate::RenameFile, Some(TREE_CONTEXT)),
+        KeyBinding::new("d", crate::TrashFile, Some(TREE_CONTEXT)),
         KeyBinding::new("g g", FileStart, Some(TREE_CONTEXT)),
         KeyBinding::new("shift-g", FileEnd, Some(TREE_CONTEXT)),
         // The pull request and issue list.

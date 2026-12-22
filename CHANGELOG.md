@@ -59,6 +59,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub's to pull requests, files, and repositories. Open Link... (`secondary-k secondary-l`),
   the command palette, `detente LINK`, and on macOS the system open them.
 - For You also lists the pull requests assigned to you, and those that mention you.
+- The file tree makes, renames, duplicates, and trashes files and folders, from its right-click menu,
+  the File menu, and keys (`f2`, `delete`), and moves one dragged onto a directory.
 - What blocks a merge is named: the required checks that failed or have not finished, the approvals
   needed, and threads to resolve. Required checks are marked in the conversation, and agents read
   the same as `missing` in `get_checks` and `get_pull_request`.

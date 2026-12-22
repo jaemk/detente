@@ -1729,6 +1729,7 @@ version = "0.12.2-dev"
 dependencies = [
  "keyring",
  "lsp-types",
+ "objc2-foundation 0.3.2",
  "rcgen",
  "regex",
  "ring",

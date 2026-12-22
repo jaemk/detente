@@ -23,6 +23,7 @@ mod comments;
 mod complete;
 pub mod conflicts;
 pub mod diff;
+pub mod files;
 pub mod findings;
 pub mod first_run;
 pub mod follow;
@@ -324,6 +325,19 @@ actions!(
         StashChanges,
         /// List what was stashed, to look at, apply, or drop (GITOPS-7).
         ListStashes,
+        /// Ask for the path of a file to make, in the directory at the file tree's cursor or of
+        /// the shown file (WORKSP-18).
+        NewFile,
+        /// Ask for the path of a directory to make, as for a file (WORKSP-18).
+        NewFolder,
+        /// Ask for the new path of the file or directory at the file tree's cursor, or of the
+        /// shown file (WORKSP-18).
+        RenameFile,
+        /// Ask where to copy the file at the file tree's cursor, or the shown one (WORKSP-18).
+        DuplicateFile,
+        /// Move the file or directory at the file tree's cursor, or the shown file, to the
+        /// trash, once confirmed (WORKSP-18).
+        TrashFile,
         /// Read the shown pull request from GitHub again (REVIEW-1).
         RefreshPull,
         /// Show the definitions of the identifier at a diff's caret, or without one the line
@@ -890,6 +904,13 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("left", CloseDirectory, Some(TREE_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(TREE_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TREE_CONTEXT)),
+        KeyBinding::new("f2", RenameFile, Some(TREE_CONTEXT)),
+        KeyBinding::new("delete", TrashFile, Some(TREE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-backspace", "ctrl-backspace"),
+            TrashFile,
+            Some(TREE_CONTEXT),
+        ),
         KeyBinding::new("up", SelectPrevious, Some(PULL_LIST_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PULL_LIST_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(PULL_LIST_CONTEXT)),
@@ -1178,6 +1199,12 @@ pub fn menus(cx: &App) -> Vec<Menu> {
             .chain((!recent.is_empty()).then(|| MenuItem::submenu(menu("Open Recent", recent))))
             .chain([
                 MenuItem::action("Open Link...", OpenLink),
+                MenuItem::separator(),
+                MenuItem::action("New File...", NewFile),
+                MenuItem::action("New Folder...", NewFolder),
+                MenuItem::action("Rename File...", RenameFile),
+                MenuItem::action("Duplicate File...", DuplicateFile),
+                MenuItem::action("Move File to Trash...", TrashFile),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Close Tab", CloseTab),

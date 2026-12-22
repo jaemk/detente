@@ -3293,6 +3293,11 @@ impl CodeView {
         }
     }
 
+    /// Shows the shown file at `to`, where it was moved.
+    pub(crate) fn show_moved(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(to, window, cx);
+    }
+
     /// Goes to `to`, remembering the cursor's location to go back to.
     pub fn navigate(&mut self, to: Location, window: &mut Window, cx: &mut Context<Self>) {
         let here = self.here(cx);

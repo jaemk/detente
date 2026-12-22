@@ -156,7 +156,7 @@ l = ""
 
 ## File tree
 
-With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory then goes into it, `h` goes out then closes it, `o` is enter, and `gg G` go to the first and last row.
+With the tree focused (`secondary-shift-e`): `j k` move, `l` opens a directory then goes into it, `h` goes out then closes it, `o` is enter, and `gg G` go to the first and last row. `a` makes a file, `A` a directory, `r` renames the row, and `d` moves it to the trash.
 
 ## Conflict view
 
