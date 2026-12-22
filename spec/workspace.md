@@ -607,12 +607,18 @@ overrides (WORKSP-11), whether the agent may raise windows and move them while t
 The app menu's Settings (`ShowSettings`) shows them in a tab, one per window
 (`crates/detente-gui/src/settings_view.rs`): the theme, syntax colors, fonts and sizes, each with
 a button that opens its list; switches for vim mode, relative line numbers, restoring tabs,
-raising, following, the two notifications, side by side diffs, reading ahead, language
-servers, and the check for updates; and where the GitHub token comes from. `display`, `socket`, and language server
-commands are edited in the file, and Open File opens it. The file stays the source: a change is
-written to it, keeping the rest and its comments (`Choice::Flag`, `Choice::TokenSource`,
-`write_choice`), and the tab shows the file's edits. While the file does not parse, the tab shows
-why and offers no changes (`crates/detente-gui/tests/settings.rs`).
+raising, following, the notifications, side by side diffs, reading ahead, ssh for clones, language
+servers, and the check for updates; where the GitHub token comes from, and the display server;
+boxes for the texts (`Text`), each written with enter or once another place has the focus
+(`settings_view/fields.rs`); and the GitHub Enterprise hosts and the repositories with a test
+command of their own, which are added, changed, and removed. A text that cannot be one is not
+written, and why is said under its box. Colors, key bindings, and language server commands and
+settings are edited in the file, and Open File opens it. The file stays the source: a change is
+written to it, on the line where the sample has the setting commented out, keeping the rest and
+its comments (`Choice`, `write_choice`), and the tab shows the file's edits, but not over what is
+being typed. While the file does not parse, the tab shows why and offers no changes
+(`crates/detente-gui/tests/settings.rs`). The docs' settings page names every setting, which a
+test checks.
 
 The command palette (`CommandPalette`, secondary-shift-p; `crates/detente-gui/src/palette.rs`,
 `detente_core::palette`) lists the actions available where the keys were (`detente::` actions,

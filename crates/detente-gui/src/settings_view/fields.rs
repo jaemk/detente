@@ -1,0 +1,436 @@
+//! The texts of the settings tab: each is written to the file with enter, or once another place
+//! has the focus.
+
+use detente_core::settings::{Choice, Host, Settings, Text, TokenSource};
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Context, Entity, Keystroke, SharedString, Window, div, px};
+
+use super::{LABEL, SettingsView, TOKEN_SOURCES};
+use crate::appearance::SetSetting;
+
+/// A text of the settings file that is typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum What {
+    Text(Text),
+    /// The command of a repository's tests, by its name.
+    Tests(String),
+    /// The environment variable of a GitHub Enterprise host's token, by the host's name.
+    Variable(String),
+}
+
+const TEXTS: [Text; 8] = [
+    Text::Leader,
+    Text::AgentCommand,
+    Text::AgentTerminal,
+    Text::TestsCommand,
+    Text::CloneDir,
+    Text::WebUrl,
+    Text::TokenEnv,
+    Text::Socket,
+];
+
+impl What {
+    /// All that `settings` has.
+    fn all(settings: &Settings) -> Vec<What> {
+        let repositories = settings.tests.repositories.keys().cloned();
+        let hosts = settings.github.hosts.keys().cloned();
+        (TEXTS.into_iter().map(What::Text))
+            .chain(repositories.map(What::Tests))
+            .chain(hosts.map(What::Variable))
+            .collect()
+    }
+
+    fn read(&self, settings: &Settings) -> String {
+        match self {
+            What::Text(text) => text.get(settings).to_owned(),
+            What::Tests(name) => {
+                (settings.tests.repositories.get(name).cloned()).unwrap_or_default()
+            }
+            What::Variable(host) => (settings.github.hosts.get(host))
+                .and_then(|host| host.token_env.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// What writes `typed`.
+    fn choice(&self, typed: String, settings: &Settings, cx: &App) -> Result<Choice, String> {
+        Ok(match self {
+            What::Text(Text::Leader) if !is_key(&typed, cx) => {
+                return Err(format!("`{typed}` is not a key, as `space` or `ctrl-k` is"));
+            }
+            What::Text(text) => Choice::Text(*text, typed),
+            What::Tests(name) => Choice::RepositoryTests(name.clone(), Some(typed)),
+            What::Variable(name) => {
+                let host = settings.github.hosts.get(name);
+                let token = host.map_or(TokenSource::Auto, |host| host.token);
+                let token_env = Some(typed).filter(|typed| !typed.is_empty());
+                Choice::Host(name.clone(), Some(Host { token, token_env }))
+            }
+        })
+    }
+
+    /// Its name for tests.
+    fn id(&self) -> String {
+        match self {
+            What::Text(text) => format!("settings-{text:?}").to_lowercase(),
+            What::Tests(name) => format!("settings-tests-{name}"),
+            What::Variable(host) => format!("settings-variable-{host}"),
+        }
+    }
+}
+
+fn is_key(typed: &str, cx: &App) -> bool {
+    let os = cx.platform_info().os;
+    (typed.split_whitespace()).all(|key| Keystroke::parse_with_os(key, os).is_ok())
+}
+
+/// A [`What`] being typed.
+pub(super) struct Field {
+    what: What,
+    input: Entity<InputState>,
+    /// The file's text when the box was last given it.
+    known: String,
+    /// Why what is typed was not written.
+    error: Option<String>,
+}
+
+/// The boxes of what is added, and why the last was not.
+pub(super) struct Adding {
+    repository: Entity<InputState>,
+    command: Entity<InputState>,
+    host: Entity<InputState>,
+    refused: Option<(&'static str, String)>,
+}
+
+/// What enter in a box, or a button, does.
+type Do = fn(&mut SettingsView, &mut Window, &mut Context<SettingsView>);
+
+const TESTS: &str = "settings-add-tests";
+const HOST: &str = "settings-add-host";
+
+impl Adding {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Adding {
+        let mut input = |placeholder: &'static str, add: Do| {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    add(this, window, cx);
+                }
+            })
+            .detach();
+            input
+        };
+        Adding {
+            repository: input("owner/name", SettingsView::add_tests),
+            command: input("The command that runs its tests", SettingsView::add_tests),
+            host: input("ghe.example.com", SettingsView::add_host),
+            refused: None,
+        }
+    }
+}
+
+impl SettingsView {
+    /// Gives each box the file's text when that changed, unless it is being typed in, and makes
+    /// and drops those of entries added and taken out.
+    pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = crate::settings::settings(cx);
+        let mut was = std::mem::take(&mut self.fields);
+        for what in What::all(&settings) {
+            let text = what.read(&settings);
+            if let Some(at) = was.iter().position(|field| field.what == what) {
+                let mut field = was.swap_remove(at);
+                if field.known != text {
+                    let typing = gpui::Focusable::focus_handle(field.input.read(cx), cx);
+                    if !typing.is_focused(window) {
+                        field.error = None;
+                        let text = text.clone();
+                        (field.input).update(cx, |input, cx| input.set_value(text, window, cx));
+                    }
+                    field.known = text;
+                }
+                self.fields.push(field);
+                continue;
+            }
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(text.clone()));
+            let of = what.clone();
+            cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.save(&of, window, cx);
+                }
+            })
+            .detach();
+            self.fields.push(Field {
+                what,
+                input,
+                known: text,
+                error: None,
+            });
+        }
+        cx.notify();
+    }
+
+    fn field(&mut self, what: &What) -> Option<&mut Field> {
+        self.fields.iter_mut().find(|field| field.what == *what)
+    }
+
+    /// Writes what is typed for `what` when it is not what the file has.
+    fn save(&mut self, what: &What, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = crate::settings::settings(cx);
+        let Some(field) = self.field(what) else {
+            return;
+        };
+        let typed = field.input.read(cx).value().trim().to_owned();
+        if typed == what.read(&settings) {
+            field.error = None;
+            return cx.notify();
+        }
+        match what.choice(typed, &settings, cx) {
+            Ok(choice) => self.choose_at(what, choice, window, cx),
+            Err(error) => {
+                field.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Writes `choice` to the file.
+    fn make(choice: Choice, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        crate::settings::choose(&choice, cx)?;
+        if choice.is_of_token() {
+            // The window reads again what it could not with the last token.
+            window.dispatch_action(Box::new(SetSetting { choice }), cx);
+        }
+        Ok(())
+    }
+
+    /// Writes `choice`, said at `what`'s box when it cannot be.
+    fn choose_at(
+        &mut self,
+        what: &What,
+        choice: Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let done = Self::make(choice, window, cx);
+        if let Some(field) = self.field(what) {
+            field.error = done.err();
+        }
+        cx.notify();
+    }
+
+    fn add_tests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let boxes = [self.adding.repository.clone(), self.adding.command.clone()];
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
+        let [name, command] = boxes.each_ref().map(typed);
+        let known = crate::settings::settings(cx).tests.repositories;
+        let done = match known.contains_key(&name) {
+            true => Err(format!("{name} has a command already")),
+            false => Self::make(Choice::RepositoryTests(name, Some(command)), window, cx),
+        };
+        self.added(TESTS, done, &boxes, window, cx);
+    }
+
+    fn add_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.adding.host.clone();
+        let name = input.read(cx).value().trim().to_lowercase();
+        let known = crate::settings::settings(cx).github.hosts;
+        let done = match known.contains_key(&name) {
+            true => Err(format!("{name} is there already")),
+            false => Self::make(Choice::Host(name, Some(Host::default())), window, cx),
+        };
+        self.added(HOST, done, &[input], window, cx);
+    }
+
+    /// Empties `boxes` when what they said was added, else says why not.
+    fn added(
+        &mut self,
+        to: &'static str,
+        done: Result<(), String>,
+        boxes: &[Entity<InputState>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if done.is_ok() {
+            for input in boxes {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        self.adding.refused = done.err().map(|why| (to, why));
+        cx.notify();
+    }
+
+    /// `row` with `error` under it.
+    fn with_error(row: impl IntoElement, error: Option<&String>, cx: &Context<Self>) -> AnyElement {
+        let danger = cx.theme().danger;
+        let error = error.map(|error| {
+            div()
+                .pl(px(LABEL))
+                .text_sm()
+                .text_color(danger)
+                .debug_selector(|| "settings-refused".into())
+                .child(error.clone())
+        });
+        (v_flex().gap_1().child(row).children(error)).into_any_element()
+    }
+
+    /// `name`, as wide as those of the other settings.
+    fn label(name: impl Into<SharedString>) -> gpui::Div {
+        div().w(px(LABEL - 8.)).truncate().child(name.into())
+    }
+
+    /// `input`'s box, `width` wide, named `id` for tests.
+    fn boxed(input: &Entity<InputState>, id: String, width: f32) -> impl IntoElement + use<> {
+        (div().w(px(width)).debug_selector(move || id)).child(Input::new(input).small())
+    }
+
+    /// The row of the setting `text`: `label`, its box, and what it is under it.
+    pub(super) fn text(
+        &self,
+        text: Text,
+        label: &'static str,
+        about: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let what = What::Text(text);
+        let Some(field) = self.fields.iter().find(|field| field.what == what) else {
+            return div().into_any_element();
+        };
+        let default = text.get(&Settings::default()).to_owned();
+        let id = what.id();
+        let input = Self::boxed(&field.input, id.clone(), 360.);
+        let reset = (field.known != default).then(|| {
+            let id = format!("{id}-default");
+            let selector = id.clone();
+            Button::new(SharedString::from(id))
+                .ghost()
+                .small()
+                .label("Default")
+                .debug_selector(move || selector)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let to = default.clone();
+                    if let Some(input) = this.field(&what).map(|field| field.input.clone()) {
+                        input.update(cx, |input, cx| input.set_value(to.clone(), window, cx));
+                    }
+                    this.choose_at(&what, Choice::Text(text, to), window, cx);
+                }))
+        });
+        let muted = cx.theme().muted_foreground;
+        let about = div().pl(px(LABEL)).text_sm().text_color(muted).child(about);
+        let row = h_flex()
+            .gap_2()
+            .child(Self::label(label))
+            .child(input)
+            .children(reset);
+        let row = v_flex().gap_1().child(row).child(about);
+        Self::with_error(row, field.error.as_ref(), cx)
+    }
+
+    /// The button that takes `what` out, which `choice` does.
+    fn take_out(&self, what: &What, choice: Choice, cx: &mut Context<Self>) -> Button {
+        let (id, what) = (format!("{}-remove", what.id()), what.clone());
+        let selector = id.clone();
+        Button::new(SharedString::from(id))
+            .ghost()
+            .small()
+            .label("Remove")
+            .debug_selector(move || selector)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.choose_at(&what, choice.clone(), window, cx);
+            }))
+    }
+
+    /// `row`, which adds something, with its button and why what it said last was not added.
+    fn adding(
+        &self,
+        id: &'static str,
+        row: gpui::Div,
+        add: Do,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = Button::new(id)
+            .small()
+            .outline()
+            .label("Add")
+            .debug_selector(move || id.into())
+            .on_click(cx.listener(move |this, _, window, cx| add(this, window, cx)));
+        let refused = self.adding.refused.as_ref().filter(|(to, _)| *to == id);
+        Self::with_error(row.gap_2().child(button), refused.map(|(_, why)| why), cx)
+    }
+
+    /// The repositories with a test command of their own, and the boxes that add one.
+    pub(super) fn repositories(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        for field in &self.fields {
+            let What::Tests(name) = &field.what else {
+                continue;
+            };
+            let remove = Choice::RepositoryTests(name.clone(), None);
+            let row = h_flex()
+                .gap_2()
+                .child(Self::label(name.clone()))
+                .child(Self::boxed(&field.input, field.what.id(), 360.))
+                .child(self.take_out(&field.what, remove, cx));
+            rows.push(Self::with_error(row, field.error.as_ref(), cx));
+        }
+        let (repository, command) = (&self.adding.repository, &self.adding.command);
+        let row = h_flex()
+            .gap_2()
+            .child(Self::boxed(
+                repository,
+                "settings-new-repository".into(),
+                LABEL - 8.,
+            ))
+            .child(Self::boxed(command, "settings-new-command".into(), 360.));
+        rows.push(self.adding(TESTS, row, Self::add_tests, cx));
+        rows
+    }
+
+    /// The GitHub Enterprise hosts and where their tokens are from, and the box that adds one.
+    pub(super) fn hosts(&self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        for field in &self.fields {
+            let What::Variable(name) = &field.what else {
+                continue;
+            };
+            let Some(host) = settings.github.hosts.get(name) else {
+                continue;
+            };
+            let sources = TOKEN_SOURCES.map(|(source, label)| {
+                let id = format!("settings-host-{name}-{source:?}").to_lowercase();
+                let (selector, what) = (id.clone(), field.what.clone());
+                let token_env = host.token_env.clone();
+                let to = Host {
+                    token: source,
+                    token_env,
+                };
+                let choice = Choice::Host(name.clone(), Some(to));
+                super::source_button(SharedString::from(id), label, host.token == source)
+                    .debug_selector(move || selector)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_at(&what, choice.clone(), window, cx);
+                    }))
+            });
+            let row = h_flex()
+                .gap_2()
+                .child(Self::label(name.clone()))
+                .child(h_flex().gap_1().children(sources))
+                .child("Variable")
+                .child(Self::boxed(&field.input, field.what.id(), 200.))
+                .child(self.take_out(&field.what, Choice::Host(name.clone(), None), cx));
+            rows.push(Self::with_error(row, field.error.as_ref(), cx));
+        }
+        let row = h_flex()
+            .gap_2()
+            .child(Self::label("Enterprise host"))
+            .child(Self::boxed(
+                &self.adding.host,
+                "settings-new-host".into(),
+                360.,
+            ));
+        rows.push(self.adding(HOST, row, Self::add_host, cx));
+        rows
+    }
+}
