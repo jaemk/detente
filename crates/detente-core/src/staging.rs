@@ -724,6 +724,99 @@ mod tests {
         }
     }
 
+    /// The next of the numbers under `n` that `seed` leads to.
+    fn next(seed: &mut u64, n: u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (*seed >> 33) % n
+    }
+
+    /// A text of up to `max` lines, few of them different, that end in either way.
+    fn random_text(seed: &mut u64, max: u64) -> String {
+        let end = ["\n", "\n", "\r\n"][next(seed, 3) as usize];
+        let count = next(seed, max + 1);
+        let mut text: String = (0..count)
+            .map(|_| ["a", "b", "", "}"][next(seed, 4) as usize].to_owned() + end)
+            .collect();
+        if next(seed, 4) == 0 {
+            text.truncate(text.trim_end().len());
+        }
+        text
+    }
+
+    /// Some of `all`.
+    fn some(seed: &mut u64, all: &ChangedLines) -> ChangedLines {
+        let mut of = |lines: &BTreeSet<usize>| -> BTreeSet<usize> {
+            let taken = lines.iter().filter(|_| next(seed, 2) == 0);
+            taken.copied().collect()
+        };
+        ChangedLines {
+            removed: of(&all.removed),
+            added: of(&all.added),
+        }
+    }
+
+    #[test]
+    fn lines_staged_are_found_in_what_staging_them_made() {
+        let mut seed = 11;
+        for _ in 0..5000 {
+            let (head, work) = (random_text(&mut seed, 8), random_text(&mut seed, 8));
+            let rows = Diff::lines(&head, &work).rows;
+            let all = ChangedLines::of(&rows);
+            let none = ChangedLines::default();
+            assert_eq!(compose(&rows, &head, &work, &none, Shared::Head), head);
+            assert_eq!(compose(&rows, &head, &work, &all, Shared::Work), work);
+            let wanted = some(&mut seed, &all);
+            let index = compose(&rows, &head, &work, &wanted, Shared::Head);
+            let case = format!("{head:?} to {work:?}, {wanted:?}: {index:?}");
+            // Of lines that are the same it may be others, which make the same text.
+            let found = staged_rows(&rows, &head, &work, &index).expect(&case);
+            let again = compose(&rows, &head, &work, &found, Shared::Head);
+            let texts = [&again, &index].map(|text| text.lines().collect::<Vec<_>>());
+            assert_eq!(texts[0], texts[1], "{case}");
+        }
+    }
+
+    #[test]
+    fn staging_and_discarding_any_lines_keeps_the_rest() {
+        let mut seed = 3;
+        for _ in 0..8 {
+            let (head, work) = (random_text(&mut seed, 6), random_text(&mut seed, 6));
+            let (dir, repo) = repo(&[("a", &head), ("b", "b\n")]);
+            let at_a = dir.path().join("a");
+            let read = || std::fs::read_to_string(&at_a).unwrap_or_default();
+            std::fs::write(&at_a, &work).unwrap();
+            let rows = Diff::lines(&head, &work).rows;
+            let all = ChangedLines::of(&rows);
+            let file = at("a");
+            let index = || git(dir.path(), &["cat-file", "blob", ":0:a"]);
+            for _ in 0..3 {
+                let lines = some(&mut seed, &all);
+                if lines.is_empty() {
+                    continue;
+                }
+                let case = format!("{head:?} to {work:?}, {lines:?}");
+                repo.stage_lines(&file, &lines, true).expect(&case);
+                assert_eq!(read(), work, "{case}");
+                let staged = repo.staged_lines(&file).unwrap().expect(&case);
+                assert!(staged.removed.len() + staged.added.len() > 0, "{case}");
+                // What is discarded leaves the index, and all of it comes back.
+                let before = index();
+                let kept = repo.discard_lines(&file, &lines).expect(&case);
+                let left = all.without(&lines);
+                let expected = compose(&rows, &head, &work, &left, Shared::Work);
+                assert_eq!(read(), expected, "{case}");
+                repo.undiscard(&kept).expect(&case);
+                assert_eq!(read(), work, "{case}");
+                repo.stage_lines(&file, &all, true).expect(&case);
+                assert_eq!(index(), work, "{case}: was {before:?}");
+                repo.stage_lines(&file, &all, false).expect(&case);
+                assert_eq!(index(), head, "{case}");
+            }
+        }
+    }
+
     #[test]
     fn status_says_what_is_changed_and_staged() {
         let (dir, repo) = repo(&[("a", "1\n"), ("gone", "1\n"), ("old", "a\nb\nc\n")]);

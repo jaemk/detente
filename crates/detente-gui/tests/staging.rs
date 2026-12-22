@@ -270,12 +270,8 @@ fn a_staged_file_the_list_does_not_have_is_named(cx: &mut TestAppContext) {
     std::fs::write(d.join("b.rs"), "b\n").unwrap();
     let (diff, vcx) = open(cx, d);
     assert_eq!(staged(vcx, &diff), [Staged::No, Staged::No]);
-    let unlisted = |vcx: &mut VisualTestContext| {
-        vcx.update(|_, cx| {
-            let paths = diff.read(cx).staged_unlisted();
-            paths.iter().map(|p| p.to_path_buf()).collect::<Vec<_>>()
-        })
-    };
+    let unlisted =
+        |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).staged_unlisted().to_vec());
     assert_eq!(unlisted(vcx), [Path::new("b.rs")]);
     assert!(vcx.debug_bounds("staged-unlisted").is_some());
     write(vcx, &diff, "change b");

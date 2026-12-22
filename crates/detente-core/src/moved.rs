@@ -445,6 +445,64 @@ mod tests {
     }
 
     #[test]
+    fn blocks_keep_to_the_lines_of_their_hunks() {
+        let mut seed: u64 = 9;
+        let mut next = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let mut found = 0;
+        for _ in 0..2000 {
+            // Few different lines, long enough to tell something, so blocks meet and overlap.
+            let mut text = |max: u64| -> String {
+                let words = [
+                    "    alpha beta gamma",
+                    "  delta epsilon",
+                    "zeta_eta(theta)",
+                    "}",
+                ];
+                let count = next(max);
+                (0..count)
+                    .map(|_| format!("{}\n", words[next(4) as usize]))
+                    .collect()
+            };
+            let hunks: Vec<Hunk> = (["a", "b", "c"].iter())
+                .map(|path| hunk(path, &text(14), &text(14)))
+                .collect();
+            let of = |path: &Path| hunks.iter().find(|h| h.path == path).unwrap();
+            let mut taken = std::collections::HashSet::new();
+            for block in moved(&hunks) {
+                found += 1;
+                let (from, to) = (of(&block.from.path), of(&block.to.path));
+                assert_ne!(from.path, to.path);
+                for &(old, new) in &block.same {
+                    let (was, now) = (&from.removed[old - 10], &to.added[new - 10]);
+                    assert_eq!(was.trim(), now.trim());
+                }
+                assert!(
+                    block
+                        .same
+                        .windows(2)
+                        .all(|p| p[0].0 < p[1].0 && p[0].1 < p[1].1)
+                );
+                for edit in &block.edited {
+                    assert!(block.from.lines.contains(&edit.old.0));
+                    assert!(block.to.lines.contains(&edit.new.0));
+                }
+                for line in block.from.lines.clone() {
+                    assert!(taken.insert((true, from.path.clone(), line)), "moved twice");
+                }
+                for line in block.to.lines.clone() {
+                    assert!(taken.insert((false, to.path.clone(), line)), "taken twice");
+                }
+            }
+        }
+        assert!(found > 500, "{found}");
+    }
+
+    #[test]
     fn hunks_are_read_with_lines_that_look_like_headers() {
         let patch = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n\
             @@ -3,2 +3 @@ fn f() {\n--- a/y\n-@@ -1 +1 @@\n+++ b/z\n\
