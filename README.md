@@ -61,7 +61,8 @@ Docs: <https://jaemk.github.io/detente/>. See `spec/` for what is built and plan
 `bash scripts/ci.sh` runs the checks CI runs. On Linux, `bash scripts/acceptance.sh` runs the
 real app on a virtual X display, drives it, and saves screenshots to `local/acceptance/`; see
 `.claude/skills/gui/SKILL.md` for the setup and for driving the app by hand with
-`scripts/gui.sh`.
+`scripts/gui.sh`. `bash scripts/perf.sh` times the release build (start, a large file, large
+diffs) and fails when one is over its budget; run it before a release.
 
 ## Releasing
 
