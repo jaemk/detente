@@ -2,6 +2,7 @@
 //! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
 use detente_core::github::{Check, Event, PullRequest};
+use detente_core::outbox::Write;
 use detente_core::recent::Section;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
@@ -163,6 +164,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let posted = body.clone();
+        let write = Write::Comment { body: body.clone() };
         let sent = crate::busy::spawn("Posting comment...", cx, async move {
             connect.client()?.add_comment(&pull, &posted)
         });
@@ -172,10 +174,18 @@ impl DiffView {
             drop(writing);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
-                match result {
+                let taken = match result {
+                    Ok(item) => Ok(Some(item)),
+                    // Shown already.
+                    Err(error) => match this.wait(&error, write, cx) {
+                        Some(_) => Ok(None),
+                        None => Err(error),
+                    },
+                };
+                match taken {
                     Ok(item) => {
                         if let Some(pull) = this.pull.as_mut() {
-                            pull.timeline.push(item);
+                            pull.timeline.extend(item);
                             let did = crate::activity::Did::Commented {
                                 number: pull.number,
                                 lines: None,
@@ -451,6 +461,7 @@ impl DiffView {
                     .when(pending, |d| {
                         d.child(crate::chrome::chip("pending", warning))
                     })
+                    .children(crate::outbox::chip(&thread.id, cx))
                     .child(crate::chrome::chip(state, color)),
             )
             .when(!open, |d| {
@@ -489,7 +500,8 @@ impl DiffView {
                         )
                         .when(comment.pending, |d| {
                             d.child(crate::chrome::chip("pending", warning))
-                        }),
+                        })
+                        .children(crate::outbox::chip(&comment.id, cx)),
                 )
                 .child(
                     v_flex()
@@ -1240,6 +1252,9 @@ impl DiffView {
                                 .min_w_0()
                                 .text_color(color)
                                 .child(item.summary()),
+                        )
+                        .children(
+                            (comment.as_ref()).and_then(|(id, ..)| crate::outbox::chip(id, cx)),
                         )
                         .child(
                             div()

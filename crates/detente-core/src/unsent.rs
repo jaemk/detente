@@ -140,24 +140,12 @@ pub fn path() -> Option<PathBuf> {
 
 /// What is in the file at `path`; nothing when it is missing or not what [`save`] writes.
 pub fn load(path: &Path) -> Vec<Unsent> {
-    (std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    crate::saved::read_list(path)
 }
 
 /// Writes `unsent` to the file at `path`, for the user alone, or removes it when there is none.
 pub fn save(path: &Path, unsent: &[Unsent]) -> Result<(), String> {
-    let written = match unsent {
-        [] => match std::fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        },
-        _ => {
-            let text = serde_json::to_vec(unsent).map_err(|e| e.to_string())?;
-            crate::saved::write(path, &text)
-        }
-    };
-    written.map_err(|e| format!("{}: {e}", path.display()))
+    crate::saved::write_list(path, unsent)
 }
 
 #[cfg(test)]

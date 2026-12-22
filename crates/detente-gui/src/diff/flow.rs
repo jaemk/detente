@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use detente_core::github::{MergeMethod, MergeState};
+use detente_core::outbox::Write;
 
 use super::actions::{PullAction, can_merge_when_ready, merge_note};
 use super::*;
@@ -258,11 +259,15 @@ impl DiffView {
         // In the order of the files.
         let paths: Vec<String> = left.iter().map(|p| p.display().to_string()).collect();
         let (id, number) = (pull.id.clone(), pull.number);
+        for path in &paths {
+            self.forget_waiting_mark(path, cx);
+        }
         self.pr.sync_error = None;
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
+        let (sending, order) = (paths.clone(), paths);
         let sent = crate::busy::spawn("Saving the viewed marks...", cx, async move {
-            send_each(connect, paths, |client, path| {
+            send_each(connect, sending, |client, path| {
                 client.set_viewed(&id, path, true)
             })
         });
@@ -274,14 +279,27 @@ impl DiffView {
                 for path in &sent {
                     was.remove(path);
                 }
+                let mut count = sent.len();
+                let error = error.filter(|error| {
+                    for path in &order {
+                        let write = Write::Viewed {
+                            path: path.clone(),
+                            viewed: true,
+                        };
+                        if was.contains_key(path) && this.wait(error, write, cx).is_some() {
+                            was.remove(path);
+                            count += 1;
+                        }
+                    }
+                    !was.is_empty()
+                });
                 let files = this.pull.iter_mut().flat_map(|pull| &mut pull.files);
                 for file in files.filter(|f| f.viewed == Viewed::Viewed) {
                     if let Some(was) = was.get(&file.path) {
                         file.viewed = *was;
                     }
                 }
-                if !sent.is_empty() {
-                    let count = sent.len();
+                if count > 0 {
                     let did = Did::ViewedFiles { number, count };
                     cx.emit(UserDid { path: None, did });
                 }

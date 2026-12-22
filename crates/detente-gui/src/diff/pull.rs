@@ -2,6 +2,7 @@
 //! it changes on GitHub, its review threads and their replies, files marked viewed, and
 //! suggestions committed (REVIEW-4).
 
+use detente_core::outbox::Write;
 use gpui::ScrollHandle;
 
 use super::*;
@@ -336,6 +337,7 @@ impl DiffView {
             .map(|(at, file)| (file.path.clone(), at))
             .collect();
         self.pull = Some(pull);
+        self.show_waiting(cx);
         self.pr.checks_told = false;
         self.pr.full_range = None;
         self.pr.range_start = None;
@@ -910,6 +912,7 @@ impl DiffView {
         }
         file.viewed = now;
         let (id, number) = (pull.id.clone(), pull.number);
+        self.forget_waiting_mark(&shown, cx);
         self.pr.sync_error = None;
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
@@ -921,17 +924,19 @@ impl DiffView {
             let sent = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
             drop(writing);
-            let Err(error) = sent else {
-                let did = Did::Viewed { number, viewed };
-                let path = Some(PathBuf::from(&shown));
-                let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                let write = Write::Viewed {
+                    path: shown.clone(),
+                    viewed,
+                };
+                let Some(error) = sent.err().filter(|e| this.wait(e, write, cx).is_none()) else {
+                    let did = Did::Viewed { number, viewed };
+                    let path = Some(PathBuf::from(&shown));
                     cx.emit(UserDid { path, did });
                     // A refresh held for the write runs now.
                     cx.notify();
-                });
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
+                    return;
+                };
                 let file = this
                     .pull
                     .as_mut()
@@ -1069,6 +1074,9 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<Task<Option<UserDid>>, String> {
         let id = self.thread_id(index)?;
+        if self.thread_waits(index) {
+            return Err(outbox::UNSENT.into());
+        }
         let pull = self.pull.as_mut().ok_or("not a pull request")?;
         let number = pull.number;
         let thread = &mut pull.threads[index];
@@ -1126,7 +1134,8 @@ impl DiffView {
     pub fn suggestion(&self, index: usize, comment: usize) -> Option<String> {
         let pull = self.pull.as_ref()?;
         let thread = pull.threads.get(index)?;
-        if !review::takes_suggestion(pull.state, thread) {
+        let waits = detente_core::outbox::waiting_id(&thread.comments.get(comment)?.id);
+        if waits.is_some() || !review::takes_suggestion(pull.state, thread) {
             return None;
         }
         github::suggestion(&thread.comments.get(comment)?.body)
@@ -1303,6 +1312,9 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let id = index.map(|index| self.thread_id(index)).transpose()?;
+        if index.is_some_and(|index| self.thread_waits(index)) {
+            return Err(outbox::UNSENT.into());
+        }
         if self.pr.replying != index {
             let text = id.and_then(|id| {
                 self.set_reply_aside(cx);
@@ -1415,6 +1427,9 @@ impl DiffView {
         if body.is_empty() {
             return Err("the reply is empty".into());
         }
+        if self.thread_waits(index) {
+            return Err(outbox::UNSENT.into());
+        }
         let (pull, review) = self.review_target()?;
         self.sending = true;
         self.pr.sync_error = None;
@@ -1422,6 +1437,11 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = writer(&self.pr.writes, self.host(), cx);
         let thread = id.clone();
+        let write = Write::Reply {
+            thread: id.clone(),
+            body: body.clone(),
+            in_review,
+        };
         let sent = crate::busy::spawn("Posting reply...", cx, async move {
             if in_review {
                 review::send_in_review(connect, &pull, review, |client, review| {
@@ -1443,7 +1463,15 @@ impl DiffView {
             this.update(cx, |this, cx| {
                 this.sending = false;
                 this.set_pending_review(review);
-                let done = match result {
+                let taken = match result {
+                    Ok(comment) => Ok(Some(comment)),
+                    // Shown already.
+                    Err(error) => match this.wait(&error, write, cx) {
+                        Some(_) => Ok(None),
+                        None => Err(error),
+                    },
+                };
+                let done = match taken {
                     Ok(comment) => {
                         let number = this.pull.as_ref().map_or(0, |p| p.number);
                         let thread = this
@@ -1452,7 +1480,7 @@ impl DiffView {
                             .and_then(|p| p.threads.iter_mut().find(|t| t.id == id));
                         let (path, lines) = match thread {
                             Some(thread) => {
-                                thread.comments.push(comment);
+                                thread.comments.extend(comment);
                                 (Some(PathBuf::from(&thread.path)), thread_lines(thread))
                             }
                             None => (None, None),
@@ -1548,7 +1576,18 @@ impl DiffView {
                 },
             )
         });
-        (error.into_iter().chain(notice).chain(next))
+        let waiting = self.waiting_message(cx).map(|(text, button)| {
+            h_flex()
+                .debug_selector(|| "waiting".into())
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .text_sm()
+                .text_color(muted)
+                .child(div().flex_1().min_w_0().child(text))
+                .child(button)
+        });
+        (error.into_iter().chain(notice).chain(waiting).chain(next))
             .map(IntoElement::into_any_element)
             .collect()
     }
@@ -1940,7 +1979,8 @@ impl DiffView {
                                 )
                                 .when(comment.pending, |d| {
                                     d.child(crate::chrome::chip("pending", warning))
-                                }),
+                                })
+                                .children(crate::outbox::chip(&comment.id, cx)),
                         )
                         .child(
                             v_flex()
@@ -2044,6 +2084,9 @@ impl DiffView {
         panel: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.thread_waits(i) {
+            return div().into_any_element();
+        }
         let resolve = Button::new(("resolve", i))
             .ghost()
             .small()
@@ -2082,10 +2125,7 @@ impl DiffView {
                 .child(resolve)
                 .into_any_element();
         }
-        let in_review = self
-            .pull
-            .as_ref()
-            .is_some_and(|p| p.pending_review.is_some());
+        let in_review = self.review_pending();
         let sending = self.sending;
         let send =
             |id: &'static str, label: &'static str, in_review: bool, cx: &mut Context<Self>| {

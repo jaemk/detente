@@ -2,6 +2,7 @@
 //! of its review threads and its top-level ones (REVIEW-5).
 
 use detente_core::github::{CommentKind, Event, PullState, REACTIONS, Reaction};
+use detente_core::outbox::waiting_id;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::Input;
 use gpui::component::{Disableable, Sizable, h_flex, v_flex};
@@ -11,6 +12,7 @@ use gpui::{
 
 use super::DiffView;
 use crate::comments::{self, Act, Comments, Found, Open, flip};
+use crate::outbox::shared;
 
 impl Comments for DiffView {
     fn act(&mut self, act: Act, panel: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -61,6 +63,7 @@ impl DiffView {
     ) -> Result<(), String> {
         let Some(id) = id else {
             self.pr.editing = None;
+            self.hold_edited(cx);
             self.lay_out();
             self.refocus(window, cx);
             cx.notify();
@@ -74,6 +77,7 @@ impl DiffView {
         }
         let body = found.body.clone();
         self.pr.editing = Some((id.to_owned(), panel));
+        self.hold_edited(cx);
         self.pr.edit.update(cx, |state, cx| {
             state.set_value(body, window, cx);
             state.focus(window, cx);
@@ -128,6 +132,10 @@ impl DiffView {
             .find_comment(&id)
             .ok_or_else(|| format!("no comment {id}"))?
             .kind;
+        if let (Some(waiting), Some(outbox)) = (waiting_id(&id), shared(cx)) {
+            outbox.update(cx, |outbox, cx| outbox.edit(waiting, &body, cx))?;
+            return self.edit_comment(None, false, window, cx);
+        }
         self.sending = true;
         self.pr.sync_error = None;
         cx.notify();
@@ -183,6 +191,14 @@ impl DiffView {
             return Err("GitHub does not let you delete that comment".into());
         }
         let kind = found.kind;
+        if let (Some(waiting), Some(outbox)) = (waiting_id(id), shared(cx)) {
+            self.pr.deleting = None;
+            outbox.update(cx, |outbox, cx| outbox.remove(waiting, cx))?;
+            self.forget_comment(id);
+            self.hold_edited(cx);
+            cx.notify();
+            return Ok(());
+        }
         self.pr.deleting = None;
         self.pr.sync_error = None;
         cx.notify();
@@ -361,6 +377,9 @@ impl DiffView {
     ) -> Result<(), String> {
         if !REACTIONS.iter().any(|(name, _)| *name == content) {
             return Err(format!("no reaction {content}"));
+        }
+        if waiting_id(id).is_some() {
+            return Err(super::outbox::UNSENT.into());
         }
         let found = self
             .find_comment(id)

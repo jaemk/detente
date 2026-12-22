@@ -1431,7 +1431,7 @@ pub fn installations(host: &str, token: &str) -> Result<u64, String> {
     let url = format!("{}/user/installations?per_page=1", api_urls(host).1);
     let mut response = rest_headers(agent().get(url), token)
         .call()
-        .map_err(|e| format!("could not reach GitHub: {e}"))?;
+        .map_err(|e| lost(&e))?;
     let status = response.status();
     let value: Value = (response.body_mut().read_json())
         .map_err(|e| format!("GitHub answered {status} with no JSON: {e}"))?;
@@ -1532,6 +1532,52 @@ pub fn first_log_error(log: &str) -> Option<usize> {
 /// The most a REST answer is read, in bytes: a job's log can be long.
 const REST_LIMIT: u64 = 20 << 20;
 
+/// How long a connection to GitHub may take.
+const CONNECT_WITHIN: Duration = Duration::from_secs(15);
+
+/// How the error of a request that was not sent starts: there was no connection to GitHub.
+pub(crate) const UNREACHED: &str = "could not reach GitHub";
+
+/// Whether `error`, which a [`Client`] gave, says that nothing was sent for want of a
+/// connection, so that sending it again later cannot do it twice.
+pub fn unreached(error: &str) -> bool {
+    error.starts_with(UNREACHED)
+}
+
+/// Whether `error` says that GitHub takes no more requests for now.
+pub fn rate_limited(error: &str) -> bool {
+    error.contains("rate limit")
+}
+
+/// What to say of `error`, of a request to GitHub: whether it was not sent, or was and got no
+/// answer.
+fn lost(error: &ureq::Error) -> String {
+    match not_sent(error) {
+        true => format!("{UNREACHED}: {error}"),
+        false => format!("GitHub did not answer: {error}"),
+    }
+}
+
+/// Whether `error` is of making the connection, before anything is sent.
+fn not_sent(error: &ureq::Error) -> bool {
+    use std::io::ErrorKind;
+    match error {
+        ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => true,
+        ureq::Error::Io(error) => {
+            matches!(
+                error.kind(),
+                ErrorKind::ConnectionRefused
+                    | ErrorKind::NetworkUnreachable
+                    | ErrorKind::HostUnreachable
+                    | ErrorKind::NetworkDown
+            ) || error.to_string().contains("failed to lookup address")
+        }
+        _ => false,
+    }
+}
+
 /// The transport to `api.github.com` authenticated with `token`.
 pub fn http(token: String) -> Box<Transport> {
     let agent = agent();
@@ -1553,6 +1599,9 @@ pub(crate) fn agent() -> ureq::Agent {
         .tls_config(tls)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(60)))
+        // Shorter, so that a network that drops packets counts as no connection ([`unreached`]).
+        .timeout_resolve(Some(CONNECT_WITHIN))
+        .timeout_connect(Some(CONNECT_WITHIN))
         .build()
         .new_agent()
 }
@@ -1649,7 +1698,7 @@ fn send(agent: &ureq::Agent, host: &str, token: &str, body: &Value) -> Result<Va
         .header("Authorization", &format!("bearer {token}"))
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .send_json(body)
-        .map_err(|e| failed(format!("could not reach GitHub: {e}")))?;
+        .map_err(|e| failed(lost(&e)))?;
     let status = response.status();
     let limits = Limits::of(response.headers());
     let mut value: Value = response
@@ -1744,7 +1793,7 @@ fn send_rest(
             }
         }
     };
-    let mut response = sent.map_err(|e| failed(format!("could not reach GitHub: {e}")))?;
+    let mut response = sent.map_err(|e| failed(lost(&e)))?;
     let status = response.status();
     let limits = Limits::of(response.headers());
     let body = response
@@ -3399,6 +3448,15 @@ impl Client {
         review_comment(&data["addPullRequestReviewThreadReply"]["comment"])
     }
 
+    /// The node id of the viewer's pending review of the pull request with node id `pull`.
+    pub fn pending_review(&mut self, pull: &str) -> Result<Option<String>, String> {
+        let query = "query($pull: ID!) { node(id: $pull) { ... on PullRequest { \
+             reviews(states: [PENDING], first: 1) { nodes { id } } } } }";
+        let data = self.graphql(query, json!({ "pull": pull }))?;
+        let review = &data["node"]["reviews"]["nodes"][0]["id"];
+        Ok(review.as_str().map(str::to_owned))
+    }
+
     /// Starts a pending review of the pull request with node id `pull`, returning its node id.
     pub fn start_review(&mut self, pull: &str) -> Result<String, String> {
         let query = "mutation($pull: ID!) { \
@@ -3457,7 +3515,8 @@ impl Client {
 
     /// Posts thread `new` on the pull request with node id `pull` at once, as a review of just
     /// it, returning the thread. The viewer must have no pending review (GitHub allows one); a
-    /// review started here and not submitted is deleted.
+    /// review started here and not submitted is deleted. An error after it was started is never
+    /// [`unreached`]: some of it was sent.
     pub fn comment(&mut self, pull: &str, new: &NewThread) -> Result<ReviewThread, String> {
         let review = self.start_review(pull)?;
         let posted = self.add_thread(&review, new).and_then(|thread| {
@@ -3468,7 +3527,10 @@ impl Client {
             Ok(thread) => thread,
             Err(error) => {
                 let _ = self.discard_review(&review);
-                return Err(error);
+                return Err(match unreached(&error) {
+                    true => format!("the connection was lost while it was posted: {error}"),
+                    false => error,
+                });
             }
         };
         for comment in &mut thread.comments {
@@ -6019,6 +6081,53 @@ mod tests {
                 .contains("addComment(input")
         );
         assert_eq!(sent[0]["variables"], json!({"pull": "PR_1", "body": "ok"}));
+    }
+
+    #[test]
+    fn a_connection_that_failed_is_told_from_an_answer_that_was_lost() {
+        use std::io::{Error, ErrorKind};
+        let io = |kind| ureq::Error::Io(Error::from(kind));
+        for error in [
+            ureq::Error::HostNotFound,
+            ureq::Error::ConnectionFailed,
+            ureq::Error::Timeout(ureq::Timeout::Connect),
+            io(ErrorKind::ConnectionRefused),
+            io(ErrorKind::NetworkUnreachable),
+            ureq::Error::Io(Error::other(
+                "failed to lookup address information: Temporary failure in name resolution",
+            )),
+        ] {
+            assert!(unreached(&lost(&error)), "{error}");
+        }
+        for error in [
+            ureq::Error::Timeout(ureq::Timeout::Global),
+            ureq::Error::Timeout(ureq::Timeout::RecvResponse),
+            io(ErrorKind::ConnectionReset),
+        ] {
+            assert!(!unreached(&lost(&error)), "{error}");
+        }
+
+        // Of a comment posted at once, the review may be there when the rest is lost.
+        let answers = Mutex::new(vec![
+            Err("could not reach GitHub: no route".to_owned()),
+            Ok(json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "R"}}}})),
+        ]);
+        let answer = move |_| {
+            let next = answers.lock().unwrap().pop();
+            next.unwrap_or(Err("could not reach GitHub: no route".into()))
+        };
+        let new = NewThread {
+            path: "a.rs".into(),
+            side: Side::Right,
+            line: Some(4),
+            start_line: None,
+            body: "why?".into(),
+        };
+        let error = Client::new(Box::new(answer)).comment("PR", &new);
+        assert!(!unreached(&error.unwrap_err()));
+        let none = |_| Err("could not reach GitHub: no route".into());
+        let error = Client::new(Box::new(none)).comment("PR", &new);
+        assert!(unreached(&error.unwrap_err()));
     }
 
     #[test]

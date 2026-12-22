@@ -82,9 +82,6 @@ fn site(host: &str, path: &str) -> String {
     format!("https://{}{path}", host.to_ascii_lowercase())
 }
 
-/// How an error starts when GitHub was not reached, which may pass.
-const UNREACHED: &str = "could not reach GitHub";
-
 fn post(host: &str, path: &str, form: &[(&str, &str)]) -> Result<Value, String> {
     crate::ui_thread::waits("a request to GitHub");
     let mut response = crate::github::agent()
@@ -92,7 +89,7 @@ fn post(host: &str, path: &str, form: &[(&str, &str)]) -> Result<Value, String> 
         .header("Accept", "application/json")
         .header("User-Agent", concat!("detente/", env!("CARGO_PKG_VERSION")))
         .send_form(form.iter().copied())
-        .map_err(|e| format!("{UNREACHED}: {e}"))?;
+        .map_err(|e| format!("{}: {e}", crate::github::UNREACHED))?;
     let status = response.status();
     response
         .body_mut()
@@ -171,7 +168,7 @@ impl Asking {
             Ok(Polled::Waiting) => self.unreached = None,
             Ok(Polled::SlowDown) => self.wait += Duration::from_secs(5),
             Ok(Polled::Done(token)) => return Some(Ok(token)),
-            Err(error) if error.starts_with(UNREACHED) => self.unreached = Some(error),
+            Err(error) if crate::github::unreached(&error) => self.unreached = Some(error),
             Err(error) => return Some(Err(error)),
         }
         None

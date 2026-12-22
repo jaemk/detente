@@ -44,6 +44,7 @@ pub mod new_issue;
 pub mod new_pull;
 pub mod news;
 mod notify;
+pub mod outbox;
 pub mod palette;
 mod picker;
 pub mod picture;
@@ -1688,7 +1689,10 @@ pub fn serve() -> anyhow::Result<()> {
         update::watch(cx);
         news::watch(cx);
         match serve_socket(cx) {
-            Ok(true) => unsent::init(cx),
+            Ok(true) => {
+                unsent::init(cx);
+                outbox::init(cx);
+            }
             Ok(false) => cx.quit(),
             Err(error) => {
                 *report.borrow_mut() = Some(error);
@@ -1810,7 +1814,10 @@ pub fn run(path: Option<&Path>) {
         update::watch(cx);
         news::watch(cx);
         match serve_socket(cx) {
-            Ok(true) => unsent::init(cx),
+            Ok(true) => {
+                unsent::init(cx);
+                outbox::init(cx);
+            }
             // Another app keeps what is written in its windows there.
             Ok(false) => {}
             Err(error) => log::error!("not serving the socket: {error:#}"),

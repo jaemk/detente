@@ -38,6 +38,7 @@ pub mod merge;
 pub mod moved;
 pub mod navigate;
 pub mod operation;
+pub mod outbox;
 pub mod palette;
 pub mod patch;
 pub mod rebase;
