@@ -741,9 +741,32 @@ fn compute_prepared(
     base: &str,
     rev: Option<&str>,
     how: Compute,
-) -> Result<Option<Prepared>, String> {
-    let diff = compute(repo, path, from, base, rev, how)?;
-    Ok(diff.map(|diff| Prepared::new(path, diff)))
+) -> Computed {
+    // The stamp first: a file written while it is read is then one that changed since.
+    let folded = Computed::folded(repo, path, rev);
+    let diff = compute(repo, path, from, base, rev, how);
+    Computed {
+        diff: diff.map(|diff| diff.map(|diff| Prepared::new(path, diff))),
+        ..folded
+    }
+}
+
+/// A file's diff, `None` when it is folded, or why there is none.
+struct Computed {
+    diff: Result<Option<Prepared>, String>,
+    /// The work tree file's stamp from before it was read; `None` between revisions.
+    stamp: Stamp,
+}
+
+impl Computed {
+    /// Of a file whose diff is not computed.
+    fn folded(repo: &Repo, path: &Path, rev: Option<&str>) -> Computed {
+        let work = || stamp(&repo.root().join(path));
+        Computed {
+            diff: Ok(None),
+            stamp: rev.is_none().then(work).flatten(),
+        }
+    }
 }
 
 /// Whether `file`'s diff is folded without computing it: binary, or generated or with more
@@ -758,7 +781,7 @@ fn folds_unseen(file: &Changed, shown: &HashSet<PathBuf>) -> bool {
 pub struct Read {
     pub files: Vec<Changed>,
     /// `None` when only the files were listed.
-    first: Option<Result<Option<Prepared>, String>>,
+    first: Option<Computed>,
 }
 
 impl Read {
@@ -790,7 +813,8 @@ impl Read {
                 };
                 compute_prepared(repo, &file.path, file.from.as_deref(), base, rev, how)
             }
-            _ => Ok(None),
+            Some(file) => Computed::folded(repo, &file.path, rev),
+            None => Computed::folded(repo, Path::new(""), rev),
         };
         Ok(Read {
             files,
@@ -857,7 +881,7 @@ impl DiffView {
         base: String,
         rev: Option<String>,
         files: Vec<Changed>,
-        first: Option<Result<Option<Prepared>, String>>,
+        first: Option<Computed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1516,7 +1540,7 @@ impl DiffView {
             return;
         };
         let computed = match self.folds_unseen(file) {
-            true => Ok(None),
+            true => Computed::folded(&self.repo, &file.path, self.rev.as_deref()),
             false => compute_prepared(
                 &self.repo,
                 &file.path,
@@ -1545,17 +1569,18 @@ impl DiffView {
         if self.show_kept(index, at_last, window, cx) {
             return;
         }
-        if folds {
-            self.show(index, Ok(None), window, cx);
-            return;
-        }
-        if let Some(computed) = self.take_ahead(index) {
+        if let Some(computed) = self.take_ahead(index).filter(|_| !folds) {
             self.show_at(index, computed, at_last, window, cx);
             return;
         }
         let Some(file) = self.files.get(index) else {
             return;
         };
+        if folds {
+            let computed = Computed::folded(&self.repo, &file.path, self.rev.as_deref());
+            self.show(index, computed, window, cx);
+            return;
+        }
         self.loading = Some(index);
         let how = self.compute_for(file);
         let (repo, path, from) = (self.repo.clone(), file.path.clone(), file.from.clone());
@@ -1584,7 +1609,7 @@ impl DiffView {
     fn show_at(
         &mut self,
         index: usize,
-        computed: Result<Option<Prepared>, String>,
+        computed: Computed,
         at_last: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1595,11 +1620,11 @@ impl DiffView {
         }
     }
 
-    /// Shows `computed`, the diff of file `index`, at its first change; `None` folds it.
+    /// Shows `computed`, the diff of file `index`, at its first change.
     fn show(
         &mut self,
         index: usize,
-        computed: Result<Option<Prepared>, String>,
+        computed: Computed,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1609,11 +1634,9 @@ impl DiffView {
         self.turn_to(index, cx);
         self.loading = None;
         self.sync_all(cx);
-        if self.rev.is_none() {
-            self.shown_stamp = stamp(&self.repo.root().join(&self.files[index].path));
-        }
-        let folded = matches!(computed, Ok(None));
-        let (prepared, error) = Prepared::or_empty(computed);
+        self.shown_stamp = computed.stamp;
+        let folded = matches!(computed.diff, Ok(None));
+        let (prepared, error) = Prepared::or_empty(computed.diff);
         let first = prepared.diff.hunks().first().copied().unwrap_or(0);
         // The file listed again keeps its place: the row of the cursor's line, its unfolded
         // rows, and the scroll.

@@ -22,6 +22,11 @@ DiscardLines and DiscardFile put lines or a file back as `HEAD` has them, in the
 confirmed over the diff (escape is no). An untracked file is deleted. What was discarded is first written as a
 patch under `.git/detente/discarded/`, kept 30 days, and Put Back applies it.
 
+Files with something staged that the list does not have (outside the part of the repository the
+diff is of, or as `HEAD` has them again) are named over Commit, and counted by it, as a commit
+takes them. Lines are staged or discarded only while the file is as it was when its diff was
+read.
+
 What is staged is read again with the work tree, every 2 seconds, so an agent's or a terminal's
 `git add` shows. Once nothing is changed, the tab stays and says so, and lists what changes next.
 Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and the acceptance suite's

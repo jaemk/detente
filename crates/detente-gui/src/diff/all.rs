@@ -564,19 +564,17 @@ impl DiffView {
         let repo = self.repo.clone();
         let (wanted, (base, rev, _)) = (file.clone(), compared.clone());
         let computing = cx.background_spawn(async move {
-            let at = (rev.is_none()).then(|| stamp(&repo.root().join(&wanted.path)));
             let (path, from) = (&wanted.path, wanted.from.as_deref());
-            let computed = match folds {
-                true => Ok(None),
+            match folds {
+                true => Computed::folded(&repo, path, rev.as_deref()),
                 false => compute_prepared(&repo, path, from, &base, rev.as_deref(), how),
-            };
-            (at.flatten(), computed)
+            }
         });
         cx.spawn(async move |this, cx| {
-            let (stamp, computed) = computing.await;
+            let computed = computing.await;
             let _ = this.update(cx, |this, cx| {
                 let state = FileState {
-                    stamp,
+                    stamp: computed.stamp,
                     on_request,
                     changed: Some(file.clone()),
                     ..FileState::new()
@@ -596,7 +594,7 @@ impl DiffView {
         file: Changed,
         compared: Compared,
         mut state: FileState,
-        computed: Result<Option<Prepared>, String>,
+        computed: Computed,
     ) {
         let current = compared == self.compared();
         let index = self.files.iter().position(|f| *f == file);
@@ -613,8 +611,8 @@ impl DiffView {
             all.order[place].0 == index && local == 1 && !all.kept.contains_key(&file.path)
         });
         let within = within && top.offset_in_item > px(0.);
-        let folded = matches!(computed, Ok(None));
-        let (prepared, error) = Prepared::or_empty(computed);
+        let folded = matches!(computed.diff, Ok(None));
+        let (prepared, error) = Prepared::or_empty(computed.diff);
         state.cursor = prepared.diff.hunks().first().copied().unwrap_or(0);
         all.kept.insert(file.path.clone(), state);
         let length = self.with_kept(index, |this| {

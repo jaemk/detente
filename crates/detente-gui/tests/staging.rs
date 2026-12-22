@@ -262,6 +262,60 @@ fn changes_are_discarded_once_confirmed_and_put_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_staged_file_the_list_does_not_have_is_named(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    // Staged, then put back in the work tree: the same as in `HEAD`, but committed.
+    git(d, &["add", "b.rs"]);
+    std::fs::write(d.join("b.rs"), "b\n").unwrap();
+    let (diff, vcx) = open(cx, d);
+    assert_eq!(staged(vcx, &diff), [Staged::No, Staged::No]);
+    let unlisted = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let paths = diff.read(cx).staged_unlisted();
+            paths.iter().map(|p| p.to_path_buf()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(unlisted(vcx), [Path::new("b.rs")]);
+    assert!(vcx.debug_bounds("staged-unlisted").is_some());
+    write(vcx, &diff, "change b");
+    click(vcx, "commit");
+    assert_eq!(git(d, &["show", "HEAD:b.rs"]), "bb\n");
+    assert_eq!(unlisted(vcx), Vec::<std::path::PathBuf>::new());
+    assert!(vcx.debug_bounds("staged-unlisted").is_none());
+}
+
+#[gpui::test]
+fn lines_of_a_file_edited_since_are_left_alone(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    std::fs::write(d.join("new.rs"), "one\ntwo\nthree\n").unwrap();
+    let (diff, vcx) = open(cx, d);
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.select(2, window, cx)));
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::LineDown);
+    vcx.dispatch_action(detente_gui::ExtendDown);
+    vcx.dispatch_action(detente_gui::DiscardLines);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("ask-discard").is_some());
+    // Lines 2 and 3 are other lines now, added ones as well.
+    let edited = "zero\nand\none\ntwo\nthree\n";
+    std::fs::write(d.join("new.rs"), edited).unwrap();
+    click(vcx, "discard-yes");
+    assert_eq!(std::fs::read_to_string(d.join("new.rs")).unwrap(), edited);
+    let why = Some("the file changed: select its lines again");
+    assert_eq!(error(vcx, &diff).as_deref(), why);
+    // It is read again, and its lines are staged as they are now.
+    let rows = vcx.update(|_, cx| diff.read(cx).diff.rows.len());
+    assert_eq!(rows, 5);
+    std::fs::write(d.join("new.rs"), format!("first\n{edited}")).unwrap();
+    vcx.dispatch_action(detente_gui::ToggleStaged);
+    vcx.run_until_parked();
+    assert_eq!(error(vcx, &diff).as_deref(), why);
+    assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "");
+}
+
+#[gpui::test]
 fn only_a_diff_from_head_stages(cx: &mut TestAppContext) {
     let dir = changed_repo();
     let d = dir.path();

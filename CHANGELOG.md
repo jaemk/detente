@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Push of a branch whose upstream is a local branch goes to a remote.
 - A cherry-pick, revert, or rebase that fails says why.
 - Patches of discarded changes under `.git/detente/discarded/` are removed after 30 days.
+- A diff of part of the work tree says which staged files it does not list, as a commit takes them
+  too, and counts them on Commit.
+- Lines of a file written since its diff was read are not staged or discarded: they are chosen
+  again.
 
 ## [0.13.0] - 2026-12-22
 
