@@ -334,6 +334,17 @@ fn discards_are_confirmed_and_put_back_with_the_keys(cx: &mut TestAppContext) {
     };
     vcx.update(|window, cx| window.focus(&diff.focus_handle(cx), cx));
 
+    // Escape goes back to the diff from a button, and from the commit message.
+    let in_diff = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| diff.focus_handle(cx).is_focused(window))
+    };
+    for keys in ["tab", "alt-m"] {
+        press(vcx, keys);
+        assert!(!in_diff(vcx), "{keys}");
+        press(vcx, "escape");
+        assert!(in_diff(vcx), "{keys}");
+    }
+
     // With nothing asked, enter discards nothing.
     press(vcx, "enter");
     assert_eq!(["a.rs", "new.rs"].map(read), was);

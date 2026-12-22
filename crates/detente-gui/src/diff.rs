@@ -4528,8 +4528,13 @@ impl Render for DiffView {
                 this.report(result, cx);
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                // From a button or a box, back to the diff, whose keys work only there.
+                let left = !this.focus.is_focused(window);
+                if left {
+                    window.focus(&this.focus, cx);
+                }
                 // A question over the diff is answered no first.
-                if this.staging.asking.take().is_some() {
+                if this.staging.asking.take().is_some() || left {
                     return cx.notify();
                 }
                 // With nothing selected, escape closes the find bar's fills.

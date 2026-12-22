@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use detente_core::history::is_empty_tree;
 use detente_core::staging::{ChangedLines, ChangedPath, Staged, staged_of};
 use gpui::component::checkbox::Checkbox;
-use gpui::component::input::Textarea;
+use gpui::component::input::{Escape, Textarea};
 
 use super::*;
 
@@ -813,6 +813,9 @@ impl DiffView {
         let committing = self.staging.working && !text.trim().is_empty() && why.is_some();
         v_flex()
             .debug_selector(|| "commit-box".into())
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                window.focus(&this.focus, cx);
+            }))
             .flex_none()
             .gap_1p5()
             .p_2()
