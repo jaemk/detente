@@ -1,7 +1,7 @@
 # Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails. GITOPS-1, GITOPS-2, and GITOPS-6 are built; the rest is *(planned)*.
+error output when it fails. GITOPS-1 to GITOPS-3 and GITOPS-6 are built; the rest is *(planned)*.
 
 ## GITOPS-1 Status and staging
 
@@ -32,7 +32,7 @@ Tests: `staging.rs` in the core, `crates/detente-gui/tests/staging.rs`, and the 
 | ToggleStaged | alt-i |
 | ToggleFileStaged | alt-shift-i |
 | DiscardLines | alt-backspace |
-| DiscardFile | (Review menu) |
+| DiscardFile | (Git menu) |
 
 ## GITOPS-2 Commit
 
@@ -49,6 +49,25 @@ characters is counted. A message not committed counts as unsent when the tab is 
 
 Fetch, pull (merge or rebase per config), and push, including setting upstream and
 force-with-lease. Progress shows while running.
+
+Built (`detente_core::remotes`, `crates/detente-gui/src/remotes.rs`): Fetch, Pull, Push, and Push
+with Force in the Git menu act on the shown repository's branch, one at a time, off the UI thread,
+with git's progress and a Cancel in the activity indicator (WORKSP-15). What each did shows in
+the notice bar. In the file tree's header, the count of commits the branch is ahead of its
+upstream is a button that pushes, and the count behind one that pulls. An up arrow without a count
+is for a branch with no upstream.
+
+- A pull is `git pull`, so it merges or rebases as configured. A branch with commits its upstream
+  does not have, with neither configured, is left as it is, saying how to choose. One that
+  conflicts opens the conflict view (GITOPS-6).
+- A push of a branch without an upstream, or made from another branch's (`fix` from
+  `origin/main`), goes to a branch of its own name, which becomes its upstream. The remote is git's
+  configured one, `origin`, or the only one. With `push.default` set, git decides.
+- Push with Force asks first, and uses `--force-with-lease --force-if-includes`: it is refused
+  when the remote has commits not seen here.
+- git never prompts. Missing credentials fail with what to run.
+
+Tests: `remotes.rs` in the core and `crates/detente-gui/tests/remotes.rs`.
 
 ## GITOPS-4 Branches
 

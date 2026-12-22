@@ -1,0 +1,162 @@
+//! Fetching, pulling, and pushing the shown repository's branch (GITOPS-3), in gpui's headless
+//! test platform.
+
+use std::path::{Path, PathBuf};
+use std::process::Command as Std;
+
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_gui::instance::Instance;
+use detente_gui::workspace::Workspace;
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Std::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn commit(dir: &Path, text: &str) {
+    std::fs::write(dir.join("a.rs"), text).unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-qm", text.trim()]);
+}
+
+/// A bare repository and two clones of it on `main`, which has one commit.
+fn clones() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "--bare", "-b", "main", "hub"]);
+    let clone = |name: &str| {
+        git(d, &["clone", "-q", "hub", name]);
+        let clone = d.join(name);
+        for (name, value) in [
+            ("user.name", "Me"),
+            ("user.email", "me@example.com"),
+            ("commit.gpgsign", "false"),
+            ("pull.rebase", "false"),
+        ] {
+            git(&clone, &["config", name, value]);
+        }
+        clone
+    };
+    let ours = clone("ours");
+    git(&ours, &["switch", "-qC", "main"]);
+    commit(&ours, "one\n");
+    git(&ours, &["push", "-q", "-u", "origin", "main"]);
+    let theirs = clone("theirs");
+    (dir, ours, theirs)
+}
+
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    d: &Path,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    cx.update(detente_gui::init);
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command: Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let opened = cx.foreground_executor().block_test(running);
+    assert!(matches!(opened, Ok(Outcome::Opened { .. })), "{opened:?}");
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    (w.workspace.clone(), vcx)
+}
+
+fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = vcx
+        .debug_bounds(name)
+        .unwrap_or_else(|| panic!("no {name}"));
+    vcx.simulate_click(at.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+}
+
+fn notice(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> String {
+    vcx.update(|_, cx| ws.read(cx).notice.clone())
+        .unwrap_or_default()
+}
+
+#[gpui::test]
+fn the_counts_beside_the_branch_pull_and_push(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    let (ws, vcx) = open(cx, &ours);
+    for name in ["tree-pull", "tree-push"] {
+        assert!(vcx.debug_bounds(name).is_none(), "{name}: up to date");
+    }
+
+    commit(&theirs, "two\n");
+    git(&theirs, &["push", "-q"]);
+    vcx.dispatch_action(detente_gui::FetchBranch);
+    vcx.run_until_parked();
+    let said = "fetched: main is 1 commit behind origin/main";
+    assert_eq!(notice(vcx, &ws), said);
+    click(vcx, "tree-pull");
+    let said = "pulled 1 commit from origin/main into main";
+    assert_eq!(notice(vcx, &ws), said);
+    assert!(vcx.debug_bounds("tree-pull").is_none());
+    assert_eq!(std::fs::read_to_string(ours.join("a.rs")).unwrap(), "two\n");
+
+    // A branch on no remote can be pushed, and has an upstream from then on.
+    git(&ours, &["switch", "-qc", "fix"]);
+    vcx.dispatch_action(detente_gui::FetchBranch);
+    vcx.run_until_parked();
+    click(vcx, "tree-push");
+    let said = "pushed fix to origin/fix, its upstream now";
+    assert_eq!(notice(vcx, &ws), said);
+    assert!(vcx.debug_bounds("tree-push").is_none());
+}
+
+#[gpui::test]
+fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
+    let (_dir, ours, _) = clones();
+    let (ws, vcx) = open(cx, &ours);
+    git(&ours, &["commit", "-q", "--amend", "-m", "better"]);
+    vcx.dispatch_action(detente_gui::PushBranch);
+    vcx.run_until_parked();
+    let refused = notice(vcx, &ws);
+    assert!(refused.contains("Push with Force"), "{refused}");
+    let there = || git(&ours, &["log", "-1", "--format=%s", "origin/main"]);
+
+    vcx.dispatch_action(detente_gui::ForcePush);
+    assert!(vcx.has_pending_prompt());
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert_eq!(there(), "one");
+    vcx.dispatch_action(detente_gui::ForcePush);
+    vcx.simulate_prompt_answer("Push with Force");
+    vcx.run_until_parked();
+    assert_eq!(there(), "better");
+}
+
+#[gpui::test]
+fn a_pull_that_conflicts_shows_the_conflicts(cx: &mut TestAppContext) {
+    let (_dir, ours, theirs) = clones();
+    commit(&theirs, "theirs\n");
+    git(&theirs, &["push", "-q"]);
+    commit(&ours, "ours\n");
+    let (ws, vcx) = open(cx, &ours);
+    vcx.dispatch_action(detente_gui::PullBranch);
+    vcx.run_until_parked();
+    let conflicts =
+        vcx.update(|_, cx| (ws.read(cx).active_view()).is_some_and(|v| v.conflicts().is_some()));
+    assert!(conflicts, "{}", notice(vcx, &ws));
+}

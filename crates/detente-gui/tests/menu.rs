@@ -17,6 +17,7 @@ fn the_menus_open_windows(cx: &mut TestAppContext) {
             "View",
             "Go",
             "Review",
+            "Git",
             "Conflicts",
             "Window",
             "Help"

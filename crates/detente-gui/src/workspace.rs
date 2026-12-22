@@ -26,6 +26,7 @@ use crate::guard::Loss;
 use crate::issue::{IssueTab, ShownIssue};
 use crate::notify::{Subject, notify};
 use crate::questions::Asked;
+use crate::remotes::Sync;
 use crate::reopen::Reopen;
 use crate::restore::Waiting;
 use crate::settings_view::SettingsView;
@@ -362,6 +363,8 @@ pub struct Workspace {
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
     pub notice: Option<String>,
+    /// Whether a fetch, pull, or push is under way (`sync`).
+    pub(crate) syncing: bool,
     /// Takes a notice away after a while ([`Workspace::tell`]).
     notice_leaves: Option<gpui::Task<()>>,
     /// The panel signing in to GitHub, when open.
@@ -498,6 +501,7 @@ impl Workspace {
             pull_list: None,
             notice: None,
             notice_leaves: None,
+            syncing: false,
             signing_in: None,
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
@@ -2559,6 +2563,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let repo = diff.read(cx).repo().clone();
+        self.show_conflicts_of(repo, window, cx);
+    }
+
+    /// Shows the conflicts the operation in progress in `repo` stopped for, read off the UI
+    /// thread.
+    pub(crate) fn show_conflicts_of(
+        &mut self,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let loading = cx.background_spawn(async move {
             let session = detente_core::resolution::Session::load(&repo);
             session
@@ -4824,6 +4839,20 @@ impl Render for Workspace {
                     this.tell(error, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::FetchBranch, window, cx| {
+                this.sync(Sync::Fetch, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::PullBranch, window, cx| {
+                this.sync(Sync::Pull, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::PushBranch, window, cx| {
+                this.sync(Sync::Push, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::ForcePush, window, cx| {
+                    this.ask_force_push(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::ShowChanges, window, cx| {
                 this.show_changes(Some("HEAD".into()), window, cx)
             }))

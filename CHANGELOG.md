@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A diff of the work tree from `HEAD` stages, discards, and commits: a box per file, `alt-i` for
   the selected lines or the change at the cursor, `alt-backspace` to discard them (with Put
   Back), and a commit message under the file list with Amend and Sign off.
+- A Git menu, with Fetch, Pull, Push, and Push with Force. The counts of commits ahead and behind
+  in the file tree's header push and pull.
 - `get_layout` says what the side panel shows (`side`: the section in front, whether it is
   hidden, and the pull request list's row at the keys).
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from

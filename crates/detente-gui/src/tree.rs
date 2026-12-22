@@ -124,6 +124,8 @@ pub struct Checkout {
     pub head: Head,
     /// A merge, rebase, cherry-pick, revert, or `git am` in progress.
     pub operation: Option<Operation>,
+    /// Whether the branch has no upstream and there is a remote to push it to.
+    pub unpublished: bool,
 }
 
 impl Checkout {
@@ -166,7 +168,16 @@ fn read_status(
 ) -> Result<(BTreeMap<PathBuf, char>, Checkout), detente_core::git::Error> {
     let (marks, head) = repo.status_and_head()?;
     let operation = repo.operation();
-    Ok((marks, Checkout { head, operation }))
+    let unpublished = head.branch.is_some()
+        && head.upstream.is_none()
+        && repo.head_id().is_some()
+        && repo.remotes().is_ok_and(|remotes| !remotes.is_empty());
+    let checkout = Checkout {
+        head,
+        operation,
+        unpublished,
+    };
+    Ok((marks, checkout))
 }
 
 /// What [`list`] reads: the files, the work tree's marks, and what it has checked out.
@@ -504,6 +515,19 @@ impl Workspace {
         self.tree.shown = Some(key);
         self.tree.marks_read = Some(cx.background_executor().now());
         self.tree.rebuild();
+        cx.notify();
+    }
+
+    /// The repository whose work tree is listed.
+    pub(crate) fn tree_repo(&self) -> Option<Repo> {
+        let (root, rev) = self.tree.shown.as_ref()?;
+        rev.is_none().then(|| Repo::at(root.clone()))
+    }
+
+    /// Reads the marks and what is checked out again, however lately they were.
+    pub(crate) fn read_marks_now(&mut self, cx: &mut Context<Self>) {
+        self.tree.marks_read = None;
+        self.refresh_marks(cx);
         cx.notify();
     }
 
@@ -945,121 +969,127 @@ impl Workspace {
             .children(switch)
             .child(
                 h_flex()
-                    .relative()
                     .px_2()
                     .pt_1()
                     .text_sm()
                     .text_color(muted)
-                    .child({
-                        let (name, rev) = self.tree_heading();
-                        let full =
-                            (self.tree.shown.as_ref()).map(|(root, _)| root.display().to_string());
-                        let checkout = rev.is_none().then(|| self.tree.checkout.clone()).flatten();
-                        let tip = match (&full, &checkout) {
-                            (Some(full), Some(checkout)) => {
-                                Some(format!("{full}\n{}", checkout.describe()))
-                            }
-                            (full, _) => full.clone(),
-                        };
-                        let busy = cx.theme().warning;
-                        h_flex()
-                            .id("tree-heading")
-                            .min_w_0()
-                            .gap_1()
-                            .child(div().flex_shrink_0().max_w(px(120.)).truncate().child(name))
-                            .children(rev.map(|rev| div().flex_none().text_xs().child(rev)))
-                            .children(checkout.map(|checkout| {
-                                let counts = [
-                                    (checkout.head.ahead, IconName::ArrowUp),
-                                    (checkout.head.behind, IconName::ArrowDown),
-                                ];
-                                h_flex()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .text_xs()
-                                    .child(Icon::new(IconName::GitBranch).xsmall())
-                                    .child(div().min_w_0().truncate().child(checkout.label()))
-                                    .children(counts.into_iter().filter(|(n, _)| *n > 0).map(
-                                        |(n, icon)| {
-                                            h_flex()
-                                                .flex_none()
-                                                .child(Icon::new(icon).xsmall())
-                                                .child(n.to_string())
-                                        },
-                                    ))
-                                    .children(checkout.operation.map(|op| {
-                                        div().flex_none().text_color(busy).child(format!("{op}"))
-                                    }))
-                            }))
-                            .when_some(tip, |d, tip| {
-                                d.tooltip(move |window, cx| {
-                                    gpui::component::tooltip::Tooltip::new(tip.clone())
-                                        .build(window, cx)
-                                })
-                            })
-                    })
                     .child(
                         h_flex()
-                            .gap_1()
-                            // Shown while the mouse is over the tree, so the header stays quiet,
-                            // and over it, so the branch has the whole width.
-                            .absolute()
-                            .top_1()
-                            .right_0()
-                            .bg(sidebar)
-                            .opacity(0.)
-                            .group_hover("file-tree", |s| s.opacity(1.))
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .child({
+                                let (name, rev) = self.tree_heading();
+                                let full = (self.tree.shown.as_ref())
+                                    .map(|(root, _)| root.display().to_string());
+                                let checkout =
+                                    rev.is_none().then(|| self.tree.checkout.clone()).flatten();
+                                let tip = match (&full, &checkout) {
+                                    (Some(full), Some(checkout)) => {
+                                        Some(format!("{full}\n{}", checkout.describe()))
+                                    }
+                                    (full, _) => full.clone(),
+                                };
+                                let busy = cx.theme().warning;
+                                h_flex()
+                                    .id("tree-heading")
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .max_w(px(120.))
+                                            .truncate()
+                                            .child(name),
+                                    )
+                                    .children(rev.map(|rev| div().flex_none().text_xs().child(rev)))
+                                    .children(checkout.map(|checkout| {
+                                        h_flex()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .text_xs()
+                                            .child(Icon::new(IconName::GitBranch).xsmall())
+                                            .child(
+                                                div().min_w_0().truncate().child(checkout.label()),
+                                            )
+                                            .children(checkout.operation.map(|op| {
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(busy)
+                                                    .child(format!("{op}"))
+                                            }))
+                                    }))
+                                    .when_some(tip, |d, tip| {
+                                        d.tooltip(move |window, cx| {
+                                            gpui::component::tooltip::Tooltip::new(tip.clone())
+                                                .build(window, cx)
+                                        })
+                                    })
+                            })
                             .child(
-                                Button::new("reveal-in-tree")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::LocateFixed)
-                                    .tooltip("Show the open file")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.reveal_in_tree(None, false, window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new("expand-tree")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::ChevronsUpDown)
-                                    .tooltip("Open every directory")
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.expand_file_tree(cx)),
+                                h_flex()
+                                    .gap_1()
+                                    // Shown while the mouse is over the tree, so the header stays quiet,
+                                    // and over it, so the branch has the whole width.
+                                    .absolute()
+                                    .top_0()
+                                    .right_0()
+                                    .bg(sidebar)
+                                    .opacity(0.)
+                                    .group_hover("file-tree", |s| s.opacity(1.))
+                                    .child(
+                                        Button::new("reveal-in-tree")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::LocateFixed)
+                                            .tooltip("Show the open file")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.reveal_in_tree(None, false, window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("expand-tree")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::ChevronsUpDown)
+                                            .tooltip("Open every directory")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.expand_file_tree(cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("collapse-tree")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::ChevronsDownUp)
+                                            .tooltip("Close every directory")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.collapse_file_tree(cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("refresh-tree")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::RefreshCw)
+                                            .tooltip("List the files again")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.refresh_file_tree(cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("hide-tree")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::PanelLeftClose)
+                                            .tooltip("Hide the file tree")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.toggle_file_tree(window, cx)
+                                            })),
                                     ),
-                            )
-                            .child(
-                                Button::new("collapse-tree")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::ChevronsDownUp)
-                                    .tooltip("Close every directory")
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.collapse_file_tree(cx)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("refresh-tree")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::RefreshCw)
-                                    .tooltip("List the files again")
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.refresh_file_tree(cx)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("hide-tree")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::PanelLeftClose)
-                                    .tooltip("Hide the file tree")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_file_tree(window, cx)
-                                    })),
                             ),
-                    ),
+                    )
+                    .children(self.sync_buttons(cx)),
             )
             .child(list)
             .into_any_element()
