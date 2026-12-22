@@ -384,6 +384,8 @@ pub struct Workspace {
     notice_leaves: Option<gpui::Task<()>>,
     /// The panel signing in to GitHub, when open.
     pub signing_in: Option<crate::sign_in::SignInPanel>,
+    /// The panel updating detente, when open.
+    pub updating: Option<crate::update::UpdatePanel>,
     /// Comments written on issues in the list panel and not posted, by work tree and issue
     /// number: an issue shown again has its own back.
     pub issue_drafts: HashMap<(std::path::PathBuf, u64), String>,
@@ -518,6 +520,7 @@ impl Workspace {
             notice_leaves: None,
             syncing: false,
             signing_in: None,
+            updating: None,
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
             issue_texts: HashMap::new(),
@@ -4610,6 +4613,7 @@ impl Render for Workspace {
         });
         let palette = self.render_palette(window, cx);
         let sign_in = self.render_sign_in(window, cx);
+        let update = self.render_update(window, cx);
         if self.pending_keys.is_none() {
             self.pending_keys = Some(cx.observe_pending_input(window, |this, window, cx| {
                 this.update_key_hint(window, cx)
@@ -4814,6 +4818,9 @@ impl Render for Workspace {
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
             .on_action(cx.listener(|this, _: &crate::SignIn, window, cx| this.sign_in(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::CheckForUpdates, window, cx| {
+                this.check_for_updates(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::NextReview, window, cx| this.next_review(window, cx)),
             )
@@ -5058,6 +5065,7 @@ impl Render for Workspace {
                     .children(side),
             )
             .children(palette)
+            .children(update)
             .children(sign_in)
             .children(key_hint)
     }

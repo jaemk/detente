@@ -216,6 +216,12 @@ impl Workspace {
         }
     }
 
+    /// The repository this window is on: the one it keeps its tabs for, else the one its file
+    /// tree lists.
+    pub(crate) fn repository(&self) -> Option<&Path> {
+        (self.kept.as_ref().map(|kept| kept.root.as_path())).or_else(|| self.tree.root())
+    }
+
     /// Keeps this window's tabs for the repository at `root` from now on.
     pub(crate) fn keep_tabs_of(&mut self, root: &Path, cx: &App) {
         if !cx.has_global::<TabsDir>() {

@@ -1457,6 +1457,11 @@ fn window(target: Target, create: bool, cx: &mut App) -> Result<WorkspaceWindow,
     }
 }
 
+/// The window in front, or the one the user focused last.
+pub(crate) fn front(cx: &mut App) -> Option<WorkspaceWindow> {
+    window(Target::Focused, false, cx).ok()
+}
+
 /// The open windows' workspaces.
 pub(crate) fn workspaces(cx: &App) -> Vec<Entity<Workspace>> {
     let windows = cx.try_global::<Instance>().map(|i| i.windows.iter());

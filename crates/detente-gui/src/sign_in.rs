@@ -16,8 +16,8 @@ use gpui::{
     Task, Window, div, prelude::*, px,
 };
 
+use crate::Cancel;
 use crate::workspace::Workspace;
-use crate::{Cancel, PICKER_CONTEXT};
 
 /// What signing in asks of GitHub and the keychain; tests set their own.
 pub trait Service: Send + Sync {
@@ -274,7 +274,6 @@ impl Workspace {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let width = px(440.);
-        let left = ((window.viewport_size().width - width) / 2.).max(px(0.));
         let waiting = |label: &'static str| {
             h_flex()
                 .gap_2()
@@ -386,39 +385,10 @@ impl Workspace {
                         .child(close("Close")),
                 ),
         };
-        let panel = v_flex()
-            .id("sign-in")
-            .debug_selector(|| "sign-in".into())
-            .occlude()
-            .track_focus(&panel.focus)
-            .key_context(PICKER_CONTEXT)
-            .w(width)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .border_1()
-            .border_color(theme.border)
-            .rounded_md()
-            .shadow_lg()
+        let shown = crate::chrome::panel("sign-in", "Sign in to GitHub", width, &panel.focus, cx)
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.close_sign_in(window, cx)))
-            .child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child("Sign in to GitHub"),
-            )
             .child(body);
-        Some(
-            gpui::deferred(
-                gpui::anchored()
-                    .position(gpui::point(left, px(96.)))
-                    .snap_to_window()
-                    .child(panel),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
+        Some(crate::chrome::over_window(shown, width, window))
     }
 }
 

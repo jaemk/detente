@@ -199,6 +199,20 @@ impl Web {
     }
 }
 
+/// Looking for a newer release (WORKSP-16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Update {
+    /// Whether the app asks GitHub once a day, on its own.
+    pub check: bool,
+}
+
+impl Default for Update {
+    fn default() -> Self {
+        Update { check: true }
+    }
+}
+
 /// Desktop notifications, sent when the window they are about is not active (WORKSP-7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -251,6 +265,8 @@ pub struct Settings {
     pub diff: DiffSettings,
     /// The site that shows pull requests on a phone.
     pub web: Web,
+    /// Looking for a newer release.
+    pub update: Update,
     /// The window's and the code's fonts (WORKSP-11).
     pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -279,6 +295,7 @@ impl Default for Settings {
             lsp: Lsp::default(),
             diff: DiffSettings::default(),
             web: Web::default(),
+            update: Update::default(),
             font: Font::default(),
             colors: Colors::default(),
             leader: "\\".into(),
@@ -620,6 +637,8 @@ pub enum Flag {
     ReadAhead,
     /// [`Lsp::enabled`].
     LanguageServers,
+    /// [`Update::check`].
+    CheckForUpdates,
 }
 
 impl Flag {
@@ -636,6 +655,7 @@ impl Flag {
             Flag::SideBySide => (&["diff"], "side_by_side"),
             Flag::ReadAhead => (&["github"], "read_ahead"),
             Flag::LanguageServers => (&["lsp"], "enabled"),
+            Flag::CheckForUpdates => (&["update"], "check"),
         }
     }
 
@@ -652,6 +672,7 @@ impl Flag {
             Flag::SideBySide => settings.diff.side_by_side,
             Flag::ReadAhead => settings.github.read_ahead,
             Flag::LanguageServers => settings.lsp.enabled,
+            Flag::CheckForUpdates => settings.update.check,
         }
     }
 }

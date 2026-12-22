@@ -7,7 +7,7 @@ use detente_core::github::Reviews;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::native_menu::NativeMenu;
-use gpui::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, ClickEvent, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -237,6 +237,51 @@ pub fn avatar(name: &str) -> impl IntoElement + use<> {
         .bg(gpui::hsla(hue as f32 / 360., 0.45, 0.45, 1.))
         .text_color(gpui::white())
         .child(initial)
+}
+
+/// A panel named `title` to show with [`over_window`], which has the keys while `focus` does.
+pub(crate) fn panel(
+    id: &'static str,
+    title: &'static str,
+    width: gpui::Pixels,
+    focus: &gpui::FocusHandle,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let title = div()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(title);
+    v_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .occlude()
+        .track_focus(focus)
+        .key_context(crate::PICKER_CONTEXT)
+        .w(width)
+        .bg(theme.popover)
+        .text_color(theme.popover_foreground)
+        .border_1()
+        .border_color(theme.border)
+        .rounded_md()
+        .shadow_lg()
+        .child(title)
+}
+
+/// `panel`, `width` wide, over the middle of `window`.
+pub(crate) fn over_window(
+    panel: gpui::Stateful<gpui::Div>,
+    width: gpui::Pixels,
+    window: &gpui::Window,
+) -> gpui::AnyElement {
+    let left = ((window.viewport_size().width - width) / 2.).max(px(0.));
+    let placed = gpui::anchored()
+        .position(gpui::point(left, px(96.)))
+        .snap_to_window()
+        .child(panel);
+    gpui::deferred(placed).with_priority(1).into_any_element()
 }
 
 /// `view` opening its links only on the web or as mail, those relative to `base` (the page

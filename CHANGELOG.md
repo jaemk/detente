@@ -37,6 +37,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   commit, the agent's or yours, is listed in the activity, where a click shows what it changed.
 - `get_layout` says what the side panel shows (`side`: the section in front, whether it is
   hidden, and the pull request list's row at the keys).
+- Help > Check for Updates..., and a check once a day (`[update] check = false` turns it off): a
+  panel says which version you have, the latest one, and what changed, with Update and Ignore.
+  Update installs the release and offers to restart; an install from Homebrew is upgraded by
+  `brew`, and one from cargo shows its command.
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
