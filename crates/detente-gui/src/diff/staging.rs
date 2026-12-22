@@ -61,6 +61,12 @@ pub struct StagingState {
     pub signoff: bool,
     /// Whether the index or the work tree is being changed, or a commit made.
     pub working: bool,
+    /// How many times that was done: what was read of the index before the last is not taken.
+    turn: u64,
+    /// Files whose box was clicked while it was, and whether to stage them, for once it is done.
+    waiting: Vec<(Vec<ChangedPath>, bool)>,
+    /// Whether the files whose boxes were clicked are staged, shown so until the index is read.
+    clicked: BTreeMap<PathBuf, bool>,
     /// Why the last commit was not made, as git or its hook said it.
     pub error: Option<String>,
     /// What is asked to be discarded, until that is confirmed or not.
@@ -97,6 +103,9 @@ impl StagingState {
             amend: false,
             signoff: false,
             working: false,
+            turn: 0,
+            waiting: Vec::new(),
+            clicked: BTreeMap::new(),
             error: None,
             asking: None,
             discarded: None,
@@ -106,14 +115,26 @@ impl StagingState {
 
 /// What was read of the index.
 pub(super) struct ReadStaging {
+    /// [`StagingState::turn`] when it was asked for.
+    turn: u64,
     files: Result<BTreeMap<PathBuf, Staged>, String>,
     /// The shown file's staged lines, when they were read again.
     lines: Option<(LinesOf, Option<ChangedLines>)>,
 }
 
-/// Reads what is staged, and the lines that are of `shown` unless they were read from the same
-/// as `known`. Not on the UI thread.
-pub(super) fn read(repo: &Repo, shown: &ChangedPath, known: Option<LinesOf>) -> ReadStaging {
+/// What [`read`] is to read.
+pub(super) struct Wanted {
+    turn: u64,
+    /// The shown file.
+    shown: ChangedPath,
+    /// What its staged lines were read from.
+    known: Option<LinesOf>,
+}
+
+/// Reads what is staged, and the lines that are of the shown file unless they were read from
+/// the same as the known ones. Not on the UI thread.
+pub(super) fn read(repo: &Repo, wanted: &Wanted) -> ReadStaging {
+    let Wanted { turn, shown, known } = wanted;
     let files = repo.staged().map_err(|e| e.to_string());
     let part = (files.as_ref()).is_ok_and(|files| staged_of(files, shown) == Staged::Part);
     let of = part.then(|| {
@@ -126,7 +147,17 @@ pub(super) fn read(repo: &Repo, shown: &ChangedPath, known: Option<LinesOf>) -> 
         let lines = repo.staged_lines(shown).unwrap_or_default();
         (of, lines)
     });
-    ReadStaging { files, lines }
+    let turn = *turn;
+    ReadStaging { turn, files, lines }
+}
+
+/// Stages `files`, or takes them out of the index.
+fn put(repo: &Repo, files: &[ChangedPath], stage: bool) -> Result<(), String> {
+    let done = match stage {
+        true => repo.stage(files),
+        false => repo.unstage(files),
+    };
+    done.map_err(|e| e.to_string())
 }
 
 /// Refuses when `file` is not as it was when its stamp was `of`: its lines are others then, and
@@ -155,22 +186,26 @@ impl DiffView {
         })
     }
 
-    /// The shown file, for [`read`], with what its staged lines were read from.
-    pub(super) fn staging_wanted(&self) -> Option<(ChangedPath, Option<LinesOf>)> {
+    /// What to [`read`] of the index, when this diff's changes can be staged.
+    pub(super) fn staging_wanted(&self) -> Option<Wanted> {
         let shown = self.changed_path(self.selected).or_else(|| {
             let (path, old) = (PathBuf::new(), None);
             self.files.is_empty().then_some(ChangedPath { path, old })
         })?;
-        (self.stages()).then(|| (shown, self.staging.lines_of.clone()))
+        (self.stages()).then(|| Wanted {
+            turn: self.staging.turn,
+            shown,
+            known: self.staging.lines_of.clone(),
+        })
     }
 
     /// Reads what is staged again, off the UI thread.
     pub(super) fn read_staging(&mut self, cx: &mut Context<Self>) {
-        let Some((shown, known)) = self.staging_wanted() else {
+        let Some(wanted) = self.staging_wanted() else {
             return;
         };
         let repo = self.repo.clone();
-        let reading = cx.background_spawn(async move { read(&repo, &shown, known) });
+        let reading = cx.background_spawn(async move { read(&repo, &wanted) });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |this, cx| this.took_staging(read, cx));
@@ -179,14 +214,16 @@ impl DiffView {
     }
 
     pub(super) fn took_staging(&mut self, read: ReadStaging, cx: &mut Context<Self>) {
-        // Not an answer from before what is being done now.
-        if self.staging.working {
+        // Not an answer from before what is being done now, or was done last.
+        if self.staging.working || read.turn != self.staging.turn {
             return;
         }
-        if let Ok(files) = read.files
-            && files != self.staging.files
-        {
-            self.staging.files = files;
+        let clicked = !std::mem::take(&mut self.staging.clicked).is_empty();
+        let other = read.files.ok().filter(|files| *files != self.staging.files);
+        if clicked || other.is_some() {
+            if let Some(files) = other {
+                self.staging.files = files;
+            }
             self.match_staged();
             cx.notify();
         }
@@ -218,7 +255,14 @@ impl DiffView {
             .map(|(path, _)| path.clone())
             .collect();
         let of = (0..self.files.len())
-            .filter_map(|index| Some(staged_of(staged, &self.changed_path(index)?)))
+            .filter_map(|index| {
+                let file = self.changed_path(index)?;
+                Some(match self.staging.clicked.get(&file.path) {
+                    Some(true) => Staged::All,
+                    Some(false) => Staged::No,
+                    None => staged_of(staged, &file),
+                })
+            })
             .collect();
         (self.staging.listed, self.staging.unlisted) = (of, unlisted);
     }
@@ -301,7 +345,8 @@ impl DiffView {
         })
     }
 
-    /// Stages all of the files at `indexes`, or takes them out of the index when they are.
+    /// Stages all of the files at `indexes`, or takes them out of the index when they are. Shown
+    /// as done at once; while the index is being changed, it is done after that.
     pub fn toggle_staged(
         &mut self,
         indexes: &[usize],
@@ -318,13 +363,39 @@ impl DiffView {
         let files: Vec<ChangedPath> = (indexes.iter())
             .filter_map(|&i| self.changed_path(i))
             .collect();
-        self.change_index(window, cx, move |repo| {
-            let done = match staged {
-                true => repo.unstage(&files),
-                false => repo.stage(&files),
-            };
-            done.map_err(|e| e.to_string())
-        })
+        let clicked = files.iter().map(|file| (file.path.clone(), !staged));
+        self.staging.clicked.extend(clicked);
+        self.match_staged();
+        cx.notify();
+        if self.staging.working {
+            self.staging.waiting.push((files, !staged));
+            return Ok(());
+        }
+        self.change_index(window, cx, move |repo| put(repo, &files, !staged))
+    }
+
+    /// Ends what [`StagingState::working`] is set for: does what was clicked during it, or reads
+    /// the index again.
+    fn worked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.staging.working = false;
+        self.staging.turn += 1;
+        let waiting = std::mem::take(&mut self.staging.waiting);
+        if waiting.is_empty() {
+            self.read_staging(cx);
+            return;
+        }
+        let said = self.pr.sync_error.take();
+        let result = self.change_index(window, cx, move |repo| {
+            let mut done = Ok(());
+            for (files, stage) in &waiting {
+                // Each is tried, also after one that failed.
+                done = done.and(put(repo, files, *stage));
+            }
+            done
+        });
+        self.report(result, cx);
+        // What was done before may have failed: that stays said.
+        self.pr.sync_error = said.or(self.pr.sync_error.take());
     }
 
     /// Runs `change`, which changes the index or the work tree, off the UI thread, then reads
@@ -357,12 +428,11 @@ impl DiffView {
         cx.spawn_in(window, async move |this, cx| {
             let worked = working.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.staging.working = false;
                 match worked {
                     Ok(made) => done(this, made, cx),
                     Err(error) => this.pr.sync_error = Some(error),
                 }
-                this.read_staging(cx);
+                this.worked(window, cx);
                 this.check_work_tree(window, cx);
                 cx.notify();
             });
@@ -516,7 +586,6 @@ impl DiffView {
         cx.spawn_in(window, async move |this, cx| {
             let made = made.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.staging.working = false;
                 match made {
                     Ok((base, commit)) => {
                         this.staging.amend = false;
@@ -540,7 +609,7 @@ impl DiffView {
                     }
                     Err(error) => this.staging.error = Some(error),
                 }
-                this.read_staging(cx);
+                this.worked(window, cx);
                 cx.notify();
             });
         })
@@ -609,7 +678,7 @@ impl DiffView {
             .xsmall()
             .icon(Icon::from(icon).text_color(color))
             .tooltip(tooltip)
-            .disabled(self.staging.working || indexes.is_empty())
+            .disabled(indexes.is_empty())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 let result = this.toggle_staged(&indexes, window, cx);

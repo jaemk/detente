@@ -201,6 +201,50 @@ fn files_and_lines_are_staged_and_committed(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("nothing-changed").is_none());
 }
 
+#[gpui::test]
+fn boxes_clicked_while_the_index_changes_are_not_lost(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    let (no, all) = (Staged::No, Staged::All);
+    let toggle = |vcx: &mut VisualTestContext, files: &[&[usize]]| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |diff, cx| {
+                for file in files {
+                    diff.toggle_staged(file, window, cx).unwrap();
+                }
+            });
+        });
+    };
+    // Shown at once, and done one after the other.
+    toggle(vcx, &[&[0], &[1], &[2], &[1]]);
+    assert_eq!(staged(vcx, &diff), [all, no, all]);
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [all, no, all]);
+    let status = git(d, &["status", "--porcelain"]);
+    assert_eq!(status, "M  a.rs\n M b.rs\nA  new.rs\n");
+
+    // What was read of the index before a click does not undo it.
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.check_work_tree(window, cx)));
+    toggle(vcx, &[&[0, 1, 2]]);
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [all, all, all]);
+
+    // One that fails says so, and the boxes are as the index is.
+    std::fs::write(d.join(".git/index.lock"), "").unwrap();
+    toggle(vcx, &[&[0], &[1]]);
+    assert_eq!(staged(vcx, &diff), [no, no, all]);
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [all, all, all]);
+    let said = error(vcx, &diff).unwrap();
+    assert!(said.contains("index.lock"), "{said}");
+    std::fs::remove_file(d.join(".git/index.lock")).unwrap();
+    toggle(vcx, &[&[0]]);
+    vcx.run_until_parked();
+    assert_eq!(staged(vcx, &diff), [no, all, all]);
+    assert_eq!(error(vcx, &diff), None);
+}
+
 #[cfg(unix)]
 #[gpui::test]
 fn what_a_hook_says_shows_and_the_message_stays(cx: &mut TestAppContext) {
