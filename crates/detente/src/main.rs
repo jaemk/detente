@@ -1599,19 +1599,37 @@ fn clone(repository: &str, folder: Option<PathBuf>, open: bool) -> ExitCode {
 
 #[cfg(unix)]
 fn mcp() -> ExitCode {
+    use detente_core::command::{Command as Cmd, Outcome, Target};
     use detente_core::ipc::Reconnecting;
     use detente_core::mcp::Server;
 
     let cwd = std::env::current_dir().unwrap_or_default();
+    // Started for a named session (AGENT-11), it uses the window that holds, and gives it back.
+    let name = session_variable();
+    let named = name.is_some();
     // The label `set_label` changes, which the next request carries.
-    let label = std::cell::RefCell::new(session_label(&cwd));
+    let label = std::cell::RefCell::new(name.unwrap_or_else(|| session_label(&cwd)));
+    let joined = |client: detente_core::ipc::Client| match named {
+        true => client.with_named_session(label.borrow().clone()),
+        false => client,
+    };
     // Reconnecting restarts the app if it exited.
-    let mut client = Reconnecting::new(connect);
+    let mut client = Reconnecting::new(|| connect().map(joined));
     // A watched selection is read from a running app only: one the user quit stays closed.
-    let mut watching = Reconnecting::new(reach);
+    let mut watching = Reconnecting::new(|| reach().map(joined));
+    let mut asking = Reconnecting::new(|| reach().map(joined));
+    let mut ask = |command| asking.call(&label.borrow(), Target::Focused, command);
+    let find = || Cmd::SessionWindow {
+        name: label.borrow().clone(),
+    };
+    let window = match named.then(|| ask(find())) {
+        Some(Ok(Ok(Outcome::Session { window }))) => window,
+        _ => None,
+    };
     let mut server = Server::new(cwd, |target, command| {
         client.call(&label.borrow(), target, command)
     })
+    .with_window(window)
     .with_watch(|target, command| watching.call(&label.borrow(), target, command))
     .with_recent(detente_core::recent::path())
     .with_relabel(|new| *label.borrow_mut() = new);
@@ -1620,7 +1638,16 @@ fn mcp() -> ExitCode {
         server = server.with_exe(&exe);
     }
     let input = std::io::BufReader::new(std::io::stdin());
-    match server.run(input, std::io::stdout().lock()) {
+    let ran = server.run(input, std::io::stdout().lock());
+    drop(server);
+    if named {
+        // Marks the window disconnected; with no app running there is none.
+        let end = Cmd::EndSession {
+            name: label.borrow().clone(),
+        };
+        let _ = ask(end);
+    }
+    match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -1734,9 +1761,9 @@ fn agent(tool: &str, args: Option<&str>, session: Option<String>) -> ExitCode {
     };
     let cwd = std::env::current_dir().unwrap_or_default();
     let name = session
-        .or_else(|| std::env::var("DETENTE_SESSION").ok())
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
+        .or_else(session_variable)
         .unwrap_or_else(|| session_label(&cwd));
     // Connects on the first command, starting the app when it is not running.
     let mut client = None;
@@ -1856,6 +1883,13 @@ fn agent(tool: &str, args: Option<&str>, _session: Option<String>) -> ExitCode {
     }
     eprintln!("error: `detente agent` needs a Unix socket, which this platform lacks");
     ExitCode::from(2)
+}
+
+/// The session named by `DETENTE_SESSION`, if one is.
+#[cfg(unix)]
+fn session_variable() -> Option<String> {
+    let name = std::env::var(detente_core::terminal::SESSION_ENV).ok()?;
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
 /// An agent session's label (AGENT-1): the name of the repository containing `dir`, else of

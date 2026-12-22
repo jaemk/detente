@@ -18,6 +18,12 @@ args = ["mcp"]
 
 Any MCP client can run `detente mcp` as a stdio server.
 
+## Starting one from detente
+
+Review > Start Agent Here opens your terminal at the shown repository and runs `claude`. The agent uses the window you started it from. `[agent] command` in the [settings](settings.md) runs another agent, and `[agent] terminal` names the terminal when the one that opens is not the one you want.
+
+The agent still has to know detente, through `detente mcp` as above or the skill below.
+
 ## Without MCP
 
 An agent that can run shell commands but not add an MCP server calls the same tools with `detente agent`. Each call takes the tool's arguments as a JSON object and prints its result as JSON:
@@ -28,7 +34,7 @@ detente agent highlight '{"view": 1, "start_line": 44, "style": "warning"}'
 detente agent end
 ```
 
-Calls with the same session name share a window. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
+Calls with the same session name share a window. The name is `--session NAME`, else `DETENTE_SESSION`, else the repository's directory name, so agents working in the same repository at once should each set their own. `detente mcp` takes `DETENTE_SESSION` too, and then uses the window that session holds. `detente agent end` marks the window disconnected; the session's next call takes it back. `detente agent tools` lists the tools and `detente agent tools TOOL` prints one's arguments. A call exits 1 when the tool fails, with the error on standard error.
 
 The `detente` skill teaches an agent these calls and when to use them. Install it with [mind](https://github.com/jaemk/mind):
 

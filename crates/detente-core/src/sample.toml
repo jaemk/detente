@@ -37,6 +37,10 @@
 # dir = "~/src"
 # ssh = false          # true: ssh is tried before https
 
+[agent]                # Start Agent Here
+# command = "claude"   # what starts it, run by your shell in the repository
+# terminal = ""        # e.g. "kitty", or "iTerm" on macOS; "": the system's
+
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"

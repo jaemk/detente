@@ -249,6 +249,26 @@ impl Default for Update {
     }
 }
 
+/// The agent started from a window (AGENT-11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Agent {
+    /// What starts it, run by the user's shell.
+    pub command: String,
+    /// The terminal it runs in: a program, or on macOS an application's name; empty: the
+    /// system's.
+    pub terminal: String,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Agent {
+            command: "claude".into(),
+            terminal: String::new(),
+        }
+    }
+}
+
 /// Desktop notifications, sent when the window they are about is not active (WORKSP-7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -304,6 +324,8 @@ pub struct Settings {
     /// Looking for a newer release.
     pub update: Update,
     pub clone: Clones,
+    /// The agent started from a window.
+    pub agent: Agent,
     /// The window's and the code's fonts (WORKSP-11).
     pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -334,6 +356,7 @@ impl Default for Settings {
             web: Web::default(),
             update: Update::default(),
             clone: Clones::default(),
+            agent: Agent::default(),
             font: Font::default(),
             colors: Colors::default(),
             leader: "\\".into(),

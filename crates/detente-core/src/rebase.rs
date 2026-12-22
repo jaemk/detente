@@ -80,7 +80,7 @@ impl Plan {
             // One line per step.
             match path.contains('\n') {
                 true => Err("the repository's path has a line break".to_owned()),
-                false => Ok(shell_quoted(&path)),
+                false => Ok(quoted(&path)),
             }
         };
         for (at, step) in self.steps.iter().enumerate() {
@@ -116,7 +116,7 @@ impl Plan {
 }
 
 /// `text` as one word of a shell command.
-fn shell_quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
@@ -245,7 +245,7 @@ impl Repo {
         let text = plan.todo(&dir).map_err(failed)?;
         std::fs::write(&todo, text).map_err(|e| failed(e.to_string()))?;
         // git runs this with the path of its own list after it.
-        let editor = format!("cp {}", shell_quoted(&todo.to_string_lossy()));
+        let editor = format!("cp {}", quoted(&todo.to_string_lossy()));
         let refs = match plan.moves_branches {
             true => "--update-refs",
             false => "--no-update-refs",

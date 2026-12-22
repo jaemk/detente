@@ -54,6 +54,7 @@ pub mod settings;
 pub mod settings_view;
 pub mod sign_in;
 pub mod start;
+pub mod start_agent;
 pub mod tours;
 pub mod tree;
 pub mod unsent;
@@ -439,6 +440,9 @@ actions!(
         PreviousActivity,
         /// Write a message to the agent with the selection (AGENT-9).
         MessageAgent,
+        /// Start the agent of the settings (`claude`) in a terminal at the shown repository, with
+        /// this window as its own (AGENT-11).
+        StartAgent,
         /// List the shown repository's pull requests, or close the list (REVIEW-1).
         ListPulls,
         /// Open the next pull request that asks for your review (REVIEW-1).
@@ -1348,6 +1352,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Previous Finding", PreviousFinding),
                 MenuItem::action("Accept Finding", AcceptFinding),
                 MenuItem::action("Dismiss Finding", DismissFinding),
+                MenuItem::action("Start Agent Here", StartAgent),
                 MenuItem::action("Message the Agent", MessageAgent),
                 MenuItem::action("Dismiss Question", DismissQuestion),
             ],

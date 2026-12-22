@@ -1208,6 +1208,15 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
     }
 }
 
+/// The labels of the sessions holding the windows but `except`'s, ended ones too.
+pub(crate) fn sessions(except: gpui::EntityId, cx: &App) -> Vec<String> {
+    let windows = cx.try_global::<Instance>().map(|i| i.windows.as_slice());
+    (windows.unwrap_or_default().iter())
+        .filter(|w| w.workspace.entity_id() != except)
+        .filter_map(|w| Some(w.workspace.read(cx).session.as_ref()?.label.clone()))
+        .collect()
+}
+
 /// The open windows named session `name` holds (AGENT-10), whether or not it ended, oldest
 /// first.
 fn named_windows(name: &str, cx: &App) -> Vec<WorkspaceWindow> {

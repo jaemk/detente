@@ -4900,6 +4900,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::StartAgent, window, cx| this.start_agent(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &crate::SignIn, window, cx| this.sign_in(window, cx)))
             .on_action(
                 cx.listener(|this, _: &crate::SignOut, window, cx| this.sign_out(window, cx)),
