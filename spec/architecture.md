@@ -175,6 +175,22 @@ directories and files only the user can read, none over 8 MiB, and one another v
 that no longer reads is passed over (`detente_core::saved`, with its tests;
 `crates/detente-gui/src/diff/opening.rs`).
 
+What is written and not sent is kept in `unsent.json` beside `recent.json`, readable by the user
+only, half a second after it changes and off the UI thread: a pull request's review summary,
+comments, and replies, an issue's comment, the forms for a new pull request or issue, and the
+messages the agent has not read, with the one being written. A window closed or an app quit
+asks before it loses them (WORKSP-1) and leaves none, so the file has something at a start only
+after a crash, a kill, or a power cut. Each text is then put back when the place it was written
+in is opened, which a pull request says; those for the agent are put back in the first window on
+their repository (`detente_core::unsent`, `crates/detente-gui/src/unsent.rs`; tests:
+`crates/detente-gui/tests/unsent.rs`). Edits of files, of comments already on GitHub, and of a
+merge's message are not kept.
+
+A panic is added to `crash.log` there, with the version, the thread, and a backtrace; the log
+starts again past 1 MiB. One on the thread that draws ends the app, and the next one's first
+window says "detente quit unexpectedly." with Open Log, and where unsent text is kept
+(`detente_core::crash`).
+
 ## ARCH-6 Commands and the app instance
 
 Every action in a window is a command: a request and result type in `detente-core`

@@ -109,6 +109,15 @@ pub struct Tab {
     pub view: View,
 }
 
+/// What the button of a notice opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoticeMore {
+    /// The page on GitHub of something that could not be read.
+    Page(String),
+    /// The crash log.
+    Log(std::path::PathBuf),
+}
+
 /// What a tab shows (WORKSP-3).
 #[derive(Clone)]
 pub enum View {
@@ -378,8 +387,8 @@ pub struct Workspace {
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
     pub notice: Option<String>,
-    /// A notice of something that could not be read, and its page on GitHub.
-    notice_page: Option<(String, String)>,
+    /// A notice, and what its button opens.
+    pub(crate) notice_more: Option<(String, NoticeMore)>,
     /// Whether a fetch, pull, or push is under way (`sync`).
     pub(crate) syncing: bool,
     /// Takes a notice away after a while ([`Workspace::tell`]).
@@ -519,7 +528,7 @@ impl Workspace {
             proposal_shown: None,
             pull_list: None,
             notice: None,
-            notice_page: None,
+            notice_more: None,
             notice_leaves: None,
             syncing: false,
             signing_in: None,
@@ -742,9 +751,9 @@ impl Workspace {
     /// to dismiss it.
     fn notice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (notice, sign_in) = crate::sign_in::said("notice-sign-in", self.notice.as_ref()?, cx);
-        let page = (self.notice_page.as_ref())
+        let more = (self.notice_more.as_ref())
             .filter(|(of, _)| self.notice.as_ref() == Some(of))
-            .map(|(_, url)| url.clone());
+            .map(|(_, more)| more.clone());
         let theme = cx.theme();
         Some(
             h_flex()
@@ -757,13 +766,20 @@ impl Workspace {
                 .border_color(theme.border)
                 .child(div().flex_1().min_w_0().child(notice))
                 .children(sign_in)
-                .children(page.map(|url| {
-                    Button::new("notice-page")
-                        .debug_selector(|| "notice-page".into())
+                .children(more.map(|more| {
+                    let label = match more {
+                        NoticeMore::Page(_) => "Open on GitHub",
+                        NoticeMore::Log(_) => "Open Log",
+                    };
+                    Button::new("notice-more")
+                        .debug_selector(|| "notice-more".into())
                         .outline()
                         .xsmall()
-                        .label("Open on GitHub")
-                        .on_click(move |_, _, cx| cx.open_url(&url))
+                        .label(label)
+                        .on_click(move |_, _, cx| match &more {
+                            NoticeMore::Page(url) => cx.open_url(url),
+                            NoticeMore::Log(path) => cx.open_with_system(path),
+                        })
                 }))
                 .child(
                     Button::new("dismiss-notice")
@@ -2219,7 +2235,7 @@ impl Workspace {
                     Err(error) => {
                         let error = format!("could not read the log: {error}");
                         this.tell(&error, cx);
-                        this.notice_page = Some((error, page));
+                        this.notice_more = Some((error, NoticeMore::Page(page)));
                     }
                 }
                 cx.notify();
@@ -4454,6 +4470,7 @@ impl Render for Workspace {
         // goes back in front.
         self.refresh_title(window, cx);
         self.keep_tabs(cx);
+        self.keep_unsent(window, cx);
         let theme = cx.theme();
         let (bg, fg, border, sidebar) = (
             theme.background,

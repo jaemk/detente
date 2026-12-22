@@ -46,6 +46,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   panel says which version you have, the latest one, and what changed, with Update and Ignore.
   Update installs the release and offers to restart; an install from Homebrew is upgraded by
   `brew`, and one from cargo shows its command.
+- Text not sent is kept while you type it (review summaries, comments, replies, new pull requests
+  and issues, and messages for the agent) and is back after a crash. The first window then says
+  that detente quit unexpectedly, with Open Log for `crash.log`.
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like

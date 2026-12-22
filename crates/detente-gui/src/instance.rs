@@ -1502,6 +1502,8 @@ pub async fn new_window(cx: &mut AsyncApp) -> Result<WorkspaceWindow, String> {
                 workspace.tree.width = tree.unwrap_or(workspace.tree.width);
                 // Hidden ones stay so; something waiting for the user still shows the side.
                 (workspace.tree.hidden, workspace.side_hidden) = crate::layout::hidden(cx);
+                workspace.tell_of_last_run(cx);
+                Workspace::watch_unsent(cx);
                 cx.observe_window_activation(window, |_, window, cx| {
                     if window.is_window_active() {
                         let handle = window.window_handle();

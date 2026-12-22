@@ -88,6 +88,10 @@ impl Workspace {
                 .auto_grow(6, 20)
                 .placeholder("Description, in Markdown")
         });
+        if let Some((left_title, left_body)) = crate::unsent::take_new_issue(root, cx) {
+            title.update(cx, |state, cx| state.set_value(left_title, window, cx));
+            body.update(cx, |state, cx| state.set_value(left_body, window, cx));
+        }
         cx.observe(&title, |_, _, cx| cx.notify()).detach();
         cx.observe(&body, |_, _, cx| cx.notify()).detach();
         // secondary-enter in either box opens it.

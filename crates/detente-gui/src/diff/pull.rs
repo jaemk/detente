@@ -740,6 +740,7 @@ impl DiffView {
         let ids: HashSet<&String> = threads.iter().map(|t| &t.id).collect();
         self.pr.panel_threads.retain(|id| ids.contains(id));
         self.drop_replies_to_gone_threads();
+        self.keep_unsent(cx);
         if let Some(pull) = &self.pull {
             keep_copy(pull, &self.base, cx);
         }
@@ -1342,6 +1343,7 @@ impl DiffView {
                 // Another thread was replied to meanwhile: what was posted is not kept.
                 if (this.pr.replies.get(&id)).is_some_and(|text| text.trim() == sent_body) {
                     this.pr.replies.remove(&id);
+                    this.keep_unsent(cx);
                 }
                 // Closed only while it holds what was posted: text typed while it was sent
                 // stays, in the box still open.

@@ -35,26 +35,7 @@ impl Workspace {
         let selection = self.selection(None, cx).ok();
         let note = match self.composing.take() {
             Some(composing) => composing.note,
-            None => {
-                let note = cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .auto_grow(2, 8)
-                        .placeholder("Note for the agent")
-                });
-                cx.observe(&note, |_, _, cx| cx.notify()).detach();
-                // The box takes secondary-enter: it sends the message.
-                cx.subscribe_in(&note, window, |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter {
-                        secondary: true, ..
-                    } = event
-                        && let Err(error) = this.send_message(window, cx)
-                    {
-                        this.tell(error, cx);
-                    }
-                })
-                .detach();
-                note
-            }
+            None => Self::note_box(window, cx),
         };
         note.update(cx, |state, cx| state.focus(window, cx));
         // A new box is not drawn yet, so focus it again once it is.
@@ -64,6 +45,43 @@ impl Workspace {
         });
         self.composing = Some(Composing { selection, note });
         cx.notify();
+    }
+
+    /// Opens the box on `message`, to go on writing it, without taking the focus.
+    pub(crate) fn write_message(
+        &mut self,
+        message: Message,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let note = Self::note_box(window, cx);
+        note.update(cx, |state, cx| state.set_value(message.note, window, cx));
+        self.composing = Some(Composing {
+            selection: message.selection,
+            note,
+        });
+        cx.notify();
+    }
+
+    /// The box a message is written in, which sends it on secondary-enter.
+    fn note_box(window: &mut Window, cx: &mut Context<Self>) -> Entity<TextareaState> {
+        let note = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 8)
+                .placeholder("Note for the agent")
+        });
+        cx.observe(&note, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&note, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter {
+                secondary: true, ..
+            } = event
+                && let Err(error) = this.send_message(window, cx)
+            {
+                this.tell(error, cx);
+            }
+        })
+        .detach();
+        note
     }
 
     /// Queues the message being written for the agent and focuses the shown view again.

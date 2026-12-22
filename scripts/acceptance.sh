@@ -720,7 +720,7 @@ for scenario in "${wanted[@]}"; do
   cp "$GUI_STATE/app.log" "$out/$scenario.log"
   gui stop >/dev/null
   # What one scenario hides or resizes is not the next one's.
-  rm -f "$GUI_STATE/layout.json"
+  rm -f "$GUI_STATE/layout.json" "$GUI_STATE/unsent.json"
 done
 
 echo

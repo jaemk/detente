@@ -5,6 +5,7 @@ use detente_core::git::Repo;
 use detente_core::github::{
     self, CloseReason, CommentKind, Event, Issue, Reaction, Repository, TimelineItem,
 };
+use detente_core::unsent::Unsent;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState, TextareaState};
@@ -267,7 +268,8 @@ impl Workspace {
     ) -> ShownIssue {
         // The box holds the draft while the issue is shown.
         let key = (root.clone(), number);
-        let draft = self.issue_drafts.remove(&key);
+        let draft = (self.issue_drafts.remove(&key))
+            .or_else(|| crate::unsent::take_issue(&root, number, cx));
         let (editing, edited) = self.issue_edits.remove(&key).unzip();
         let mut text_box = |placeholder: &'static str, text: Option<String>| {
             let state = cx.new(|cx| {
@@ -984,6 +986,24 @@ impl Workspace {
         } else {
             self.issue_drafts.insert(key, kept.reply);
         }
+    }
+
+    /// The comments written on issues and not posted.
+    pub(crate) fn unposted(&self, cx: &App) -> Vec<Unsent> {
+        let shown = self.pull_list.as_ref().and_then(|l| l.issue.as_ref());
+        let shown = (shown.into_iter().chain(self.issue_tabs.values())).map(|shown| {
+            let text = shown.reply.read(cx).value().to_string();
+            (shown.root.clone(), shown.number, text)
+        });
+        let kept = (self.issue_drafts.iter())
+            .map(|((root, number), text)| (root.clone(), *number, text.clone()));
+        let mut unposted: Vec<_> = (shown.chain(kept))
+            .filter(|(.., text)| !text.trim().is_empty())
+            .collect();
+        unposted.sort();
+        (unposted.into_iter())
+            .map(|(root, number, text)| Unsent::Issue { root, number, text })
+            .collect()
     }
 
     /// Whether a comment is written on an issue and not posted, or edited and not saved: in a
