@@ -1504,10 +1504,8 @@ impl Workspace {
                     ),
                 )
                 .children(
-                    search
-                        .error
-                        .clone()
-                        .map(|error| div().text_xs().text_color(danger).child(error)),
+                    (search.error.as_ref())
+                        .map(|error| crate::sign_in::error_line("search-sign-in", error, cx)),
                 )
                 .child(
                     div()
@@ -1569,8 +1567,8 @@ impl Workspace {
             };
             body = body
                 .children(
-                    (for_you.error.clone())
-                        .map(|error| div().text_xs().text_color(danger).child(error)),
+                    (for_you.error.as_ref())
+                        .map(|error| crate::sign_in::error_line("for-you-sign-in", error, cx)),
                 )
                 .children(for_you.unfound.clone().map(|(repository, url)| {
                     v_flex()
@@ -1727,9 +1725,8 @@ impl Workspace {
                 .child(header)
                 .child(tabs)
                 .children(
-                    list.error
-                        .clone()
-                        .map(|error| div().text_xs().text_color(danger).child(error)),
+                    (list.error.as_ref())
+                        .map(|error| crate::sign_in::error_line("list-sign-in", error, cx)),
                 )
                 .child(body)
                 .into_any_element(),

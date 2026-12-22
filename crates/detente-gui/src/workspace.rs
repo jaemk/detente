@@ -362,6 +362,8 @@ pub struct Workspace {
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
     pub notice: Option<String>,
+    /// The panel signing in to GitHub, when open.
+    pub signing_in: Option<crate::sign_in::SignInPanel>,
     /// Comments written on issues in the list panel and not posted, by work tree and issue
     /// number: an issue shown again has its own back.
     pub issue_drafts: HashMap<(std::path::PathBuf, u64), String>,
@@ -493,6 +495,7 @@ impl Workspace {
             proposal_shown: None,
             pull_list: None,
             notice: None,
+            signing_in: None,
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
             issue_texts: HashMap::new(),
@@ -710,7 +713,7 @@ impl Workspace {
     /// The window's notice (e.g. why a folder could not be opened) over its panes, with a button
     /// to dismiss it.
     fn notice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let notice = self.notice.clone()?;
+        let (notice, sign_in) = crate::sign_in::said("notice-sign-in", self.notice.as_ref()?);
         let theme = cx.theme();
         Some(
             h_flex()
@@ -722,6 +725,7 @@ impl Workspace {
                 .border_b_1()
                 .border_color(theme.border)
                 .child(div().flex_1().min_w_0().child(notice))
+                .children(sign_in)
                 .child(
                     Button::new("dismiss-notice")
                         .ghost()
@@ -4533,6 +4537,7 @@ impl Render for Workspace {
             )
         });
         let palette = self.render_palette(window, cx);
+        let sign_in = self.render_sign_in(window, cx);
         if self.pending_keys.is_none() {
             self.pending_keys = Some(cx.observe_pending_input(window, |this, window, cx| {
                 this.update_key_hint(window, cx)
@@ -4736,6 +4741,7 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::SignIn, window, cx| this.sign_in(window, cx)))
             .on_action(cx.listener(|this, _: &crate::ListPulls, window, cx| {
                 if this.pull_list.is_some() {
                     this.close_pull_list(window, cx);
@@ -4926,6 +4932,7 @@ impl Render for Workspace {
                     .children(side),
             )
             .children(palette)
+            .children(sign_in)
             .children(key_hint)
     }
 }

@@ -70,6 +70,16 @@ personal access token. An error of "Resource not accessible by integration" (wha
 answers a GitHub App's token where the app is not installed, or lacks the permission) is
 reported with where to install the app (`github::explained`).
 
+Review > "Sign In to GitHub..." (`SignIn`) does the same for github.com in a panel over the
+window (`detente_gui::sign_in`): the code, with buttons to copy it and open GitHub, then the
+install page until the app is installed somewhere, each step off the UI thread. Escape or
+Cancel ends it. An error naming `detente auth login` for github.com (in the list panel, a
+pull request's header, or the window's notice) is shown without its commands and with a button
+that opens the panel. Once signed in, the connection is made anew (no token read before is
+used) and what failed for want of a token is read again. With `token = "gh"` or `"env"`,
+whose token a sign in would not change, the panel says so instead (tests in
+`crates/detente-gui/tests/sign_in.rs`).
+
 A GitHub Enterprise host has a `[github.hosts."HOST"]` table with its own `token` and
 `token_env` (no variable by default), and `detente auth --host HOST`. Its token comes from
 `gh auth token --hostname HOST` (without `GH_TOKEN` and `GITHUB_TOKEN` in gh's environment),

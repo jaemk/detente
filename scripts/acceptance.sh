@@ -248,12 +248,12 @@ scenario_pull() {
   shot reply "the thread's Reply opened a box under its comments holding 'Scaling is the point.', with Reply now (primary), Add to review, Cancel, and Resolve"
   gui click 482 629
   sleep 1
-  shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token: ...' in red"
+  shot reply-refused "Send failed offline: the box still holds the text and the header shows 'could not reply: no GitHub token' in red with a Sign In button"
   # The added line 12, which gives the diff the keys.
   gui click 680 368
   key alt+v
   sleep 1
-  shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token: ...' in red (the reply box still open)"
+  shot refused "src/lib.rs checked again (GitHub refused), header shows 'src/lib.rs: no GitHub token' in red with a Sign In button (the reply box still open)"
   key shift+Up
   key alt+c
   sleep 0.5
@@ -311,7 +311,7 @@ scenario_list() {
   reaches "the list is in front" '.side.section == "pull_requests" and (.side.hidden | not)'
   key Down Down
   reaches "the keys are at the second row" '.side.row == "#2 Change 2"'
-  shot list-keys "the side panel lists pull requests: 'no GitHub token' in red, Review requested and Mine with 'none', then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
+  shot list-keys "the side panel lists pull requests: 'no GitHub token' in red with a Sign In button, Review requested and Mine with 'none', then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
   for _ in $(seq 24); do key Down; done
   reaches "the keys are at the row 24 below" '.side.row == "#26 Change 26"'
   shot list-scrolled "the list scrolled so the ringed row #26 Change 26 is whole above the panel's bottom edge, with a small gap under it, the heading out of view above"

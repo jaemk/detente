@@ -509,6 +509,14 @@ impl DiffView {
         Ok(())
     }
 
+    /// Reads the pull request again, after a sign in, when it failed for want of a token.
+    pub(crate) fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.pr.sync_error.as_deref();
+        if wanted.is_some_and(crate::sign_in::offers) && !self.holds_refresh() {
+            let _ = self.refresh_pull(window, cx);
+        }
+    }
+
     /// Fetches `pull`'s earlier heads off the UI thread, once for each head, after its base
     /// and head were ([`Repo::fetch_earlier`]).
     fn fetch_earlier(&mut self, pull: &PullRequest, cx: &mut Context<Self>) {
@@ -1445,7 +1453,11 @@ impl DiffView {
                     })
             };
         // A line of the header that its button dismisses.
-        let message = |id: &'static str, text: String, color: gpui::Hsla, clear: fn(&mut Self)| {
+        let message = |id: &'static str,
+                       text: SharedString,
+                       button: Option<AnyElement>,
+                       color: gpui::Hsla,
+                       clear: fn(&mut Self)| {
             h_flex()
                 .gap_2()
                 .px_3()
@@ -1453,6 +1465,7 @@ impl DiffView {
                 .text_sm()
                 .text_color(color)
                 .child(div().flex_1().min_w_0().child(text))
+                .children(button)
                 .child(
                     Button::new(id)
                         .ghost()
@@ -1467,12 +1480,13 @@ impl DiffView {
                 )
         };
         let sync_error = self.pr.sync_error.clone().map(|error| {
-            message("dismiss-pull-error", error, red, |this| {
+            let (text, button) = crate::sign_in::said("pull-sign-in", &error);
+            message("dismiss-pull-error", text, button, red, |this| {
                 this.pr.sync_error = None;
             })
         });
         let notice = self.notice.clone().map(|notice| {
-            message("dismiss-pull-notice", notice, muted, |this| {
+            message("dismiss-pull-notice", notice.into(), None, muted, |this| {
                 this.notice = None;
             })
         });

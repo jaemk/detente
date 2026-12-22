@@ -148,31 +148,57 @@ pub fn poll(host: &str, client_id: &str, code: &Code, now: i64) -> Result<Polled
     )
 }
 
+/// How the asks for a code are paced, and what each answer means: one that fails as GitHub
+/// could not be reached is tried again, the code still being good.
+pub struct Asking {
+    /// How long to wait before the next ask.
+    pub wait: Duration,
+    unreached: Option<String>,
+}
+
+impl Asking {
+    pub fn new(interval: Duration) -> Asking {
+        Asking {
+            wait: interval,
+            unreached: None,
+        }
+    }
+
+    /// Takes an ask's answer: the token or why there will be none, or `None` to ask again.
+    pub fn answered(&mut self, answer: Result<Polled, String>) -> Option<Result<AppToken, String>> {
+        match answer {
+            Ok(Polled::Waiting) => self.unreached = None,
+            Ok(Polled::SlowDown) => self.wait += Duration::from_secs(5),
+            Ok(Polled::Done(token)) => return Some(Ok(token)),
+            Err(error) if error.starts_with(UNREACHED) => self.unreached = Some(error),
+            Err(error) => return Some(Err(error)),
+        }
+        None
+    }
+
+    /// Why the sign in ended with the code's time up.
+    pub fn expired(self) -> String {
+        let why = self.unreached.map_or(String::new(), |e| format!(" ({e})"));
+        format!("the code expired{why}: run `detente auth login` again")
+    }
+}
+
 /// Waits for the sign in begun with a code: asks with `poll` after each `sleep`, until it
-/// is done, GitHub refuses it, or `expired` says the code no longer works. A poll that fails
-/// otherwise (GitHub could not be reached) is tried again: the code is still good.
+/// is done, GitHub refuses it, or `expired` says the code no longer works.
 pub fn wait(
     interval: Duration,
     mut poll: impl FnMut() -> Result<Polled, String>,
     mut sleep: impl FnMut(Duration),
     mut expired: impl FnMut() -> bool,
 ) -> Result<AppToken, String> {
-    let mut wait = interval;
-    let mut unreached = None;
+    let mut asking = Asking::new(interval);
     loop {
         if expired() {
-            let why = unreached.map_or(String::new(), |e| format!(" ({e})"));
-            return Err(format!(
-                "the code expired{why}: run `detente auth login` again"
-            ));
+            return Err(asking.expired());
         }
-        sleep(wait);
-        match poll() {
-            Ok(Polled::Waiting) => unreached = None,
-            Ok(Polled::SlowDown) => wait += Duration::from_secs(5),
-            Ok(Polled::Done(token)) => return Ok(token),
-            Err(error) if error.starts_with(UNREACHED) => unreached = Some(error),
-            Err(error) => return Err(error),
+        sleep(asking.wait);
+        if let Some(ended) = asking.answered(poll()) {
+            return ended;
         }
     }
 }
@@ -190,7 +216,7 @@ fn polled(answer: Value, client_id: &str, now: i64) -> Result<Polled, String> {
 /// Renews `old` with its refresh token. Device flow tokens are renewed without the app's secret.
 pub fn renew(host: &str, old: &AppToken, now: i64) -> Result<AppToken, String> {
     let Some(refresh) = &old.refresh else {
-        return Err(expired());
+        return Err(expired(host));
     };
     let form = [
         ("client_id", old.client_id.as_str()),
@@ -199,13 +225,17 @@ pub fn renew(host: &str, old: &AppToken, now: i64) -> Result<AppToken, String> {
     ];
     let answer = post(host, "/login/oauth/access_token", &form)?;
     match answer["error"].as_str() {
-        Some("bad_refresh_token") => Err(expired()),
+        Some("bad_refresh_token") => Err(expired(host)),
         _ => granted(answer, &old.client_id, now),
     }
 }
 
-fn expired() -> String {
-    "the GitHub sign in expired: run `detente auth login`".into()
+fn expired(host: &str) -> String {
+    let named = match host.eq_ignore_ascii_case(crate::github::GITHUB) {
+        true => String::new(),
+        false => format!(" --host {host}"),
+    };
+    format!("the GitHub sign in expired: run `detente auth login{named}`")
 }
 
 fn granted(answer: Value, client_id: &str, now: i64) -> Result<AppToken, String> {
