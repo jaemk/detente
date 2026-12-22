@@ -191,11 +191,17 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The list in the JSON file at `path`; empty when it is missing or not what [`write_list`]
-/// writes.
+/// writes. Such a file is set aside as `NAME.broken`, as the next list is written over it.
 pub(crate) fn read_list<T: serde::de::DeserializeOwned>(path: &Path) -> Vec<T> {
-    (std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".broken");
+        let _ = std::fs::rename(path, aside);
+        Vec::new()
+    })
 }
 
 /// Writes `list` to the JSON file at `path`, for the user alone, or removes it when there is
