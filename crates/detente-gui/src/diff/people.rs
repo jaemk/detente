@@ -4,7 +4,7 @@ use detente_core::github::{Label, PullRequest};
 use gpui::assets::IconName;
 use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::{AnyElement, AppContext, Context, InteractiveElement, Window, div, prelude::*};
+use gpui::{AnyElement, Context, InteractiveElement, Window, div, prelude::*};
 
 use crate::picker::{self, Pick, Picking};
 
@@ -119,7 +119,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let what = change.what();
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
             let mut client = connect.client()?;
             match change {
                 PeopleChange::Label { id: label, add } => client.set_labels(&id, &[label], add),

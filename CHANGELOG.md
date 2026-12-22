@@ -14,6 +14,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
   a freeze.
+- A fetch or push says how far it is (`45%, 12 MiB`), and any wait for GitHub or git says for how
+  long after 5 s, with a Cancel for a read, a fetch, or a push. After 30 s without progress it
+  says the connection may be down.
+- Grey rows where a list, an issue, a conversation, or the threads being read will be.
 - Review > "Sign In to GitHub..." signs in through the GitHub App from the window: the code
   with a button to copy it and open GitHub, then the page to install the app. An error for
   want of a token has a button that opens it, and what failed is read again once signed in.

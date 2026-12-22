@@ -493,7 +493,7 @@ impl Workspace {
         let root = list.repo.root().to_path_buf();
         // Those of the listed repository's host; github.com's when it has none.
         let reading = "Reading review requests...";
-        let read = crate::busy::spawn_when(!quiet, reading, cx, async move {
+        let read = crate::busy::read_when(!quiet, reading, cx, async move {
             let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
             connect.0(&host)?.review_requests(ITEM_LIMIT)
         });
@@ -545,7 +545,7 @@ impl Workspace {
         let recent = cx.default_global::<Recent>().0.clone();
         let root = repo.root().to_path_buf();
         let reading = "Reading pull requests...";
-        let read = crate::busy::spawn_when(!quiet, reading, cx, async move {
+        let read = crate::busy::read_when(!quiet, reading, cx, async move {
             // The recently viewed are kept here, so they list without GitHub (offline, or
             // without a token).
             let (_, repository) = repo.github()?;
@@ -849,7 +849,7 @@ impl Workspace {
         search.labels = None;
         let input = search.input.entity_id();
         let connect = cx.default_global::<GitHub>().clone();
-        let read = cx.background_spawn(async move {
+        let read = crate::busy::read("Reading the labels...", cx, async move {
             let (_, repository) = repo.github()?;
             let labels = connect.0(&repository.host)?.repo_labels(&repository)?;
             Ok::<_, String>(labels.into_iter().map(|(_, name)| name).collect())
@@ -896,16 +896,16 @@ impl Workspace {
             if this.update(cx, |this, _| stale(this, id)).unwrap_or(true) {
                 return;
             }
-            let waiting = cx.update(|_, cx| crate::busy::start("Searching GitHub...", cx));
-            let found = cx
-                .background_executor()
-                .spawn(async move {
-                    let page = Page::first(ITEM_LIMIT);
-                    let mut client = connect.0(&github::repo_host(&root)?)?;
-                    github::search(&root, kind, open, &text, page, &mut client)
-                })
-                .await;
-            drop(waiting);
+            let search = async move {
+                let page = Page::first(ITEM_LIMIT);
+                let mut client = connect.0(&github::repo_host(&root)?)?;
+                github::search(&root, kind, open, &text, page, &mut client)
+            };
+            let found = cx.update(|_, cx| crate::busy::read("Searching GitHub...", cx, search));
+            let Ok(found) = found else {
+                return;
+            };
+            let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 if stale(this, id) {
                     return;
@@ -953,7 +953,7 @@ impl Workspace {
         let root = list.repo.root().to_path_buf();
         let connect = cx.default_global::<GitHub>().clone();
         cx.notify();
-        let found = crate::busy::spawn("Reading more from GitHub...", cx, async move {
+        let found = crate::busy::read("Reading more from GitHub...", cx, async move {
             let page = Page {
                 limit: ITEM_LIMIT,
                 after: Some(after),
@@ -1335,7 +1335,7 @@ impl Workspace {
                     .text_xs()
                     .text_color(muted)
                     .map(|d| match list.loading {
-                        true => d.child("reading..."),
+                        true => d.child(crate::busy::placeholder("pulls-reading", 6)),
                         false => d
                             .child(
                                 div()
@@ -1529,6 +1529,9 @@ impl Workspace {
                         }),
                 )
                 .children(rows)
+                .when(search.searching && search.items.is_empty(), |d| {
+                    d.child(crate::busy::placeholder("search-reading", 6))
+                })
                 .when(search.next.is_some() && !search.searching, |d| {
                     d.child(
                         Button::new("load-more")
@@ -1569,7 +1572,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.open_request(at, window, cx)))
             });
             let status = match (for_you.requests.is_empty(), for_you.loading) {
-                (true, true) => Some("reading...".to_string()),
+                (true, true) => None,
                 (true, false) if for_you.error.is_none() => {
                     Some("No open pull request asks for your review".to_string())
                 }
@@ -1601,6 +1604,9 @@ impl Workspace {
                         )
                 }))
                 .children(status.map(|status| div().text_xs().text_color(muted).child(status)))
+                .when(for_you.requests.is_empty() && for_you.loading, |d| {
+                    d.child(crate::busy::placeholder("requests-reading", 6))
+                })
                 .children(rows);
         }
         let mut first = 0;

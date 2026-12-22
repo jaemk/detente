@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::github::{Client, CloseReason, Event, Item, Open, PullSummary, Reviews};
-use detente_gui::diff::GitHub;
+use detente_gui::diff::{DiffView, GitHub};
 use detente_gui::instance::Instance;
 use detente_gui::pulls::{ListTab, Listed, Recent, item_label, row_label};
 use detente_gui::workspace::SideTab;
@@ -808,6 +808,21 @@ fn the_diff_shows_before_what_is_said_on_the_pull_request(cx: &mut TestAppContex
     assert!(vcx.debug_bounds("timeline-unread").is_some());
     assert!(!copied(12), "only all of it is kept");
 
+    // Nor does the list of threads say there are none.
+    let threads = |vcx: &mut VisualTestContext, diff: &gpui::Entity<DiffView>, open: bool| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| match open {
+                true => d.show_threads(true, window, cx),
+                false => d.show_conversation(true, window, cx),
+            });
+            window.draw(cx).clear(cx);
+        });
+        vcx.debug_bounds("threads-reading").is_some()
+    };
+    assert!(!threads(vcx, &diff, true));
+    assert!(vcx.debug_bounds("threads").is_some());
+    threads(vcx, &diff, false);
+
     // Read again, it is all there.
     *said.lock().unwrap() = Some("Nice");
     vcx.dispatch_action(detente_gui::RefreshPull);
@@ -825,6 +840,9 @@ fn the_diff_shows_before_what_is_said_on_the_pull_request(cx: &mut TestAppContex
 
     // When GitHub does answer, the diff shows first.
     let diff = open(vcx, 13);
+    assert!(threads(vcx, &diff, true), "rows where they will be");
+    threads(vcx, &diff, false);
+    assert!(vcx.debug_bounds("conversation-reading").is_some());
     let states = Arc::new(Mutex::new(Vec::new()));
     let record = states.clone();
     let _watching = vcx.update(|_, cx| {

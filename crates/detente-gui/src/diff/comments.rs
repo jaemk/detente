@@ -4,7 +4,7 @@
 use detente_core::github::{CommentKind, Event, REACTIONS, Reaction};
 use gpui::component::Sizable;
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::{AnyElement, App, Context, Window, prelude::*};
+use gpui::{AnyElement, App, Context, Window};
 
 use super::DiffView;
 use crate::comments::{self, Act, Comments, Found, Open, flip};
@@ -130,7 +130,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (sent_id, sent_body) = (id.clone(), body.clone());
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Saving comment...", cx, async move {
             connect.client()?.edit_comment(kind, &sent_id, &sent_body)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -185,8 +185,9 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (id, sent_id) = (id.to_owned(), id.to_owned());
-        let sent =
-            cx.background_spawn(async move { connect.client()?.delete_comment(kind, &sent_id) });
+        let sent = crate::busy::spawn("Deleting comment...", cx, async move {
+            connect.client()?.delete_comment(kind, &sent_id)
+        });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).
@@ -275,8 +276,9 @@ impl DiffView {
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (id, content) = (id.to_owned(), content.to_owned());
         let (sent_id, sent_content) = (id.clone(), content.clone());
-        let sent = cx
-            .background_spawn(async move { connect.client()?.react(&sent_id, &sent_content, add) });
+        let sent = crate::busy::spawn("Saving the reaction...", cx, async move {
+            connect.client()?.react(&sent_id, &sent_content, add)
+        });
         cx.spawn(async move |this, cx| {
             let result = sent.await;
             // The write is done: a refresh held for it can run (see `DiffView::writes`).

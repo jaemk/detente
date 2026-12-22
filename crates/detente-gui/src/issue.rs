@@ -509,7 +509,7 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let at = root.clone();
         let reading = format!("Reading issue #{number} from GitHub...");
-        let read = crate::busy::spawn(reading, cx, async move {
+        let read = crate::busy::read(reading, cx, async move {
             let repo = Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
             let mut client = connect.0(&repository.host)?;
@@ -1445,12 +1445,7 @@ impl Workspace {
                 ))
                 .child(self.issue_actions(shown, open, cx));
         } else if shown.loading {
-            body = body.child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(format!("reading #{}...", shown.number)),
-            );
+            body = body.child(crate::busy::placeholder("issue-reading", 3));
         }
         body.children(
             shown

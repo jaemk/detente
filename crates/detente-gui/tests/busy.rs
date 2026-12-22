@@ -50,8 +50,46 @@ fn a_wait_is_said_while_it_lasts(cx: &mut TestAppContext) {
 
     // A read the app makes of itself says nothing.
     let quiet =
-        cx.update(|cx| busy::spawn_when(false, "Reading pull requests...", cx, async { 1 }));
+        cx.update(|cx| busy::read_when(false, "Reading pull requests...", cx, async { Ok(1) }));
     pass(cx, 400);
     assert_eq!(label(cx), None);
-    assert_eq!(cx.foreground_executor().block_test(quiet), 1);
+    assert_eq!(cx.foreground_executor().block_test(quiet), Ok(1));
+}
+
+#[gpui::test]
+fn a_slow_wait_says_for_how_long_and_can_be_cancelled(cx: &mut TestAppContext) {
+    cx.update(busy::init);
+    let long = |cx: &mut TestAppContext| cx.executor().timer(Duration::from_secs(600));
+    let (read, sent) = (long(cx), long(cx));
+    let read = cx.update(|cx| {
+        busy::read("Reading #7...", cx, async move {
+            read.await;
+            Ok(())
+        })
+    });
+    pass(cx, 4_900);
+    assert_eq!(label(cx).as_deref(), Some("Reading #7..."));
+    assert!(!cx.update(|cx| busy::can_cancel(cx)));
+    pass(cx, 200);
+    assert_eq!(label(cx).as_deref(), Some("Reading #7... 5 s"));
+    pass(cx, 1_000);
+    assert_eq!(label(cx).as_deref(), Some("Reading #7... 6 s"));
+    // A comment being sent is not given up on: it may have been posted.
+    let sent = cx.update(|cx| busy::spawn("Posting comment...", cx, sent));
+    pass(cx, 6_000);
+    assert_eq!(label(cx).as_deref(), Some("Posting comment... 6 s"));
+    assert!(cx.update(|cx| busy::can_cancel(cx)));
+    cx.update(|cx| busy::cancel(cx));
+    pass(cx, 100);
+    let read = cx.foreground_executor().block_test(read);
+    assert_eq!(read, Err("cancelled".to_string()));
+    assert!(!cx.update(|cx| busy::can_cancel(cx)));
+    pass(cx, 24_000);
+    assert_eq!(
+        label(cx).as_deref(),
+        Some("Posting comment... 30 s, no answer, the connection may be down")
+    );
+    drop(sent);
+    pass(cx, 400);
+    assert_eq!(label(cx), None);
 }

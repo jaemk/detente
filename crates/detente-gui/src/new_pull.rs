@@ -352,7 +352,9 @@ impl Workspace {
         let read_id = form.read_id;
         let wanted = form.chosen.then(|| form.base.clone());
         let root = repo.root().to_path_buf();
-        let reading = cx.background_spawn(async move { read(&repo, wanted, &connect) });
+        let reading = crate::busy::read("Reading the branch...", cx, async move {
+            read(&repo, wanted, &connect)
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
@@ -564,7 +566,7 @@ impl Workspace {
         pull.draft = draft;
         pull.state = PullState::Open;
         let (sent, at) = (repo.clone(), head.clone());
-        let created = cx.background_spawn(async move {
+        let created = crate::busy::spawn("Opening the pull request...", cx, async move {
             // The form shows the commits of the branch as it was read.
             let now = sent.head_branch()?;
             if (&now.branch, &now.oid) != (&at.branch, &at.oid) {

@@ -220,7 +220,7 @@ impl DiffView {
         let branch = checkout_branch(&pull);
         let base = pull.base_ref.clone();
         let (repo, into) = (self.repo.clone(), branch.clone());
-        let merged = crate::busy::spawn("Merging the base into the branch...", cx, async move {
+        let merged = crate::busy::transfer("Merging the base into the branch...", cx, async move {
             repo.merge_pull_base(&into, &pull)
         });
         cx.spawn(async move |this, cx| {
@@ -264,11 +264,12 @@ impl DiffView {
         cx.notify();
         let branch = checkout_branch(&pull);
         let (repo, from) = (self.repo.clone(), branch.clone());
-        let pushed = crate::busy::spawn(
-            "Pushing...",
-            cx,
-            async move { repo.push_pull(&from, &pull) },
-        );
+        let pushed =
+            crate::busy::transfer(
+                "Pushing...",
+                cx,
+                async move { repo.push_pull(&from, &pull) },
+            );
         cx.spawn_in(window, async move |this, cx| {
             let pushed = pushed.await;
             let _ = this.update_in(cx, |this, window, cx| {

@@ -4,6 +4,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::wait::{CANCELLED, Wait, is_progress, transferred};
+
 /// A failed `git` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
@@ -711,6 +713,59 @@ impl Repo {
         self.git(&["cat-file", "--filters", &format!("--path={shown}"), &id])
     }
 
+    /// Runs `git args`, a `--quiet` `fetch` or `push`, dropping its output. As part of a
+    /// [`Wait`] its progress is said there, and it is killed when that is cancelled.
+    pub(crate) fn git_transfer(&self, args: &[&str]) -> Result<(), Error> {
+        let Some(wait) = Wait::current() else {
+            return self.git(args).map(drop);
+        };
+        let command = args.join(" ");
+        let failed = |message: String| Error {
+            command: command.clone(),
+            message,
+        };
+        if wait.is_cancelled() {
+            return Err(failed(CANCELLED.into()));
+        }
+        // `--quiet` leaves out how much was received, `--progress` or not.
+        let args = args.iter().map(|arg| match *arg {
+            "--quiet" => "--progress",
+            arg => arg,
+        });
+        let mut child = git_command()
+            .args(args)
+            .current_dir(&self.root)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| failed(e.to_string()))?;
+        // Read on its own thread: a git that is stuck says nothing, and has to be killed.
+        let stderr = child.stderr.take();
+        let said = wait.clone();
+        let reader = std::thread::spawn(move || match stderr {
+            Some(stderr) => read_progress(stderr, &said),
+            None => String::new(),
+        });
+        let status = loop {
+            if wait.is_cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                // The reader ends once what git started has, which is not waited for.
+                return Err(failed(CANCELLED.into()));
+            }
+            match child.try_wait().map_err(|e| failed(e.to_string()))? {
+                Some(status) => break status,
+                None => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        };
+        let message = reader.join().unwrap_or_default();
+        match status.success() {
+            true => Ok(()),
+            false => Err(failed(message.trim().to_owned())),
+        }
+    }
+
     /// Runs `git args` with `env` set and `input` on its standard input.
     pub(crate) fn git_with(
         &self,
@@ -773,6 +828,33 @@ fn git_command() -> Command {
     command
 }
 
+/// Says in `wait` how far the transfer `stderr` reports is, until it ends. Returns the rest of
+/// what it said: the errors.
+fn read_progress(stderr: impl std::io::Read, wait: &Wait) -> String {
+    let (mut rest, mut line) = (String::new(), Vec::new());
+    let mut said = |line: &mut Vec<u8>| {
+        let text = String::from_utf8_lossy(line);
+        let text = text.trim_end_matches("\u{1b}[K").trim_end();
+        if let Some(progress) = transferred(text) {
+            wait.say(progress);
+        }
+        if !text.is_empty() && !is_progress(text) {
+            rest.push_str(text);
+            rest.push('\n');
+        }
+        line.clear();
+    };
+    for byte in std::io::Read::bytes(std::io::BufReader::new(stderr)).map_while(Result::ok) {
+        match byte {
+            // A line of progress is written over with `\r`.
+            b'\r' | b'\n' => said(&mut line),
+            byte => line.push(byte),
+        }
+    }
+    said(&mut line);
+    rest
+}
+
 /// Runs `git` in `dir`. Commands that would open an editor (a merge or rebase continuing)
 /// keep the message git prepared instead.
 fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
@@ -804,6 +886,61 @@ fn finish(command: String, out: std::process::Output) -> Result<Vec<u8>, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transfer_says_how_far_it_is_and_ends_when_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (there, here) = (dir.path().join("there"), dir.path().join("here"));
+        let git = |dir: &Path, args: &[&str]| run(dir, args).unwrap();
+        for d in [&there, &here] {
+            std::fs::create_dir(d).unwrap();
+            git(d, &["init", "-q", "-b", "main"]);
+        }
+        std::fs::write(there.join("a"), "one\n").unwrap();
+        git(&there, &["add", "."]);
+        let me = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        git(&there, &[&me[..], &["commit", "-qm", "one"]].concat());
+        let repo = Repo::discover(&here).unwrap();
+        let there = there.to_str().unwrap();
+        // git says nothing of a few objects, unless it keeps them as a pack.
+        let pack = "fetch.unpackLimit=1";
+        let fetch = ["-c", pack, "fetch", "--quiet", "--", there, "main"];
+
+        let wait = Wait::default();
+        wait.during(|| repo.git_transfer(&fetch)).unwrap();
+        let progress = wait.progress().unwrap();
+        assert!(progress.starts_with("100%"), "{progress}");
+        // An error is without the progress.
+        let none = ["fetch", "--quiet", "--", there, "none"];
+        let error = wait.during(|| repo.git_transfer(&none)).unwrap_err();
+        assert_eq!(error.message, "fatal: couldn't find remote ref none");
+        assert_eq!(repo.git_transfer(&none).unwrap_err().message, error.message);
+
+        // A remote that never answers.
+        let stuck = "core.sshCommand=sleep 60 #";
+        let fetch = [
+            "-c",
+            stuck,
+            "fetch",
+            "--quiet",
+            "--",
+            "git@none:o/n",
+            "main",
+        ];
+        let ends = wait.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            ends.cancel();
+        });
+        let started = std::time::Instant::now();
+        let error = wait.during(|| repo.git_transfer(&fetch)).unwrap_err();
+        canceller.join().unwrap();
+        assert_eq!(error.message, "cancelled");
+        assert!(started.elapsed().as_secs() < 30);
+        // Nothing more is asked of the remote.
+        let error = wait.during(|| repo.git_transfer(&none)).unwrap_err();
+        assert_eq!(error.message, "cancelled");
+    }
 
     #[test]
     fn outside_is_a_directory_with_no_repository_above() {

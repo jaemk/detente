@@ -767,11 +767,16 @@ impl DiffView {
                         .gap_2()
                         .children(rows)
                         .when(empty, |d| {
-                            d.child(div().text_sm().text_color(muted).child(if count == 0 {
-                                "no threads"
-                            } else {
-                                "no unresolved threads"
-                            }))
+                            let unread = self.unread() || self.pr.partial;
+                            let none = match count == 0 {
+                                true if unread && self.pr.refreshing => {
+                                    return d.child(crate::busy::placeholder("threads-reading", 4));
+                                }
+                                true if unread => "The threads were not read.",
+                                true => "no threads",
+                                false => "no unresolved threads",
+                            };
+                            d.child(div().text_sm().text_color(muted).child(none))
                         }),
                 )
                 .into_any_element(),
@@ -783,16 +788,16 @@ impl DiffView {
     pub(crate) fn conversation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pull = self.pull.as_ref().filter(|_| self.pr.conversation)?;
         if self.unread() {
-            let text = match self.pr.refreshing {
-                true => "Reading the conversation...",
-                false => "The conversation was not read.",
-            };
             let muted = cx.theme().muted_foreground;
+            let unread = || div().child("The conversation was not read.");
             return Some(
                 side_section(v_flex().id("conversation"))
                     .debug_selector(|| "conversation".into())
                     .p_3()
-                    .child(div().text_sm().text_color(muted).child(text))
+                    .map(|d| match self.pr.refreshing {
+                        true => d.child(crate::busy::placeholder("conversation-reading", 4)),
+                        false => d.child(unread().text_sm().text_color(muted)),
+                    })
                     .into_any_element(),
             );
         }
