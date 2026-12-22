@@ -282,3 +282,51 @@ fn only_a_diff_from_head_stages(cx: &mut TestAppContext) {
     let why = "only the changes of the work tree from HEAD can be staged";
     assert_eq!(refused, Err(why.to_string()));
 }
+
+#[gpui::test]
+fn commits_are_listed_and_show_what_they_changed(cx: &mut TestAppContext) {
+    let dir = changed_repo();
+    let d = dir.path();
+    let (diff, vcx) = open(cx, d);
+    click(vcx, "stage-1");
+    write(vcx, &diff, "change b");
+    click(vcx, "commit");
+    // One the agent made, as its `commit` tool tells the window.
+    git(d, &["commit", "-qam", "change a"]);
+    let commit = git(d, &["rev-parse", "HEAD"]).trim().to_owned();
+    let made = Command::Committed {
+        repo: d.to_path_buf(),
+        base: format!("{commit}^"),
+        commit,
+        subject: "change a".into(),
+    };
+    let told = run(&mut vcx.cx, made);
+    assert!(matches!(told, Ok(Outcome::Recorded { .. })), "{told:?}");
+
+    let ws = vcx.update(|_, cx| cx.global::<Instance>().windows[0].workspace.clone());
+    let listed: Vec<String> = vcx.update(|_, cx| {
+        let commits = ws.read(cx).activity.iter().map(|a| a.summary());
+        commits.filter(|s| s.starts_with("commit ")).collect()
+    });
+    let subjects: Vec<_> = listed.iter().map(|s| &s[s.len() - 8..]).collect();
+    assert_eq!(subjects, ["change b", "change a"]);
+    for (back, path) in [(1, "a.rs"), (2, "b.rs")] {
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let at = ws.activity.len() - back;
+                ws.show_activity(at, window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+        let shown = vcx.update(|_, cx| {
+            let shown = ws.read(cx).active_view().unwrap().diff().unwrap().read(cx);
+            assert!(shown.rev.is_some());
+            shown
+                .files
+                .iter()
+                .map(|f| f.path.clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(shown, [Path::new(path)]);
+    }
+}

@@ -283,6 +283,17 @@ until it ends. The MCP tool answers once it ends (an `await` of `get_conflicts`,
 after a minute with `running` set (`crates/detente-gui/tests/conflicts.rs`,
 `crates/detente-core/src/mcp.rs`).
 
+The MCP tools `get_status`, `stage`, and `commit` run git in the server itself, so they need no
+window, and ask the user nothing: an agent can run git anyway. `get_status` reads the branch, its
+upstream and counts, the operation in progress, and each changed file with how much of it is
+staged. `stage` stages files and directories, or with one path and lines the changes touching those
+lines of the work tree's version (each change whole), or unstages them, and answers as `get_status`
+does. `commit` commits what is staged (GITOPS-2), or amends, and then tells the session's window
+with the command `committed`, which adds `commit HASH SUBJECT` to its activity list. Choosing the
+entry opens a diff of the commit. A commit the user makes in the window is listed the same way
+(`crates/detente-core/src/mcp.rs`, `crates/detente-core/src/staging.rs`,
+`crates/detente-gui/tests/staging.rs`).
+
 ## AGENT-9 User to agent
 
 The user can send the selection with a note to the agent's queue from the window;

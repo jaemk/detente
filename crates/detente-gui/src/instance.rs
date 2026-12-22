@@ -313,6 +313,7 @@ fn outcome_window(outcome: &Outcome) -> Option<u64> {
         | Outcome::Selection { window, .. }
         | Outcome::Asked { window, .. }
         | Outcome::Drafted { window }
+        | Outcome::Recorded { window }
         | Outcome::TourStarted { window, .. }
         | Outcome::Findings { window, .. }
         | Outcome::Highlights { window, .. }
@@ -1009,6 +1010,24 @@ fn execute_read(request: Request, read: Read, cx: &mut App) -> Result<Outcome, S
             Ok(Outcome::Findings {
                 window: ws.id,
                 findings: ws.finding_states(cx),
+            })
+        }
+        Command::Committed {
+            repo,
+            base,
+            commit,
+            subject,
+        } => {
+            let target = window(request.target, false, cx)?;
+            target.workspace.update(cx, |ws, cx| {
+                let did = crate::activity::Did::Committed {
+                    base,
+                    commit,
+                    subject,
+                };
+                let owner = detente_core::command::Owner::Agent;
+                ws.record_commit(repo, did, owner, cx);
+                Ok(Outcome::Recorded { window: ws.id })
             })
         }
         Command::ListFindings => {

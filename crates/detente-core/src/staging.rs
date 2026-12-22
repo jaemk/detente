@@ -166,7 +166,147 @@ impl ChangedPath {
     }
 }
 
+/// What is checked out and changed in a work tree, as the agent tool `get_status` reads it
+/// (AGENT-8).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WorkStatus {
+    pub repo: PathBuf,
+    /// The branch checked out, or the commit when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detached_at: Option<String>,
+    /// The branch's upstream, and how many commits each has that the other does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    /// The operation in progress: `merge`, `rebase`, ...
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    pub files: Vec<FileStatus>,
+}
+
+/// One changed file of a [`WorkStatus`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FileStatus {
+    /// Its path from the repository's root.
+    pub path: PathBuf,
+    /// `added`, `modified`, `deleted`, `untracked`, or `unmerged`.
+    pub change: &'static str,
+    pub staged: Staged,
+}
+
 impl Repo {
+    /// What is checked out and which files are changed. A renamed file is two, one deleted and
+    /// one added.
+    pub fn work_status(&self) -> Result<WorkStatus, Error> {
+        let (marks, head) = self.status_and_head()?;
+        let files = (self.staged()?.into_iter())
+            .map(|(path, staged)| {
+                let change = match marks.get(&path) {
+                    _ if staged == Staged::Conflict => "unmerged",
+                    Some('?') => "untracked",
+                    Some('A' | 'R') => "added",
+                    Some('M') => "modified",
+                    // Not marked itself, as the old path of a rename.
+                    Some('D') | None => "deleted",
+                    Some(_) => "modified",
+                };
+                FileStatus {
+                    path,
+                    change,
+                    staged,
+                }
+            })
+            .collect();
+        Ok(WorkStatus {
+            repo: self.root().to_path_buf(),
+            branch: head.branch,
+            detached_at: head.commit,
+            upstream: head.upstream,
+            ahead: head.ahead,
+            behind: head.behind,
+            operation: self.operation().map(|op| op.to_string()),
+            files,
+        })
+    }
+
+    /// Stages the changed files at `paths` or in the directories there, or with `stage` false
+    /// takes them out of the index. A path with nothing changed is refused, before any is
+    /// staged.
+    pub fn stage_paths(&self, paths: &[PathBuf], stage: bool) -> Result<(), String> {
+        let changed = self.staged().map_err(|e| e.to_string())?;
+        let mut files = BTreeSet::new();
+        for path in paths {
+            let before = files.len();
+            // The root is the empty path, which every one starts with.
+            let under = changed.iter().filter(|(file, _)| file.starts_with(path));
+            for (file, staged) in under {
+                if *staged == Staged::Conflict {
+                    let file = file.display();
+                    return Err(format!("{file} has a conflict to resolve first"));
+                }
+                files.insert(file.clone());
+            }
+            if files.len() == before && !changed.keys().any(|file| file.starts_with(path)) {
+                return Err(match path.as_os_str().is_empty() {
+                    true => "nothing is changed".into(),
+                    false => format!("nothing is changed in {}", path.display()),
+                });
+            }
+        }
+        let files: Vec<ChangedPath> = (files.into_iter())
+            .map(|path| ChangedPath { path, old: None })
+            .collect();
+        match stage {
+            true => self.stage(&files),
+            false => self.unstage(&files),
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    /// The changes of the file at `path` that touch lines `first` to `last` of it as the work
+    /// tree has it, each whole. Lines removed touch those they were between.
+    pub fn changes_at(
+        &self,
+        path: &Path,
+        first: usize,
+        last: usize,
+    ) -> Result<ChangedLines, String> {
+        let file = ChangedPath {
+            path: path.to_path_buf(),
+            old: None,
+        };
+        let versions = self.versions(&file)?;
+        let rows = Diff::lines(&versions.head, &versions.work).rows;
+        let (mut found, mut line) = (ChangedLines::default(), 0);
+        for run in
+            rows.chunk_by(|a, b| matches!(a, Row::Same { .. }) == matches!(b, Row::Same { .. }))
+        {
+            let before = line;
+            let of = ChangedLines::of(run);
+            line = match run.last() {
+                Some(Row::Same { new, .. }) => *new,
+                _ => before + of.added.len(),
+            };
+            let (from, to) = match of.added.is_empty() {
+                true => (before, before + 1),
+                false => (before + 1, line),
+            };
+            if !of.is_empty() && from <= last && to >= first {
+                found = found.with(&of);
+            }
+        }
+        match found.is_empty() {
+            true => Err(format!(
+                "nothing is changed at lines {first}-{last} of {}",
+                path.display()
+            )),
+            false => Ok(found),
+        }
+    }
+
     /// How much of each changed file is staged. A renamed file git finds only by comparing is
     /// here as two, its old path and its new one ([`staged_of`]).
     pub fn staged(&self) -> Result<BTreeMap<PathBuf, Staged>, Error> {
@@ -543,6 +683,69 @@ mod tests {
             removed: removed.iter().copied().collect(),
             added: added.iter().copied().collect(),
         }
+    }
+
+    #[test]
+    fn status_says_what_is_changed_and_staged() {
+        let (dir, repo) = repo(&[("a", "1\n"), ("gone", "1\n"), ("old", "a\nb\nc\n")]);
+        let d = dir.path();
+        std::fs::create_dir(d.join("dir")).unwrap();
+        for name in ["dir/x", "dir/y", "dirt"] {
+            std::fs::write(d.join(name), "n\n").unwrap();
+        }
+        std::fs::write(d.join("a"), "2\n").unwrap();
+        std::fs::remove_file(d.join("gone")).unwrap();
+        git(d, &["mv", "old", "moved"]);
+        let path = |p: &str| [PathBuf::from(p)];
+        repo.stage_paths(&path("dir"), true).unwrap();
+        let status = repo.work_status().unwrap();
+        assert_eq!(status.branch.as_deref(), Some("main"));
+        let files: Vec<_> = (status.files.iter())
+            .map(|f| (f.path.to_str().unwrap(), f.change, f.staged))
+            .collect();
+        let expected = [
+            ("a", "modified", Staged::No),
+            ("dir/x", "added", Staged::All),
+            ("dir/y", "added", Staged::All),
+            ("dirt", "untracked", Staged::No),
+            ("gone", "deleted", Staged::No),
+            ("moved", "added", Staged::All),
+            ("old", "deleted", Staged::All),
+        ];
+        assert_eq!(files, expected);
+
+        let refused = repo.stage_paths(&["a".into(), "no".into()], true);
+        assert_eq!(refused, Err("nothing is changed in no".into()));
+        assert_eq!(repo.staged().unwrap()[Path::new("a")], Staged::No);
+        repo.stage_paths(&path(""), true).unwrap();
+        assert!(repo.staged().unwrap().values().all(|s| *s == Staged::All));
+        repo.stage_paths(&path("dir/x"), false).unwrap();
+        assert_eq!(repo.staged().unwrap()[Path::new("dir/x")], Staged::No);
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "two"]);
+        assert_eq!(
+            repo.stage_paths(&path(""), true),
+            Err("nothing is changed".into())
+        );
+    }
+
+    #[test]
+    fn changes_are_found_by_the_lines_they_touch() {
+        let head: String = (1..=12).map(|n| format!("{n}\n")).collect();
+        let (dir, repo) = repo(&[("a", &head)]);
+        // Line 2 is changed into two, 6 and 7 are removed, and one is added at the end.
+        let work = (head.replace("2\n3\n", "two\n2b\n3\n"))
+            .replace("6\n7\n", "")
+            .replace("12\n", "12\n13\n");
+        let work = work.replacen("1two", "12", 1);
+        std::fs::write(dir.path().join("a"), &work).unwrap();
+        let at = |first, last| repo.changes_at(Path::new("a"), first, last);
+        assert_eq!(at(3, 3), Ok(lines(&[2], &[2, 3])));
+        assert_eq!(at(1, 1), Err("nothing is changed at lines 1-1 of a".into()));
+        for line in [6, 7] {
+            assert_eq!(at(line, line), Ok(lines(&[6, 7], &[])), "{line}");
+        }
+        assert_eq!(at(1, 20), Ok(lines(&[2, 6, 7], &[2, 3, 12])));
     }
 
     #[test]

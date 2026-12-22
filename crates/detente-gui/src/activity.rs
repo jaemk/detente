@@ -42,6 +42,13 @@ pub enum Did {
     },
     /// Recorded the work tree as reviewed, as `commit` (WORKSP-9).
     Marked { commit: String },
+    /// Committed `commit`, which changed `base` and whose message starts with `subject`
+    /// (AGENT-8, GITOPS-2).
+    Committed {
+        base: String,
+        commit: String,
+        subject: String,
+    },
     /// Highlighted `lines`, annotated with `note` when there is one.
     Highlighted {
         highlight: u64,
@@ -166,6 +173,11 @@ impl Activity {
                 format!("submit review #{number}: {event}")
             }
             Did::Marked { commit } => format!("mark reviewed {}", crate::short_rev(commit)),
+            Did::Committed {
+                commit, subject, ..
+            } => {
+                format!("commit {} {subject}", crate::short_rev(commit))
+            }
             Did::Highlighted {
                 lines, note: None, ..
             } => format!("highlight {}{}", path.unwrap_or_default(), at(Some(*lines))),
@@ -256,6 +268,40 @@ impl Workspace {
     ) {
         let reopen = (self.tabs().find(|tab| tab.id == view))
             .and_then(|tab| crate::reopen::of(&tab.view, cx));
+        self.add_entry(view, path, did, owner, reopen, cx);
+    }
+
+    /// Lists commit `did` in the activity list, which shows what it changed in the
+    /// repository at `root`: in a view of its own, opened when the entry is first chosen.
+    pub(crate) fn record_commit(
+        &mut self,
+        root: PathBuf,
+        did: Did,
+        owner: Owner,
+        cx: &mut Context<Self>,
+    ) {
+        let Did::Committed { base, commit, .. } = &did else {
+            return;
+        };
+        let reopen = Reopen::Diff {
+            root,
+            scope: None,
+            base: base.clone(),
+            rev: Some(commit.clone()),
+        };
+        let view = self.take_view_id();
+        self.add_entry(view, None, did, owner, Some(reopen), cx);
+    }
+
+    fn add_entry(
+        &mut self,
+        view: u64,
+        path: Option<PathBuf>,
+        did: Did,
+        owner: Owner,
+        reopen: Option<Reopen>,
+        cx: &mut Context<Self>,
+    ) {
         self.activity.push(Activity {
             view,
             path,

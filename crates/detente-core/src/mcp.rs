@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -455,6 +455,9 @@ impl<'a> Server<'a> {
                 let repo = repo.root().to_path_buf();
                 to_value(self.send(Target::Focused, Command::MarkReviewed { repo })?)
             }),
+            "get_status" => self.work_status(args),
+            "stage" => self.stage(args),
+            "commit" => self.commit(args),
             "add_review_comments" => self.add_review_comments(args),
             "get_review" => int(args, "pull").and_then(|pull| {
                 let target = self.own_window()?;
@@ -1129,6 +1132,72 @@ impl<'a> Server<'a> {
         to_value(self.send(target, submit)?)
     }
 
+    fn repo(&self, args: &Value) -> Result<crate::git::Repo, String> {
+        crate::git::Repo::discover(&self.repo_dir(args)?).map_err(|e| e.to_string())
+    }
+
+    /// What is checked out, changed, and staged.
+    fn work_status(&self, args: &Value) -> Result<Value, String> {
+        let status = self.repo(args)?.work_status();
+        serde_json::to_value(status.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }
+
+    /// Stages files, or the changes at lines of one, or takes them out of the index. The status
+    /// then, as [`Self::work_status`] says it.
+    fn stage(&self, args: &Value) -> Result<Value, String> {
+        let dir = self.repo_dir(args)?;
+        let repo = self.repo(args)?;
+        let paths = args.get("paths").and_then(Value::as_array);
+        let paths = (paths.into_iter().flatten())
+            .map(|path| {
+                let path = path.as_str().ok_or("paths must be strings")?;
+                in_repo(&repo, &dir, path)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if paths.is_empty() {
+            return Err("stage needs paths (\".\" for all of the directory)".into());
+        }
+        let stage = !flag(args, "unstage")?;
+        match lines(args)? {
+            None => repo.stage_paths(&paths, stage)?,
+            Some(at) => {
+                let [path] = &paths[..] else {
+                    return Err("lines are of one file: give one path".into());
+                };
+                let changes = repo.changes_at(path, at.start, at.end)?;
+                let file = crate::staging::ChangedPath {
+                    path: path.clone(),
+                    old: None,
+                };
+                repo.stage_lines(&file, &changes, stage)?;
+            }
+        }
+        self.work_status(args)
+    }
+
+    /// Commits what is staged, and lists the commit in the session's window when it has one.
+    fn commit(&mut self, args: &Value) -> Result<Value, String> {
+        let repo = self.repo(args)?;
+        let message = string(args, "message")?.ok_or("commit needs a message")?;
+        let commit = repo
+            .commit_staged(&message, flag(args, "amend")?, false)
+            .map_err(|e| format!("could not commit: {e}"))?;
+        let subject = message.trim().lines().next().unwrap_or_default().to_owned();
+        let made = Command::Committed {
+            repo: repo.root().to_path_buf(),
+            base: repo.parent_or_empty(&commit),
+            commit: commit.clone(),
+            subject: subject.clone(),
+        };
+        // It is made whether or not a window lists it.
+        let window = (self.own_window().and_then(|window| self.send(window, made))).ok();
+        let mut said = json!({ "commit": commit, "subject": subject });
+        if let Some(Outcome::Recorded { window }) = window {
+            said["window"] = json!(window);
+        }
+        Ok(said)
+    }
+
     /// The directory `repo` names, relative to the server's working directory, else that.
     fn repo_dir(&self, args: &Value) -> Result<PathBuf, String> {
         Ok(match string(args, "repo")? {
@@ -1485,6 +1554,26 @@ fn style(args: &Value) -> Result<Option<Style>, String> {
             .map(Some)
             .map_err(|e| format!("style: {e}")),
     }
+}
+
+/// `path`, which is absolute or relative to `dir`, from the root of `repo`. It need not exist.
+fn in_repo(repo: &crate::git::Repo, dir: &Path, path: &str) -> Result<PathBuf, String> {
+    // By name, as a file to stage may be deleted; the directory it is in is looked up.
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut whole = real(dir);
+    for part in Path::new(path).components() {
+        match part {
+            std::path::Component::ParentDir => drop(whole.pop()),
+            std::path::Component::CurDir => {}
+            part => whole.push(part),
+        }
+    }
+    let within = whole
+        .strip_prefix(real(repo.root()))
+        .or(whole.strip_prefix(repo.root()));
+    within
+        .map(Path::to_path_buf)
+        .map_err(|_| format!("{path} is not in {}", repo.root().display()))
 }
 
 fn string(args: &Value, key: &str) -> Result<Option<String>, String> {
@@ -2239,6 +2328,54 @@ pub fn tools() -> Value {
         },
     }));
     all.push(json!({
+        "name": "get_status",
+        "title": "Read what is changed and staged",
+        "description": "Read the state of a repository's work tree: the branch checked out, its upstream and how many commits it is ahead and behind, the operation in progress (a merge, a rebase), and each changed file with its change (added, modified, deleted, untracked, unmerged) and how much of it is staged (no, part, all, conflict). A renamed file is listed as one deleted and one added.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+            },
+        },
+    }));
+    let mut stage = json!({
+        "paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" },
+            "description": "Changed files, and directories for every changed file in them (\".\" for all). Untracked and deleted files count as changed.",
+        },
+        "unstage": { "type": "boolean", "description": "Take them out of the index instead. The work tree stays as it is." },
+        "repo": { "type": "string", "description": "A directory in the repository, which paths are relative to; the server's working directory when omitted." },
+    });
+    let at = json!({
+        "start_line": { "type": "integer", "minimum": 1, "description": "With one path: stage only the changes touching these lines of the file as the work tree has it, each change whole. Lines removed count as touching the lines around them." },
+        "end_line": { "type": "integer", "minimum": 1 },
+    });
+    for (key, value) in at.as_object().into_iter().flatten() {
+        stage[key] = value.clone();
+    }
+    all.push(json!({
+        "name": "stage",
+        "title": "Stage changes",
+        "description": "Stage changed files, or the changes at lines of one file (what `git add -p` does by hand), or take them out of the index with unstage. The user sees what is staged in the work tree's diff. Returns the status as get_status does. Fails, staging nothing, when a path has no changes or a conflict.",
+        "inputSchema": { "type": "object", "properties": stage, "required": ["paths"] },
+    }));
+    all.push(json!({
+        "name": "commit",
+        "title": "Commit what is staged",
+        "description": "Commit what is staged, with the user's own git configuration (author, signing, hooks), and list it in the activity of this session's window, where the user can open what it changed. Commit when the user asked for commits, as with git itself. Returns the commit and its subject. Fails with what git or a hook said, and when nothing is staged.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "message": { "type": "string", "description": "The commit message: a subject line, then optionally a blank line and a body." },
+                "amend": { "type": "boolean", "description": "Replace the last commit, with this message." },
+                "repo": { "type": "string", "description": "A directory in the repository; the server's working directory when omitted." },
+            },
+            "required": ["message"],
+        },
+    }));
+    all.push(json!({
         "name": "get_review",
         "title": "Read the pending review",
         "description": "Read the pending GitHub review of a pull request the window shows: whether a comment or review is still being sent, the review's comments on lines of the new version (path, lines, body), and the error when GitHub refused the last change. Call it after add_review_comments or review_findings, once sending is false, to see which comments GitHub took. An empty list with no error means there is no pending review, or the user submitted or discarded it.",
@@ -2545,6 +2682,9 @@ mod tests {
                         pending: 0,
                     })
                 }
+                (Target::Window(window), Command::Committed { .. }) => {
+                    Ok(Outcome::Recorded { window })
+                }
                 (_, Command::MarkReviewed { .. }) => Ok(Outcome::Snapshot {
                     commit: "abc".into(),
                     previous: None,
@@ -2755,6 +2895,7 @@ mod tests {
                     | Command::EndSession { .. }
                     | Command::CountMessages
                     | Command::RemoveFindings { .. }
+                    | Command::Committed { .. }
                     | Command::Await { .. },
                 ) => Err("unexpected".into()),
             })
@@ -2848,6 +2989,9 @@ mod tests {
                 "review_findings",
                 "add_review_comments",
                 "mark_reviewed",
+                "get_status",
+                "stage",
+                "commit",
                 "get_review",
                 "submit_review",
                 "get_threads",
@@ -3974,6 +4118,90 @@ mod tests {
         assert_eq!(
             sent.borrow()[0],
             (Target::Focused, Command::MarkReviewed { repo: root })
+        );
+    }
+
+    #[test]
+    fn stage_and_commit_change_the_repository_and_tell_the_window() {
+        let dir = repo();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let out = Std::new("git").args(args).current_dir(d).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        for (name, value) in [
+            ("user.name", "Me"),
+            ("user.email", "me@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(&["config", name, value]);
+        }
+        let sent = RefCell::new(Vec::new());
+        let mut server = Server::new(d.to_path_buf(), app(&sent));
+        let lines: String = (1..=9).map(|n| format!("{n}\n")).collect();
+        std::fs::write(d.join("a.rs"), &lines).unwrap();
+        let staged = call(&mut server, 1, "stage", json!({"paths": ["."]}));
+        let files = &staged["structuredContent"]["files"];
+        assert_eq!(
+            files[0],
+            json!({"path": "a.rs", "change": "added", "staged": "all"})
+        );
+        // With no window, it is only made.
+        let made = call(
+            &mut server,
+            2,
+            "commit",
+            json!({"message": "one\n\nbody\n"}),
+        );
+        let made = &made["structuredContent"];
+        assert_eq!(made["subject"], "one");
+        assert_eq!(made["commit"], git(&["rev-parse", "HEAD"]));
+        assert!(made.get("window").is_none() && sent.borrow().is_empty());
+
+        call(&mut server, 3, "open", json!({"path": "a.rs"}));
+        let edited = lines.replace("2\n", "two\n").replace("8\n", "eight\n");
+        std::fs::write(d.join("a.rs"), edited).unwrap();
+        let at = json!({"paths": ["a.rs"], "start_line": 8, "end_line": 8});
+        let part = call(&mut server, 4, "stage", at);
+        assert_eq!(part["structuredContent"]["files"][0]["staged"], "part");
+        let made = call(&mut server, 5, "commit", json!({"message": "two"}));
+        assert_eq!(made["structuredContent"]["window"], 5);
+        assert!(git(&["show", "HEAD:a.rs"]).ends_with("7\neight\n9"));
+        let commit = git(&["rev-parse", "HEAD"]);
+        let root = crate::git::Repo::discover(d).unwrap().root().to_path_buf();
+        assert_eq!(
+            sent.borrow().last().unwrap(),
+            &(
+                Target::Window(5),
+                Command::Committed {
+                    repo: root,
+                    base: format!("{commit}^"),
+                    commit,
+                    subject: "two".into(),
+                }
+            )
+        );
+
+        let status = call(&mut server, 6, "get_status", json!({}));
+        let files = &status["structuredContent"]["files"];
+        assert_eq!(
+            files,
+            &json!([{"path": "a.rs", "change": "modified", "staged": "no"}])
+        );
+        for (args, why) in [
+            (json!({}), "stage needs paths"),
+            (json!({"paths": ["no"]}), "nothing is changed in no"),
+            (json!({"paths": ["../x"]}), "../x is not in"),
+        ] {
+            let refused = call(&mut server, 7, "stage", args);
+            let said = refused["content"][0]["text"].as_str().unwrap();
+            assert!(said.starts_with(why), "{said}");
+        }
+        let refused = call(&mut server, 8, "commit", json!({"message": "three"}));
+        assert_eq!(
+            refused["content"][0]["text"],
+            "could not commit: nothing is staged"
         );
     }
 

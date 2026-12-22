@@ -1660,6 +1660,12 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let crate::activity::Did::Committed { .. } = &done.did {
+            let root = diff.read(cx).repo().root().to_path_buf();
+            let owner = detente_core::command::Owner::User;
+            self.record_commit(root, done.did.clone(), owner, cx);
+            return;
+        }
         let view = self
             .tabs()
             .find(|tab| tab.view.diff() == Some(diff))

@@ -17,6 +17,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   switch to one or make one. The Git menu makes, renames, and deletes them too.
 - Stashes: Git > Stash Changes... and Git > Stashes..., and an offer to stash changes that stand in
   the way of a switch.
+- The agent tools `get_status`, `stage` (files, or the changes at given lines), and `commit`. A
+  commit, the agent's or yours, is listed in the activity, where a click shows what it changed.
 - `get_layout` says what the side panel shows (`side`: the section in front, whether it is
   hidden, and the pull request list's row at the keys).
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
