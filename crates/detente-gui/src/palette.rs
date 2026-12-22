@@ -43,6 +43,8 @@ pub struct Palette {
     empty: &'static str,
     /// Makes an entry of what is typed, listed after those that match.
     typed: Option<Typed>,
+    /// Whether `typed` makes something of no text too.
+    typed_empty: bool,
     /// Whether the last of `entries` is one it made.
     made: bool,
     scroll: ScrollHandle,
@@ -223,6 +225,7 @@ impl Workspace {
             commands: false,
             empty,
             typed: None,
+            typed_empty: false,
             made: false,
             scroll: ScrollHandle::new(),
             _typed: typed,
@@ -242,8 +245,11 @@ impl Workspace {
         let titles: Vec<String> = palette.entries.iter().map(|e| e.title.clone()).collect();
         palette.shown = palette::rank(&query, &titles);
         let text = query.trim();
-        let made =
-            (palette.typed.as_ref().filter(|_| !text.is_empty())).and_then(|make| make(text));
+        let made = (palette
+            .typed
+            .as_ref()
+            .filter(|_| palette.typed_empty || !text.is_empty()))
+        .and_then(|make| make(text));
         if let Some(entry) = made {
             palette.shown.push(palette.entries.len());
             palette.entries.push(entry);
@@ -269,6 +275,13 @@ impl Workspace {
             let input = palette.input.clone();
             input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
             self.palette_filter(cx);
+        }
+    }
+
+    /// Has what [`Workspace::palette_types`] was given make something of no text too.
+    pub(crate) fn palette_types_empty(&mut self) {
+        if let Some(palette) = self.palette.as_mut() {
+            palette.typed_empty = true;
         }
     }
 

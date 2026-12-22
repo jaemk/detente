@@ -254,6 +254,8 @@ pub struct Highlight {
     pub owner: Owner,
     /// A Markdown note shown with the lines, making the highlight an annotation.
     pub note: Option<String>,
+    /// The bookmark it shows, when it is kept between runs (`crate::bookmarks`).
+    pub bookmark: Option<u64>,
 }
 
 /// Shows the view a code window was opened from, given the code window.
@@ -588,6 +590,8 @@ pub struct CodeView {
     symbols: symbols::Symbols,
     /// The shown file's language server and where it is, when the status bar names one.
     server: Option<(String, detente_core::lsp::State)>,
+    /// The bookmarks shown, and whether their lines are to be found again.
+    pub(crate) bookmarks: crate::bookmarks::Shown,
 }
 
 impl CodeView {
@@ -720,6 +724,7 @@ impl CodeView {
                 this.lsp_synced = false;
                 this.diagnostics_stale = true;
                 this.follow_edits(cx);
+                this.bookmarks.edited();
                 this.text_edited(cx);
                 this.symbols_edited(cx);
             }
@@ -826,6 +831,7 @@ impl CodeView {
             changes: Default::default(),
             symbols: Default::default(),
             server: None,
+            bookmarks: Default::default(),
         };
         if let Some(text) = scratch {
             let language = crate::language_for(&location.path, &text).unwrap_or("text");
@@ -847,6 +853,7 @@ impl CodeView {
                     let alive = this.update_in(cx, |this, window, cx| {
                         if this.in_front.get() {
                             this.check_disk(window, cx);
+                            this.settle_bookmarks(cx);
                             this.refresh_blame(cx);
                             this.check_head(cx);
                         }
@@ -2108,6 +2115,7 @@ impl CodeView {
             style,
             owner,
             note,
+            bookmark: None,
         });
         self.decorate(cx);
     }
@@ -2498,7 +2506,7 @@ impl CodeView {
     }
 
     /// Draws the shown file's highlights.
-    fn decorate(&self, cx: &mut Context<Self>) {
+    pub(crate) fn decorate(&self, cx: &mut Context<Self>) {
         let text = self.editor.read(cx).text().to_string();
         let shown = self.shown.borrow().clone();
         let theme = cx.theme();
@@ -2809,6 +2817,7 @@ impl CodeView {
             self.end_lines_with_crlf(&typed, window, cx);
         }
         self.saved = text;
+        self.settle_bookmarks(cx);
         Ok(path)
     }
 
@@ -2938,6 +2947,7 @@ impl CodeView {
         // `set_value` is not an edit the editor reports.
         self.vim_text_replaced();
         self.lsp_synced = false;
+        self.bookmarks.replaced();
         self.decorate(cx);
         self.compare_head(std::time::Duration::ZERO, cx);
         self.read_symbols(std::time::Duration::ZERO, cx);
@@ -3036,6 +3046,7 @@ impl CodeView {
                     self.vim_text_replaced();
                     self.lsp_synced = false;
                     self.diagnostics_shown = None;
+                    self.bookmarks.replaced();
                     self.decorate(cx);
                     if self.rev.is_none() && to.path.is_relative() {
                         crate::lsp::start(self.repo.root(), &to.path, cx);

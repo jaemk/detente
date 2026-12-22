@@ -11,6 +11,7 @@
 )]
 #![doc = include_str!("../README.md")]
 
+pub mod bookmarks;
 pub mod branches;
 pub mod clones;
 pub mod command;

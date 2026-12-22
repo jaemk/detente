@@ -224,6 +224,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-s / ctrl-alt-s` | `SwitchBranch` | List the shown repository's branches to switch to one, or make one of the name typed (GITOPS-4). |
 | `alt-cmd-g / ctrl-alt-g` | `ShowGraph` | Show the shown repository's commit graph (GITOPS-8). |
 | `alt-h` | `ToggleHighlight` | Highlight the selected lines as the user's, or remove that highlight (WORKSP-4). |
+| `alt-shift-h` | `NoteLines` | Highlight the selected lines as the user's with a note, or change its note (WORKSP-4). |
 | `alt-g` | `GoToAgent` | Go where the agent moved while its moves were held (WORKSP-7). |
 | `secondary-[` | `GoBack` | Go back to the previous location (NAVIGA-3). |
 | `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |

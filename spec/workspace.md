@@ -176,7 +176,14 @@ each with its id, view, file, lines, style, owner, and note. A highlight's owner
 or `user` for one the user made: `ToggleHighlight` (alt-h, in the `Workspace` context)
 highlights the selected lines of the focused pane's shown view (WORKSP-5; in a diff, lines of the new version) in the `info` style,
 or removes the user's highlight of just those lines. `clear` with an `owner` removes only that
-owner's (`crates/detente-gui/tests/workspace.rs`). `highlight` with `columns` (as WORKSP-5's:
+owner's (`crates/detente-gui/tests/workspace.rs`). The user's highlights of the work tree, or of
+a commit named by its whole id, are kept between runs, a file for each repository beside its
+tabs (`detente_core::bookmarks`), and shown in every code and diff view of their file there.
+`NoteLines` (alt-shift-h) asks for a note on the selected lines, highlighting them; an empty one
+takes the note away. Edits take a kept highlight's lines along, kept once the file is saved;
+after a change by another program they are found again by their first line, the nearest that is
+the same, else stay. `clear` removes kept highlights only by id or with owner `user`
+(`crates/detente-gui/tests/bookmarks.rs`). `highlight` with `columns` (as WORKSP-5's:
 characters counted from 1, `start` in the first line and `end`, the column after the last, in
 the last line, each clamped to its line's end) fills only those characters, in a code view or
 of the new version's lines in a diff view, and `list_highlights` reports them
@@ -273,7 +280,10 @@ list is virtualized, keeps the latest 1,000 entries (`ACTIVITY_LIMIT`), and is d
 "you": a highlight made with alt-h, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
 thread, marking a file viewed or unviewed, and submitting or discarding the pending review
-(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`).
+(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). Over the entries,
+the shown repository's kept highlights (WORKSP-4) are listed by file and line with their notes:
+a click goes to one, opening its file when no view shows it, and buttons write its note and
+remove it (`crates/detente-gui/tests/bookmarks.rs`).
 
 The side panel (this and the panels of questions, proposals, tours, findings, messages, the
 active pull request's conversation or threads (REVIEW-5), and the pull request list) is as wide

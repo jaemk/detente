@@ -350,6 +350,7 @@ impl Workspace {
                         style,
                         owner: Owner::Agent,
                         note,
+                        bookmark: None,
                     };
                     self.mark_diff(view, mark, cx)
                 }

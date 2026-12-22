@@ -493,8 +493,9 @@ impl Workspace {
     /// The activity panel, when the list has entries: collapsed to its header, or each entry
     /// with its age, dimmed when it can no longer be shown.
     pub(crate) fn activity_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let bookmarks = self.bookmarks_section(cx);
         if self.activity.is_empty() {
-            return None;
+            return bookmarks;
         }
         let collapsed = self.activity_collapsed;
         let theme = cx.theme();
@@ -625,15 +626,20 @@ impl Workspace {
                 button("activity-clear", IconName::Eraser, "Clear the list")
                     .on_click(cx.listener(|this, _, _, cx| this.clear_activity(cx))),
             );
+        let activity = v_flex()
+            .id("activity")
+            .when(!collapsed, |d| d.flex_1())
+            .min_h_0()
+            .gap_1()
+            .p_3()
+            .child(header)
+            .children(rows);
         Some(
             v_flex()
-                .id("activity")
                 .when(!collapsed, |d| d.flex_1())
                 .min_h_0()
-                .gap_1()
-                .p_3()
-                .child(header)
-                .children(rows)
+                .children(bookmarks)
+                .child(activity)
                 .into_any_element(),
         )
     }

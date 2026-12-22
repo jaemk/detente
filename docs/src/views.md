@@ -123,7 +123,7 @@ When it stops for conflicts, they open as for a merge. When it cannot be done, t
 
 ## Highlights and annotations
 
-A highlight marks lines or a range of characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note, drawn below its lines in code and diff views. An agent makes them with the `highlight` and `annotate` tools; you make yours with `alt-h`. A side panel lists the agent's activity and yours (highlights, and pull request comments, replies, resolved threads, viewed files, and reviews), and `alt-]` and `alt-[` step through it. An entry whose view you closed opens it again; an entry for a highlight that is gone is dimmed.
+A highlight marks lines or a range of characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note, drawn below its lines in code and diff views. An agent makes them with the `highlight` and `annotate` tools; you make yours with `alt-h`, or `alt-shift-h` to write a note with it. Yours last between runs, on the work tree's files and on those of a commit: they follow your edits, and after another program changes a file they are found again by their first line. The side panel lists them over the activity, to go to, write a note on, or remove. An agent's `clear` takes them away only when it names one or asks for yours. The panel also lists the agent's activity and yours (highlights, and pull request comments, replies, resolved threads, viewed files, and reviews), and `alt-]` and `alt-[` step through it. An entry whose view you closed opens it again; an entry for a highlight that is gone is dimmed.
 
 ## Review snapshots
 
