@@ -558,7 +558,7 @@ impl DiffView {
                     }
                 }
                 if added > 0 {
-                    this.notice = Some(format!("added {added} to the review"));
+                    this.say_done(format!("added {added} to the review"), cx);
                     this.lay_out();
                 }
                 cx.notify();
@@ -568,7 +568,7 @@ impl DiffView {
         }))
     }
 
-    /// Opens the box submitting the review, or closes it.
+    /// Opens the box submitting the review, in place of the actions panel, or closes it.
     pub fn open_finish(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.pr.discarding = false;
         if open && !self.pr.finishing {
@@ -580,6 +580,9 @@ impl DiffView {
             window.focus(&self.focus, cx);
         }
         self.pr.finishing = open;
+        if open && self.pr.actions_open {
+            self.show_actions(false, cx);
+        }
         cx.notify();
     }
 
@@ -698,7 +701,7 @@ impl DiffView {
                             this.set_summary_text("", window, cx);
                         }
                         this.pr.finishing = false;
-                        this.notice = Some(format!("submitted the {}", event_name(event)));
+                        this.say_done(format!("submitted the {}", event_name(event)), cx);
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not submit the review: {error}"))
@@ -753,7 +756,7 @@ impl DiffView {
                         this.drop_replies_to_gone_threads();
                         this.pr.discarding = false;
                         this.pr.finishing = false;
-                        this.notice = Some("discarded the pending review".into());
+                        this.say_done("discarded the pending review", cx);
                         this.lay_out();
                     }
                     Err(error) => {
@@ -773,6 +776,20 @@ impl DiffView {
             self.pr.sync_error = Some(error);
             cx.notify();
         }
+    }
+
+    /// Says `what` was done in the header, for a while.
+    pub(super) fn say_done(&mut self, what: impl Into<String>, cx: &mut Context<Self>) {
+        let what = what.into();
+        self.notice = Some(what.clone());
+        self.notice_leaves = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::NOTICE_LASTS).await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice.take_if(|notice| *notice == what);
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     /// [`Self::report`]s `result`, of what button `id` was pressed for: when it is being sent,

@@ -63,6 +63,9 @@ use gpui::{
     Task, TitlebarOptions, Window, WindowOptions, actions, prelude::*, px, size,
 };
 
+/// How long a notice of something done stays, or of why an action did nothing.
+pub(crate) const NOTICE_LASTS: std::time::Duration = std::time::Duration::from_secs(12);
+
 actions!(
     detente,
     [

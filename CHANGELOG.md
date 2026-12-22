@@ -28,6 +28,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The command palette lists the action that is, or acts on, what is typed first: `blame` runs
+  Toggle Blame, where it ran Blame Before.
+- A pull request's Actions and its box submitting the review take each other's place, where
+  both stayed open over the diff.
+- A notice of something done, or of why an action did nothing, leaves after 12 seconds. One of
+  a failure stays until it is dismissed.
+- The buttons of findings, tours, and proposed patches have borders, and a comment's buttons
+  come in one order (send, Suggest, Cancel).
+- A binary file says so in the list of changed files, a language server's cut off status has a
+  tooltip with all of it, and an empty section of the pull request list says why it is empty.
 - The button that sends something to GitHub (a comment, a reply, a review, a merge) shows a
   spinner until it is done, where every button beside it said "Sending...".
 - A check's state is said in the words the lists use (passed, failed, running), where the

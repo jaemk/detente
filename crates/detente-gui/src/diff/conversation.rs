@@ -253,8 +253,7 @@ impl DiffView {
         let mut order = self.threads_order();
         order.retain(|&i| !pull.threads[i].resolved);
         if order.is_empty() {
-            self.notice = Some("no unresolved comments".into());
-            cx.notify();
+            self.say_done("no unresolved comments", cx);
             return;
         }
         let shown = self.path().to_str().unwrap_or_default();

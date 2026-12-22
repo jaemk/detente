@@ -225,7 +225,7 @@ impl DiffView {
                         this.pr.actions_open = false;
                         let _ = this.refresh_pull(window, cx);
                         // After the refresh, which clears the notice.
-                        this.notice = Some(format!("the pull request's base is now {base}"));
+                        this.say_done(format!("the pull request's base is now {base}"), cx);
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not change the base: {error}"));

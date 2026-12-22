@@ -6,7 +6,6 @@ use detente_core::lsp::State;
 use gpui::component::ActiveTheme;
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::tooltip::Tooltip;
-use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext as _, Context, Focusable, InteractiveElement, IntoElement, MouseButton,
     ParentElement, StatefulInteractiveElement, Styled, div, px,
@@ -77,9 +76,10 @@ impl CodeView {
             State::Ready => (color, program.clone()),
             State::Failed(_) => (theme.warning, format!("{program} failed")),
         };
-        let error = match state {
-            State::Failed(error) => Some(error.clone()),
-            _ => None,
+        // What is cut short, or why it failed.
+        let whole = match state {
+            State::Failed(error) => error.clone(),
+            _ => text.clone(),
         };
         let chip = div()
             .id("language-server")
@@ -92,9 +92,7 @@ impl CodeView {
             .cursor_pointer()
             .hover(|d| d.text_color(hover))
             .child(text)
-            .when_some(error, |chip, error| {
-                chip.tooltip(move |window, cx| Tooltip::new(error.clone()).build(window, cx))
-            })
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {

@@ -434,6 +434,8 @@ pub struct DiffView {
     pub pr: PullViewState,
     /// Whether a reply, comment, or review is being sent.
     pub sending: bool,
+    /// Takes the notice of something done away after a while ([`DiffView::say_done`]).
+    notice_leaves: Option<Task<()>>,
     /// Where a selection of rows started; the rows from it to the cursor are selected.
     anchor: Option<usize>,
     /// When text within lines is selected rather than whole rows: the byte of the anchor
@@ -826,6 +828,7 @@ impl DiffView {
             definitions_asked: 0,
             searching: None,
             sending: false,
+            notice_leaves: None,
             anchor: None,
             columns: None,
             caret: None,
@@ -3608,6 +3611,9 @@ impl DiffView {
                         .text_color(theme.red)
                         .child(format!("-{}", file.deletions)),
                 )
+            })
+            .when(file.binary, |d| {
+                d.child(div().text_color(muted).child("binary"))
             });
         let icon = div()
             .id(("change", i))

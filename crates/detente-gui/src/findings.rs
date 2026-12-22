@@ -713,8 +713,8 @@ impl Workspace {
         };
         if self.removing_findings != Some(what) {
             return Button::new(name)
-                .ghost()
-                .xsmall()
+                .outline()
+                .small()
                 .label(label)
                 .debug_selector(move || name.into())
                 .on_click(cx.listener(ask(Some(what))))
@@ -733,7 +733,7 @@ impl Workspace {
             .child(
                 Button::new("confirm-remove-finding")
                     .danger()
-                    .xsmall()
+                    .small()
                     .label(confirm)
                     .debug_selector(|| "confirm-remove-finding".into())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -900,7 +900,8 @@ impl Workspace {
                     d.child(
                         h_flex().child(
                             Button::new("fix-findings")
-                                .ghost()
+                                .outline()
+                                .small()
                                 .label(format!("Ask the agent to fix {chosen}"))
                                 .tooltip("Send the agent the chosen findings and your notes")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -915,7 +916,8 @@ impl Workspace {
                     d.child(
                         h_flex().child(
                             Button::new("review-findings")
-                                .ghost()
+                                .outline()
+                                .small()
                                 .label(format!("Add {reviewable} chosen to the review"))
                                 .tooltip("Comment them on the pull request's pending review")
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -935,18 +937,17 @@ impl Workspace {
         let id = found.id;
         let status = found.status;
         let choose = |name: &'static str, label: &'static str, to: Triage| {
-            let button =
-                Button::new(name)
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(error) = this.triage(id, to, cx) {
-                            this.tell(error, cx);
-                        }
-                    }));
+            let button = Button::new(name).small().label(label).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Err(error) = this.triage(id, to, cx) {
+                        this.tell(error, cx);
+                    }
+                },
+            ));
             if status == to {
                 button.primary()
             } else {
-                button.ghost()
+                button.outline()
             }
         };
         let dismiss = choose("dismiss-finding", "Not an issue", Triage::Dismissed)

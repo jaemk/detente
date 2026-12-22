@@ -22,7 +22,8 @@ It is early development. The docs describe what is built; `spec/` lists what is 
   highlights with notes, and review snapshots that show only what changed since you last looked.
 - **GitHub**: pull requests without a checkout, with files' viewed state synced, threads under
   their lines, pending reviews, suggestions, checks, the conversation, and review since your last
-  one across force-pushes. Lists of the pull requests asking for your review, and issues.
+  one across force-pushes. Lists of the pull requests asking for your review, and issues. A
+  [site for phones](https://jaemk.github.io/detente/phone.html) reviews them away from the desk.
 - **Merge conflicts**: a magic wand settles the obvious ones by lines then by words; you step
   through the rest, keep a side of binary or deleted files, and continue the merge or rebase.
 

@@ -484,6 +484,11 @@ fn step_through_unresolved_comments(all: bool, cx: &mut TestAppContext) {
         })
     });
     assert_eq!(notice.as_deref(), Some("no unresolved comments"));
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    vcx.run_until_parked();
+    let notice = vcx.update(|_, cx| diff.read(cx).notice.clone());
+    assert_eq!(notice, None, "it leaves after a while");
 }
 
 #[gpui::test]
@@ -1190,8 +1195,18 @@ fn pull_requests_are_merged_closed_rerequested_and_checked_out(cx: &mut TestAppC
         Err("the pull request is open".into())
     );
 
+    // The actions and the box submitting the review take each other's place.
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    let panels = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| (diff.read(cx).pr.actions_open, diff.read(cx).pr.finishing))
+    };
+    assert_eq!(panels(vcx), (true, false));
+    vcx.update(|window, cx| diff.update(cx, |d, cx| d.open_finish(true, window, cx)));
+    assert_eq!(panels(vcx), (false, true));
+
     // A merge asks to confirm, and expects the head shown.
     vcx.update(|_, cx| diff.update(cx, |d, cx| d.show_actions(true, cx)));
+    assert_eq!(panels(vcx), (true, false));
     vcx.update(|window, cx| {
         diff.update(cx, |d, cx| {
             d.ask_merge(Some(MergeMethod::Rebase), window, cx)
