@@ -259,6 +259,10 @@ scenario_graph() {
   local r own="$out/graph"
   cp -r "$repo" "$own"
   graph_git() { git -C "$own" -c user.name=acceptance -c user.email=acceptance@example.com -c commit.gpgsign=false "$@"; }
+  # What the app commits as when it rebases.
+  graph_git config user.name acceptance
+  graph_git config user.email acceptance@example.com
+  graph_git config commit.gpgsign false
   graph_git stash -q -u || true
   graph_git switch -qc main-line
   graph_git switch -qc topic
@@ -302,8 +306,11 @@ scenario_graph() {
   gui type "and "
   key ctrl+Return
   key ctrl+Return
-  sleep 2
-  r=$(graph_git log -1 --format=%s | jq -R .)
+  for _ in $(seq 50); do
+    r=$(graph_git log -1 --format=%s topic | jq -R .)
+    jq -e 'test("and ")' >/dev/null <<<"$r" && break
+    sleep 0.2
+  done
   check "the rebase rewords the last commit" "$r" 'test("and ") and test("one more")'
   r=$(graph_git rev-list --count refs/remotes/origin/HEAD..HEAD)
   check "the rebase joins the first two" "$r" '. == 2'
