@@ -345,7 +345,9 @@ File > Open File... (secondary-o) and Open Folder... (secondary-k secondary-o) a
 the system's dialog and open it the same way, in the window they were chosen in (a repository
 with conflicts in a conflict tab). What stops it shows in a bar over the panes until the next
 open or a click on its close button. An empty pane shows the welcome page: buttons for Open
-Folder... and Open File..., the repositories shown lately, and Settings and Documentation, each
+Folder... and Open File..., the repositories shown lately (before any was, two next steps:
+signing in to GitHub, or whose account is, and `claude mcp add detente -- detente mcp` with
+Copy, `first_run.rs`), and Settings and Documentation, each
 action with the key the keymap binds to it in the `Workspace` context (remapped keys included;
 `key_text`).
 

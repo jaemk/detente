@@ -4249,7 +4249,7 @@ fn take_tabs(node: Node, out: &mut HashMap<u64, Tab>) {
 }
 
 /// The welcome page an empty pane shows (WORKSP-14): buttons to open a folder or a file, the
-/// repositories shown lately, then the settings and the documentation, each with its key from
+/// repositories shown lately (the next steps before there are any), then the settings and the documentation, each with its key from
 /// the keymap, so a remapped key shows as remapped.
 fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
     let theme = cx.theme();
@@ -4375,6 +4375,7 @@ fn welcome(window: &Window, cx: &gpui::App) -> gpui::Div {
                 .child("Review code, pull requests, and merge conflicts"),
         )
         .child(buttons)
+        .children(crate::first_run::steps(cx))
         .when(!recent.is_empty(), |d| {
             d.child(
                 v_flex()
@@ -4471,6 +4472,9 @@ impl Render for Workspace {
         self.refresh_title(window, cx);
         self.keep_tabs(cx);
         self.keep_unsent(window, cx);
+        if self.panes().iter().any(|pane| pane.tabs.is_empty()) {
+            crate::first_run::prepare(cx);
+        }
         let theme = cx.theme();
         let (bg, fg, border, sidebar) = (
             theme.background,

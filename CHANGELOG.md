@@ -51,6 +51,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that detente quit unexpectedly, with Open Log for `crash.log`.
 - A click on Description, Checks, Reviewers, Assignees, Labels, or Threads in a pull request's
   conversation folds it to its heading, in every pull request and after a restart.
+- The welcome page offers to sign in to GitHub and has the line that connects Claude Code, with
+  Copy, until a repository was opened.
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
