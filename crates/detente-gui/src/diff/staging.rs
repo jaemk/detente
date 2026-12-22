@@ -47,6 +47,10 @@ impl Discard {
 pub struct StagingState {
     /// How much of each changed file is staged.
     pub files: BTreeMap<PathBuf, Staged>,
+    /// How much of each file the diff lists is, and the files with something staged that it does
+    /// not list ([`DiffView::match_staged`]).
+    listed: Vec<Staged>,
+    unlisted: Vec<PathBuf>,
     /// The shown file's staged lines, when only some are: `None` when the index has another
     /// text of it.
     pub lines: Option<ChangedLines>,
@@ -85,6 +89,8 @@ impl StagingState {
         .detach();
         StagingState {
             files: BTreeMap::new(),
+            listed: Vec::new(),
+            unlisted: Vec::new(),
             lines: None,
             lines_of: None,
             message,
@@ -181,6 +187,7 @@ impl DiffView {
             && files != self.staging.files
         {
             self.staging.files = files;
+            self.match_staged();
             cx.notify();
         }
         if let Some((of, lines)) = read.lines
@@ -194,8 +201,32 @@ impl DiffView {
 
     /// How much of file `index` is staged.
     pub fn staged(&self, index: usize) -> Staged {
-        self.changed_path(index)
-            .map_or(Staged::No, |file| staged_of(&self.staging.files, &file))
+        (self.staging.listed.get(index).copied()).unwrap_or(Staged::No)
+    }
+
+    /// Matches what is staged to the files listed, once either was read again: every frame asks
+    /// for it of each file.
+    fn match_staged(&mut self) {
+        let staged = &self.staging.files;
+        let listed: HashSet<&Path> = (self.files.iter())
+            .flat_map(|file| [Some(file.path.as_path()), file.from.as_deref()])
+            .flatten()
+            .collect();
+        let unlisted = (staged.iter())
+            .filter(|(_, staged)| matches!(staged, Staged::All | Staged::Part))
+            .filter(|(path, _)| !listed.contains(path.as_path()))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let of = (0..self.files.len())
+            .filter_map(|index| Some(staged_of(staged, &self.changed_path(index)?)))
+            .collect();
+        (self.staging.listed, self.staging.unlisted) = (of, unlisted);
+    }
+
+    /// Takes in another list of files.
+    pub(super) fn files_listed(&mut self, cx: &mut Context<Self>) {
+        self.match_staged();
+        self.find_moves(cx);
     }
 
     /// Whether changed row `row` of the shown diff is staged.
@@ -423,22 +454,15 @@ impl DiffView {
 
     /// How many files have something staged.
     fn staged_count(&self) -> usize {
-        (0..self.files.len())
-            .filter(|&i| matches!(self.staged(i), Staged::All | Staged::Part))
+        (self.staging.listed.iter())
+            .filter(|staged| matches!(staged, Staged::All | Staged::Part))
             .count()
     }
 
     /// The files with something staged that the list does not have: outside the part of the
     /// repository it is of, or put back as `HEAD` has them once staged. A commit takes them too.
-    pub fn staged_unlisted(&self) -> Vec<&Path> {
-        let staged = (self.staging.files.iter())
-            .filter(|(_, staged)| matches!(staged, Staged::All | Staged::Part))
-            .map(|(path, _)| path.as_path());
-        let listed: HashSet<&Path> = (self.files.iter())
-            .flat_map(|file| [Some(file.path.as_path()), file.from.as_deref()])
-            .flatten()
-            .collect();
-        staged.filter(|path| !listed.contains(path)).collect()
+    pub fn staged_unlisted(&self) -> &[PathBuf] {
+        &self.staging.unlisted
     }
 
     /// Why nothing can be committed now, when it cannot.
@@ -538,6 +562,7 @@ impl DiffView {
                     this.loading = None;
                     this.files = files;
                     this.selected = 0;
+                    this.files_listed(cx);
                     this.take_prepared(Prepared::or_empty(Ok(None)).0, None, false);
                     this.lay_out_from_top();
                     cx.notify();

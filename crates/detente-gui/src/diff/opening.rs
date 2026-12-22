@@ -125,7 +125,7 @@ impl DiffView {
     /// they left the pull request, at the line they were on.
     pub(super) fn show_read(&mut self, read: Read, window: &mut Window, cx: &mut Context<Self>) {
         self.files = read.files;
-        self.find_moves(cx);
+        self.files_listed(cx);
         if self.go_to_left(window, cx) {
             return;
         }

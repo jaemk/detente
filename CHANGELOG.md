@@ -32,6 +32,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Switching, merging, rebasing, and stashing show in the activity indicator while they run, and
   what failed after a while stays said until it is dismissed.
 - Interactive Rebase keeps the commits being edited when it is asked for again.
+- A work tree diff matches what is staged to its files once it is read, not in every frame.
 
 ## [0.13.0] - 2026-12-22
 

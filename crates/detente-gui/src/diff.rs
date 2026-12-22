@@ -1498,7 +1498,7 @@ impl DiffView {
         self.ahead = None;
         self.files = files;
         self.selected = listed.unwrap_or(self.files.len());
-        self.find_moves(cx);
+        self.files_listed(cx);
         self.select_later(selected, false, window, cx);
     }
 
