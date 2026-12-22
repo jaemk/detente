@@ -212,7 +212,8 @@ error when it fails), shows it in the diff view, and from then on the result car
 The patch accepted last stays in the panel, with Undo and a button dismissing it, until the next
 is accepted. Undo applies it, the same files of it, in reverse (`git apply --reverse`), changing nothing when that does
 not apply, and then queues a message for the agent (AGENT-9) saying it was taken back; the
-proposal's status stays `accepted`.
+proposal's status stays `accepted`. The files of a patch of several are listed under it, each
+with an Undo of its own.
 
 ## AGENT-8 Repository and GitHub actions
 

@@ -155,6 +155,9 @@ actions!(
         RestartLanguageServer,
         /// Search the files and lines of the repository as one types, listing the results in a picker.
         FindEverywhere,
+        /// Replace text in the tracked files of the work tree: type both, then choose the files
+        /// in a diff of the changes (NAVIGA-13).
+        ReplaceEverywhere,
         /// List the shown file's declarations in a picker, filtered as one types (NAVIGA-6).
         Outline,
         /// List the repository's declarations whose name holds what is typed, in a picker: the
@@ -920,6 +923,11 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-shift-p", "ctrl-shift-p"), CommandPalette, w),
         KeyBinding::new(secondary("cmd-shift-f", "ctrl-shift-f"), FindEverywhere, w),
         KeyBinding::new(secondary("cmd-p", "ctrl-p"), FindEverywhere, w),
+        KeyBinding::new(
+            secondary("cmd-shift-h", "ctrl-shift-h"),
+            ReplaceEverywhere,
+            w,
+        ),
         KeyBinding::new(secondary("cmd-t", "ctrl-t"), GoToSymbol, w),
         KeyBinding::new(secondary("cmd-o", "ctrl-o"), OpenFile, w),
         KeyBinding::new(secondary("cmd-k cmd-o", "ctrl-k ctrl-o"), OpenFolder, w),
@@ -1229,6 +1237,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Find in File", input::Search),
                 MenuItem::action("Replace in File", input::Replace),
                 MenuItem::action("Find Everywhere", FindEverywhere),
+                MenuItem::action("Replace Everywhere...", ReplaceEverywhere),
                 MenuItem::separator(),
                 MenuItem::action("Rename Symbol...", Rename),
                 MenuItem::action("Code Actions...", CodeActions),

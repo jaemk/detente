@@ -386,7 +386,7 @@ impl Workspace {
     /// file that is text, found off the UI thread.
     pub(crate) fn find_in_repository(
         &mut self,
-        symbols: bool,
+        search: crate::code::Search,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -427,7 +427,7 @@ impl Workspace {
                     this.code_view(id)
                 });
                 match opened {
-                    Ok(view) => view.update(cx, |view, cx| view.search_start(symbols, window, cx)),
+                    Ok(view) => view.update(cx, |view, cx| view.search_start(search, window, cx)),
                     Err(error) => this.tell(error, cx),
                 }
             });

@@ -1,6 +1,6 @@
 //! Patches an agent proposes (AGENT-7): each shown as a diff of the work tree before and after
 //! it, with a side panel to accept (applying it, or the files of it chosen, with `git apply`) or
-//! reject it, saying why.
+//! reject it, saying why. A replacement everywhere (NAVIGA-13) is shown the same way.
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,8 @@ pub struct Proposing {
     pub repo: Repo,
     pub patch: String,
     pub title: Option<String>,
+    /// How many places it changes when it is the user's own replacement, not an agent's patch.
+    pub replaces: Option<usize>,
     /// The diff view showing it, closed once it is decided.
     pub view: u64,
     /// The files it changes, a renamed one by its new name.
@@ -50,7 +52,9 @@ pub struct Proposing {
 pub struct Patched {
     base: String,
     proposed: String,
-    paths: Vec<PathBuf>,
+    pub(crate) paths: Vec<PathBuf>,
+    /// As [`Proposing::replaces`].
+    replaces: Option<usize>,
     read: crate::diff::Read,
 }
 
@@ -70,8 +74,17 @@ impl Patched {
             base,
             proposed,
             paths,
+            replaces: None,
             read,
         })
+    }
+
+    /// As the user's own replacement of `places`.
+    pub fn replacing(self, places: usize) -> Self {
+        Self {
+            replaces: Some(places),
+            ..self
+        }
     }
 }
 
@@ -91,9 +104,13 @@ pub struct Taken {
     pub repo: Repo,
     /// What was applied, with the user's edits.
     pub patch: String,
-    /// The files of it applied, when not all of them.
-    pub files: Option<Vec<PathBuf>>,
+    /// The files of it applied and not taken back.
+    pub files: Vec<PathBuf>,
+    /// Whether they are all of its files.
+    whole: bool,
     pub title: Option<String>,
+    /// Whether it is the user's own replacement, of which the agent is not told.
+    own: bool,
     /// Whether it is being taken back.
     pub undoing: bool,
 }
@@ -121,7 +138,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(u64, u64), String> {
-        let paths = patched.paths.clone();
+        let (paths, replaces) = (patched.paths.clone(), patched.replaces);
         let view = self.proposal_diff(&repo, title.as_deref(), patched, window, cx)?;
         let id = self.next_proposal;
         self.next_proposal += 1;
@@ -130,6 +147,7 @@ impl Workspace {
             repo,
             patch,
             title,
+            replaces,
             view,
             paths,
             files: None,
@@ -159,6 +177,7 @@ impl Workspace {
             base,
             proposed,
             read,
+            replaces,
             ..
         } = patched;
         let view = self.open_diff_read(
@@ -172,7 +191,11 @@ impl Workspace {
             cx,
         )?;
         if let Some(diff) = self.diff(view) {
-            let label = title.map_or("proposed patch".to_string(), |t| format!("proposed: {t}"));
+            let label = match (title, replaces) {
+                (Some(title), Some(_)) => format!("replace {title}"),
+                (Some(title), None) => format!("proposed: {title}"),
+                (None, _) => "proposed patch".into(),
+            };
             diff.update(cx, |diff, cx| {
                 diff.label = Some(label);
                 cx.notify();
@@ -210,7 +233,12 @@ impl Workspace {
                     return;
                 }
                 let (repo, title) = (p.repo.clone(), p.title.clone());
+                let replaces = p.replaces;
                 let shown = read.and_then(|patched| {
+                    let patched = Patched {
+                        replaces,
+                        ..patched
+                    };
                     this.proposal_diff(&repo, title.as_deref(), patched, window, cx)
                 });
                 let failed = match this.proposing(id) {
@@ -399,6 +427,14 @@ impl Workspace {
         if p.files.as_ref().is_some_and(Vec::is_empty) {
             return Err(format!("no files of proposal {id} are chosen"));
         }
+        if p.replaces.is_some() {
+            let files = p.files.clone().unwrap_or_else(|| p.paths.clone());
+            let root = p.repo.root().to_path_buf();
+            if let Some(path) = self.unsaved_among(&root, &files, cx) {
+                return Err(crate::files::unsaved(&path));
+            }
+        }
+        let p = self.proposing(id)?;
         p.deciding = true;
         p.rejecting = None;
         let (repo, patch, files) = (p.repo.clone(), p.patch.clone(), p.files.clone());
@@ -428,7 +464,7 @@ impl Workspace {
     }
 
     /// Reject: asks for a note first, and rejects with it, which may be empty, when asked
-    /// again.
+    /// again. The user's own replacement is dropped at once.
     pub fn reject_proposal(
         &mut self,
         id: u64,
@@ -436,7 +472,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let p = self.proposing(id)?;
-        if p.status != ProposalStatus::Pending || p.rejecting.is_some() || p.deciding {
+        let told = p.rejecting.is_some() || p.replaces.is_some();
+        if p.status != ProposalStatus::Pending || told || p.deciding {
             return self
                 .decide(id, ProposalStatus::Rejected, window, cx)
                 .map(drop);
@@ -563,8 +600,10 @@ impl Workspace {
                 id,
                 repo: p.repo.clone(),
                 patch: p.patch.clone(),
-                files: p.files.clone(),
+                files: p.files.clone().unwrap_or_else(|| p.paths.clone()),
+                whole: p.files.is_none(),
                 title: p.title.clone(),
+                own: p.replaces.is_some(),
                 undoing: false,
             });
         }
@@ -591,19 +630,27 @@ impl Workspace {
         self.proposal(id)
     }
 
-    /// Takes the patch accepted last back out of the work tree, off the UI thread, and tells
-    /// the agent with a message. When it no longer applies in reverse, nothing changes and the
-    /// window says why.
-    pub fn undo_patch(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    /// Takes the patch accepted last back out of the work tree, only its changes to `file` when
+    /// given, off the UI thread, and tells the agent whose it was with a message. When it no
+    /// longer applies in reverse, nothing changes and the window says why.
+    pub fn undo_patch(
+        &mut self,
+        file: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let taken = self.taken.as_mut().ok_or("no patch was accepted")?;
         if taken.undoing {
             return Err("the patch is being taken back".into());
         }
         taken.undoing = true;
         let (id, repo, patch) = (taken.id, taken.repo.clone(), taken.patch.clone());
-        let (title, files) = (taken.title.clone(), taken.files.clone());
+        let (title, own) = (taken.title.clone(), taken.own);
+        let only = match &file {
+            Some(file) => Some(vec![file.clone()]),
+            None => (!taken.whole).then(|| taken.files.clone()),
+        };
         let reverted =
-            cx.background_spawn(async move { repo.revert_patch(&patch, files.as_deref()) });
+            cx.background_spawn(async move { repo.revert_patch(&patch, only.as_deref()) });
         cx.spawn(async move |this, cx| {
             let result = reverted.await;
             let _ = this.update(cx, |this, cx| {
@@ -611,17 +658,26 @@ impl Workspace {
                 let shown = this.taken.as_ref().is_some_and(|t| t.id == id);
                 match result {
                     Ok(()) => {
-                        if shown {
-                            this.taken = None;
+                        if let Some(taken) = this.taken.as_mut().filter(|_| shown) {
+                            taken.undoing = false;
+                            taken.whole = false;
+                            (taken.files).retain(|of| file.as_ref().is_some_and(|f| f != of));
+                            if taken.files.is_empty() {
+                                this.taken = None;
+                            }
                         }
-                        let title = title.map_or_else(String::new, |t| format!(" ({t})"));
-                        this.messages.push(Message {
-                            note: format!(
-                                "The user took back patch {id}{title}; its changes were removed \
-                                 from the work tree."
-                            ),
-                            selection: None,
-                        });
+                        if !own {
+                            let title = title.map_or_else(String::new, |t| format!(" ({t})"));
+                            let of = (file.as_ref())
+                                .map_or_else(String::new, |f| format!("{} of ", f.display()));
+                            this.messages.push(Message {
+                                note: format!(
+                                    "The user took back {of}patch {id}{title}; its changes were \
+                                     removed from the work tree."
+                                ),
+                                selection: None,
+                            });
+                        }
                     }
                     Err(error) => {
                         if let Some(taken) = this.taken.as_mut().filter(|_| shown) {
@@ -639,7 +695,7 @@ impl Workspace {
     }
 
     /// The line saying which patch was accepted last, with buttons to take it back and to
-    /// drop the line.
+    /// drop the line, and each of its files with one to take only that back.
     fn taken_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let taken = self.taken.as_ref()?;
         let muted = cx.theme().muted_foreground;
@@ -652,7 +708,7 @@ impl Workspace {
             .tooltip("Take its changes out of the work tree")
             .debug_selector(|| "undo-patch".into())
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Err(error) = this.undo_patch(cx) {
+                if let Err(error) = this.undo_patch(None, cx) {
                     this.tell(error, cx);
                 }
             }));
@@ -666,24 +722,77 @@ impl Workspace {
                 this.taken = None;
                 cx.notify();
             }));
+        let said = match taken.own {
+            true => format!("Replaced {what}"),
+            false => format!("Accepted {what}"),
+        };
+        let line = h_flex()
+            .gap_2()
+            .text_sm()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(muted)
+                    .child(said),
+            )
+            .child(undo)
+            .child(dismiss);
+        let files = (taken.files.len() > 1).then(|| {
+            v_flex()
+                .id("taken-files")
+                .max_h_40()
+                .overflow_y_scroll()
+                .children(
+                    (taken.files.iter().enumerate())
+                        .map(|(i, path)| self.taken_file(i, path, taken.undoing, cx)),
+                )
+        });
         Some(
-            h_flex()
-                .gap_2()
+            v_flex()
                 .px_3()
                 .py_2()
-                .text_sm()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(muted)
-                        .child(format!("Accepted {what}")),
-                )
-                .child(undo)
-                .child(dismiss)
+                .gap_1()
+                .child(line)
+                .children(files)
                 .into_any_element(),
         )
+    }
+
+    /// File `path` of the patch accepted last, with a button to take its changes back.
+    fn taken_file(
+        &self,
+        i: usize,
+        path: &Path,
+        undoing: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let file = path.to_path_buf();
+        h_flex()
+            .gap_2()
+            .text_xs()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(path.display().to_string()),
+            )
+            .child(
+                Button::new(("undo-patch-file", i))
+                    .ghost()
+                    .xsmall()
+                    .label("Undo")
+                    .disabled(undoing)
+                    .tooltip("Take the changes to this file out of the work tree")
+                    .debug_selector(move || format!("undo-patch-file-{i}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(error) = this.undo_patch(Some(file.clone()), cx) {
+                            this.tell(error, cx);
+                        }
+                    })),
+            )
     }
 
     /// The pending proposal shown: the one stepped to while it is pending, else the oldest.
@@ -745,6 +854,12 @@ impl Workspace {
             n if chosen < n => format!("{chosen} of {n} files"),
             n => format!("{n} files"),
         };
+        let files = match p.replaces.filter(|_| chosen == all) {
+            Some(1) => format!("1 place in {files}"),
+            Some(places) => format!("{places} places in {files}"),
+            None => files,
+        };
+        let own = p.replaces.is_some();
         let accept = cx.listener(move |this, _, window, cx| {
             if let Err(error) = this.decide(id, ProposalStatus::Accepted, window, cx) {
                 this.tell(error, cx);
@@ -862,7 +977,7 @@ impl Workspace {
                         .justify_between()
                         .text_sm()
                         .text_color(muted)
-                        .child("Proposed patch")
+                        .child(if own { "Replace" } else { "Proposed patch" })
                         .when(pending > 1, |d| {
                             d.child(crate::chrome::pager("patch", at, pending, previous, next))
                         }),
@@ -886,7 +1001,7 @@ impl Workspace {
                         .child(
                             Button::new("accept-patch")
                                 .primary()
-                                .label("Accept")
+                                .label(if own { "Replace" } else { "Accept" })
                                 .disabled(deciding || chosen == 0)
                                 .debug_selector(|| "accept-patch".into())
                                 .on_click(accept),
@@ -894,7 +1009,7 @@ impl Workspace {
                         .child(
                             Button::new("reject-patch")
                                 .outline()
-                                .label("Reject")
+                                .label(if own { "Cancel" } else { "Reject" })
                                 .disabled(deciding)
                                 .debug_selector(|| "reject-patch".into())
                                 .on_click(reject),
@@ -910,13 +1025,15 @@ impl Workspace {
                                     })),
                             )
                         })
-                        .child(
-                            Button::new("edit-patch")
-                                .outline()
-                                .label("Edit")
-                                .disabled(deciding)
-                                .on_click(edit),
-                        )
+                        .when(!own, |row| {
+                            row.child(
+                                Button::new("edit-patch")
+                                    .outline()
+                                    .label("Edit")
+                                    .disabled(deciding)
+                                    .on_click(edit),
+                            )
+                        })
                         .child(Button::new("show-patch").outline().label("Show").on_click(
                             cx.listener(move |this, _, window, cx| {
                                 if let Err(error) = this.show_proposal(id, window, cx) {

@@ -361,10 +361,8 @@ pub struct Workspace {
     side_seen: [u64; 4],
     /// The file tree on the window's left (WORKSP-13).
     pub tree: crate::tree::FileTree,
-    /// Whether the next file a diff view opens in a code view starts a search everywhere there.
-    pub(crate) find_on_open: bool,
-    /// As [`Workspace::find_on_open`], with the repository's declarations.
-    symbols_on_open: bool,
+    /// The search the next file a diff view opens in a code view starts there.
+    search_on_open: Option<crate::code::Search>,
     /// Views shown before, to go back to (NAVIGA-3), most recent last.
     pub visited: Vec<u64>,
     /// Views gone back from, to go forward to, most recent last.
@@ -516,8 +514,7 @@ impl Workspace {
             side_folded: false,
             side_seen: [1; 4],
             tree: Default::default(),
-            find_on_open: false,
-            symbols_on_open: false,
+            search_on_open: None,
             visited: Vec::new(),
             revisit: Vec::new(),
             split_drop: None,
@@ -1767,19 +1764,23 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Searches everywhere (`FindEverywhere`), or the repository's declarations when `symbols`
-    /// (`GoToSymbol`), from wherever the keys are (NAVIGA-5): in the shown code view; from a
+    /// Starts `search` from wherever the keys are (NAVIGA-5): in the shown code view; from a
     /// diff, in a code view of the cursor's line; else in one opened on the shown repository.
-    fn find_anywhere(&mut self, symbols: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn find_anywhere(
+        &mut self,
+        search: crate::code::Search,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.active_view().cloned() {
             Some(View::Code(code)) => {
-                code.update(cx, |code, cx| code.search_start(symbols, window, cx));
+                code.update(cx, |code, cx| code.search_start(search, window, cx));
             }
             Some(View::Diff(diff)) if diff.update(cx, |diff, cx| diff.open_in_code(cx)) => {
                 // Read when the diff's request for the code view arrives.
-                (self.find_on_open, self.symbols_on_open) = (!symbols, symbols);
+                self.search_on_open = Some(search);
             }
-            _ => self.find_in_repository(symbols, window, cx),
+            _ => self.find_in_repository(search, window, cx),
         }
     }
 
@@ -1798,15 +1799,15 @@ impl Workspace {
             end: event.line,
         };
         let (rev, path) = (event.rev.clone(), event.path.clone());
-        let find = std::mem::take(&mut self.find_on_open);
-        let symbols = std::mem::take(&mut self.symbols_on_open);
+        let search = self.search_on_open.take();
         match self.open(repo, rev, path, Some(lines), None, window, cx) {
-            Ok(_) if find || symbols => {
-                if let Some(View::Code(code)) = self.active_view().cloned() {
-                    code.update(cx, |code, cx| code.search_start(symbols, window, cx));
+            Ok(_) => {
+                if let Some(search) = search
+                    && let Some(View::Code(code)) = self.active_view().cloned()
+                {
+                    code.update(cx, |code, cx| code.search_start(search, window, cx));
                 }
             }
-            Ok(_) => {}
             Err(error) => diff.update(cx, |diff, cx| {
                 diff.status = Some(error);
                 cx.notify();
@@ -2045,6 +2046,8 @@ impl Workspace {
                     None => CodeView::new(repo, rev, location, window, cx),
                 });
                 cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                cx.subscribe_in(&view, window, Self::preview_replace)
+                    .detach();
                 self.add_tab(target, View::Code(view))?
             }
         };
@@ -4788,11 +4791,16 @@ impl Render for Workspace {
             }))
             // A code view handles these itself.
             .on_action(cx.listener(|this, _: &crate::FindEverywhere, window, cx| {
-                this.find_anywhere(false, window, cx)
+                this.find_anywhere(crate::code::Search::Text, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::GoToSymbol, window, cx| {
-                this.find_anywhere(true, window, cx)
+                this.find_anywhere(crate::code::Search::Symbols, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::ReplaceEverywhere, window, cx| {
+                    this.find_anywhere(crate::code::Search::Replace, window, cx)
+                }),
+            )
             // A code view handles this itself; from a diff, a code view opens first.
             .when(diff_shown, |d| {
                 d.on_action(cx.listener(|this, _: &crate::Problems, window, cx| {

@@ -33,6 +33,7 @@ pub mod history;
 mod notes;
 mod preview;
 pub mod refactor;
+pub mod replace;
 mod server;
 mod symbols;
 
@@ -487,6 +488,12 @@ pub struct CodeView {
     outline: Vec<detente_core::navigate::Symbol>,
     /// Whether the search box searches the repository's declarations (go to symbol) instead.
     pub symboling: bool,
+    /// Whether the search box finds text to replace (NAVIGA-13), while finding.
+    replacing: bool,
+    /// Which occurrences of it are replaced.
+    pub matching: detente_core::replace::Matching,
+    /// The box holding what replaces it.
+    pub replace_box: Entity<InputState>,
     /// The code actions the picker lists, while it lists them, and the server offering them.
     pub actions: Vec<detente_core::lsp::CodeAction>,
     acting_with: Option<Arc<detente_core::lsp::Client>>,
@@ -766,6 +773,13 @@ impl CodeView {
             outlining: false,
             outline: Vec::new(),
             symboling: false,
+            replacing: false,
+            // Text in another case is seldom meant.
+            matching: detente_core::replace::Matching {
+                case: true,
+                word: false,
+            },
+            replace_box: replace::replace_box(window, cx),
             actions: Vec::new(),
             acting_with: None,
             name_matches: 0,
@@ -1422,6 +1436,7 @@ impl CodeView {
         self.finding = true;
         self.outlining = false;
         self.symboling = false;
+        self.replacing = false;
         self.outline.clear();
         self.name_matches = 0;
         self.choices.clear();
@@ -1453,6 +1468,7 @@ impl CodeView {
         self.finding = true;
         self.outlining = true;
         self.symboling = false;
+        self.replacing = false;
         self.find_box.update(cx, |input, cx| {
             input.set_placeholder("Filter declarations", window, cx);
             input.set_value("", window, cx);
@@ -1471,6 +1487,7 @@ impl CodeView {
         self.finding = true;
         self.outlining = false;
         self.symboling = true;
+        self.replacing = false;
         self.outline.clear();
         self.name_matches = 0;
         self.choices.clear();
@@ -1490,16 +1507,17 @@ impl CodeView {
         cx.notify();
     }
 
-    /// [`CodeView::symbols_start`] when `symbols`, else [`CodeView::find_start`].
+    /// Opens the picker as `search`.
     pub(crate) fn search_start(
         &mut self,
-        symbols: bool,
+        search: Search,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match symbols {
-            true => self.symbols_start(window, cx),
-            false => self.find_start(window, cx),
+        match search {
+            Search::Text => self.find_start(window, cx),
+            Search::Symbols => self.symbols_start(window, cx),
+            Search::Replace => self.replace_start(window, cx),
         }
     }
 
@@ -1638,9 +1656,10 @@ impl CodeView {
             self.searching = None;
             self.name_matches = 0;
             self.choices.clear();
-            self.choices_title = match self.symboling {
-                true => "Go to symbol",
-                false => "Find everywhere",
+            self.choices_title = match (self.symboling, self.replacing) {
+                (true, _) => "Go to symbol",
+                (_, true) => "Replace everywhere",
+                _ => "Find everywhere",
             }
             .into();
             cx.notify();
@@ -1653,6 +1672,7 @@ impl CodeView {
             return;
         }
         let (repo, rev) = (self.repo.clone(), self.rev.clone());
+        let replacing = self.replacing.then_some(self.matching);
         self.searching = Some(query.clone());
         cx.set_global(LastFind(query.clone()));
         cx.notify();
@@ -1667,7 +1687,18 @@ impl CodeView {
             let asked = query.clone();
             let found = cx
                 .background_executor()
-                .spawn(async move { repo.find(rev.as_deref(), &asked, FIND_LIMIT) })
+                .spawn(async move {
+                    match replacing {
+                        Some(matching) => {
+                            let text = repo.lines_holding(&asked, matching, FIND_LIMIT)?;
+                            Ok(detente_core::navigate::Found {
+                                text,
+                                ..Default::default()
+                            })
+                        }
+                        None => repo.find(rev.as_deref(), &asked, FIND_LIMIT),
+                    }
+                })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.search_id != id {
@@ -1684,8 +1715,11 @@ impl CodeView {
                             .map(|l| &l.path)
                             .collect::<std::collections::HashSet<_>>()
                             .len();
-                        this.choices_title =
-                            find_summary(found.files.len(), found.text.len(), in_files, FIND_LIMIT);
+                        let (files, lines) = (found.files.len(), found.text.len());
+                        this.choices_title = match replacing {
+                            Some(_) => replace::summary(lines, in_files, FIND_LIMIT),
+                            None => find_summary(files, lines, in_files, FIND_LIMIT),
+                        };
                         this.found_query = query.clone();
                         this.found_word = false;
                         let places = found.files.into_iter().map(|path| Location {
@@ -1734,6 +1768,7 @@ impl CodeView {
             self.finding = false;
             self.outlining = false;
             self.symboling = false;
+            self.replacing = false;
             self.outline.clear();
             self.name_matches = 0;
             self.searching = None;
@@ -1970,7 +2005,9 @@ impl CodeView {
             .text_xs()
             .text_color(muted)
             .child(div().flex_1().child(self.choices_title.clone()))
-            .child(if self.finding {
+            .child(if self.is_replacing() {
+                "tab to the other box, enter there to preview, esc to close"
+            } else if self.finding {
                 "type to search, up and down to choose, enter to open, esc to close"
             } else {
                 "click to open, enter to open and close, esc to close"
@@ -2014,6 +2051,7 @@ impl CodeView {
                         .child(Input::new(&self.find_box).small().cleanable(true)),
                 )
             })
+            .when(self.is_replacing(), |d| d.child(self.replace_row(cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
                 this.move_choice(-1);
                 cx.notify();
@@ -2024,6 +2062,7 @@ impl CodeView {
             }))
             .on_action(cx.listener(|this, _: &Confirm, window, cx| {
                 match this.finding {
+                    _ if this.enter_previews(window, cx) => this.preview_replace(window, cx),
                     true => this.find_pick(window, cx),
                     false => this.pick(this.chosen, window, cx),
                 }
@@ -3232,6 +3271,9 @@ impl CodeView {
     /// references are listed.
     pub fn picker_fills(&self, line: &str) -> Vec<std::ops::Range<usize>> {
         match self.found_word {
+            _ if self.is_replacing() => {
+                detente_core::replace::places(line, &self.found_query, self.matching)
+            }
             true => word_matches(line, &self.found_query),
             false => matches_in(line, &self.found_query),
         }
@@ -3492,6 +3534,17 @@ pub fn matches_in(line: &str, query: &str) -> Vec<std::ops::Range<usize>> {
         .map(|(i, m)| i..i + m.len())
         .filter(|r| line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
         .collect()
+}
+
+/// What the picker's box searches for across the repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Search {
+    /// Files by path, and lines (`FindEverywhere`).
+    Text,
+    /// Declarations (`GoToSymbol`).
+    Symbols,
+    /// Lines, to replace the text in them (`ReplaceEverywhere`).
+    Replace,
 }
 
 fn find_box(window: &mut Window, cx: &mut Context<CodeView>) -> Entity<InputState> {
@@ -3854,6 +3907,11 @@ impl CodeView {
             .on_action(cx.listener(|this, _: &crate::GoToSymbol, window, cx| {
                 this.symbols_start(window, cx);
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::ReplaceEverywhere, window, cx| {
+                    this.replace_start(window, cx);
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::Rename, window, cx| {
                 this.rename_start(window, cx);
             }))

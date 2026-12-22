@@ -123,6 +123,11 @@ fn typed(verb: &'static str, change: impl Fn(PathBuf) -> Option<Change> + 'stati
     })
 }
 
+/// Why a file with unsaved edits is not changed.
+pub(crate) fn unsaved(path: &Path) -> String {
+    format!("{} has unsaved edits: save it first", path.display())
+}
+
 impl Workspace {
     /// The work tree the file tree lists, saying so when it lists none.
     fn files_root(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
@@ -290,6 +295,21 @@ impl Workspace {
             .collect()
     }
 
+    /// A file of the work tree at `root` with unsaved edits, among `paths` or in a directory
+    /// of them.
+    pub(crate) fn unsaved_among(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        cx: &gpui::App,
+    ) -> Option<PathBuf> {
+        (self.tabs())
+            .filter_map(|tab| tab.view.code())
+            .map(|view| view.read(cx))
+            .filter(|view| view.rev.is_none() && view.repo().root() == root)
+            .find_map(|view| paths.iter().find_map(|path| view.unsaved_in(path, cx)))
+    }
+
     /// Makes `change` in the work tree the tree lists, off the UI thread, then lists it again
     /// with the cursor on what it made. Views of a file moved follow it, and those of one
     /// trashed close. A file with unsaved edits is neither moved nor trashed.
@@ -297,19 +317,10 @@ impl Workspace {
         let Some(root) = self.files_root(cx) else {
             return;
         };
-        if let Some(taken) = change.takes() {
-            let unsaved = self
-                .tabs()
-                .filter_map(|tab| tab.view.code())
-                .find_map(|view| {
-                    let view = view.read(cx);
-                    let ours = view.rev.is_none() && view.repo().root() == root;
-                    ours.then(|| view.unsaved_in(taken, cx)).flatten()
-                });
-            if let Some(unsaved) = unsaved {
-                let why = format!("{} has unsaved edits: save it first", unsaved.display());
-                return self.tell(why, cx);
-            }
+        if let Some(taken) = change.takes()
+            && let Some(path) = self.unsaved_among(&root, &[taken.to_path_buf()], cx)
+        {
+            return self.tell(unsaved(&path), cx);
         }
         let trash = cx.default_global::<Trash>().clone();
         let making = {

@@ -423,7 +423,7 @@ impl Repo {
 
     /// Runs `git grep` with `pattern_args` in `rev`, giving a location per column `columns`
     /// finds in each matching line.
-    fn search(
+    pub(crate) fn search(
         &self,
         rev: Option<&str>,
         pattern_args: &[&str],
