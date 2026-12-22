@@ -742,7 +742,8 @@ fn a_language_servers_command_and_settings_are_edited_in_the_settings_tab(cx: &m
 
     // What a server is configured with is the file's text.
     click(vcx, "settings-server-rust-settings");
-    press(vcx, "secondary-end");
+    // The end of the text, with keys that are the same on every platform.
+    press(vcx, "secondary-a right");
     vcx.simulate_input("c =");
     press(vcx, "secondary-enter");
     assert!(refused(vcx));
