@@ -361,6 +361,9 @@ actions!(
         ToggleSplit,
         /// Show every file of a diff in one scroll, or one file at a time again (WORKSP-8).
         ToggleAllFiles,
+        /// Compare the two versions of an image the next way: side by side, by swiping between
+        /// them, or one blended over the other (REVIEW-4).
+        NextImageMode,
         /// Leave lines that differ only in whitespace out of a diff, or show them again.
         ToggleWhitespace,
         /// Move a diff's cursor down a line, selecting the lines it passes.
@@ -1265,6 +1268,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Side by Side", ToggleSplit),
                 MenuItem::action("All Files in One Scroll", ToggleAllFiles),
+                MenuItem::action("Next Image Comparison", NextImageMode),
                 MenuItem::action("Ignore Whitespace", ToggleWhitespace),
                 MenuItem::action("Problems", Problems),
                 MenuItem::action("Restart Language Server", RestartLanguageServer),

@@ -62,7 +62,7 @@ pub use actions::{PullAction, checkout_branch};
 pub use edit::SetPullBase;
 pub use find::{FIND_CONTEXT, FindState, find_in};
 pub use flow::Finish;
-pub use images::{ImageSide, Images};
+pub use images::{ImageCompare, ImageMode, ImageSide, Images};
 pub(crate) use opening::keep_copy;
 pub use opening::{Opening, PullCopies, SinceLeft};
 pub use people::PeopleChange;
@@ -403,10 +403,8 @@ pub struct DiffView {
     /// The file this view opened in its language server, which it closes there when it shows
     /// another or is gone.
     lsp_opened: Option<PathBuf>,
-    /// The shown file's two versions, when it is an image.
-    images: Option<Images>,
-    /// Counts the reads of [`Self::images`], so a late one is dropped.
-    images_read: u64,
+    /// The images read.
+    pictures: images::Pictures,
     /// The files changed, by path.
     pub files: Vec<Changed>,
     /// The index in `files` of the file shown.
@@ -880,8 +878,7 @@ impl DiffView {
             problems: Vec::new(),
             problems_from: None,
             lsp_opened: None,
-            images: None,
-            images_read: 0,
+            pictures: Default::default(),
             viewed_marks,
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
@@ -894,7 +891,7 @@ impl DiffView {
         view.follow_scrolling(cx);
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
-            this.release_images(cx);
+            this.release_images(|_| false, cx);
             if let Some(path) = &this.lsp_opened {
                 crate::lsp::close(this.repo.root(), path, cx);
             }
@@ -1609,7 +1606,7 @@ impl DiffView {
             }
         }
         self.reveal_selected(cx);
-        self.load_images(window, cx);
+        self.load_images(cx);
         self.find_arrived(window, cx);
         self.compute_ahead(cx);
         window.set_window_title(&self.title());
@@ -3924,11 +3921,13 @@ impl Render for DiffView {
                     this.report(result, cx);
                 }))
         });
+        let shown = self.files.get(self.selected);
+        let lines_counted = all || shown.is_some_and(|f| !f.binary);
         let view = cx.entity().downgrade();
-        let rows = list(self.lines.clone(), move |i, _, cx| {
+        let rows = list(self.lines.clone(), move |i, window, cx| {
             view.upgrade().map_or_else(
                 || div().into_any_element(),
-                |view| view.update(cx, |this, cx| this.list_item(i, cx)),
+                |view| view.update(cx, |this, cx| this.list_item(i, window, cx)),
             )
         })
         .size_full();
@@ -4011,160 +4010,152 @@ impl Render for DiffView {
         };
         let searching = cx.theme().info;
         // The side panels give way before the diff is too narrow to read.
-        let diff =
-            v_flex()
-                .flex_1()
-                .min_w(px(DIFF_MIN_WIDTH))
-                .h_full()
-                .child(
-                    h_flex()
-                        .h(px(28.))
-                        .gap_2()
-                        .px_3()
-                        .border_b_1()
-                        .border_color(border)
-                        .text_color(muted)
-                        .when(all, |d| d.child(format!("{} files", self.files.len())))
-                        // A renamed file shows where it came from before its path.
-                        .when(!all, |d| {
-                            let from = self.files.get(self.selected).and_then(|f| f.from.as_ref());
-                            d.children(from.map(|from| {
-                                div()
-                                    .flex_none()
-                                    .text_color(muted)
-                                    .child(format!("{} ->", from.display()))
-                            }))
-                            .child(crate::chrome::breadcrumb(self.repo.root(), self.path(), cx))
-                        })
-                        .child(
+        let diff = v_flex()
+            .flex_1()
+            .min_w(px(DIFF_MIN_WIDTH))
+            .h_full()
+            .child(
+                h_flex()
+                    .h(px(28.))
+                    .gap_2()
+                    .px_3()
+                    .border_b_1()
+                    .border_color(border)
+                    .text_color(muted)
+                    .when(all, |d| d.child(format!("{} files", self.files.len())))
+                    // A renamed file shows where it came from before its path.
+                    .when(!all, |d| {
+                        let from = self.files.get(self.selected).and_then(|f| f.from.as_ref());
+                        d.children(from.map(|from| {
                             div()
                                 .flex_none()
-                                .text_xs()
-                                .text_color(green)
-                                .child(format!("+{added}")),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(red)
-                                .child(format!("-{removed}")),
-                        )
-                        .child(div().flex_1())
-                        .children(changes)
-                        .children(comment_on_file)
-                        .child({
-                            let message = (self.commit.as_ref())
-                                .filter(|_| self.label.is_none())
-                                .map(|c| SharedString::from(c.message.clone()));
-                            div()
-                                .id("revs")
-                                .flex_none()
-                                .child(crate::chrome::chip(self.revs(), muted))
-                                .when_some(message, |d, message| {
-                                    d.tooltip(move |window, cx| {
-                                        gpui::component::tooltip::Tooltip::new(message.clone())
-                                            .build(window, cx)
-                                    })
+                                .text_color(muted)
+                                .child(format!("{} ->", from.display()))
+                        }))
+                        .child(crate::chrome::breadcrumb(
+                            self.repo.root(),
+                            self.path(),
+                            cx,
+                        ))
+                    })
+                    .when(lines_counted, |d| {
+                        let count = |color, count: String| {
+                            div().flex_none().text_xs().text_color(color).child(count)
+                        };
+                        d.child(count(green, format!("+{added}")))
+                            .child(count(red, format!("-{removed}")))
+                    })
+                    .child(div().flex_1())
+                    .children(changes)
+                    .children(comment_on_file)
+                    .child({
+                        let message = (self.commit.as_ref())
+                            .filter(|_| self.label.is_none())
+                            .map(|c| SharedString::from(c.message.clone()));
+                        div()
+                            .id("revs")
+                            .flex_none()
+                            .child(crate::chrome::chip(self.revs(), muted))
+                            .when_some(message, |d, message| {
+                                d.tooltip(move |window, cx| {
+                                    gpui::component::tooltip::Tooltip::new(message.clone())
+                                        .build(window, cx)
                                 })
-                        })
-                        .when(self.files.len() > 1 || all, |d| {
-                            d.child(
-                                Button::new("all-files")
-                                    .debug_selector(|| "all-files".into())
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::GalleryVertical)
-                                    .selected(all)
-                                    .tooltip_with_action(
-                                        "All files in one scroll",
-                                        &crate::ToggleAllFiles,
-                                        context,
-                                    )
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_all_files(window, cx)
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("whitespace")
+                            })
+                    })
+                    .when(self.files.len() > 1 || all, |d| {
+                        d.child(
+                            Button::new("all-files")
+                                .debug_selector(|| "all-files".into())
                                 .ghost()
                                 .xsmall()
-                                .icon(IconName::Pilcrow)
-                                .selected(self.ignore_whitespace)
+                                .icon(IconName::GalleryVertical)
+                                .selected(all)
                                 .tooltip_with_action(
-                                    "Ignore whitespace",
-                                    &crate::ToggleWhitespace,
+                                    "All files in one scroll",
+                                    &crate::ToggleAllFiles,
                                     context,
                                 )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_whitespace(window, cx)
-                                })),
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_all_files(cx))),
                         )
-                        .child(
-                            Button::new("split")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Columns2)
-                                .selected(self.split)
-                                .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
-                        )
-                        .children(viewed),
-                )
-                .children(self.find_bar(cx))
-                .children(error)
-                .child(body)
-                .child(
-                    crate::chrome::status_bar(cx)
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_3()
-                                .children(comment)
-                                .children(
-                                    self.status
-                                        .clone()
-                                        .map(|s| div().text_color(muted).child(s)),
-                                )
-                                .children(self.searching.as_ref().map(|name| {
-                                    div()
-                                        .text_color(searching)
-                                        .child(format!("searching for {name}..."))
-                                }))
-                                .children(self.problem().map(|p| {
-                                    let source = p
-                                        .source
-                                        .as_ref()
-                                        .map(|s| format!(" ({s})"))
-                                        .unwrap_or_default();
-                                    let message = p.message.lines().next().unwrap_or_default();
-                                    h_flex()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_color(crate::lsp::severity_color(
-                                                    p.severity, cx,
-                                                ))
-                                                .child(crate::lsp::severity_name(p.severity)),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(format!("{message}{source}")),
-                                        )
-                                })),
-                        )
-                        .child(crate::chrome::status_end(
-                            h_flex().gap_3().children(place).children(at),
-                            self.kind,
-                            cx,
-                        )),
-                );
+                    })
+                    .child(
+                        Button::new("whitespace")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Pilcrow)
+                            .selected(self.ignore_whitespace)
+                            .tooltip_with_action(
+                                "Ignore whitespace",
+                                &crate::ToggleWhitespace,
+                                context,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_whitespace(window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("split")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Columns2)
+                            .selected(self.split)
+                            .tooltip_with_action("Side by side", &crate::ToggleSplit, context)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
+                    )
+                    .children(viewed),
+            )
+            .children(self.find_bar(cx))
+            .children(error)
+            .child(body)
+            .child(
+                crate::chrome::status_bar(cx)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_3()
+                            .children(comment)
+                            .children(
+                                self.status
+                                    .clone()
+                                    .map(|s| div().text_color(muted).child(s)),
+                            )
+                            .children(self.searching.as_ref().map(|name| {
+                                div()
+                                    .text_color(searching)
+                                    .child(format!("searching for {name}..."))
+                            }))
+                            .children(self.problem().map(|p| {
+                                let source = p
+                                    .source
+                                    .as_ref()
+                                    .map(|s| format!(" ({s})"))
+                                    .unwrap_or_default();
+                                let message = p.message.lines().next().unwrap_or_default();
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(crate::lsp::severity_color(p.severity, cx))
+                                            .child(crate::lsp::severity_name(p.severity)),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(format!("{message}{source}")),
+                                    )
+                            })),
+                    )
+                    .child(crate::chrome::status_end(
+                        h_flex().gap_3().children(place).children(at),
+                        self.kind,
+                        cx,
+                    )),
+            );
         let header = match self.pull.clone() {
             Some(pull) => Some(self.pull_header(&pull, cx).into_any_element()),
             None => self.local_header(cx),
@@ -4334,9 +4325,10 @@ impl Render for DiffView {
             .on_action(cx.listener(|this, _: &crate::CaretLeft, _, cx| this.move_caret(true, cx)))
             .on_action(cx.listener(|this, _: &crate::CaretRight, _, cx| this.move_caret(false, cx)))
             .on_action(cx.listener(|this, _: &crate::ToggleSplit, _, cx| this.toggle_split(cx)))
-            .on_action(cx.listener(|this, _: &crate::ToggleAllFiles, window, cx| {
-                this.toggle_all_files(window, cx)
-            }))
+            .on_action(|_: &crate::NextImageMode, _, cx| ImageCompare::next(cx))
+            .on_action(
+                cx.listener(|this, _: &crate::ToggleAllFiles, _, cx| this.toggle_all_files(cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::ToggleWhitespace, window, cx| {
                     this.toggle_whitespace(window, cx)

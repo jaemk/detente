@@ -496,7 +496,8 @@ to. Up and down go on past a file's ends into the next or previous one. A select
 file, and going to another file closes the new comment box, keeping its text. A file's diff is
 computed off the UI thread when it comes into view, with a placeholder of about its height until
 then; at most 100 beside the shown one are kept. Generated, large, and binary files are one line
-in place of rows, images too, and find searches all the files. The ruler is not shown. The choice
+in place of rows; an image is drawn, at a fixed height, read as it comes into view with those of
+at most 12 files kept. Find searches all the files. The ruler is not shown. The choice
 is the view's, and not kept (`crates/detente-gui/tests/diff.rs`,
 `crates/detente-gui/tests/pulls.rs`).
 

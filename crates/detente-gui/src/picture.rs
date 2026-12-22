@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui::component::ActiveTheme;
 use gpui::{
-    AnyElement, App, Image, ImageFormat, IntoElement, ObjectFit, ParentElement, SharedString,
+    AnyElement, App, Image, ImageFormat, IntoElement, ObjectFit, ParentElement, RenderImage,
     Styled, StyledImage, Window, div, img,
 };
 
@@ -64,19 +64,29 @@ impl Picture {
         self.pixels.get()
     }
 
+    /// The image decoded, once it is, noting its size.
+    pub fn decoded(&self, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+        let decoded = self.image.clone().use_render_image(window, cx)?;
+        let size = decoded.size(0);
+        self.pixels.set(Some((size.width.0, size.height.0)));
+        Some(decoded)
+    }
+
+    /// The image's size in pixels, once known, and bytes.
+    pub fn caption(&self) -> String {
+        let size = crate::chrome::size_text(self.bytes());
+        match self.pixels() {
+            Some((width, height)) => format!("{width} x {height}, {size}"),
+            None => size,
+        }
+    }
+
     /// The image, scaled down to fit and never enlarged, over its size in pixels and bytes. One
     /// that does not decode says so.
     pub fn draw(&self, window: &mut Window, cx: &mut App) -> AnyElement {
-        if let Some(decoded) = self.image.clone().use_render_image(window, cx) {
-            let size = decoded.size(0);
-            self.pixels.set(Some((size.width.0, size.height.0)));
-        }
+        self.decoded(window, cx);
         let muted = cx.theme().muted_foreground;
-        let size = crate::chrome::size_text(self.bytes());
-        let caption: SharedString = match self.pixels() {
-            Some((width, height)) => format!("{width} x {height}, {size}").into(),
-            None => size.into(),
-        };
+        let caption = self.caption();
         gpui::component::v_flex()
             .size_full()
             .min_h_0()
