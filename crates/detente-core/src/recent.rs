@@ -150,6 +150,8 @@ pub enum Section {
     Reviewers,
     Assignees,
     Labels,
+    /// The milestone, links, and notifications.
+    Details,
     Threads,
 }
 
@@ -162,6 +164,7 @@ pub struct Folded {
     pub reviewers: bool,
     pub assignees: bool,
     pub labels: bool,
+    pub details: bool,
     pub threads: bool,
 }
 
@@ -183,6 +186,7 @@ impl Folded {
             Section::Reviewers => &mut self.reviewers,
             Section::Assignees => &mut self.assignees,
             Section::Labels => &mut self.labels,
+            Section::Details => &mut self.details,
             Section::Threads => &mut self.threads,
         }
     }

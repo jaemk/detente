@@ -646,3 +646,27 @@ refusal names it. Not verified against GitHub: approving or rejecting a deployme
 | Action | Keys |
 |--------|------|
 | ListRuns | ctrl-alt-u (cmd-alt-u on macOS) |
+
+## REVIEW-15 What GitHub's page has besides
+
+What is done from the sidebar and the menus of a pull request's or an issue's page on GitHub is
+done here.
+
+Built: a Details card in the conversation of a pull request and on an issue
+(`crates/detente-gui/src/about_card.rs`), read after the rest shows (`Client::about` in
+`crates/detente-core/src/github/about.rs`), so that a token which cannot read it loses only the
+card, which says why and has Try Again. It has the issues a pull request closes or the pull requests
+that close an issue, an issue's parent and sub-issues (each opens here, WORKSP-17), the milestone,
+what the viewer is notified of, and whether only collaborators can comment. Those who can triage
+change the milestone and those who can write lock it, which asks first. It folds as the other
+sections do (REVIEW-5).
+
+Actions (REVIEW-1) offers what the card read: Revert for a merged pull request, which asks first and
+opens the pull request GitHub makes, Restore branch for a deleted head branch of the repository's
+own, and where the base has a merge queue, Add to merge queue before the ways to merge, or its place
+in the queue with Take out of the queue. A comment the viewer may hide has Hide, which asks for one
+of GitHub's reasons, and Unhide. A hidden one, here or on GitHub, shows its reason in place of its
+text until Show is pressed.
+
+Not here: pinning and transferring an issue, and projects. Not verified against GitHub: what
+changes something (`crates/detente-gui/tests/about.rs` answers in its place).

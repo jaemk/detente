@@ -1,7 +1,10 @@
 //! What a comment on GitHub shows and offers wherever it is drawn, in a pull request or an issue
-//! (REVIEW-4): its reactions, and buttons to react, edit, and delete it.
+//! (REVIEW-4): its reactions, and buttons to react, edit, hide, and delete it.
 
-use detente_core::github::{CommentKind, Event, REACTIONS, Reaction, TimelineItem, reaction_emoji};
+use detente_core::github::{
+    CommentKind, Event, HIDE_REASONS, Hiding, REACTIONS, Reaction, ReviewComment, TimelineItem,
+    reaction_emoji,
+};
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
@@ -18,6 +21,39 @@ pub(crate) struct Found<'a> {
     pub reactions: &'a mut Vec<Reaction>,
     pub can_edit: bool,
     pub can_delete: bool,
+    /// `None` for a description, which cannot be hidden.
+    pub hiding: Option<&'a mut Hiding>,
+}
+
+impl Found<'_> {
+    /// Hides it as GitHub did for `reason`, one of [`HIDE_REASONS`]' names, or shows it again.
+    pub fn hide(self, reason: Option<&str>) {
+        if let Some(hiding) = self.hiding {
+            let reads = |name: &str| name.to_lowercase().replace('_', "-");
+            hiding.hidden = reason.map(reads);
+        }
+    }
+}
+
+/// What of a comment its footer needs.
+pub(crate) struct Said<'a> {
+    pub id: &'a str,
+    pub can_edit: bool,
+    pub can_delete: bool,
+    pub hiding: &'a Hiding,
+    pub reactions: &'a [Reaction],
+}
+
+impl<'a> From<&'a ReviewComment> for Said<'a> {
+    fn from(comment: &'a ReviewComment) -> Self {
+        Said {
+            id: &comment.id,
+            can_edit: comment.can_edit,
+            can_delete: comment.can_delete,
+            hiding: &comment.hiding,
+            reactions: &comment.reactions,
+        }
+    }
 }
 
 /// The top-level comment `id` among `items`.
@@ -29,11 +65,13 @@ pub(crate) fn find<'a>(items: &'a mut [TimelineItem], id: &str) -> Option<Found<
             reactions,
             can_edit,
             can_delete,
+            hiding,
             ..
         } if comment == id => Some(Found {
             kind: CommentKind::Issue,
             can_edit: *can_edit,
             can_delete: *can_delete,
+            hiding: Some(hiding),
             body,
             reactions,
         }),
@@ -109,6 +147,10 @@ pub(crate) enum Act {
     /// Ask to confirm deleting it, or with `None` stop asking.
     AskDelete(Option<String>),
     Delete(String),
+    /// List why to hide it, or close the list.
+    AskHide(String),
+    /// Hide it for the reason, one of [`HIDE_REASONS`]' names, or show it again.
+    Hide(String, Option<&'static str>),
     /// Open the reactions to choose from, or close them.
     Pick(String),
     /// Add the user's reaction of this name, or take it away.
@@ -239,6 +281,52 @@ pub(crate) struct Open<'a> {
     pub deleting: Option<&'a str>,
     /// The comment whose reactions to choose from are listed.
     pub reacting: Option<&'a str>,
+    /// The comment whose reasons to hide it are listed.
+    pub hiding: Option<&'a str>,
+}
+
+/// The body of a comment hidden on GitHub: why it is, until the user shows it here.
+#[derive(IntoElement)]
+struct Hidden {
+    id: String,
+    panel: bool,
+    why: String,
+    body: AnyElement,
+}
+
+impl RenderOnce for Hidden {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let place = if self.panel { "panel" } else { "lines" };
+        let name = format!("hidden-{place}-{}", self.id);
+        let shown = window.use_keyed_state(ElementId::Name(name.clone().into()), cx, |_, _| false);
+        let open = *shown.read(cx);
+        let toggle = Button::new(ElementId::Name(format!("show-{name}").into()))
+            .ghost()
+            .xsmall()
+            .label(if open { "Fold" } else { "Show" })
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                shown.update(cx, |shown, cx| {
+                    *shown = !*shown;
+                    cx.notify();
+                });
+            });
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("Hidden: {}", self.why.replace('-', " ")))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("show-{name}"))
+                            .child(toggle),
+                    ),
+            )
+            .children(open.then_some(self.body))
+    }
 }
 
 /// A click on a comment's button: it does `act`, and goes no further.
@@ -253,18 +341,29 @@ fn on_click<V: Comments>(
     })
 }
 
-/// Comment `id`'s body: `body`, or the box editing it while that is open here, with `extra`
-/// beside its buttons.
+/// Comment `id`'s body: `body`, folded when it is `hidden` (why), or the box editing it while
+/// that is open here, with `extra` beside its buttons.
 pub(crate) fn body<V: Comments>(
     open: &Open,
     id: &str,
     panel: bool,
     body: AnyElement,
+    hidden: Option<&str>,
     extra: Option<Button>,
     cx: &Context<V>,
 ) -> AnyElement {
     if open.editing != Some((id, panel)) {
-        return body;
+        let Some(why) = hidden else {
+            return body;
+        };
+        let (id, why) = (id.to_owned(), why.to_owned());
+        let folded = Hidden {
+            id,
+            panel,
+            why,
+            body,
+        };
+        return folded.into_any_element();
     }
     let save = Button::new("save-edit")
         .primary()
@@ -293,19 +392,22 @@ pub(crate) fn body<V: Comments>(
         .into_any_element()
 }
 
-/// Comment `id`'s reactions, each a button adding the user's or taking it away, with buttons to
-/// react and, as GitHub allows, to edit and delete it, then `extra`.
-#[allow(clippy::too_many_arguments)]
+/// Comment `said`'s reactions, each a button adding the user's or taking it away, with buttons
+/// to react and, as GitHub allows, to edit, hide, and delete it, then `extra`.
 pub(crate) fn footer<V: Comments>(
     open: &Open,
-    id: &str,
-    can_edit: bool,
-    can_delete: bool,
-    reactions: &[Reaction],
+    said: &Said,
     panel: bool,
     extra: Option<Button>,
     cx: &Context<V>,
 ) -> AnyElement {
+    let Said {
+        id,
+        can_edit,
+        can_delete,
+        hiding,
+        reactions,
+    } = *said;
     let name = |what: &str| ElementId::Name(format!("{what}-{id}").into());
     let react = |content: &str| {
         let act = Act::React(id.to_owned(), content.to_owned());
@@ -360,6 +462,38 @@ pub(crate) fn footer<V: Comments>(
             .label("Keep it")
             .on_click(on_click(Act::AskDelete(None), panel, cx))
     });
+    let hides = open.hiding == Some(id);
+    let hide = (hiding.allowed && sent).then(|| {
+        let (label, act) = match hiding.hidden {
+            Some(_) => ("Unhide", Act::Hide(id.to_owned(), None)),
+            None => ("Hide", Act::AskHide(id.to_owned())),
+        };
+        let named = format!("hide-{id}");
+        Button::new(name("hide"))
+            .ghost()
+            .xsmall()
+            .label(label)
+            .selected(hides)
+            .debug_selector(move || named.clone())
+            .on_click(on_click(act, panel, cx))
+    });
+    let reasons = (hides && hiding.hidden.is_none()).then(|| {
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .text_xs()
+            .child("Hide it for everyone as")
+            .children(HIDE_REASONS.iter().map(|(reason, label)| {
+                let act = Act::Hide(id.to_owned(), Some(reason));
+                let named = format!("hide-{reason}");
+                Button::new(name(&named))
+                    .ghost()
+                    .xsmall()
+                    .label(*label)
+                    .debug_selector(move || named.clone())
+                    .on_click(on_click(act, panel, cx))
+            }))
+    });
     let picker = (open.reacting == Some(id)).then(|| {
         h_flex()
             .flex_wrap()
@@ -383,11 +517,13 @@ pub(crate) fn footer<V: Comments>(
                 .children(chips)
                 .children(sent.then_some(more))
                 .children(edit)
+                .children(hide)
                 .children(delete)
                 .children(keep)
                 .children(extra),
         )
         .children(picker)
+        .children(reasons)
         .into_any_element()
 }
 

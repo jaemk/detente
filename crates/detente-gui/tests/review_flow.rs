@@ -123,6 +123,7 @@ fn thread(id: &str, outdated: bool) -> ReviewThread {
             pending: false,
             can_edit: false,
             can_delete: false,
+            hiding: Default::default(),
             reactions: vec![],
         }],
     }

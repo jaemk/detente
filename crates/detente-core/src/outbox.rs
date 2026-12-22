@@ -163,6 +163,7 @@ pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
             pending,
             can_edit: true,
             can_delete: true,
+            hiding: Default::default(),
             reactions: Vec::new(),
         };
         match waiting.write {
@@ -197,6 +198,7 @@ pub fn show(pull: &mut PullRequest, waiting: &[Waiting], author: Option<&str>) {
                     url: String::new(),
                     can_edit: true,
                     can_delete: true,
+                    hiding: Default::default(),
                     reactions: Vec::new(),
                 },
             }),

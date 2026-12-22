@@ -1,0 +1,420 @@
+//! The Details card of an issue and a pull request (REVIEW-15): its milestone, what it is linked
+//! to, whether the user is told of it, and whether it is locked. It reads all of it by itself,
+//! after the issue or pull request shows.
+
+use detente_core::github::{About, Linked, Milestone, Repository, Subscription};
+use detente_core::recent::Section;
+use gpui::assets::IconName;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::{
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex,
+};
+use gpui::{AnyElement, Context, Hsla, SharedString, Window, div, prelude::*};
+
+use crate::diff::GitHub;
+
+/// What the card's buttons do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AboutAct {
+    /// Puts it in the milestone, or in none.
+    Milestone(Option<Milestone>),
+    Subscribe(Subscription),
+    /// Lets only those who can write to the repository comment, or everyone again.
+    Lock(bool),
+}
+
+pub struct AboutCard {
+    pub repository: Repository,
+    pub number: u64,
+    /// `None` until it is read.
+    pub about: Option<About>,
+    /// Why it could not be read, or what was asked refused.
+    pub error: Option<String>,
+    pub reading: bool,
+    /// Whether something is being asked of GitHub.
+    pub acting: bool,
+    /// The repository's open milestones, while one is chosen; `None` within until read.
+    pub choosing: Option<Option<Vec<Milestone>>>,
+    /// Whether locking it is asked about.
+    pub locking: bool,
+    /// Counts what makes a running read out of date.
+    turn: u64,
+}
+
+impl AboutCard {
+    pub fn new(repository: Repository, number: u64) -> Self {
+        AboutCard {
+            repository,
+            number,
+            about: None,
+            error: None,
+            reading: false,
+            acting: false,
+            choosing: None,
+            locking: false,
+            turn: 0,
+        }
+    }
+
+    /// Reads it off the UI thread. A read that fails leaves what an earlier one found.
+    pub fn read(&mut self, cx: &mut Context<Self>) {
+        self.turn += 1;
+        self.reading = true;
+        cx.notify();
+        let turn = self.turn;
+        let connect = cx.default_global::<GitHub>().clone();
+        let (repository, number) = (self.repository.clone(), self.number);
+        let read =
+            cx.background_spawn(
+                async move { connect.0(&repository.host)?.about(&repository, number) },
+            );
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                // Another read replaced it, or something was changed since it began.
+                if this.turn != turn {
+                    return;
+                }
+                this.reading = false;
+                match read {
+                    Ok(about) => (this.about, this.error) = (Some(about), None),
+                    Err(error) if this.about.is_none() => this.error = Some(error),
+                    Err(error) => log::info!("reading #{} again: {error}", this.number),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Lists the open milestones to choose from, reading them, or closes the list.
+    pub fn choose_milestone(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.choosing.take().is_some() {
+            return;
+        }
+        self.choosing = Some(None);
+        let connect = cx.default_global::<GitHub>().clone();
+        let repository = self.repository.clone();
+        let read = crate::busy::read("Reading the milestones...", cx, async move {
+            connect.0(&repository.host)?.milestones(&repository)
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok(milestones) if this.choosing.is_some() => {
+                        this.choosing = Some(Some(milestones));
+                    }
+                    Ok(_) => {}
+                    Err(error) => (this.choosing, this.error) = (None, Some(error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Does `act` on GitHub, then shows it done; when GitHub refuses, the error is shown.
+    pub fn act(&mut self, act: AboutAct, cx: &mut Context<Self>) {
+        let Some(about) = self.about.clone().filter(|_| !self.acting) else {
+            return;
+        };
+        (self.acting, self.locking, self.choosing, self.error) = (true, false, None, None);
+        cx.notify();
+        let connect = cx.default_global::<GitHub>().clone();
+        let (host, asked) = (self.repository.host.clone(), act.clone());
+        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
+            let mut client = connect.0(&host)?;
+            match asked {
+                AboutAct::Milestone(to) => {
+                    client.set_milestone(&about, to.map(|m| m.id).as_deref())
+                }
+                AboutAct::Subscribe(to) => client.subscribe(&about.id, to),
+                AboutAct::Lock(locked) => client.set_locked(&about.id, locked),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let sent = sent.await;
+            let _ = this.update(cx, |this, cx| {
+                this.acting = false;
+                match sent {
+                    Ok(()) => {
+                        if let Some(about) = this.about.as_mut() {
+                            match act {
+                                AboutAct::Milestone(to) => about.milestone = to,
+                                AboutAct::Subscribe(to) => about.subscription = to,
+                                AboutAct::Lock(locked) => about.locked = locked,
+                            }
+                        }
+                        // One running may be from before the change.
+                        if this.reading {
+                            this.read(cx);
+                        }
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        act: AboutAct,
+        cx: &Context<Self>,
+    ) -> Button {
+        let id: SharedString = id.into();
+        let named = id.to_string();
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .label(label)
+            .disabled(self.acting)
+            .debug_selector(move || named.clone())
+            .on_click(cx.listener(move |this, _, _, cx| this.act(act.clone(), cx)))
+    }
+
+    fn milestone(&self, about: &About, cx: &Context<Self>) -> Option<AnyElement> {
+        if about.milestone.is_none() && !about.can_plan {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        let current = about.milestone.as_ref();
+        let change = about.can_plan.then(|| {
+            Button::new("milestone-change")
+                .ghost()
+                .xsmall()
+                .label("Change")
+                .selected(self.choosing.is_some())
+                .disabled(self.acting)
+                .debug_selector(|| "milestone-change".into())
+                .on_click(cx.listener(|this, _, _, cx| this.choose_milestone(cx)))
+        });
+        let list = self.choosing.as_ref().map(|milestones| {
+            let row = h_flex().flex_wrap().gap_1();
+            let Some(milestones) = milestones else {
+                return row.text_xs().text_color(muted).child("Reading...");
+            };
+            let others = milestones.iter().filter(|m| current != Some(*m));
+            let none = current
+                .map(|_| self.button("milestone-none", "None", AboutAct::Milestone(None), cx));
+            let empty = none.is_none() && milestones.is_empty();
+            row.children(others.map(|m| {
+                let act = AboutAct::Milestone(Some(m.clone()));
+                self.button(format!("milestone-{}", m.number), m.title.clone(), act, cx)
+                    .outline()
+            }))
+            .children(none)
+            .when(empty, |d| {
+                d.text_xs()
+                    .text_color(muted)
+                    .child("The repository has no open milestones.")
+            })
+        });
+        let title = current.map_or("none".into(), |m| m.title.clone());
+        Some(
+            v_flex()
+                .gap_1()
+                .child(field("Milestone", muted).child(title).children(change))
+                .children(list)
+                .into_any_element(),
+        )
+    }
+
+    fn subscription(&self, about: &About, cx: &Context<Self>) -> Option<AnyElement> {
+        let choices = [
+            (
+                Subscription::Participating,
+                "Participating",
+                "Told when you take part or are mentioned",
+            ),
+            (Subscription::Subscribed, "All", "Told of everything on it"),
+            (Subscription::Ignored, "None", "Never told"),
+        ];
+        about.can_subscribe.then(|| {
+            field("Notifications", cx.theme().muted_foreground)
+                .children(choices.map(|(to, label, tip)| {
+                    let id = format!("notify-{}", label.to_lowercase());
+                    self.button(id, label, AboutAct::Subscribe(to), cx)
+                        .selected(about.subscription == to)
+                        .tooltip(tip)
+                }))
+                .into_any_element()
+        })
+    }
+
+    fn lock(&self, about: &About, cx: &Context<Self>) -> Option<AnyElement> {
+        if !about.locked && !about.can_lock {
+            return None;
+        }
+        let row = field("Comments", cx.theme().muted_foreground);
+        Some(
+            match (about.locked, self.locking) {
+                (true, _) => row
+                    .child("locked: only collaborators can comment")
+                    .children(
+                        about
+                            .can_lock
+                            .then(|| self.button("unlock", "Unlock", AboutAct::Lock(false), cx)),
+                    ),
+                (false, false) => row.child("open").child(
+                    Button::new("lock")
+                        .ghost()
+                        .xsmall()
+                        .label("Lock")
+                        .disabled(self.acting)
+                        .debug_selector(|| "lock".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.locking = true;
+                            cx.notify();
+                        })),
+                ),
+                (false, true) => row
+                    .child("Let only collaborators comment?")
+                    .child(
+                        self.button("confirm-lock", "Lock", AboutAct::Lock(true), cx)
+                            .danger(),
+                    )
+                    .child(
+                        Button::new("keep-unlocked")
+                            .ghost()
+                            .xsmall()
+                            .label("Not yet")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.locking = false;
+                                cx.notify();
+                            })),
+                    ),
+            }
+            .into_any_element(),
+        )
+    }
+
+    /// `name`, then a row for each of `linked`, which opens it here; `None` without any.
+    fn links(
+        &self,
+        name: String,
+        key: &'static str,
+        linked: &[Linked],
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (muted, hover) = (theme.muted_foreground, theme.list_hover);
+        let rows = linked.iter().enumerate().map(|(i, item)| {
+            let kind = if item.pull { "pull" } else { "issues" };
+            let link = format!("{}/{kind}/{}", item.repository.url(), item.number);
+            let title = match item.repository.same(&self.repository) {
+                true => format!("#{} {}", item.number, item.title),
+                false => format!("{}#{} {}", item.repository, item.number, item.title),
+            };
+            h_flex()
+                .id((key, i))
+                .debug_selector(move || format!("{key}-{i}"))
+                .gap_2()
+                .px_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|d| d.bg(hover))
+                .child(div().flex_1().min_w_0().truncate().child(title))
+                .child(crate::chrome::chip(
+                    item.state.replace('_', " "),
+                    linked_color(&item.state, cx),
+                ))
+                .on_click(move |_, window, cx| {
+                    let link = link.clone();
+                    window.dispatch_action(Box::new(crate::links::FollowLink { link }), cx)
+                })
+        });
+        (!linked.is_empty()).then(|| {
+            v_flex()
+                .gap_1()
+                .child(div().text_color(muted).child(name))
+                .children(rows)
+                .into_any_element()
+        })
+    }
+}
+
+/// A row of the card, starting with what it says.
+fn field(name: &'static str, muted: Hsla) -> gpui::Div {
+    h_flex()
+        .flex_wrap()
+        .gap_2()
+        .child(div().text_color(muted).child(name))
+}
+
+fn linked_color(state: &str, cx: &gpui::App) -> Hsla {
+    let theme = cx.theme();
+    match state {
+        "open" => theme.success,
+        "merged" => theme.magenta,
+        _ => theme.muted_foreground,
+    }
+}
+
+impl Render for AboutCard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (border, bg, danger) = (theme.border, theme.background, theme.danger);
+        let folded = crate::layout::folded(Section::Details, cx);
+        let heading = crate::diff::fold_heading(Section::Details, folded, cx);
+        let card = v_flex()
+            .debug_selector(|| "about-card".into())
+            .p_2()
+            .gap_2()
+            .rounded_md()
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .text_sm()
+            .child(heading);
+        if folded {
+            return card;
+        }
+        let error = self.error.clone().map(|error| {
+            let again = self.about.is_none().then(|| {
+                Button::new("about-again")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::RefreshCw)
+                    .label("Try Again")
+                    .disabled(self.reading)
+                    .debug_selector(|| "about-again".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.read(cx)))
+            });
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .debug_selector(|| "about-error".into())
+                .child(div().text_xs().text_color(danger).child(error))
+                .children(again)
+        });
+        let Some(about) = &self.about else {
+            let reading = self.reading && error.is_none();
+            return card.children(error).when(reading, |d| {
+                d.child(crate::busy::placeholder("about-reading", 2))
+            });
+        };
+        let closes = match about.pull {
+            true => "Closes when merged",
+            false => "Pull requests that close it",
+        };
+        let parts = format!("Sub-issues ({})", about.sub_issue_count);
+        let left = about
+            .sub_issue_count
+            .saturating_sub(about.sub_issues.len() as u64);
+        let more = (left > 0 && !about.sub_issues.is_empty()).then(|| format!("and {left} more"));
+        card.children(self.links(closes.into(), "linked", &about.linked, cx))
+            .children(self.links("Part of".into(), "parent", about.parent.as_slice(), cx))
+            .children(self.links(parts, "sub-issue", &about.sub_issues, cx))
+            .children(more)
+            .children(self.milestone(about, cx))
+            .children(self.subscription(about, cx))
+            .children(self.lock(about, cx))
+            .children(error)
+    }
+}

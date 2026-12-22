@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use super::{DiffView, Item, Pick};
+use crate::comments::Said;
 
 /// The color of check or review state `state`.
 pub(crate) fn state_color(state: &str, cx: &App) -> Hsla {
@@ -559,21 +560,14 @@ impl DiffView {
                                 &comment.body,
                                 cx,
                             ),
+                            comment.hiding.hidden.as_deref(),
                             cx,
                         ))
                         .children(
                             self.suggestion(i, j)
                                 .map(|_| self.commit_button(i, j, &comment.id, cx)),
                         )
-                        .child(self.comment_footer(
-                            &comment.id,
-                            comment.can_edit,
-                            comment.can_delete,
-                            &comment.reactions,
-                            true,
-                            None,
-                            cx,
-                        )),
+                        .child(self.comment_footer(&comment.into(), true, None, cx)),
                 )
         });
         let go = Button::new(("go-to-thread", i))
@@ -1218,9 +1212,16 @@ impl DiffView {
                     id,
                     can_edit,
                     can_delete,
+                    hiding,
                     reactions,
                     ..
-                } => Some((id.clone(), *can_edit, *can_delete, reactions.clone())),
+                } => Some(Said {
+                    id,
+                    can_edit: *can_edit,
+                    can_delete: *can_delete,
+                    hiding,
+                    reactions,
+                }),
                 _ => None,
             };
             let pushed = match &item.event {
@@ -1307,7 +1308,7 @@ impl DiffView {
                                 .child(item.summary()),
                         )
                         .children(
-                            (comment.as_ref()).and_then(|(id, ..)| crate::outbox::chip(id, cx)),
+                            (comment.as_ref()).and_then(|said| crate::outbox::chip(said.id, cx)),
                         )
                         .child(
                             div()
@@ -1322,16 +1323,18 @@ impl DiffView {
                     let shown = crate::chrome::github_markdown(("timeline", i), body, &pull.url)
                         .into_any_element();
                     let shown = match &comment {
-                        Some((id, ..)) => self.comment_body(id, true, shown, cx),
+                        Some(said) => {
+                            let hidden = said.hiding.hidden.as_deref();
+                            self.comment_body(said.id, true, shown, hidden, cx)
+                        }
                         None => shown,
                     };
                     div().pl(px(26.)).child(shown)
                 }))
                 // A comment's Quote is with its other buttons.
                 .map(|d| match comment {
-                    Some((id, can_edit, can_delete, reactions)) => {
-                        let footer = self
-                            .comment_footer(&id, can_edit, can_delete, &reactions, true, quote, cx);
+                    Some(said) => {
+                        let footer = self.comment_footer(&said, true, quote, cx);
                         d.child(div().pl(px(26.)).child(footer))
                     }
                     None => {
@@ -1382,6 +1385,7 @@ impl DiffView {
                         .children(reviewers)
                         .children(assignees)
                         .children(labels)
+                        .children(self.pr.about.clone())
                         .children(threads)
                         .child(
                             card(v_flex())
@@ -1417,7 +1421,7 @@ impl DiffView {
 
 /// The heading of a section of the conversation: a click on it folds the section to its heading,
 /// or shows it again, in every pull request.
-fn fold_heading(section: Section, folded: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn fold_heading(section: Section, folded: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
     let title = match section {
         Section::Description => "Description",
@@ -1425,6 +1429,7 @@ fn fold_heading(section: Section, folded: bool, cx: &App) -> gpui::Stateful<gpui
         Section::Reviewers => "Reviewers",
         Section::Assignees => "Assignees",
         Section::Labels => "Labels",
+        Section::Details => "Details",
         Section::Threads => "Threads",
     };
     let icon = match folded {
