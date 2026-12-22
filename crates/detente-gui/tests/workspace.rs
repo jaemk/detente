@@ -2504,6 +2504,7 @@ fn windows_open_with_the_size_place_and_widths_kept(cx: &mut TestAppContext) {
         tree_hidden: false,
         side_hidden: false,
         maximized: false,
+        folded: Default::default(),
     };
     save_layout(&file, &kept).unwrap();
     cx.update(|cx| {

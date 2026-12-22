@@ -344,7 +344,8 @@ Built: the panel lists the review threads (where, the first author and comment l
 open, outdated, or resolved, pending when it has a pending comment, its comment count, and the
 count open), and Unresolved only leaves out resolved ones. The description, checks, reviewers,
 labels, threads, and the timeline are cards under bold headings on a tinted panel, so the
-areas tell apart. Checks are listed failed first, then unfinished, then the rest, and lead
+areas tell apart. A click on the heading of any but the timeline folds the section to that line,
+in every pull request and after a restart (`layout::toggle_fold`). Checks are listed failed first, then unfinished, then the rest, and lead
 with an icon for their
 state; states and thread states are chips; reviewers, thread authors, comments, and reviews
 lead with the author's avatar, and other timeline events with an icon for their kind, with the

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use detente_core::recent::{self, Layout};
+use detente_core::recent::{self, Folded, Layout, Section};
 use gpui::{App, Bounds, Global, Pixels, Size, Window, WindowBounds, point, px, size};
 
 /// How long after a change the layout is written, so a drag writes it once.
@@ -35,6 +35,7 @@ pub fn init(cx: &mut App) {
 /// Keeps the layout in the file at `path`, reading what it holds.
 pub fn init_at(path: PathBuf, cx: &mut App) {
     let layout = recent::load_layout(&path);
+    cx.set_global(Folds(layout.map(|l| l.folded).unwrap_or_default()));
     cx.set_global(Saved {
         path,
         layout,
@@ -106,6 +107,25 @@ pub fn side_hidden_changed(hidden: bool, cx: &mut App) {
     keep(cx, |layout| layout.side_hidden = hidden);
 }
 
+/// The sections of a pull request's conversation that are folded, in every window.
+#[derive(Default)]
+struct Folds(Folded);
+
+impl Global for Folds {}
+
+pub fn folded(section: Section, cx: &App) -> bool {
+    cx.try_global::<Folds>().is_some_and(|f| f.0.is(section))
+}
+
+/// Folds `section` of the conversations, or shows it again, and keeps that.
+pub fn toggle_fold(section: Section, cx: &mut App) {
+    let folds = cx.default_global::<Folds>();
+    folds.0.toggle(section);
+    let folded = folds.0;
+    keep(cx, |layout| layout.folded = folded);
+    cx.refresh_windows();
+}
+
 /// Changes the layout to `window`'s size and place and then `change`. A maximized window
 /// leaves the size and place as they were, to go back to.
 fn update(window: &Window, cx: &mut App, change: impl FnOnce(&mut Layout)) {
@@ -139,6 +159,7 @@ fn keep(cx: &mut App, change: impl FnOnce(&mut Layout)) {
         tree_hidden: false,
         side_hidden: false,
         maximized: false,
+        folded: Folded::default(),
     });
     change(&mut layout);
     let writing = saved.writing;

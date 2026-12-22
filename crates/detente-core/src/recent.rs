@@ -137,6 +137,55 @@ pub struct Layout {
     /// Whether the window was maximized; the size and place are those it goes back to.
     #[serde(default)]
     pub maximized: bool,
+    /// The sections of a pull request's conversation folded to their headings.
+    #[serde(default)]
+    pub folded: Folded,
+}
+
+/// A section of a pull request's conversation that folds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Description,
+    Checks,
+    Reviewers,
+    Assignees,
+    Labels,
+    Threads,
+}
+
+/// The sections folded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folded {
+    pub description: bool,
+    pub checks: bool,
+    pub reviewers: bool,
+    pub assignees: bool,
+    pub labels: bool,
+    pub threads: bool,
+}
+
+impl Folded {
+    pub fn is(mut self, section: Section) -> bool {
+        *self.of(section)
+    }
+
+    /// Folds `section`, or shows it again.
+    pub fn toggle(&mut self, section: Section) {
+        let folded = self.of(section);
+        *folded = !*folded;
+    }
+
+    fn of(&mut self, section: Section) -> &mut bool {
+        match section {
+            Section::Description => &mut self.description,
+            Section::Checks => &mut self.checks,
+            Section::Reviewers => &mut self.reviewers,
+            Section::Assignees => &mut self.assignees,
+            Section::Labels => &mut self.labels,
+            Section::Threads => &mut self.threads,
+        }
+    }
 }
 
 /// The file the layout is kept in: `layout.json` beside [`path`]'s.
@@ -453,6 +502,10 @@ mod tests {
             tree_hidden: true,
             side_hidden: false,
             maximized: true,
+            folded: Folded {
+                checks: true,
+                ..Folded::default()
+            },
         };
         save_layout(&file, &layout).unwrap();
         assert_eq!(load_layout(&file), Some(layout));

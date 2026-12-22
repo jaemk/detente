@@ -29,7 +29,8 @@ a workspace window's side panel and file tree open at the widths they were last 
 and hidden when they were last hidden (a side panel with something waiting for the user still
 shows). A window that was maximized opens maximized, and goes back to the size and place it had
 before. They are kept in `layout.json` beside `recent.json` (REVIEW-1), written half a second after the
-last change (`detente_gui::layout`, `detente_core::recent::Layout`). Without the file, windows
+last change (`detente_gui::layout`, `detente_core::recent::Layout`), with the sections of a pull
+request's conversation that were folded (REVIEW-5). Without the file, windows
 open at 1400x860, centered (`crates/detente-gui/tests/workspace.rs`).
 
 A window the user opens on a repository (WORKSP-14, not on a file, and not an agent's) keeps its
