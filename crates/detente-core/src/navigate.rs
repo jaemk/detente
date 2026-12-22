@@ -1,9 +1,12 @@
 //! Name-based code navigation over any revision (ARCH-4, NAVIGA-1, NAVIGA-8): definitions found
 //! by `git grep` for declaration keywords, so no checkout or language server is needed.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::declarations;
 use crate::git::{Error, NOT_TEXT, Repo};
 
 /// A place in a file of some revision.
@@ -88,24 +91,61 @@ const MODIFIERS: &[&str] = &[
 /// A declaration in a file (NAVIGA-6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Symbol {
-    /// 0-based.
+    /// The line of its name, 0-based.
     pub line: usize,
     /// Of the name, 0-based, in chars.
     pub column: usize,
+    /// The last line it takes, 0-based.
+    pub end: usize,
     /// The keyword declaring it: `fn`, `struct`, `class`, ...
     pub kind: &'static str,
     /// Its name; for an `impl`, what it is of (`Display for Token`).
     pub name: String,
-    /// How many of the symbols before it it is inside, by indentation.
+    /// How many of the symbols before it it is inside.
     pub depth: usize,
 }
 
-/// The declarations in `text`, by line: each line starting (after modifiers such as `pub` or
+impl Symbol {
+    /// Where its name is, in the file at `path`.
+    fn at(&self, path: &std::path::Path) -> Location {
+        Location {
+            path: path.into(),
+            line: self.line,
+            column: match self.kind {
+                "impl" => self.column,
+                // The last part of `Box::later`.
+                _ => {
+                    let before = &self.name[..self.name.len() - last_name(self).len()];
+                    self.column + before.chars().count()
+                }
+            },
+        }
+    }
+}
+
+/// The most files parsed to answer one search by name; the rest are read by their lines.
+const PARSED: usize = 400;
+
+/// Whether `text` is not parsed to answer a search by name: a bundle or generated, by its size
+/// or the length of its lines. One can take longer to parse than all the other files.
+fn bundled(text: &str) -> bool {
+    text.len() > 400_000 || text.len() / 500 > text.lines().count()
+}
+
+/// The name `symbol` is used by: `later` of C++'s `Box::later`.
+fn last_name(symbol: &Symbol) -> &str {
+    let name = symbol.name.rsplit(|c| !is_word(c)).next();
+    name.unwrap_or_default()
+}
+
+/// The declarations in `text`, by line, without knowing its language: each line starting (after modifiers such as `pub` or
 /// `export`) with a keyword of [`KEYWORDS`], other than those of locals, and a name. A `const`
-/// or `static` needs `:` or `=` after its name, so C's `static int f(` is not one.
-pub fn outline(text: &str) -> Vec<Symbol> {
+/// or `static` needs `:` or `=` after its name, so C's `static int f(` is not one. Each is inside
+/// those indented less before it, and takes the lines to the next one indented no more.
+pub(crate) fn outline_lines(text: &str) -> Vec<Symbol> {
     let mut symbols: Vec<Symbol> = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
+    // The indentation of each declaration around the line, and its place in `symbols`.
+    let mut open: Vec<(usize, usize)> = Vec::new();
     for (line, content) in text.lines().enumerate() {
         let Some((column, kind, name)) = declaration(content) else {
             continue;
@@ -115,17 +155,22 @@ pub fn outline(text: &str) -> Vec<Symbol> {
             .take_while(|c| c.is_whitespace())
             .map(|c| if c == '\t' { 4 } else { 1 })
             .sum();
-        while open.last().is_some_and(|&o| o >= indent) {
-            open.pop();
+        while let Some((_, ended)) = open.pop_if(|(around, _)| *around >= indent) {
+            symbols[ended].end = line - 1;
         }
+        open.push((indent, symbols.len()));
         symbols.push(Symbol {
             line,
             column,
+            end: line,
             kind,
             name,
-            depth: open.len(),
+            depth: open.len() - 1,
         });
-        open.push(indent);
+    }
+    let last = text.lines().count().saturating_sub(1);
+    for (_, ended) in open {
+        symbols[ended].end = last;
     }
     symbols
 }
@@ -298,15 +343,90 @@ fn column_of(line: &str, name: &str) -> usize {
 
 impl Repo {
     /// The definitions of the identifier `name` in revision `rev` (any tree-ish, e.g. `HEAD`
-    /// or `MERGE_HEAD`), or in the tracked files of the work tree when `None`.
+    /// or `MERGE_HEAD`), or in the tracked files of the work tree when `None`: the declarations
+    /// of that name in the files holding it, and the lines a keyword declares it on.
     pub fn definitions(&self, rev: Option<&str>, name: &str) -> Result<Vec<Location>, Error> {
         if name.is_empty() || !name.chars().all(is_word) {
             return Ok(Vec::new());
         }
         let pattern = pattern(name);
-        self.search(rev, &["-E", "-e", &pattern], |text| {
-            vec![column_of(text, name)]
-        })
+        // Lines declaring it by a keyword, and whether as a local.
+        let mut lines = Vec::new();
+        self.grep_lines(rev, &["-E", "-e", &pattern], |path, line, text| {
+            let column = column_of(text, name);
+            let before: String = text.chars().take(column).collect();
+            let word = before.split_whitespace().rfind(|word| *word != "mut");
+            let local = word.is_some_and(|word| {
+                let word = word.trim_start_matches(|c| !is_word(c));
+                LOCALS.contains(&word) || matches!(word, "const" | "static")
+            });
+            let at = Location {
+                path: path.into(),
+                line,
+                column,
+            };
+            lines.push((at, local));
+        })?;
+        let mut files: Vec<PathBuf> = Vec::new();
+        self.grep_lines(rev, &["-w", "-F", "-e", name], |path, _, _| {
+            if files.last().is_none_or(|last| last.as_os_str() != path) {
+                files.push(path.into());
+            }
+        })?;
+        // One naming it, but on no line a keyword declares it on, is not parsed for nothing.
+        let declaring: HashSet<PathBuf> = lines.iter().map(|(at, _)| at.path.clone()).collect();
+        files.retain(|path| !declarations::by_keyword(path) || declaring.contains(path));
+        let parsed = self.parsed(rev, files)?;
+        let mut found: Vec<Location> = (parsed.iter())
+            .flat_map(|(path, symbols)| {
+                let named = (symbols.iter()).filter(|s| s.kind != "impl" && last_name(s) == name);
+                named.map(|s| s.at(path))
+            })
+            .collect();
+        found.extend(lines.into_iter().filter_map(|(at, local)| {
+            // Not in a comment or a string: a parsed file declares something on the line.
+            let declares = (parsed.get(&at.path))
+                .is_none_or(|symbols| symbols.iter().any(|s| s.line == at.line));
+            (declares || local).then_some(at)
+        }));
+        found.sort();
+        found.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        Ok(found)
+    }
+
+    /// The declarations of those of `files` in revision `rev` that are in a language parsed
+    /// ([`declarations`]), but for those past the first [`PARSED`] and those [`bundled`].
+    fn parsed(
+        &self,
+        rev: Option<&str>,
+        mut files: Vec<PathBuf>,
+    ) -> Result<HashMap<PathBuf, Vec<Symbol>>, Error> {
+        files.retain(|path| declarations::parses(path));
+        files.truncate(PARSED);
+        if files.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let texts = self.read_all(rev, &files)?;
+        let read: Vec<(PathBuf, String)> = (files.into_iter().zip(texts))
+            .filter_map(|(path, text)| Some((path, text?)))
+            .filter(|(_, text)| !bundled(text))
+            .collect();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        // Each thread takes the next file: a few are much larger than the rest.
+        let next = AtomicUsize::new(0);
+        let parse = || -> Vec<(PathBuf, Vec<Symbol>)> {
+            let taken = std::iter::from_fn(|| read.get(next.fetch_add(1, Ordering::Relaxed)));
+            taken
+                .map(|(path, text)| (path.clone(), declarations::outline(path, text)))
+                .collect()
+        };
+        Ok(std::thread::scope(|scope| {
+            let running: Vec<_> = (0..threads.min(read.len()))
+                .map(|_| scope.spawn(parse))
+                .collect();
+            let parsed = running.into_iter().filter_map(|part| part.join().ok());
+            parsed.flatten().collect()
+        }))
     }
 
     /// Every whole-word occurrence of the identifier `name` in revision `rev`, or in the
@@ -372,9 +492,9 @@ impl Repo {
     }
 
     /// The declarations in revision `rev`, or in the work tree when `None`, whose name holds
-    /// `query` (case ignored unless it has an uppercase letter), found by `git grep` as
-    /// [`outline`] finds them in a file: exact names first, then those starting with it, then
-    /// the rest, shorter names first in each. Cut to `limit`.
+    /// `query` (case ignored unless it has an uppercase letter), read by
+    /// [`declarations::outline`] in the files `git grep` finds holding it: exact names first,
+    /// then those starting with it, then the rest, shorter names first in each. Cut to `limit`.
     pub fn symbols(
         &self,
         rev: Option<&str>,
@@ -396,26 +516,46 @@ impl Repo {
             args.push("-i");
         }
         args.extend(["-e", query]);
-        let mut found: Vec<(u8, usize, Declared)> = Vec::new();
+        // The declarations read from the lines found, by file, until the file is parsed.
+        let mut files: Vec<(PathBuf, Vec<Symbol>)> = Vec::new();
         self.grep_lines(rev, &args, |path, line, text| {
-            let Some((column, kind, name)) = declaration(text) else {
-                return;
-            };
-            let folded = fold(&name);
-            let tier = match () {
-                _ if folded == needle => 0,
-                _ if folded.starts_with(&needle) => 1,
-                _ if folded.contains(&needle) => 2,
-                _ => return,
-            };
-            let at = Location {
-                path: path.into(),
+            if (files.last()).is_none_or(|(last, _)| last.as_os_str() != path) {
+                files.push((path.into(), Vec::new()));
+            }
+            let declared = declaration(text).map(|(column, kind, name)| Symbol {
                 line,
                 column,
-            };
-            let kind = kind.to_owned();
-            found.push((tier, name.chars().count(), Declared { at, kind, name }));
+                end: line,
+                kind,
+                name,
+                depth: 0,
+            });
+            if let Some((_, symbols)) = files.last_mut() {
+                symbols.extend(declared);
+            }
         })?;
+        let holds = |symbol: &Symbol| fold(&symbol.name).contains(&needle);
+        let paths = (files.iter())
+            .filter(|(path, lines)| !declarations::by_keyword(path) || lines.iter().any(holds))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let mut parsed = self.parsed(rev, paths)?;
+        let mut found: Vec<(u8, usize, Declared)> = Vec::new();
+        for (path, lines) in files {
+            for symbol in parsed.remove(&path).unwrap_or(lines) {
+                let (folded, last) = (fold(&symbol.name), fold(last_name(&symbol)));
+                let named = symbol.kind != "impl" && last == needle;
+                let tier = match () {
+                    _ if folded == needle || named => 0,
+                    _ if folded.starts_with(&needle) => 1,
+                    _ if folded.contains(&needle) => 2,
+                    _ => continue,
+                };
+                let (at, name) = (symbol.at(&path), symbol.name);
+                let kind = symbol.kind.to_owned();
+                found.push((tier, name.chars().count(), Declared { at, kind, name }));
+            }
+        }
         found.sort_by(|a, b| (a.0, a.1, &a.2.at).cmp(&(b.0, b.1, &b.2.at)));
         found.truncate(limit);
         Ok(found.into_iter().map(|(_, _, d)| d).collect())
@@ -764,6 +904,42 @@ mod tests {
     }
 
     #[test]
+    fn definitions_are_declarations_not_comments_or_strings() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q"]);
+        for (path, text) in [
+            ("A.java", "class A {\n  int run() { return 1; }\n}\n"),
+            ("a.cpp", "int Box::run() { return run(); }\n"),
+            (
+                "a.rs",
+                "// the fn run is\nlet s = \"fn run\";\nfn f() { let run = 1; }\n",
+            ),
+            // Not in a language parsed: as its lines read.
+            ("a.pl", "# fn run\n"),
+        ] {
+            std::fs::write(d.join(path), text).unwrap();
+        }
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "one"]);
+        let repo = Repo::discover(d).unwrap();
+        for rev in [None, Some("HEAD")] {
+            assert_eq!(
+                repo.definitions(rev, "run").unwrap(),
+                [
+                    at("A.java", 1, 6),
+                    at("a.cpp", 0, 9),
+                    at("a.pl", 0, 5),
+                    at("a.rs", 2, 13),
+                ]
+            );
+            let symbols = repo.symbols(rev, "run", 10).unwrap();
+            let names: Vec<_> = symbols.iter().map(|s| (&*s.kind, &*s.name)).collect();
+            assert_eq!(names, [("method", "run"), ("function", "Box::run")]);
+        }
+    }
+
+    #[test]
     fn definitions_in_the_work_tree_and_revisions() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
@@ -921,7 +1097,7 @@ class Shape(Base):
         pass
 impl<F: Fn() -> u8> Run for F {}
 ";
-        let got: Vec<(usize, usize, &str, String, usize)> = outline(text)
+        let got: Vec<(usize, usize, &str, String, usize)> = outline_lines(text)
             .into_iter()
             .map(|s| (s.line, s.column, s.kind, s.name, s.depth))
             .collect();

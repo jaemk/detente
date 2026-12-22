@@ -1471,7 +1471,8 @@ impl CodeView {
     pub fn outline_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let line = editor.cursor_position().line as usize;
-        self.outline = detente_core::navigate::outline(&editor.text().to_string());
+        let text = editor.text().to_string();
+        self.outline = detente_core::declarations::outline(&self.shown.borrow(), &text);
         self.finding = true;
         self.outlining = true;
         self.symboling = false;

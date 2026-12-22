@@ -104,8 +104,11 @@ another host. Data residency hosts (`*.ghe.com`), whose API is on `api.HOST`, ar
 
 ## ARCH-4 Code intelligence
 
-- Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Outlines from them
-  *(planned)*: NAVIGA-6 reads declarations by indentation.
+- Syntax highlighting from tree-sitter grammars (gpui-kit's highlighter). Declarations (the
+  outline, a fold's name, and the search by name) from the same grammars
+  (`detente_core::declarations`): Rust, Python, JavaScript, TypeScript, Go, C, C++, C#, Java,
+  Kotlin, Scala, Swift, Ruby, PHP, Lua, and shell. Other languages, and texts over 2 MB, are read
+  by lines and indentation (`navigate::outline_lines`).
 - Go to definition, references, hover, and workspace symbols from language servers (LSP) when
   one is installed for the language, started per work tree when one of its files is shown
   (NAVIGA-8), their diagnostics in the code view (NAVIGA-10), and their rename and code actions
@@ -134,9 +137,9 @@ another host. Data residency hosts (`*.ghe.com`), whose API is on `api.HOST`, ar
   asked; `changes_since` names what differs. Files open in the server are left out, since it
   holds their text (test: `servers_are_told_of_files_changed_on_disk_before_they_are_asked` in
   `crates/detente-gui/tests/lsp.rs`).
-- Without a language server, a symbol index of the work tree answers definition and reference
-  queries by name. Built as a search of the revision (`git grep`, NAVIGA-1 and NAVIGA-2); a
-  tree-sitter index *(planned)*.
+- Without a language server, definition and reference queries are answered by name: `git grep`
+  finds the revision's files holding it (NAVIGA-1 and NAVIGA-2), and their declarations are
+  parsed. No index is kept.
 - Any revision is browsable without a checkout: files are read from git objects, so the base,
   ours, theirs, and PR head trees can be explored while the work tree is mid-merge (NAVIGA-8).
 

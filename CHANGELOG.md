@@ -101,6 +101,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The outline, the path bar, a fold's name, and the search for a definition or symbol by name
+  read declarations from the syntax tree, where they read lines: C, C++, Java, and C# functions
+  and methods are listed, and comments and strings are not.
 - The next file of a diff is computed while you read one, so `f8` shows it at once.
 - Your own pull requests that you opened before are read ahead when they change, as those asking
   for your review are.

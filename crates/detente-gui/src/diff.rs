@@ -15,6 +15,7 @@ use detente_core::git::{NOT_TEXT, Repo};
 use detente_core::github::{
     self, Client, PullRequest, PullState, Repository, ReviewEvent, ReviewThread, Side, Viewed,
 };
+use detente_core::navigate::Symbol;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::highlighter::SyntaxHighlighter;
@@ -496,9 +497,9 @@ pub struct DiffView {
     pub for_agent: Vec<AgentNote>,
     /// The find bar and what it found in the shown file.
     pub find: FindState,
-    /// The rows of the shown diff that declare something (`navigate::outline`), in order: a
-    /// fold names the last one at or above its end.
-    declarations: Vec<usize>,
+    /// The declarations of the shown diff with the rows each takes, in order: a fold names the
+    /// one the change after it is in.
+    declarations: Vec<(Range<usize>, Symbol)>,
     /// The shown file's language and line ending, for the status bar.
     pub kind: crate::chrome::FileKind,
     /// Whether the shown file's diff was computed, or was found to fold.
@@ -647,6 +648,7 @@ pub struct Prepared {
     highlighter: SyntaxHighlighter,
     words: Vec<Vec<Range<usize>>>,
     kind: crate::chrome::FileKind,
+    declarations: Vec<(Range<usize>, Symbol)>,
 }
 
 impl Prepared {
@@ -657,6 +659,7 @@ impl Prepared {
             highlighter: SyntaxHighlighter::new("text"),
             words: Vec::new(),
             kind: Default::default(),
+            declarations: Vec::new(),
         };
         match computed {
             Ok(prepared) => (prepared.unwrap_or_else(empty), None),
@@ -675,6 +678,7 @@ impl Prepared {
             crlf: diff.crlf,
         };
         Prepared {
+            declarations: detente_core::declarations::in_diff(path, &diff),
             diff,
             highlighter,
             words,
@@ -1637,9 +1641,7 @@ impl DiffView {
         self.words = prepared.words;
         self.kind = prepared.kind;
         self.diff = prepared.diff;
-        self.declarations = (detente_core::navigate::outline(&self.diff.text).into_iter())
-            .map(|symbol| symbol.line)
-            .collect();
+        self.declarations = prepared.declarations;
         self.error = error;
         self.loaded = true;
     }
@@ -2772,13 +2774,13 @@ impl DiffView {
         self.unfold(shown, cx);
     }
 
-    /// The declaration fold `rows` ends in, as git names a hunk's function: the text of the
-    /// last row declaring something before its end.
+    /// The declaration the change after fold `rows` is in: the text of the row starting the
+    /// innermost one that begins above it. After the last change, the one the file ends in.
     pub fn fold_declaration(&self, rows: &Range<usize>) -> Option<String> {
-        let at = (self.declarations)
-            .partition_point(|&row| row < rows.end)
-            .checked_sub(1)?;
-        let span = self.diff.spans.get(self.declarations[at])?;
+        let after = rows.end.min(self.diff.rows.len().checked_sub(1)?);
+        let (declared, _) = (self.declarations.iter())
+            .rfind(|(declared, _)| declared.start < rows.end && declared.contains(&after))?;
+        let span = self.diff.spans.get(declared.start)?;
         Some(self.diff.text[span.clone()].trim().to_owned())
     }
 

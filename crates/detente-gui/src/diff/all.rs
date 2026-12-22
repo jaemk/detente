@@ -54,7 +54,7 @@ struct FileState {
     skipped: bool,
     highlighter: SyntaxHighlighter,
     kind: crate::chrome::FileKind,
-    declarations: Vec<usize>,
+    declarations: Vec<(Range<usize>, Symbol)>,
     unfolded: Vec<Range<usize>>,
     items: Vec<Item>,
     item_of_row: Vec<usize>,

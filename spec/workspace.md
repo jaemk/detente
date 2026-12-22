@@ -463,8 +463,8 @@ Where a run of removed lines is followed by as many added lines, the words that 
 each pair are filled more (`Diff::words`); pairs with no word in common are not.
 Unchanged rows more than 3 rows from a change, a review thread, or the comment box are folded
 into one row (`Item::Fold`, runs of 4 or more) that says how many and names the declaration
-they end in, as git names a hunk's function (the last row `navigate::outline` finds before the
-fold's end); clicking it, or going to one of its lines (by key or command), unfolds them until
+the change after it is in (`declarations::in_diff`, NAVIGA-6: the innermost of the new version that
+begins above it, or the last one of the file after its last change); clicking it, or going to one of its lines (by key or command), unfolds them until
 another file is shown. A fold of more than 20 rows has arrows that show 20 of them at a time: up
 the rows above the change below it, down those below the change above it
 (`crates/detente-gui/tests/diff.rs`).

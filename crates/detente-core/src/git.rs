@@ -739,13 +739,59 @@ impl Repo {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(failed)?;
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            // git may exit before reading it all, e.g. on a bad option; its status says why.
-            let _ = stdin.write_all(input);
-        }
-        let out = child.wait_with_output().map_err(failed)?;
+        let stdin = child.stdin.take();
+        // Written while the output is read: git may write before it has read it all.
+        let out = std::thread::scope(|scope| {
+            if let Some(mut stdin) = stdin {
+                use std::io::Write;
+                // git may exit before reading it all, e.g. on a bad option; its status says why.
+                scope.spawn(move || stdin.write_all(input));
+            }
+            child.wait_with_output()
+        });
+        let out = out.map_err(failed)?;
         finish(command, out)
+    }
+
+    /// The text of each of `paths` in revision `rev`, or in the work tree when `None`; `None`
+    /// for one that is not there or not text.
+    pub(crate) fn read_all(
+        &self,
+        rev: Option<&str>,
+        paths: &[PathBuf],
+    ) -> Result<Vec<Option<String>>, Error> {
+        let Some(rev) = rev.map(|rev| self.revision("cat-file", rev)).transpose()? else {
+            let read = |path: &PathBuf| std::fs::read_to_string(self.root().join(path)).ok();
+            return Ok(paths.iter().map(read).collect());
+        };
+        let mut asked = String::new();
+        for path in paths {
+            // One a line, so a path with a line break is asked for as one that is not there.
+            let path = path.to_string_lossy().replace('\n', "//");
+            asked.push_str(&format!("{rev}:{path}\n"));
+        }
+        let out = self.git_with(&["cat-file", "--batch"], &[], asked.as_bytes())?;
+        // `ID blob SIZE`, a line break, the bytes, and a line break; one line when missing.
+        let mut rest = out.as_slice();
+        let mut texts = Vec::with_capacity(paths.len());
+        while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+            let head = String::from_utf8_lossy(&rest[..end]).into_owned();
+            rest = &rest[end + 1..];
+            let mut fields = head.rsplit(' ');
+            let size = fields.next().and_then(|size| size.parse::<usize>().ok());
+            let size = size
+                .zip(fields.next())
+                .filter(|(size, _)| *size < rest.len());
+            let Some((size, kind)) = size else {
+                texts.push(None);
+                continue;
+            };
+            let text = std::str::from_utf8(&rest[..size]).ok();
+            texts.push(text.filter(|_| kind == "blob").map(str::to_owned));
+            rest = &rest[size + 1..];
+        }
+        texts.resize(paths.len(), None);
+        Ok(texts)
     }
 }
 
@@ -1526,6 +1572,38 @@ mod tests {
         refused(repo.find(Some(&pager), "aa", 5).unwrap_err());
         refused(repo.files(Some("-x")).unwrap_err());
         assert!(!out.exists(), "git took a revision for an option");
+    }
+
+    #[test]
+    fn many_files_are_read_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let git = |args: &[&str]| {
+            let me = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            run(d, &[&me[..], args].concat()).unwrap()
+        };
+        git(&["init", "-q"]);
+        std::fs::create_dir(d.join("sub")).unwrap();
+        // More than a pipe holds, in names and in text.
+        let long = "x".repeat(150);
+        let mut paths: Vec<PathBuf> = (0..600).map(|n| format!("sub/{long}{n}").into()).collect();
+        for (n, path) in paths.iter().enumerate() {
+            std::fs::write(d.join(path), format!("{n}\n{long}")).unwrap();
+        }
+        std::fs::write(d.join("binary"), b"\xff\0").unwrap();
+        std::fs::write(d.join("empty"), "").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        paths.extend(["gone", "sub", "binary", "empty", "a\nb"].map(PathBuf::from));
+        let repo = Repo::discover(d).unwrap();
+        for rev in [Some("HEAD"), None] {
+            let texts = repo.read_all(rev, &paths).unwrap();
+            assert_eq!(texts.len(), 605);
+            for (n, text) in texts[..600].iter().enumerate() {
+                assert_eq!(text.as_deref(), Some(&*format!("{n}\n{long}")));
+            }
+            assert_eq!(texts[600..], [None, None, None, Some(String::new()), None]);
+        }
     }
 
     #[test]
