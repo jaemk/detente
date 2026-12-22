@@ -670,6 +670,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.tree.hidden = false;
+        self.tree.all_files = true;
         let path = path.or_else(|| self.tree_subject(cx).map(|(_, _, path)| path));
         let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) else {
             return;
@@ -699,6 +700,8 @@ impl Workspace {
     /// was, else the first row).
     pub fn focus_file_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tree.hidden = false;
+        // Over a diff its changed files may be listed instead.
+        self.tree.all_files = true;
         let shown = self.tree_subject(cx).map(|(_, _, path)| path);
         let on = |path: &Option<PathBuf>| {
             path.as_ref()

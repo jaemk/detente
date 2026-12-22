@@ -1491,6 +1491,23 @@ impl Workspace {
             .collect()
     }
 
+    /// Gives the keys to what is around the element that had them and is gone, e.g. a box taken
+    /// out with its row, else to the shown view: with nothing, no key binding applies.
+    pub(crate) fn take_lost_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui::component::WindowExt as _;
+        // These keep it within them.
+        if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+            return;
+        }
+        let target = (window.focus_lost_restore_target(cx))
+            .or_else(|| self.active_view().map(|view| view.focus_handle(cx)));
+        if let Some(target) = target {
+            window.focus(&target, cx);
+            // One moved here is not drawn otherwise.
+            window.defer(cx, |window, _| window.refresh());
+        }
+    }
+
     /// Shows view `view` in its pane, else pane `pane`'s shown view, and focuses it.
     pub fn focus_view(
         &mut self,

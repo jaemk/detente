@@ -93,6 +93,9 @@ A tab dropped on the right or bottom quarter of a pane's view splits that pane, 
 the right of it or below; the half it would take is tinted while it is dragged. A pane's only tab
 does not split its own pane.
 
+The keys go to the shown view when the element that had them is gone, or to what is around it
+(`take_lost_focus`), so that key bindings apply after a box typed in goes away.
+
 Tab keys act on the focused pane: the next and previous tab wrap, and a number past the pane's
 tabs shows its last. With vim mode on, `gt` and `gT` show the next and previous tab.
 
@@ -351,7 +354,8 @@ again, off the UI thread, when the window draws and they are older than 3 second
 listed, or no longer name one that was untracked or deleted, list the files again, the open
 directories kept. Deleted files are listed with
 their `D` mark, and clicking one shows its diff from `HEAD`. Secondary-shift-e (`FocusFileTree`)
-gives the tree the keys with its cursor on the shown file: up and down move, right opens a
+gives the tree the keys with its cursor on the shown file, over a diff in place of its changed
+files: up and down move, right opens a
 directory and then goes into it, left goes out to the directory holding the row and then closes
 it, enter opens a directory or shows a file, and escape gives the keys back to the focused pane;
 clicking a row moves the cursor there (`crates/detente-gui/tests/workspace.rs`). With vim mode on

@@ -28,6 +28,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Key bindings work after the box being typed in goes away, e.g. with its row in the settings tab: the
+  keys went nowhere until the next click.
+- Focus File Tree and Reveal in File Tree over a diff show the repository's files. The changed files
+  stayed, and the keys went to the tree behind them.
 - Key bindings in a context that does not exist, e.g. a misspelled one, are reported.
 - An agent's patch is edited in the code font.
 - What was discarded can be put back whatever `diff.*` settings git has (`noprefix`, `external`,
