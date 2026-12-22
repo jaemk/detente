@@ -148,6 +148,20 @@ pub struct ViewInfo {
     pub agent: bool,
 }
 
+/// The panel at a window's side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Side {
+    /// The section in front: `question`, `patch`, `tour`, `findings`, `messages`,
+    /// `conversation`, `threads`, `pull_requests`, or `activity`.
+    pub section: String,
+    /// Whether the panel is hidden, all but its strip.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// The row the keys are at in the pull request list: its number and title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+}
+
 /// What a pane shows: its shown view and the lines in view, of its file, or in a diff, of the
 /// shown file's new version (its old version for removed lines only). `lines` is `None`
 /// before the view is drawn, or when a diff shows no lines.
@@ -1082,6 +1096,9 @@ pub enum Outcome {
         layout: Layout,
         views: Vec<ViewInfo>,
         focused: u64,
+        /// The side panel, when it has anything.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        side: Option<Side>,
         /// Whether the `focus` or `scroll` answered was held because the user was using the
         /// window (WORKSP-7).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

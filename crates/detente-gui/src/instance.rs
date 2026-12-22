@@ -1318,6 +1318,7 @@ fn layout(target: &WorkspaceWindow, cx: &App) -> Outcome {
         layout: ws.layout(),
         views: ws.views(cx),
         focused: ws.focused,
+        side: ws.side(),
         held: false,
     }
 }
@@ -1331,12 +1332,14 @@ fn moved(target: &WorkspaceWindow, cx: &App) -> Outcome {
             layout,
             views,
             focused,
+            side,
             ..
         } => Outcome::Layout {
             window,
             layout,
             views,
             focused,
+            side,
             held: was,
         },
         other => other,

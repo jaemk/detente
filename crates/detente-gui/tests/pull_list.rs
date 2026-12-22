@@ -955,6 +955,8 @@ fn the_list_takes_keys(cx: &mut TestAppContext) {
     let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
     let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
     let ws = w.workspace.clone();
+    // The list comes to a side panel the user had hidden, in this window.
+    vcx.update(|_, cx| ws.update(cx, |ws, _| ws.side_hidden = true));
     vcx.simulate_keystrokes(&format!("{}-alt-p", detente_gui::SECONDARY));
     vcx.run_until_parked();
     let at = |vcx: &mut VisualTestContext| {
@@ -973,6 +975,14 @@ fn the_list_takes_keys(cx: &mut TestAppContext) {
     );
     vcx.simulate_keystrokes("down");
     assert_eq!(at(vcx).1, Some(Listed::Pull(3)));
+    // What a client reads of it.
+    let Ok(Outcome::Layout { side, .. }) = run(vcx, Command::GetLayout) else {
+        panic!("a layout");
+    };
+    let side = side.unwrap();
+    assert_eq!(side.section, "pull_requests");
+    assert_eq!(side.row.as_deref(), Some("#3 T"));
+    assert!(!side.hidden);
     vcx.simulate_keystrokes("down down down up");
     assert_eq!(at(vcx).1, Some(Listed::Pull(5)), "the end stops it");
     vcx.simulate_keystrokes("escape");

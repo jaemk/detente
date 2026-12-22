@@ -37,6 +37,7 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     }),
                     views: Vec::new(),
                     focused: 1,
+                    side: None,
                     held: false,
                 }),
                 _ => Err("unsupported".into()),

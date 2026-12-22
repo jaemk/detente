@@ -60,7 +60,9 @@ suffix. Tools return the ids of the views and marks they made.
 
 ## AGENT-3 Reading
 
-- `get_layout`: panes, tabs, views (repository, revision, path), and which is focused.
+- `get_layout`: panes, tabs, views (repository, revision, path), and which is focused, and the
+  side panel: the section in front, whether it is folded to a strip, and the pull request list's
+  row at the keys.
 - `get_selection`: the focused view's selection, or a given view's, with its text.
 - `get_visible`: each pane's visible line range.
 

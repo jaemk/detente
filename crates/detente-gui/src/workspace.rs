@@ -77,6 +77,11 @@ impl SideTab {
         }
     }
 
+    /// Its name in a command's answer.
+    fn name(self) -> String {
+        self.label().to_lowercase().replace(' ', "_")
+    }
+
     /// Whether the agent waits on the user in it.
     pub fn waits(self) -> bool {
         matches!(
@@ -322,6 +327,8 @@ pub struct Workspace {
     pub side_tab: Option<SideTab>,
     /// The side panel's sections when last drawn, in order.
     pub side_present: Vec<SideTab>,
+    /// Whether it was last drawn as a strip.
+    side_folded: bool,
     /// The next question, patch, tour, and finding ids when the side panel was last drawn, to
     /// bring one the agent adds to the front.
     side_seen: [u64; 4],
@@ -469,6 +476,7 @@ impl Workspace {
             side_shown: false,
             side_tab: None,
             side_present: Vec::new(),
+            side_folded: false,
             side_seen: [1; 4],
             tree: Default::default(),
             find_on_open: false,
@@ -1547,6 +1555,17 @@ impl Workspace {
         self.side_hidden || (self.side_present == [SideTab::Activity] && !self.side_shown)
     }
 
+    /// What the side panel shows, for a client to read.
+    pub fn side(&self) -> Option<detente_core::command::Side> {
+        let section = self.side_front()?;
+        let list = (self.pull_list.as_ref()).filter(|_| section == SideTab::PullRequests);
+        Some(detente_core::command::Side {
+            section: section.name(),
+            hidden: self.side_folded,
+            row: list.and_then(|list| list.row_at_keys()),
+        })
+    }
+
     /// The side panel's section in front: the one chosen while it is there, else the first.
     pub fn side_front(&self) -> Option<SideTab> {
         self.side_tab
@@ -1554,8 +1573,10 @@ impl Workspace {
             .or_else(|| self.side_present.first().copied())
     }
 
-    /// Shows side panel section `tab`.
+    /// Shows side panel section `tab`, which the user asked for: a hidden panel comes back in
+    /// this window, and stays hidden in those opened later.
     pub fn show_side_tab(&mut self, tab: SideTab, cx: &mut Context<Self>) {
+        self.side_hidden = false;
         self.side_tab = Some(tab);
         cx.notify();
     }
@@ -1603,7 +1624,6 @@ impl Workspace {
                 return;
             }
         };
-        self.side_hidden = false;
         self.side_shown = true;
         self.show_side_tab(side, cx);
     }
@@ -2631,7 +2651,9 @@ impl Workspace {
             }
         };
         self.activate(pane, index, window, cx);
-        self.show_side_tab(side, cx);
+        // Not asked for by itself: a panel the user hid stays so.
+        self.side_tab = Some(side);
+        cx.notify();
         Ok(id)
     }
 
@@ -4403,6 +4425,7 @@ impl Render for Workspace {
         self.sync_file_tree(cx);
         let tree = self.file_tree_panel(window, cx);
         let hidden = self.side_panel_hidden() && !attention && !open;
+        self.side_folded = hidden;
         let muted = cx.theme().muted_foreground;
         // Tabs over the sections when there is more than one; a waiting one behind another is
         // marked.
