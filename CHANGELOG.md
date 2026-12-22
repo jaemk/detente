@@ -122,6 +122,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `shift-enter` in the conflict view (Conflicts > Edit Whole Result) edits the file's whole result,
   open conflicts between their markers. `FileResolution::editable` and `FileResolution::edited`
   are the text and what an edit of it makes of the conflicts.
+- In the conflict view, a click on an identifier chooses it: `f12` goes to its definition, `alt-f12`
+  peeks at it, and `shift-f12` lists its references, in its column's revision. A right-click has
+  them in a menu, with the conflict's choices. `secondary-f` finds text across the columns.
 
 ### Changed
 
@@ -183,6 +186,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Vim motions with the cursor between the two characters of a `\r\n` line break panicked in an
   operator (`d$`).
 - The conflict view's toolbar wraps in a narrow tab, where its last buttons were out of reach.
+- In a diff, a selection, the caret, and matches of the find bar were not always drawn over the
+  words a change marks.
 
 ## [0.12.1] - 2026-12-20
 

@@ -356,75 +356,108 @@ impl DiffView {
         if !self.find.open {
             return None;
         }
-        let theme = cx.theme();
-        let (border, muted) = (theme.border, theme.muted_foreground);
-        let place = self.find_place(cx);
-        let context = Some(crate::DIFF_CONTEXT);
-        Some(
-            h_flex()
-                .key_context(FIND_CONTEXT)
-                .debug_selector(|| "diff-find".into())
-                .h(px(32.))
-                .gap_1()
-                .px_2()
-                .border_b_1()
-                .border_color(border)
-                .child(
-                    div()
-                        .w(px(280.))
-                        .child(Input::new(&self.find.input).small().cleanable(true)),
-                )
-                .child(div().px_1().text_xs().text_color(muted).child(place))
-                .child(
-                    Button::new("find-previous")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ChevronUp)
-                        .tooltip_with_action("Previous match", &crate::FindPrevious, context)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.find_step(-1, window, cx)),
-                        ),
-                )
-                .child(
-                    Button::new("find-next")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ChevronDown)
-                        .tooltip_with_action("Next match", &crate::FindNext, context)
-                        .on_click(cx.listener(|this, _, window, cx| this.find_step(1, window, cx))),
-                )
-                .when(self.files.len() > 1, |d| {
-                    let all = self.find.all;
-                    d.child(
-                        Button::new("find-all-files")
-                            .debug_selector(|| "find-all-files".into())
-                            .ghost()
-                            .xsmall()
-                            .label("All files")
-                            .selected(all)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_find_all(!all, window, cx)
-                            })),
-                    )
-                })
-                .child(div().flex_1())
-                .child(
-                    Button::new("find-close")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::X)
-                        .tooltip("Close")
-                        .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
-                )
-                .on_action(
-                    cx.listener(|this, _: &crate::Cancel, window, cx| this.close_find(window, cx)),
-                )
-                .into_any_element(),
-        )
+        let more = (self.files.len() > 1).then(|| {
+            let all = self.find.all;
+            Button::new("find-all-files")
+                .debug_selector(|| "find-all-files".into())
+                .ghost()
+                .xsmall()
+                .label("All files")
+                .selected(all)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_find_all(!all, window, cx);
+                }))
+                .into_any_element()
+        });
+        let view = cx.entity().downgrade();
+        let close = view.clone();
+        let bar = find_bar(
+            &self.find.input,
+            self.find_place(cx),
+            crate::DIFF_CONTEXT,
+            move |by, window, cx| {
+                let _ = view.update(cx, |view, cx| view.find_step(by, window, cx));
+            },
+            move |window, cx| {
+                let _ = close.update(cx, |view, cx| view.close_find(window, cx));
+            },
+            more,
+            cx,
+        );
+        Some(bar.debug_selector(|| "diff-find".into()).into_any_element())
     }
 }
 
-/// Key context of a diff's find bar.
+/// What a match is filled with, as the code view's search fills them: the one gone to
+/// (`current`) in the selection's color.
+pub(crate) fn found_fill(current: bool, theme: &gpui::component::Theme) -> gpui::Hsla {
+    match current {
+        true => theme.selection,
+        false => gpui::Hsla {
+            s: 0.1,
+            ..theme.selection
+        },
+    }
+}
+
+/// A find bar: the box, `place`, where the match gone to is, buttons to `step` and `close`,
+/// whose keys are `context`'s, and what `more` the view has.
+pub(crate) fn find_bar(
+    input: &Entity<InputState>,
+    place: String,
+    context: &'static str,
+    step: impl Fn(isize, &mut Window, &mut App) + Clone + 'static,
+    close: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    more: Option<AnyElement>,
+    cx: &App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    let (border, muted) = (theme.border, theme.muted_foreground);
+    let context = Some(context);
+    let (back, cancel) = (step.clone(), close.clone());
+    h_flex()
+        .key_context(FIND_CONTEXT)
+        .h(px(32.))
+        .gap_1()
+        .px_2()
+        .border_b_1()
+        .border_color(border)
+        .child(
+            div()
+                .w(px(280.))
+                .child(Input::new(input).small().cleanable(true)),
+        )
+        .child(div().px_1().text_xs().text_color(muted).child(place))
+        .child(
+            Button::new("find-previous")
+                .ghost()
+                .xsmall()
+                .icon(IconName::ChevronUp)
+                .tooltip_with_action("Previous match", &crate::FindPrevious, context)
+                .on_click(move |_, window, cx| back(-1, window, cx)),
+        )
+        .child(
+            Button::new("find-next")
+                .ghost()
+                .xsmall()
+                .icon(IconName::ChevronDown)
+                .tooltip_with_action("Next match", &crate::FindNext, context)
+                .on_click(move |_, window, cx| step(1, window, cx)),
+        )
+        .children(more)
+        .child(div().flex_1())
+        .child(
+            Button::new("find-close")
+                .ghost()
+                .xsmall()
+                .icon(IconName::X)
+                .tooltip("Close")
+                .on_click(move |_, window, cx| close(window, cx)),
+        )
+        .on_action(move |_: &crate::Cancel, window, cx| cancel(window, cx))
+}
+
+/// Key context of a find bar.
 pub const FIND_CONTEXT: &str = "DiffFind";
 
 #[cfg(test)]

@@ -16,21 +16,29 @@ use gpui::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_fle
 use std::ops::Range;
 use std::sync::Arc;
 
-use detente_core::navigate::{Location, is_word};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, HighlightStyle, Hsla,
-    InteractiveText, IntoElement, ListAlignment, ListOffset, ListState, StyledText, WeakEntity,
-    Window, div, list, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, HighlightStyle, Hsla, IntoElement,
+    ListAlignment, ListOffset, ListState, Window, div, list, prelude::*, px,
 };
 
 mod agent;
+mod cell;
+mod display;
+mod find;
+mod navigate;
 mod watch;
 pub use agent::view_of;
+use cell::Cell;
+pub use cell::{Gutter, identifiers};
+pub use display::{COLLAPSE_LINES, Show, display, display_numbers, display_styles};
+pub use find::{FindState, Match};
+pub use navigate::{ShowDefinitions, Word};
 
 use crate::{
     AbortOperation, AcceptBase, AcceptOurs, AcceptOursThenTheirs, AcceptTheirs,
     AcceptTheirsThenOurs, ApplyEdit, CancelEdit, ContinueOperation, DiscardEdit, EditResult,
-    EditWholeResult, GoBack, GoForward, MagicWand, MarkResolved, NextAnyConflict, NextConflict,
+    EditWholeResult, FindInConflicts, FindNext, FindPrevious, FindReferences, GoBack, GoForward,
+    GoToDefinition, MagicWand, MarkResolved, NextAnyConflict, NextConflict, PeekDefinition,
     PreviousAnyConflict, PreviousConflict, Reopen, SkipOperation, ToggleBase, UndoChoice,
 };
 
@@ -40,39 +48,6 @@ pub enum Step {
     Continue,
     Skip,
     Abort,
-}
-
-/// Unchanged text longer than this many lines shows only its ends.
-pub const COLLAPSE_LINES: usize = 8;
-/// Lines kept at each end of collapsed unchanged text.
-const CONTEXT_LINES: usize = 3;
-
-/// `text` for display: without its final line break, and when `collapse` and longer than
-/// `COLLAPSE_LINES`, its first and last `CONTEXT_LINES` lines around a count of the rest.
-pub fn display(text: &str, collapse: bool) -> String {
-    let text = text.strip_suffix('\n').unwrap_or(text);
-    let lines: Vec<&str> = text.split('\n').collect();
-    if !collapse || lines.len() <= COLLAPSE_LINES {
-        return text.to_owned();
-    }
-    let hidden = lines.len() - 2 * CONTEXT_LINES;
-    let mut out = lines[..CONTEXT_LINES].join("\n");
-    out.push_str(&format!("\n... {hidden} unchanged lines ...\n"));
-    out.push_str(&lines[lines.len() - CONTEXT_LINES..].join("\n"));
-    out
-}
-
-/// The line number of each line of `display(text, collapse)` for a text starting on line
-/// `first` (from 0), from 1: `None` for the count of the lines hidden.
-pub fn display_numbers(text: &str, collapse: bool, first: usize) -> Vec<Option<usize>> {
-    let text = text.strip_suffix('\n').unwrap_or(text);
-    let lines = text.split('\n').count();
-    if !collapse || lines <= COLLAPSE_LINES {
-        return (first + 1..=first + lines).map(Some).collect();
-    }
-    let head = (first + 1..=first + CONTEXT_LINES).map(Some);
-    let tail = (first + lines - CONTEXT_LINES + 1..=first + lines).map(Some);
-    head.chain([None]).chain(tail).collect()
 }
 
 /// What ours and theirs changed from the base in a region, as byte ranges in each side's text
@@ -118,46 +93,6 @@ impl Column {
         self.starts = starts;
         self.theme = theme.clone();
     }
-}
-
-/// The styles of `display(text, collapse)`, from `styles`: those of a text holding `text` at
-/// `start`.
-pub fn display_styles(
-    text: &str,
-    collapse: bool,
-    start: usize,
-    styles: &[(Range<usize>, HighlightStyle)],
-) -> Vec<(Range<usize>, HighlightStyle)> {
-    let stripped = text.strip_suffix('\n').unwrap_or(text);
-    // Spans of `text` shown, as (offset in `text`, offset in the display, length).
-    let mut spans = vec![(0, 0, stripped.len())];
-    let lines: Vec<&str> = stripped.split('\n').collect();
-    if collapse && lines.len() > COLLAPSE_LINES {
-        let head: usize = lines[..CONTEXT_LINES]
-            .iter()
-            .map(|l| l.len() + 1)
-            .sum::<usize>()
-            - 1;
-        let tail: usize = lines[lines.len() - CONTEXT_LINES..]
-            .iter()
-            .map(|l| l.len() + 1)
-            .sum::<usize>()
-            - 1;
-        let shown = display(text, collapse).len();
-        spans = vec![(0, 0, head), (stripped.len() - tail, shown - tail, tail)];
-    }
-    let mut out = Vec::new();
-    for (from, to, len) in spans {
-        let (a, b) = (start + from, start + from + len);
-        let first = styles.partition_point(|(r, _)| r.end <= a);
-        for (r, style) in styles[first..].iter().take_while(|(r, _)| r.start < b) {
-            let (s, e) = (r.start.max(a), r.end.min(b));
-            if s < e {
-                out.push((s - a + to..e - a + to, *style));
-            }
-        }
-    }
-    out
 }
 
 /// A column of the conflict view, and so the revision its code comes from.
@@ -210,117 +145,8 @@ pub fn settled_by(region: &Region) -> Option<&'static str> {
     })
 }
 
-/// The byte ranges of the identifiers in `text`.
-pub fn identifiers(text: &str) -> Vec<Range<usize>> {
-    let mut found = Vec::new();
-    let mut start = None;
-    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
-        match (start, is_word(c)) {
-            (None, true) => start = Some(i),
-            (Some(s), false) => {
-                if !text[s..i].starts_with(|c: char| c.is_numeric()) {
-                    found.push(s..i);
-                }
-                start = None;
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-/// A column of a row whose identifiers open their definitions on secondary-click (CONFLI-6).
-/// A line number gutter for a cell: each line's number (none for a line that is not the
-/// file's), as wide as `digits` digits.
-pub struct Gutter {
-    pub numbers: Vec<Option<usize>>,
-    pub digits: usize,
-    pub color: Hsla,
-}
-
-/// One cell of a row: `text` with its syntax `styles`, each line beside its number when there
-/// is a `gutter`; `secondary-click` on an identifier opens its definition.
-fn code_cell(
-    id: (&'static str, usize),
-    text: String,
-    styles: Vec<(Range<usize>, gpui::HighlightStyle)>,
-    bg: Option<Hsla>,
-    side: Side,
-    view: WeakEntity<ConflictView>,
-    gutter: Option<Gutter>,
-) -> gpui::Div {
-    let line =
-        |n: usize, text: String, styles: Vec<(Range<usize>, gpui::HighlightStyle)>| {
-            let ranges = identifiers(&text);
-            let names: Vec<String> = ranges.iter().map(|r| text[r.clone()].to_owned()).collect();
-            let view = view.clone();
-            let element_id = gpui::ElementId::Name(format!("{}-{}-{n}", id.0, id.1).into());
-            InteractiveText::new(element_id, StyledText::new(text).with_highlights(styles))
-                .on_click(ranges, move |ix, window, cx| {
-                    if !window.modifiers().secondary(cx) {
-                        return;
-                    }
-                    let Some(name) = names.get(ix).cloned() else {
-                        return;
-                    };
-                    let _ = view.update(cx, |view, cx| view.open_definition(side, name, cx));
-                })
-        };
-    let cell = div()
-        .flex_1()
-        .min_w_0()
-        .px_2()
-        .overflow_hidden()
-        .when_some(bg, |d, bg| d.bg(bg));
-    let Some(gutter) = gutter else {
-        return cell.child(line(0, text, styles));
-    };
-    // Line by line, so a wrapped line keeps its number at its top.
-    let mut start = 0;
-    let rows = text.split('\n').enumerate().map(|(n, part)| {
-        let range = start..start + part.len();
-        start = range.end + 1;
-        let styles = (styles.iter())
-            .filter(|(r, _)| r.start < range.end && r.end > range.start)
-            .map(|(r, style)| {
-                let from = r.start.max(range.start) - range.start;
-                let to = r.end.min(range.end) - range.start;
-                (from..to, *style)
-            })
-            .collect();
-        let number = gutter.numbers.get(n).copied().flatten();
-        h_flex()
-            .items_start()
-            .gap_2()
-            .child(
-                div()
-                    .flex_none()
-                    .min_w(gpui::rems(0.6 * gutter.digits as f32))
-                    .text_right()
-                    .text_color(gutter.color)
-                    .child(number.map(|n| n.to_string()).unwrap_or_default()),
-            )
-            // An empty text has no height; a space keeps the line's.
-            .child(div().min_w_0().flex_1().child(match part {
-                "" => line(n, " ".to_owned(), Vec::new()),
-                part => line(n, part.to_owned(), styles),
-            }))
-    });
-    cell.child(v_flex().children(rows))
-}
-
 /// Pixels of rows laid out beyond each edge of the viewport.
 const OVERDRAW: f32 = 400.0;
-
-/// Definitions found from a conflict, for the workspace to show in a code view tab
-/// (CONFLI-6): the first, with the picker when there are several.
-pub struct ShowDefinitions {
-    pub repo: Repo,
-    pub rev: Option<String>,
-    pub found: Vec<Location>,
-}
-
-impl gpui::EventEmitter<ShowDefinitions> for ConflictView {}
 
 /// A workspace tab resolving a session's conflicts (WORKSP-3).
 pub struct ConflictView {
@@ -336,6 +162,8 @@ pub struct ConflictView {
     /// Whether the merge base shows as a column, left of ours.
     pub show_base: bool,
     focus: FocusHandle,
+    pub find: FindState,
+    nav: navigate::Navigation,
     /// The shown file's rows: one per region.
     rows: ListState,
     /// Rows built since the view opened.
@@ -432,6 +260,8 @@ impl ConflictView {
             status: String::new(),
             show_base: false,
             focus,
+            find: FindState::new(window, cx),
+            nav: navigate::Navigation::new(cx),
             rows: ListState::new(count, ListAlignment::Top, px(OVERDRAW)),
             rows_built: 0,
             editing: None,
@@ -493,6 +323,8 @@ impl ConflictView {
     fn show(&mut self, file: usize) {
         if file != self.file {
             self.file = file;
+            self.find.left_file();
+            self.nav.left_file();
             let count = self.session.files.get(file).map_or(0, |f| f.regions.len());
             self.rows.reset(count);
         }
@@ -724,58 +556,6 @@ impl ConflictView {
             self.go(Some(next));
         }
         self.status = self.summary();
-    }
-
-    /// Looks up `name` in `side`'s revision and opens the first definition, preferring the shown
-    /// file, in a code view window (CONFLI-6). The search runs off the UI thread.
-    pub fn open_definition(&mut self, side: Side, name: String, cx: &mut Context<Self>) {
-        let Some(repo) = self.repo.clone() else {
-            self.status = format!("{name}: no repository to search");
-            cx.notify();
-            return;
-        };
-        let rev = match side {
-            Side::Ours => Some("HEAD".to_owned()),
-            Side::Result => None,
-            Side::Theirs => repo.their_head().map(str::to_owned),
-            Side::Base => base_rev(&repo),
-        };
-        if matches!(side, Side::Theirs | Side::Base) && rev.is_none() {
-            self.status = "no merge, rebase, cherry-pick, revert, or am in progress".into();
-            cx.notify();
-            return;
-        }
-        let here = self.session.files.get(self.file).map(|f| f.path.clone());
-        let (search, wanted, query) = (repo.clone(), rev.clone(), name.clone());
-        let found =
-            cx.background_spawn(async move { search.definitions(wanted.as_deref(), &query) });
-        cx.spawn(async move |this, cx| {
-            let found = found.await;
-            let _ = this.update(cx, |this, cx| {
-                let shown = rev.as_deref().unwrap_or("the work tree");
-                let mut found = match found {
-                    Ok(found) => found,
-                    Err(error) => {
-                        this.status = error.to_string();
-                        cx.notify();
-                        return;
-                    }
-                };
-                found.sort_by_key(|l| Some(&l.path) != here.as_ref());
-                this.status = match found.as_slice() {
-                    [] => {
-                        this.status = format!("no definition of {name} in {shown}");
-                        cx.notify();
-                        return;
-                    }
-                    [to] => format!("{name}: {}:{} in {shown}", to.path.display(), to.line + 1),
-                    many => format!("{name}: {} definitions in {shown}", many.len()),
-                };
-                cx.emit(ShowDefinitions { repo, rev, found });
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Opens the result editor on the current conflict: its result when settled, else ours.
@@ -1858,7 +1638,7 @@ impl ConflictView {
     }
 
     /// The syntax styles of region `region`'s cell in `side` of file `file`, shown as
-    /// `display(text, collapse)` where `text` is the cell's text, from its column highlighted by
+    /// `display(text, show)` where `text` is the cell's text, from its column highlighted by
     /// `highlight`.
     pub fn cell_styles(
         &self,
@@ -1866,33 +1646,33 @@ impl ConflictView {
         region: usize,
         side: Side,
         text: &str,
-        collapse: bool,
+        show: Show,
     ) -> Vec<(Range<usize>, gpui::HighlightStyle)> {
         let Some(column) = self.columns.get(&(file, side)) else {
             return Vec::new();
         };
         match column.starts.get(region) {
             Some(&start) if column.text[start..].starts_with(text) => {
-                display_styles(text, collapse, start, &column.styles)
+                display_styles(text, show, start, &column.styles)
             }
             _ => Vec::new(),
         }
     }
 
     /// The line numbers of region `region`'s cell in `side` of file `file`, shown as
-    /// `display(text, collapse)`, and how many digits the column's numbers take.
+    /// `display(text, show)`, and how many digits the column's numbers take.
     pub fn cell_numbers(
         &self,
         file: usize,
         region: usize,
         side: Side,
         text: &str,
-        collapse: bool,
+        show: Show,
     ) -> Option<(Vec<Option<usize>>, usize)> {
         let column = self.columns.get(&(file, side))?;
         let first = *column.first_lines.get(region)?;
         let digits = (column.text.matches('\n').count() + 1).to_string().len();
-        Some((display_numbers(text, collapse, first), digits))
+        Some((display_numbers(text, show, first), digits))
     }
 
     /// What ours and theirs changed from the base in region `region` of file `file`, read once;
@@ -1965,7 +1745,11 @@ impl ConflictView {
                 (side, Some(chosen_bg), text.clone())
             }
         };
-        let collapse = matches!(region, Region::Unchanged(_));
+        // Changed regions are never collapsed.
+        let show = match region {
+            Region::Unchanged(_) => self.find.show_in(i),
+            _ => Show::All,
+        };
         let unresolved = region.result().is_none();
         let conflict = matches!(region, Region::Conflict { .. });
         // What settled it, over the result's top right corner, on the view's background so
@@ -2028,32 +1812,28 @@ impl ConflictView {
         });
         let file = self.file;
         // What each side changed from the base is filled, ours and theirs in their own color,
-        // over the syntax styles. Changed regions are never collapsed, so their ranges are the
-        // shown text's, less the final line break.
+        // over the syntax styles. Changed regions are shown whole, so their ranges are the shown
+        // text's, less the final line break.
         let fill = |styles: Vec<(Range<usize>, gpui::HighlightStyle)>,
                     changed: Vec<Range<usize>>,
                     text: &str,
                     color: Hsla| {
             let shown = text.strip_suffix('\n').unwrap_or(text).len();
-            let style = gpui::HighlightStyle {
-                background_color: Some(color),
-                ..Default::default()
-            };
             let changed = (changed.into_iter())
                 .map(|r| r.start.min(shown)..r.end.min(shown))
                 .filter(|r| !r.is_empty())
-                .map(|r| (r, style));
-            gpui::combine_highlights(styles, changed).collect::<Vec<_>>()
+                .map(|r| (r, color));
+            crate::chrome::fill_over(styles, changed.collect())
         };
         let (ours_fill, theirs_fill) = (theme.success.opacity(0.3), theme.info.opacity(0.3));
         let ours_styles = fill(
-            self.cell_styles(file, i, Side::Ours, region.ours(), collapse),
+            self.cell_styles(file, i, Side::Ours, region.ours(), show),
             ours_changed,
             region.ours(),
             ours_fill,
         );
         let theirs_styles = fill(
-            self.cell_styles(file, i, Side::Theirs, region.theirs(), collapse),
+            self.cell_styles(file, i, Side::Theirs, region.theirs(), show),
             theirs_changed,
             region.theirs(),
             theirs_fill,
@@ -2061,11 +1841,12 @@ impl ConflictView {
         // The placeholder is not code.
         let result_styles = match unresolved {
             true => Vec::new(),
-            false => self.cell_styles(file, i, Side::Result, &result, collapse),
+            false => self.cell_styles(file, i, Side::Result, &result, show),
         };
         let muted = theme.muted_foreground;
         let gutter = |side: Side, text: &str| {
-            (self.cell_numbers(file, i, side, text, collapse)).map(|(numbers, digits)| Gutter {
+            (self.cell_numbers(file, i, side, text, show)).map(|(numbers, digits)| Gutter {
+                first: numbers.iter().flatten().next().copied().unwrap_or(1),
                 numbers,
                 digits,
                 color: muted.opacity(0.7),
@@ -2077,30 +1858,28 @@ impl ConflictView {
             true => None,
             false => gutter(Side::Result, &result),
         };
+        let view = cx.entity().downgrade();
+        let cell = |side: Side, text: &str, styles, bg: Option<Hsla>, gutter| {
+            let styles = self.mark_words(i, side, text, show, styles, theme);
+            Cell {
+                side,
+                region: i,
+                text: display(text, show),
+                styles,
+                bg,
+                gutter,
+                spots: self.spots(i, side),
+            }
+            .element(&view)
+        };
         // The base, when shown, has a lighter fill than the sides.
         let base = self.show_base.then(|| {
             let text = region.base();
-            (
-                display(text, collapse),
-                self.cell_styles(file, i, Side::Base, text, collapse),
-                gutter(Side::Base, text),
-            )
+            let styles = self.cell_styles(file, i, Side::Base, text, show);
+            let bg = side_bg.map(|bg| bg.opacity(0.5));
+            cell(Side::Base, text, styles, bg, gutter(Side::Base, text))
         });
-        let ours = display(region.ours(), collapse);
-        let theirs = display(region.theirs(), collapse);
-        let result = display(&result, collapse);
-        let view = cx.entity().downgrade();
-        let base = base.map(|(text, styles, gutter)| {
-            code_cell(
-                ("base", i),
-                text,
-                styles,
-                side_bg.map(|bg| bg.opacity(0.5)),
-                Side::Base,
-                view.clone(),
-                gutter,
-            )
-        });
+        let (ours, theirs) = (region.ours(), region.theirs());
         // Full width, so the columns line up with the header's.
         let row = h_flex()
             .id(("region", i))
@@ -2114,23 +1893,13 @@ impl ConflictView {
                 gpui::transparent_black()
             })
             .children(base)
-            .child(code_cell(
-                ("ours", i),
-                ours,
-                ours_styles,
-                side_bg,
-                Side::Ours,
-                view.clone(),
-                ours_gutter,
-            ))
+            .child(cell(Side::Ours, ours, ours_styles, side_bg, ours_gutter))
             .child(
-                code_cell(
-                    ("result", i),
-                    result,
+                cell(
+                    Side::Result,
+                    &result,
                     result_styles,
                     result_bg,
-                    Side::Result,
-                    view.clone(),
                     result_gutter,
                 )
                 .relative()
@@ -2139,13 +1908,11 @@ impl ConflictView {
                 // The placeholder is not code.
                 .when(unresolved, |d| d.text_color(muted).italic()),
             )
-            .child(code_cell(
-                ("theirs", i),
+            .child(cell(
+                Side::Theirs,
                 theirs,
                 theirs_styles,
                 side_bg,
-                Side::Theirs,
-                view,
                 theirs_gutter,
             ));
         if conflict {
@@ -2236,10 +2003,12 @@ impl Render for ConflictView {
                 });
             }
         }
-        // The whole result's editor, and its boxes, are within the view: what is typed there is
-        // not for the view's keys.
+        self.find_again(cx);
+        // The whole result's editor and its boxes, the find bar, and a peek are within the view:
+        // what is typed there is not for the view's keys.
         let whole = self.editing.as_ref().is_some_and(|open| open.whole);
-        let typing = whole && !self.focus.is_focused(window);
+        let typing =
+            (whole || self.find.open || self.nav.peek.is_some()) && !self.focus.is_focused(window);
         let theme = cx.theme();
         let (bg, fg, border) = (theme.background, theme.foreground, theme.border);
         let updated = |cx: &mut Context<Self>| cx.notify();
@@ -2247,6 +2016,24 @@ impl Render for ConflictView {
             .size_full()
             .bg(bg)
             .text_color(fg)
+            .on_action(cx.listener(|this, _: &GoToDefinition, _, cx| this.go_to_definition(cx)))
+            .on_action(cx.listener(|this, _: &FindReferences, _, cx| this.find_references(cx)))
+            .on_action(cx.listener(|this, _: &PeekDefinition, window, cx| {
+                this.peek_definition(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindInConflicts, window, cx| {
+                this.open_find(window, cx);
+            }))
+            // The menu's Find in File.
+            .on_action(
+                cx.listener(|this, _: &gpui::component::input::Search, window, cx| {
+                    this.open_find(window, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &FindNext, window, cx| this.find_step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &FindPrevious, window, cx| {
+                this.find_step(-1, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &EditResult, window, cx| {
                 this.edit(window, cx);
                 cx.notify();
@@ -2347,6 +2134,7 @@ impl Render for ConflictView {
                             .border_color(border)
                             .child(self.toolbar(cx)),
                     )
+                    .children(self.find_bar(cx))
                     .child(
                         h_flex()
                             .flex_1()
@@ -2359,6 +2147,7 @@ impl Render for ConflictView {
                     ),
             )
             .children(self.editor_panel(false, cx))
+            .children(self.peek_panel(cx))
             .child(
                 div()
                     .px_2()
@@ -2413,13 +2202,13 @@ mod tests {
 
     #[test]
     fn display_collapses_long_unchanged_text() {
-        assert_eq!(display("a\nb\n", true), "a\nb");
-        assert_eq!(display("a", true), "a");
+        assert_eq!(display("a\nb\n", Show::Ends), "a\nb");
+        assert_eq!(display("a", Show::Ends), "a");
         let long: String = (1..=10).map(|n| format!("{n}\n")).collect();
         assert_eq!(
-            display(&long, true),
+            display(&long, Show::Ends),
             "1\n2\n3\n... 4 unchanged lines ...\n8\n9\n10"
         );
-        assert_eq!(display(&long, false), long.trim_end());
+        assert_eq!(display(&long, Show::All), long.trim_end());
     }
 }

@@ -97,12 +97,16 @@ that conflict current and take the side, as the toolbar does.
 | EditResult | enter |
 | EditWholeResult | shift-enter |
 | ApplyEdit | alt-enter (in the editor) |
+| GoToDefinition / PeekDefinition / FindReferences | f12 / alt-f12 / shift-f12 |
+| FindInConflicts | secondary-f |
+| FindNext / FindPrevious | f3 / shift-f3 |
 
 These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
 never resolve a conflict. With vim mode on that context also has `VimConflicts`, which adds
 `] x [ x` and `] c [ c` (NextConflict, PreviousConflict), `co ct cb cB ca` (AcceptOurs,
 AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (Reopen), `i`
-(EditResult), `shift-i` (EditWholeResult), and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
+(EditResult), `shift-i` (EditWholeResult), `g d` (GoToDefinition), `/` and `n` (FindInConflicts, FindNext),
+and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
 
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit
@@ -143,8 +147,21 @@ Navigating away and back keeps the resolution state of every file.
 Secondary-clicking an identifier in a row opens its definition in a code view tab
 of the same window (`ConflictView::open_definition`), with the picker when there are several: ours searches `HEAD`, theirs `Repo::their_head` (e.g.
 `MERGE_HEAD`), and the result the work tree. The conflict view stays as it was: back from the
-code view returns to it, and forward goes to the code view again (NAVIGA-3). References,
-peek, and find *(planned)*.
+code view returns to it, and forward goes to the code view again (NAVIGA-3).
+
+A click on an identifier chooses it, and GoToDefinition (f12), PeekDefinition (alt-f12), and
+FindReferences (shift-f12) act on it in its column's revision, off the UI thread; only the
+latest search is answered. References are listed in the code view's picker, the shown file's
+first. A peek (`crates/detente-gui/src/peek.rs`, the code view's NAVIGA-4) opens by the
+identifier's line over the rows. A right-click on a cell's text opens a menu with these for an
+identifier, the conflict's choices, and find (test `the_identifier_clicked_is_navigated_from`).
+
+FindInConflicts (secondary-f, or Find in File) opens a bar that finds text in the shown file
+across the columns, the base's too when it shows (`crates/detente-gui/src/conflicts/find.rs`).
+Matches are gone through by region, and in each a column at a time; unchanged text, which every
+column has, counts once. A match in a line that collapsed text leaves out shows it with the
+lines around it, and one in a conflict makes that the current one (test
+`text_is_found_across_the_columns`).
 
 ## CONFLI-7 Non-text conflicts
 

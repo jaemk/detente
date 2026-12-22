@@ -39,6 +39,12 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
 | `enter` | `EditResult` | Edit the current conflict's result. |
 | `shift-enter` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
+| `f12` | `input::GoToDefinition` |  |
+| `shift-f12` | `FindReferences` | List the references to the identifier at the cursor (NAVIGA-2). |
+| `alt-f12` | `PeekDefinition` | Show the definition of the identifier at the cursor below its line, without leaving the view (NAVIGA-4). |
+| `secondary-f` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
+| `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
+| `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
 
 ## `ResultEditor`
 
@@ -199,6 +205,8 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | Keys | Action | Does |
 |------|--------|------|
 | `escape` | `Cancel` | Close a picker, or leave a list. |
+| `f3` | `FindNext` | Go to the next match of a diff's find, wrapping. |
+| `shift-f3` | `FindPrevious` | Go to the previous match of a diff's find, wrapping. |
 
 ## `DiffFind > Input`
 
@@ -547,6 +555,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `i` | `EditResult` | Edit the current conflict's result. |
 | `shift-i` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
 | `ctrl-i` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
+| `g d` | `input::GoToDefinition` |  |
+| `/` | `FindInConflicts` | Find text in the shown file across the conflict view's columns. |
+| `n` | `FindNext` | Go to the next match of a diff's find, wrapping. |
 
 ## `VimVisual`
 

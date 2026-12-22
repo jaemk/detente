@@ -38,6 +38,7 @@ pub(crate) mod server;
 mod symbols;
 
 use crate::lsp::Ask;
+use crate::peek::Peek;
 use crate::picture::{self, Picture};
 use crate::{
     Cancel, Confirm, FindEverywhere, FindReferences, GoBack, GoForward, GoToImplementation,
@@ -264,25 +265,6 @@ const CONTEXT_BELOW: usize = 10;
 
 /// How many lines the picker's preview shows before and after the chosen line.
 const PREVIEW_AROUND: usize = 3;
-
-/// Lines a peek shows before the definition's, and in all.
-const PEEK_BEFORE: usize = 2;
-const PEEK_LINES: usize = 12;
-
-/// A definition shown below the cursor's line (NAVIGA-4).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Peek {
-    /// The identifier peeked at.
-    pub name: String,
-    /// Its definitions, the shown file's first.
-    pub choices: Vec<Location>,
-    /// The one shown.
-    pub chosen: usize,
-    /// Its lines from [`PEEK_BEFORE`] before it, numbered from 1.
-    pub lines: Vec<(usize, String)>,
-    /// The byte the line it shows under starts at.
-    under: usize,
-}
 
 /// How many files and how many lines a search everywhere lists at most.
 const FIND_LIMIT: usize = 100;
@@ -552,6 +534,8 @@ pub struct CodeView {
     pub renaming: bool,
     /// The definition being peeked at, while one is.
     pub peek: Option<Peek>,
+    /// The byte the line the peek shows under starts at.
+    peek_under: usize,
     peek_focus: FocusHandle,
     /// Whether the language server has the shown text as it is (NAVIGA-10).
     lsp_synced: bool,
@@ -852,6 +836,7 @@ impl CodeView {
             rename_box: refactor::rename_box(window, cx),
             renaming: false,
             peek: None,
+            peek_under: 0,
             peek_focus: cx.focus_handle(),
             lsp_synced: false,
             diagnostics_shown: None,
@@ -1292,13 +1277,8 @@ impl CodeView {
                             cx.notify();
                             return;
                         }
-                        this.peek = Some(Peek {
-                            name,
-                            choices: found,
-                            chosen: 0,
-                            lines: Vec::new(),
-                            under,
-                        });
+                        this.peek = Some(Peek::new(name, found));
+                        this.peek_under = under;
                         this.peek_load(cx);
                         window.focus(&this.peek_focus, cx);
                     }
@@ -1312,23 +1292,10 @@ impl CodeView {
 
     /// Reads the lines of the peeked definition shown, as [`CodeView::text_of`] has them.
     fn peek_load(&mut self, cx: &App) {
-        let Some(peek) = self.peek.as_ref() else {
-            return;
-        };
-        let Some(to) = peek.choices.get(peek.chosen) else {
-            return;
-        };
-        let text = self.text_of(&to.path, cx);
-        let from = to.line.saturating_sub(PEEK_BEFORE);
-        let lines = text
-            .map(|t| {
-                (t.lines().enumerate().skip(from).take(PEEK_LINES))
-                    .map(|(n, line)| (n + 1, line.to_owned()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let shown = self.peek.as_ref().and_then(Peek::shown);
+        let text = shown.and_then(|to| self.text_of(&to.path, cx));
         if let Some(peek) = self.peek.as_mut() {
-            peek.lines = lines;
+            peek.read(text.as_deref());
         }
     }
 
@@ -1337,8 +1304,7 @@ impl CodeView {
         let Some(peek) = self.peek.as_mut() else {
             return;
         };
-        let n = peek.choices.len() as isize;
-        peek.chosen = (peek.chosen as isize + by).rem_euclid(n.max(1)) as usize;
+        peek.step(by);
         self.peek_load(cx);
         cx.notify();
     }
@@ -1348,7 +1314,7 @@ impl CodeView {
         let Some(peek) = self.peek.take() else {
             return;
         };
-        match peek.choices.get(peek.chosen).cloned() {
+        match peek.shown().cloned() {
             Some(to) if go => self.navigate(to, window, cx),
             _ => {
                 let editor = self.editor.focus_handle(cx);
@@ -1362,18 +1328,10 @@ impl CodeView {
     /// that line is out of view.
     fn peek_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let peek = self.peek.as_ref()?;
-        let to = peek.choices.get(peek.chosen)?;
-        let theme = cx.theme();
-        let (border, active, muted, bg) = (
-            theme.border,
-            theme.list_active,
-            theme.muted_foreground,
-            theme.popover,
-        );
         let editor = self.editor.read(cx);
         let viewport = editor.input_bounds();
         let line = editor
-            .range_to_bounds(&(peek.under..peek.under))
+            .range_to_bounds(&(self.peek_under..self.peek_under))
             .filter(|at| at.top() >= viewport.top() && at.bottom() <= viewport.bottom());
         // Below the line, or above it when it is in the lower half, within the editor.
         let (corner, y, room) = match line {
@@ -1391,77 +1349,24 @@ impl CodeView {
         };
         let left = viewport.left() + px(GUTTER_WIDTH);
         let width = (viewport.size.width - px(GUTTER_WIDTH) - px(16.)).max(px(240.));
-        let line = to.line + 1;
-        let header = h_flex()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .text_xs()
-            .text_color(muted)
-            .border_b_1()
-            .border_color(border)
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .child(format!("{}:{line}", to.path.display())),
-            )
-            .when(peek.choices.len() > 1, |d| {
-                d.child(format!("{} of {}", peek.chosen + 1, peek.choices.len()))
-            })
-            .child("enter to go, up and down for others, esc to close")
-            .child(
-                Button::new("peek-close")
-                    .ghost()
-                    .xsmall()
-                    .label("Close")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.peek_close(false, window, cx);
-                    })),
-            );
-        let body = v_flex()
-            .px_2()
-            .py_1()
-            .text_xs()
-            .font_family(theme.mono_font_family.clone())
-            .children(peek.lines.iter().map(|(n, text)| {
-                h_flex()
-                    .gap_2()
-                    .when(*n == line, |d| d.bg(active))
-                    .child(
-                        div()
-                            .w(px(32.0))
-                            .flex_none()
-                            .text_color(muted)
-                            .child(n.to_string()),
-                    )
-                    .child(div().whitespace_nowrap().child(text.clone()))
-            }));
-        let panel = v_flex()
-            .id("peek")
-            .key_context(crate::PICKER_CONTEXT)
-            .track_focus(&self.peek_focus)
-            .w(width)
-            .max_h(room.max(px(80.)))
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .rounded_md()
-            .shadow_md()
-            .overflow_hidden()
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.peek_move(-1, cx)))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.peek_move(1, cx)))
-            .on_action(cx.listener(|this, _: &Confirm, window, cx| {
-                this.peek_close(true, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Cancel, window, cx| {
-                this.peek_close(false, window, cx);
-            }))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                this.peek_close(false, window, cx);
-            }))
-            .child(header)
-            .child(body);
+        let panel = (peek.panel(
+            width,
+            room,
+            cx.listener(|this, _, window, cx| this.peek_close(false, window, cx)),
+            cx,
+        )?)
+        .track_focus(&self.peek_focus)
+        .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.peek_move(-1, cx)))
+        .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.peek_move(1, cx)))
+        .on_action(cx.listener(|this, _: &Confirm, window, cx| {
+            this.peek_close(true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Cancel, window, cx| {
+            this.peek_close(false, window, cx);
+        }))
+        .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+            this.peek_close(false, window, cx);
+        }));
         Some(gpui::deferred(
             gpui::anchored()
                 .anchor(corner)

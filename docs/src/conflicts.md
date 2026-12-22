@@ -51,8 +51,10 @@ After the magic wand (`secondary-shift-m`), the region whose two sides changed d
 | Edit the result | `enter` |
 | Edit the whole file's result | `shift-enter`, or the file button beside the pencil |
 | Apply the edit | `alt-enter` or `secondary-s` (escape closes the editor without a change, and asks once when its text was edited; with vim, `:w` applies and `:q` closes, `:q!` when edited) |
+| Go to the definition of the identifier clicked, peek at it, or list its references | `f12`, `alt-f12`, or `shift-f12` |
+| Find text in the file, across the columns | `secondary-f`, then `enter` and `shift-enter`, or `f3` and `shift-f3` |
 
-`secondary-click` an identifier in a row to open its definition in a code view. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) goes to that code view again.
+Click an identifier in a row to choose it for the keys above, `secondary-click` it to open its definition in a code view, or right-click it for a menu. Ours searches `HEAD`, theirs searches the other side of the merge, and the result searches the work tree. Back (`secondary-[`) from the code view's first location returns to the conflict it was opened from, and forward (`secondary-]`) goes to that code view again.
 
 While a merge, rebase, cherry-pick, revert, or `git am` is in progress, the toolbar names it and has Continue, Skip (all but a merge), and Abort, also under the Conflicts menu. Continue stays secondary until no conflict is open, then stages the files not yet marked resolved and shows the commit's message to edit. Continue again, or `ctrl-enter` (`cmd-enter` on macOS) in the box, commits with it and goes on; Escape or Not yet closes the box. `git am` and an agent's continue do not show it. A step that stops on new conflicts shows them, and one git refuses says why. Skip and Abort ask first, with a Confirm button and Not yet, since the resolutions are lost.
 

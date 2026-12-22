@@ -46,6 +46,7 @@ pub mod news;
 mod notify;
 pub mod outbox;
 pub mod palette;
+pub mod peek;
 mod picker;
 pub mod picture;
 pub mod proposals;
@@ -436,6 +437,8 @@ actions!(
         CopyRows,
         /// Find text in the shown file of a diff, filling each match (WORKSP-8).
         FindInDiff,
+        /// Find text in the shown file across the conflict view's columns.
+        FindInConflicts,
         /// Go to the next match of a diff's find, wrapping.
         FindNext,
         /// Go to the previous match of a diff's find, wrapping.
@@ -766,6 +769,12 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, c),
         KeyBinding::new("enter", EditResult, c),
         KeyBinding::new("shift-enter", EditWholeResult, c),
+        KeyBinding::new("f12", GoToDefinition, c),
+        KeyBinding::new("shift-f12", FindReferences, c),
+        KeyBinding::new("alt-f12", PeekDefinition, c),
+        KeyBinding::new(secondary("cmd-f", "ctrl-f"), FindInConflicts, c),
+        KeyBinding::new("f3", FindNext, c),
+        KeyBinding::new("shift-f3", FindPrevious, c),
         KeyBinding::new("alt-enter", ApplyEdit, Some(RESULT_EDITOR_CONTEXT)),
         KeyBinding::new("f12", GoToDefinition, Some(CODE_CONTEXT)),
         KeyBinding::new(
@@ -946,6 +955,8 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("f3", FindNext, d),
         KeyBinding::new("shift-f3", FindPrevious, d),
         KeyBinding::new("escape", Cancel, Some(diff::FIND_CONTEXT)),
+        KeyBinding::new("f3", FindNext, Some(diff::FIND_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(diff::FIND_CONTEXT)),
         // Over the box's own enter.
         KeyBinding::new("shift-enter", FindPrevious, Some(DIFF_FIND_INPUT_CONTEXT)),
         KeyBinding::new("f9", NextStep, w),
@@ -1398,6 +1409,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Take Base", AcceptBase),
                 MenuItem::action("Edit Result", EditResult),
                 MenuItem::action("Edit Whole Result", EditWholeResult),
+                MenuItem::action("Find in Columns", FindInConflicts),
                 MenuItem::action("Reopen", Reopen),
                 MenuItem::action("Mark Resolved", MarkResolved),
                 MenuItem::separator(),
