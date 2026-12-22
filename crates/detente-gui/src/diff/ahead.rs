@@ -17,7 +17,7 @@ struct Of {
 
 pub(super) struct Ahead {
     of: Of,
-    computed: Option<Result<Option<Prepared>, String>>,
+    computed: Option<Computed>,
     /// Computes it, unless another file is shown first.
     _computing: Task<()>,
 }
@@ -69,7 +69,7 @@ impl DiffView {
     }
 
     /// The diff of file `index`, when it was computed ahead and nothing changed since.
-    pub(super) fn take_ahead(&mut self, index: usize) -> Option<Result<Option<Prepared>, String>> {
+    pub(super) fn take_ahead(&mut self, index: usize) -> Option<Computed> {
         let of = self.of(index)?;
         let ahead = self.ahead.take_if(|ahead| ahead.of == of)?;
         ahead.computed

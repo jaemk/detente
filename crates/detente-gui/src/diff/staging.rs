@@ -2,8 +2,8 @@
 //! each listed file has a box that says how much of it is staged and stages it, the shown file's
 //! staged lines are ticked, and the message to commit them with is written under the list.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use detente_core::history::is_empty_tree;
 use detente_core::staging::{ChangedLines, ChangedPath, Staged, staged_of};
@@ -20,7 +20,8 @@ type LinesOf = (PathBuf, Stamp, Stamp);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Discard {
     Files(Vec<ChangedPath>),
-    Lines(ChangedPath, ChangedLines),
+    /// With the file's stamp when they were chosen: they are not those lines once it changes.
+    Lines(ChangedPath, ChangedLines, Stamp),
 }
 
 impl Discard {
@@ -31,7 +32,7 @@ impl Discard {
                 [file] => format!("the changes of {}", file.path.display()),
                 files => format!("the changes of {} files", files.len()),
             },
-            Discard::Lines(file, lines) => {
+            Discard::Lines(file, lines, _) => {
                 let path = file.path.display();
                 match lines.removed.len() + lines.added.len() {
                     1 => format!("a changed line of {path}"),
@@ -120,6 +121,15 @@ pub(super) fn read(repo: &Repo, shown: &ChangedPath, known: Option<LinesOf>) -> 
         (of, lines)
     });
     ReadStaging { files, lines }
+}
+
+/// Refuses when `file` is not as it was when its stamp was `of`: its lines are others then, and
+/// the diff is about to be read again.
+fn still(repo: &Repo, file: &ChangedPath, of: Stamp) -> Result<(), String> {
+    match stamp(&repo.root().join(&file.path)) == of {
+        true => Ok(()),
+        false => Err("the file changed: select its lines again".into()),
+    }
 }
 
 /// How many lines of `text`'s summary are over the length git's log shows whole.
@@ -253,7 +263,9 @@ impl DiffView {
         let staged = (0..self.diff.rows.len())
             .filter(|&row| lines.has(&self.diff.rows[row]))
             .all(|row| self.row_staged(row));
+        let of = self.shown_stamp;
         self.change_index(window, cx, move |repo| {
+            still(repo, &file, of)?;
             repo.stage_lines(&file, &lines, !staged)
         })
     }
@@ -330,7 +342,11 @@ impl DiffView {
 
     /// Asks whether to discard the selected changed lines, or the change the cursor is in.
     pub fn ask_discard_lines(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let lines = Discard::Lines(self.shown_changes()?, self.chosen_lines()?);
+        let lines = Discard::Lines(
+            self.shown_changes()?,
+            self.chosen_lines()?,
+            self.shown_stamp,
+        );
         self.staging.asking = Some(lines);
         cx.notify();
         Ok(())
@@ -358,7 +374,10 @@ impl DiffView {
             cx,
             move |repo| match &asked {
                 Discard::Files(files) => repo.discard(files),
-                Discard::Lines(file, lines) => repo.discard_lines(file, lines),
+                Discard::Lines(file, lines, of) => {
+                    still(repo, file, *of)?;
+                    repo.discard_lines(file, lines)
+                }
             },
             move |this, kept, _| this.staging.discarded = Some((what, kept)),
         )?;
@@ -409,6 +428,19 @@ impl DiffView {
             .count()
     }
 
+    /// The files with something staged that the list does not have: outside the part of the
+    /// repository it is of, or put back as `HEAD` has them once staged. A commit takes them too.
+    pub fn staged_unlisted(&self) -> Vec<&Path> {
+        let staged = (self.staging.files.iter())
+            .filter(|(_, staged)| matches!(staged, Staged::All | Staged::Part))
+            .map(|(path, _)| path.as_path());
+        let listed: HashSet<&Path> = (self.files.iter())
+            .flat_map(|file| [Some(file.path.as_path()), file.from.as_deref()])
+            .flatten()
+            .collect();
+        staged.filter(|path| !listed.contains(path)).collect()
+    }
+
     /// Why nothing can be committed now, when it cannot.
     pub fn uncommittable(&self, cx: &App) -> Option<&'static str> {
         let blank = (self.staging.message.read(cx).value().trim()).is_empty();
@@ -417,7 +449,10 @@ impl DiffView {
             Some("the index is being changed")
         } else if conflict {
             Some("resolve the conflicts first")
-        } else if self.staged_count() == 0 && !self.staging.amend {
+        } else if self.staged_count() == 0
+            && self.staged_unlisted().is_empty()
+            && !self.staging.amend
+        {
             Some("nothing is staged")
         } else if blank {
             Some("the commit needs a message")
@@ -653,7 +688,16 @@ impl DiffView {
         let text = self.staging.message.read(cx).value().to_string();
         let long = text.lines().next().unwrap_or_default().chars().count();
         let why = self.uncommittable(cx);
-        let count = self.staged_count();
+        let unlisted = self.staged_unlisted();
+        let count = self.staged_count() + unlisted.len();
+        let also = unlisted.first().map(|first| match unlisted.len() {
+            1 => format!("{} is staged too, not listed here", first.display()),
+            n => format!(
+                "{} and {} more are staged too, not listed here",
+                first.display(),
+                n - 1
+            ),
+        });
         let label = match (self.staging.amend, count) {
             (true, _) => "Amend".to_string(),
             (false, 0) => "Commit".into(),
@@ -687,6 +731,13 @@ impl DiffView {
                         .child(format!("the first line has {long} characters")),
                 )
             })
+            .children(also.map(|also| {
+                div()
+                    .debug_selector(|| "staged-unlisted".into())
+                    .text_xs()
+                    .text_color(warning)
+                    .child(also)
+            }))
             .child(
                 h_flex()
                     .gap_3()
