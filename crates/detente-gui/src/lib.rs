@@ -11,6 +11,7 @@
 )]
 #![doc = include_str!("../README.md")]
 
+pub mod account;
 pub mod activity;
 pub mod appearance;
 pub mod assets;
@@ -429,6 +430,8 @@ actions!(
         NewIssue,
         /// Sign in to GitHub with a code typed on its site, and install the GitHub App (ARCH-3).
         SignIn,
+        /// Remove GitHub's token from the keychain, after asking (ARCH-3).
+        SignOut,
         /// Look for a newer release of detente, and install it (WORKSP-16).
         CheckForUpdates,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
@@ -1261,6 +1264,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("New Pull Request...", NewPull),
                 MenuItem::action("New Issue...", NewIssue),
                 MenuItem::action("Sign In to GitHub...", SignIn),
+                MenuItem::action("Sign Out of GitHub...", SignOut),
                 MenuItem::separator(),
                 MenuItem::action("Refresh Pull Request", RefreshPull),
                 MenuItem::action("Mark File Viewed", ToggleViewed),
@@ -1609,6 +1613,7 @@ pub fn serve() -> anyhow::Result<()> {
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
+        account::init(cx);
         update::watch(cx);
         match serve_socket(cx) {
             Ok(true) => {}
@@ -1711,6 +1716,7 @@ pub fn run(path: Option<&Path>) {
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
+        account::init(cx);
         update::watch(cx);
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");

@@ -386,6 +386,7 @@ impl Workspace {
 
     /// [`Self::list_pulls`] for `repo`'s repository, shown or not.
     pub(crate) fn list_pulls_of(&mut self, repo: Repo, cx: &mut Context<Self>) {
+        crate::account::ensure(cx);
         // A list of another work tree goes, with its issue.
         if self
             .pull_list
@@ -1221,6 +1222,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let list = self.pull_list.as_ref()?;
+        let list_repository = &list.repository;
         let focused = list.focus.is_focused(window);
         let cursor_at = |at: usize| focused && list.cursor == Some(at);
         let reveal =
@@ -1232,6 +1234,12 @@ impl Workspace {
             || "Pull requests".to_string(),
             |repository| repository.to_string(),
         );
+        let github = (list.repository.as_ref()).is_none_or(|r| r.host == github::GITHUB);
+        // The list on GitHub, for when it cannot be read here.
+        let page = |issues: bool| {
+            let list = if issues { "issues" } else { "pulls" };
+            (list_repository.as_ref()).map(|repository| format!("{}/{list}", repository.url()))
+        };
         let header = h_flex()
             .gap_2()
             .text_sm()
@@ -1241,6 +1249,7 @@ impl Workspace {
                     .text_color(muted),
             )
             .child(div().flex_1().min_w_0().truncate().child(name))
+            .children(github.then(|| crate::account::chip(cx)).flatten())
             .child(
                 h_flex()
                     .gap_1()
@@ -1526,10 +1535,9 @@ impl Workspace {
                             .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
                     ),
                 )
-                .children(
-                    (search.error.as_ref())
-                        .map(|error| crate::sign_in::error_line("search-sign-in", error, cx)),
-                )
+                .children((search.error.as_ref()).map(|error| {
+                    crate::sign_in::error_line("search-sign-in", error, page(issues), cx)
+                }))
                 .child(
                     div()
                         .text_xs()
@@ -1592,10 +1600,10 @@ impl Workspace {
                 (false, _) => Some(github::results(for_you.requests.len(), for_you.total)),
             };
             body = body
-                .children(
-                    (for_you.error.as_ref())
-                        .map(|error| crate::sign_in::error_line("for-you-sign-in", error, cx)),
-                )
+                .children((for_you.error.as_ref()).map(|error| {
+                    let page = "https://github.com/pulls/review-requested".to_owned();
+                    crate::sign_in::error_line("for-you-sign-in", error, Some(page), cx)
+                }))
                 .children(for_you.unfound.clone().map(|(repository, url)| {
                     v_flex()
                         .items_start()
@@ -1752,10 +1760,9 @@ impl Workspace {
             panel
                 .child(header)
                 .child(tabs)
-                .children(
-                    (list.error.as_ref())
-                        .map(|error| crate::sign_in::error_line("list-sign-in", error, cx)),
-                )
+                .children((list.error.as_ref()).map(|error| {
+                    crate::sign_in::error_line("list-sign-in", error, page(false), cx)
+                }))
                 .child(body)
                 .into_any_element(),
         )

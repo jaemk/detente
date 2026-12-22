@@ -378,6 +378,8 @@ pub struct Workspace {
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
     pub notice: Option<String>,
+    /// A notice of something that could not be read, and its page on GitHub.
+    notice_page: Option<(String, String)>,
     /// Whether a fetch, pull, or push is under way (`sync`).
     pub(crate) syncing: bool,
     /// Takes a notice away after a while ([`Workspace::tell`]).
@@ -517,6 +519,7 @@ impl Workspace {
             proposal_shown: None,
             pull_list: None,
             notice: None,
+            notice_page: None,
             notice_leaves: None,
             syncing: false,
             signing_in: None,
@@ -738,7 +741,10 @@ impl Workspace {
     /// The window's notice (e.g. why a folder could not be opened) over its panes, with a button
     /// to dismiss it.
     fn notice_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (notice, sign_in) = crate::sign_in::said("notice-sign-in", self.notice.as_ref()?);
+        let (notice, sign_in) = crate::sign_in::said("notice-sign-in", self.notice.as_ref()?, cx);
+        let page = (self.notice_page.as_ref())
+            .filter(|(of, _)| self.notice.as_ref() == Some(of))
+            .map(|(_, url)| url.clone());
         let theme = cx.theme();
         Some(
             h_flex()
@@ -751,6 +757,14 @@ impl Workspace {
                 .border_color(theme.border)
                 .child(div().flex_1().min_w_0().child(notice))
                 .children(sign_in)
+                .children(page.map(|url| {
+                    Button::new("notice-page")
+                        .debug_selector(|| "notice-page".into())
+                        .outline()
+                        .xsmall()
+                        .label("Open on GitHub")
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                }))
                 .child(
                     Button::new("dismiss-notice")
                         .ghost()
@@ -773,7 +787,7 @@ impl Workspace {
         let error = error.to_string();
         log::info!("{error}");
         self.notice = Some(error.clone());
-        let stays = error.contains("could not") || crate::sign_in::offers(&error);
+        let stays = error.contains("could not") || crate::sign_in::of_token(&error);
         self.notice_leaves = (!stays).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(crate::NOTICE_LASTS).await;
@@ -2181,6 +2195,7 @@ impl Workspace {
             name,
         } = show.clone();
         let connect = cx.default_global::<crate::diff::GitHub>().clone();
+        let page = format!("{}/runs/{job}", repository.url());
         let path = crate::code::log_path(job, &name);
         let reading = crate::busy::read("Reading the log...", cx, async move {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
@@ -2201,7 +2216,11 @@ impl Workspace {
                 });
                 match shown {
                     Ok(_) => this.notice = None,
-                    Err(error) => this.tell(format!("could not read the log: {error}"), cx),
+                    Err(error) => {
+                        let error = format!("could not read the log: {error}");
+                        this.tell(&error, cx);
+                        this.notice_page = Some((error, page));
+                    }
                 }
                 cx.notify();
             });
@@ -4818,6 +4837,9 @@ impl Render for Workspace {
                 cx.listener(|this, _: &MessageAgent, window, cx| this.compose_message(window, cx)),
             )
             .on_action(cx.listener(|this, _: &crate::SignIn, window, cx| this.sign_in(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::SignOut, window, cx| this.sign_out(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &crate::CheckForUpdates, window, cx| {
                 this.check_for_updates(window, cx)
             }))
@@ -4980,9 +5002,20 @@ impl Render for Workspace {
                 }),
             )
             .on_action(
-                cx.listener(|this, set: &crate::appearance::SetSetting, _, cx| {
-                    if let Err(error) = crate::settings::choose(&set.choice, cx) {
-                        this.tell(format!("could not change the setting: {error}"), cx);
+                cx.listener(|this, set: &crate::appearance::SetSetting, window, cx| {
+                    match crate::settings::choose(&set.choice, cx) {
+                        Err(error) => {
+                            this.tell(format!("could not change the setting: {error}"), cx)
+                        }
+                        Ok(())
+                            if matches!(
+                                set.choice,
+                                detente_core::settings::Choice::TokenSource(_)
+                            ) =>
+                        {
+                            this.signed_in(window, cx)
+                        }
+                        Ok(()) => {}
                     }
                 }),
             )

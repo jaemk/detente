@@ -80,6 +80,18 @@ used) and what failed for want of a token is read again. With `token = "gh"` or 
 whose token a sign in would not change, the panel says so instead (tests in
 `crates/detente-gui/tests/sign_in.rs`).
 
+An error naming where to install the GitHub App shows a button for that in its place, and Use
+gh's Token when the token used is the keychain's and `gh` has one (it sets `token = "gh"`, and
+what failed is read again). An error of a list, a check's log, or a pull request that did not
+open has Open on GitHub, which goes to its page there.
+
+Whose token github.com is asked with (`github::account`: the login, where the token comes from,
+and whether it is the GitHub App's) is read once the list of pull requests, a pull request, or
+the settings tab is shown, and again when the token changes (`detente_gui::account`). The list's
+header shows the login, which opens the settings tab, and that says where the token comes from,
+with Sign Out... for one in the keychain (`SignOut`, also Review > "Sign Out of GitHub...",
+which asks first), else Sign In to GitHub... (tests in `crates/detente-gui/tests/account.rs`).
+
 A GitHub Enterprise host has a `[github.hosts."HOST"]` table with its own `token` and
 `token_env` (no variable by default), and `detente auth --host HOST`. Its token comes from
 `gh auth token --hostname HOST` (without `GH_TOKEN` and `GITHUB_TOKEN` in gh's environment),

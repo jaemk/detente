@@ -37,6 +37,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   commit, the agent's or yours, is listed in the activity, where a click shows what it changed.
 - `get_layout` says what the side panel shows (`side`: the section in front, whether it is
   hidden, and the pull request list's row at the keys).
+- The list of pull requests shows the login GitHub is asked as, and the settings tab where its
+  token comes from, with Sign Out... (also Review > Sign Out of GitHub...).
+- An error for want of the GitHub App on a repository has a button to install it, and one to use
+  `gh`'s token when there is one. A list, a check's log, or a pull request that cannot be read has
+  one that opens it on GitHub.
 - Help > Check for Updates..., and a check once a day (`[update] check = false` turns it off): a
   panel says which version you have, the latest one, and what changed, with Update and Ignore.
   Update installs the release and offers to restart; an install from Homebrew is upgraded by
@@ -98,6 +103,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   github.com again.
 - `detente auth login` ended when GitHub could not be reached while it waited. It keeps
   waiting until the code expires.
+- A private repository the token may not read is reported as that, with where to install the
+  GitHub App, not only as one GitHub cannot resolve.
 - GitHub's "Resource not accessible by integration" is reported as the GitHub App not being
   installed on the repository, with where to install it.
 - `detente review OWNER/NAME#N` run in another repository's work tree downloaded all of

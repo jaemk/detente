@@ -31,6 +31,10 @@ With a single source, the error names what is missing, for example `no GitHub to
 
 Review > Sign In to GitHub... does what `detente auth login` does for github.com: it shows the code, opens GitHub, and waits, then offers the page to install the app on when it is installed nowhere. An error for want of a token has a button that opens it. A token stored before, personal ones included, is replaced. When the settings take the token from `gh` or a variable, it says so and does not start.
 
+The list of pull requests shows the login github.com is asked as, and its tooltip where the token comes from. The settings tab (GitHub) shows both, with Sign Out..., which removes the token from the keychain, as does Review > Sign Out of GitHub....
+
+Where the GitHub App is not installed, nothing can be posted and a private repository cannot be read. The error then has Install the GitHub App..., and, when `gh` is signed in too, Use gh's Token, which sets `token = "gh"`.
+
 ## GitHub Enterprise
 
 Each host has a table in the settings file:

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use detente_core::github::{self, GITHUB};
 use detente_core::github_app::{self, AppToken, Asking, Code, Polled};
-use detente_core::settings::TokenSource;
+use detente_core::settings::{Choice, TokenSource};
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::spinner::Spinner;
 use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
@@ -111,35 +111,79 @@ pub struct SignInPanel {
 /// name it.
 const LOGIN: &str = ": run `detente auth login`";
 
+/// How an error that installing the GitHub App would mend names where that is.
+const INSTALL: &str = ": install the GitHub App at ";
+
 /// Whether signing in to github.com would mend `error`.
 pub fn offers(error: &str) -> bool {
     error.contains(LOGIN)
 }
 
-/// `error` as the window says it: with a button to sign in, in place of the commands for a
-/// terminal, when that would mend it.
-pub fn said(id: &'static str, error: &str) -> (SharedString, Option<AnyElement>) {
-    let Some((what, _)) = error.split_once(LOGIN) else {
-        return (error.to_owned().into(), None);
-    };
-    let button = Button::new(id)
-        .debug_selector(move || id.into())
-        .outline()
-        .xsmall()
-        .label("Sign In to GitHub...")
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::SignIn), cx));
-    (what.to_owned().into(), Some(button.into_any_element()))
+/// Whether another token might mend `error`: signing in, or the app installed.
+pub fn of_token(error: &str) -> bool {
+    offers(error) || error.contains(INSTALL)
 }
 
-/// `error` in a side panel, in small red text, with [`said`]'s button under it.
-pub fn error_line(id: &'static str, error: &str, cx: &App) -> AnyElement {
-    let (text, button) = said(id, error);
+/// `error` as the window says it: with buttons to sign in, or to install the GitHub App or use
+/// `gh`'s token, in place of the commands for a terminal, when that would mend it.
+pub fn said(id: &'static str, error: &str, cx: &App) -> (SharedString, Option<AnyElement>) {
+    let button = |id: &'static str, label: &'static str| {
+        Button::new(id)
+            .debug_selector(move || id.into())
+            .outline()
+            .xsmall()
+            .label(label)
+    };
+    if let Some((what, _)) = error.split_once(LOGIN) {
+        let button = button(id, "Sign In to GitHub...")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::SignIn), cx));
+        return (what.to_owned().into(), Some(button.into_any_element()));
+    }
+    let Some((what, rest)) = error.split_once(INSTALL) else {
+        return (error.to_owned().into(), None);
+    };
+    let url = rest.split([',', ' ']).next().unwrap_or(rest).to_owned();
+    // The app's page on github.com is of github.com's token.
+    let gh = crate::account::gh_has_another(cx) && url.starts_with("https://github.com/");
+    let buttons = h_flex()
+        .gap_1()
+        .flex_none()
+        .child(
+            button("install-app", "Install the GitHub App...")
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        )
+        .children(gh.then(|| {
+            button("use-gh", "Use gh's Token")
+                .tooltip("Ask GitHub with gh's token from now on")
+                .on_click(|_, window, cx| {
+                    let choice = Choice::TokenSource(TokenSource::Gh);
+                    window.dispatch_action(Box::new(crate::appearance::SetSetting { choice }), cx);
+                })
+        }));
+    (what.to_owned().into(), Some(buttons.into_any_element()))
+}
+
+/// `error` in a side panel, in small red text, with [`said`]'s buttons under it, and one
+/// opening `page` on GitHub, which shows what could not be read.
+pub fn error_line(id: &'static str, error: &str, page: Option<String>, cx: &App) -> AnyElement {
+    let (text, button) = said(id, error, cx);
+    let open = page.map(|url| {
+        let id = SharedString::from(format!("{id}-page"));
+        Button::new(id.clone())
+            .debug_selector(move || id.to_string())
+            .ghost()
+            .xsmall()
+            .label("Open on GitHub")
+            .on_click(move |_, _, cx| cx.open_url(&url))
+    });
+    let buttons = (button.is_some() || open.is_some())
+        .then(|| h_flex().flex_wrap().gap_1().children(button).children(open));
     v_flex()
         .items_start()
         .gap_1()
         .text_xs()
         .child(div().text_color(cx.theme().danger).child(text))
-        .children(button)
+        .children(buttons)
         .into_any_element()
 }
 
@@ -210,6 +254,7 @@ impl Workspace {
             // What could not be read without a token is read now.
             let _ = this.update_in(cx, |this, window, cx| {
                 service.used(cx);
+                crate::account::changed(cx);
                 this.signed_in(window, cx)
             });
             let asked = !installed;
@@ -240,12 +285,12 @@ impl Workspace {
     }
 
     /// Reads again what failed for want of a token, and what may now list more.
-    fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.notice.take_if(|notice| offers(notice));
+    pub(crate) fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice.take_if(|notice| of_token(notice));
         let failed = |list: &crate::pulls::PullList| {
             let search = list.search.as_ref().and_then(|s| s.error.as_deref());
             let errors = [list.error.as_deref(), list.for_you.error.as_deref(), search];
-            errors.into_iter().flatten().any(offers)
+            errors.into_iter().flatten().any(of_token)
         };
         if !self.pull_list.as_ref().is_some_and(failed) || self.refresh_list(window, cx).is_err() {
             self.reread_lists(cx);
@@ -437,8 +482,8 @@ mod tests {
     use super::*;
     use detente_core::settings::Settings;
 
-    #[test]
-    fn errors_signing_in_would_mend_offer_it() {
+    #[gpui::test]
+    fn errors_signing_in_would_mend_offer_it(cx: &mut gpui::TestAppContext) {
         for (error, shown) in [
             (
                 "could not reply: no GitHub token: run `detente auth login` or `gh auth login`",
@@ -459,10 +504,11 @@ mod tests {
             ),
             ("no GitHub token in GITHUB_TOKEN", None),
         ] {
-            let (text, button) = said("b", error);
+            let (text, button) = cx.update(|cx| said("b", error, cx));
             assert_eq!(text.as_ref(), shown.unwrap_or(error));
             assert_eq!(button.is_some(), shown.is_some(), "{error}");
             assert_eq!(offers(error), shown.is_some(), "{error}");
+            assert_eq!(of_token(error), shown.is_some(), "{error}");
         }
     }
 
