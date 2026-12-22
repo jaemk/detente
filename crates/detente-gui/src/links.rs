@@ -252,11 +252,13 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let cloned = cloned.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let found = cloned.and_then(|repo| find(link.clone(), Some(repo), Vec::new()));
-                let opened =
-                    found.and_then(|found| this.open_found(found, &link, None, window, cx));
-                if let Err(error) = opened {
-                    this.offer_clone(&link, format!("could not clone {repository}: {error}"), cx);
+                match cloned {
+                    // It has it now, and is among the folders looked in.
+                    Ok(_) => this.open_link(link, None, window, cx),
+                    Err(error) => {
+                        let why = format!("could not clone {repository}: {error}");
+                        this.offer_clone(&link, why, cx)
+                    }
                 }
             });
         })

@@ -27,6 +27,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `detente auth login` says it copied the code only when the clipboard has it.
 - `Cargo.lock`, `flake.lock`, and other lock files, `.gemspec`, `.sbt`, and `.ipynb` files are
   highlighted.
+- A branch, stash, or commit chosen, and a push with force confirmed, is of the repository it was
+  chosen in when another is shown by then.
+- Switching, merging, rebasing, and stashing show in the activity indicator while they run, and
+  what failed after a while stays said until it is dismissed.
+- Interactive Rebase keeps the commits being edited when it is asked for again.
 
 ## [0.13.0] - 2026-12-22
 

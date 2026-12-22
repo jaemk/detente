@@ -210,7 +210,7 @@ impl GraphView {
     /// What a right click on `commit` offers: `(title, action)`, with `None` between groups.
     pub fn menu(&self, commit: &Commit) -> Vec<Option<(String, Box<dyn gpui::Action>)>> {
         let choice = |title: String, choice| -> Option<(String, Box<dyn gpui::Action>)> {
-            Some((title, Box::new(GitChoice(choice))))
+            Some((title, Box::new(GitChoice(choice, self.repo.clone()))))
         };
         let hash = commit.hash.clone();
         let show = crate::ShowCommitDiff { rev: hash.clone() };

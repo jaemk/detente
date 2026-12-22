@@ -834,6 +834,12 @@ impl Workspace {
         cx.notify();
     }
 
+    /// [`Self::tell`] of something that ran a while and failed: it stays until dismissed.
+    pub(crate) fn tell_failed(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
+        self.tell(error, cx);
+        self.notice_leaves = None;
+    }
+
     /// The bar saying what in the settings file could not be put in effect (an unknown action
     /// in `[keys]`, a font not installed, a file that does not parse), with buttons to open the
     /// file and dismiss the bar until the error changes.
@@ -5172,7 +5178,7 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, chosen: &GitChoice, window, cx| {
-                this.git_choice(chosen.0.clone(), window, cx)
+                this.git_choice(chosen.0.clone(), chosen.1.clone(), window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::ShowChanges, window, cx| {
                 this.show_changes(Some("HEAD".into()), window, cx)

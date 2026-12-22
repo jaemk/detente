@@ -165,6 +165,34 @@ fn branches_are_switched_made_renamed_and_deleted(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_was_asked_of_one_repository_is_not_done_in_another(cx: &mut TestAppContext) {
+    let (dir, other) = (repo(), repo());
+    let branches = |d: &Path| git(d, &["branch", "--format=%(refname:short)"]);
+    for d in [dir.path(), other.path()] {
+        git(d, &["switch", "-qc", "fix"]);
+        commit(d, "three\n");
+        git(d, &["switch", "-q", "main"]);
+    }
+    let (ws, vcx) = open(cx, dir.path());
+    list(vcx, detente_gui::DeleteBranch);
+    choose(vcx, &ws, "fix");
+    assert!(vcx.has_pending_prompt());
+    // An agent shows another one before the answer.
+    let shown = detente_core::git::Repo::discover(other.path()).unwrap();
+    vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_text(shown, None, "a.rs".into(), None, None, None, window, cx)
+        })
+    })
+    .unwrap();
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Delete");
+    vcx.run_until_parked();
+    assert_eq!(branches(dir.path()), "main\nold");
+    assert_eq!(branches(other.path()), "fix\nmain\nold");
+}
+
+#[gpui::test]
 fn changes_in_the_way_are_stashed_and_brought_back(cx: &mut TestAppContext) {
     let dir = repo();
     let d = dir.path();
