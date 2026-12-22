@@ -1102,6 +1102,33 @@ fn diffs_list_changed_files_and_keys_step_through_changes(cx: &mut TestAppContex
     vcx.update(|window, cx| view1.update(cx, |d, cx| d.set_filter("", window, cx)));
     assert_eq!(listed(vcx), [0, 1, 2]);
 
+    // It is typed in and left with the keys: the arrows step from it, enter goes to a file
+    // listed, and escape takes it off.
+    let keys = |vcx: &mut VisualTestContext, keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+    };
+    assert_eq!(view(vcx).1, 2);
+    keys(vcx, "t a . r s enter");
+    assert_eq!(listed(vcx), [0]);
+    assert_eq!(view(vcx).1, 0);
+    // What was typed is typed over.
+    keys(vcx, "t z z");
+    assert_eq!(listed(vcx), [] as [usize; 0]);
+    assert!(vcx.debug_bounds("no-files-listed").is_some());
+    keys(vcx, "enter");
+    assert_eq!(view(vcx).1, 0, "with none listed the shown one stays");
+    keys(vcx, "t . r s down");
+    assert_eq!(view(vcx).1, 2);
+    keys(vcx, "up");
+    assert_eq!(view(vcx).1, 0);
+    keys(vcx, "escape");
+    assert_eq!(listed(vcx), [0, 1, 2]);
+    assert!(vcx.debug_bounds("no-files-listed").is_none());
+    keys(vcx, "f8");
+    assert_eq!(view(vcx).1, 1, "the diff has the keys again");
+    keys(vcx, "f8");
+
     // `scroll` chooses the shown file by its path, absolute or in the repository.
     let scroll = |path: &Path, line: Option<usize>| Command::Scroll {
         view: 1,

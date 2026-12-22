@@ -2418,6 +2418,25 @@ impl DiffView {
         cx.notify();
     }
 
+    /// Gives the keys to the box of the file list's filter, what it has selected.
+    pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+    }
+
+    /// Goes from the filter's box to the diff, showing the first file listed when the shown one
+    /// is not.
+    fn leave_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = self.listed(cx);
+        let shown = self.loading.unwrap_or(self.selected);
+        if let Some(first) = listed.first().filter(|_| !listed.contains(&shown)) {
+            self.select_later(*first, false, window, cx);
+        }
+        window.focus(&self.focus, cx);
+    }
+
     /// The byte ranges of the diff's text drawn filled: its removed and added runs of rows.
     pub fn filled(&self) -> Vec<Range<usize>> {
         self.diff
@@ -4622,12 +4641,42 @@ impl DiffView {
                     }),
             );
         let listed = self.list_rows(cx);
-        let filters = div().px_2().py_1p5().child(
-            Input::new(&self.filter)
-                .small()
-                .cleanable(true)
-                .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
-        );
+        let filters = div()
+            .px_2()
+            .py_1p5()
+            .key_context(crate::PICKER_CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &crate::SelectNext, window, cx| {
+                    this.step_file(1, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::SelectPrevious, window, cx| {
+                this.step_file(-1, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::Confirm, window, cx| this.leave_filter(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::Cancel, window, cx| {
+                this.set_filter("", window, cx);
+                window.focus(&this.focus, cx);
+            }))
+            .child(
+                Input::new(&self.filter)
+                    .small()
+                    .cleanable(true)
+                    .prefix(Icon::from(IconName::Search).xsmall().text_color(muted)),
+            );
+        // Why none is listed, when the diff has files.
+        let none = (listed.is_empty() && !self.files.is_empty()).then(|| {
+            let filtered = !self.filter.read(cx).value().trim().is_empty();
+            let said = match filtered {
+                true => "No file matches.",
+                false => "Every file is viewed.",
+            };
+            (div().px_3().py_1().text_sm().text_color(muted))
+                .debug_selector(|| "no-files-listed".into())
+                .child(said)
+        });
         let list = uniform_list(
             "files",
             listed.len(),
@@ -4655,6 +4704,7 @@ impl DiffView {
                 .min_h_0()
                 .child(progress)
                 .child(filters)
+                .children(none)
                 .child(list)
                 .when(stages, |d| d.child(self.commit_box(cx)))
                 .into_any_element(),

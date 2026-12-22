@@ -317,6 +317,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows the shown diff's changed files in the left column and gives the keys to the box that
+    /// filters them.
+    pub fn filter_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(View::Diff(diff)) = self.active_view() else {
+            return;
+        };
+        let diff = diff.clone();
+        if !diff.read(cx).has_file_list() {
+            return self.tell("the diff has one file", cx);
+        }
+        self.tree.hidden = false;
+        self.tree.all_files = false;
+        diff.update(cx, |diff, cx| diff.focus_filter(window, cx));
+        cx.notify();
+    }
+
     /// Lists the repository's files (`all`) or the shown diff's changed files in the left
     /// column, while a diff with a file list shows.
     pub fn list_all_files(&mut self, all: bool, cx: &mut Context<Self>) {
