@@ -190,6 +190,15 @@ Each change is sent off the UI thread, then the pull request is read again and t
 what was done; when GitHub refuses, the error shows and the row stays open
 (`crates/detente-gui/tests/pulls.rs`).
 
+An open pull request stacked with others (opened into another open one's branch, or with others
+opened into its own) says its place in the header after its base, a stack's icon and `2 of 3`
+(`DiffView::stack_button`). It is read once the pull request shows and each time it is read again,
+a request for each step (`Client::stack`): down to the one opened into the default branch, and up
+through those opened into each branch; a fork's branch has none on it. Clicking it lists the stack
+in the palette, the highest first; choosing one shows it as one of the lists is.
+`PullAbove` and `PullBelow` go one up and one down (`crates/detente-gui/src/diff/stack.rs`,
+`crates/detente-gui/tests/review_flow.rs`).
+
 ## REVIEW-2 Overview
 
 The pull request's description (rendered Markdown), state, checks, reviewers, and labels, beside

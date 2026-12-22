@@ -2610,6 +2610,8 @@ impl Workspace {
         cx.subscribe_in(view, window, Self::choose_pull_base)
             .detach();
         cx.subscribe_in(view, window, Self::choose_changed).detach();
+        cx.subscribe_in(view, window, Self::list_stack).detach();
+        cx.subscribe_in(view, window, Self::open_stacked).detach();
     }
 
     /// Lists the branches `diff`'s pull request can be opened into, in the palette.
@@ -2660,6 +2662,53 @@ impl Workspace {
                 window,
                 cx,
             );
+        }
+    }
+
+    /// Lists the stack of `diff`'s pull request, in the palette.
+    fn list_stack(
+        &mut self,
+        diff: &Entity<DiffView>,
+        _: &crate::diff::ListStack,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = diff.read(cx).stack_entries();
+        self.palette_show(
+            entries,
+            "Go to a pull request of the stack",
+            "no pull request matches",
+            window,
+            cx,
+        );
+        self.palette_choose_in_use(cx);
+    }
+
+    /// Shows a pull request of the stack of `diff`'s, at once with what the stack says of it.
+    fn open_stacked(
+        &mut self,
+        diff: &Entity<DiffView>,
+        open: &crate::diff::OpenStacked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = diff.read(cx);
+        let Some(repository) = view.pull.as_ref().map(|p| p.repository.clone()) else {
+            return;
+        };
+        let (repo, number) = (view.repo().clone(), open.0.number);
+        let (pull, base) = match crate::diff::last_shown(repo.root(), &repository, number, cx) {
+            Some((pull, base)) => (pull, Some(base)),
+            None => {
+                let mut pull = PullRequest::unread(repository, number);
+                pull.title = open.0.title.clone();
+                pull.author = open.0.author.clone();
+                pull.draft = open.0.draft;
+                (pull, None)
+            }
+        };
+        if let Err(error) = self.start_pull(repo, pull, base, window, cx) {
+            self.tell(error, cx);
         }
     }
 

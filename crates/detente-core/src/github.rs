@@ -15,11 +15,13 @@ mod new_pull;
 mod references;
 mod resolve;
 mod rules;
+mod stack;
 mod timeline;
 
 pub use new_pull::{HeadBranch, PullTarget, suggest};
 pub use references::link_references;
 pub use rules::Rules;
+pub use stack::{Stack, Stacked};
 pub use timeline::{Check, Event, Label, Person, Reviewer, TimelineItem};
 
 /// The host of GitHub itself.

@@ -38,6 +38,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   turns on auto-merge while it waits for its checks.
 - `secondary-alt-n` (Review > Next Review) opens the next pull request that asks for your review.
   Once a review is submitted, the header offers it and says how many are left.
+- A pull request stacked with others says its place in the header (`2 of 3`), which lists them.
+  Review > Next in the Stack and Previous in the Stack step through them.
 - A pull request opens at the file and line you left it at, also after a restart, and says how
   many files changed since, with the diff of only those changes.
 - Review > Mark Generated Files Viewed, Mark Listed Files Viewed, and Resolve Outdated Threads.
