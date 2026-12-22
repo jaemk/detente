@@ -97,6 +97,7 @@ pub fn changes_since(repo: &Repo, old: &DiskState, new: &DiskState) -> Vec<(Path
 /// language id each is opened as, the command of its default server, and how that server is
 /// installed: a command that installs it (empty when the system's package manager does), and
 /// what to tell the user.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Language {
     pub name: &'static str,
     pub extensions: &'static [(&'static str, &'static str)],

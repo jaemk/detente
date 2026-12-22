@@ -2,7 +2,7 @@
 
 Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. `detente config edit` opens it in your editor, and in the app detente > Open Settings File (`secondary-,`) opens it in the system's editor for `.toml` files; either starts a new file with every option commented out. `detente config path` prints where it is. The file is read at start and again within a second of changing, so edits apply without a restart.
 
-detente > Settings shows the settings in a tab: the theme, colors, and fonts with their lists, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts and of repositories with a test command of their own. A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. Colors, key bindings, and language server commands and settings are edited in the file.
+detente > Settings shows the settings in a tab: the theme, colors, and fonts with their lists, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts, of repositories with a test command of their own, and of language servers. A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. Colors and key bindings are edited in the file.
 
 A missing file is the defaults. A file that does not parse, or has a key it does not know, is logged and the settings in effect stay.
 
@@ -150,9 +150,9 @@ k = "LineUp"
 
 Showing a work tree file starts its language's server (see [Code and diff views](views.md#language-servers)). `[lsp.servers]` replaces a language's default command, by the language's name; an empty list starts none. A language name it does not know is an error like an unknown key. A server that fails to start is logged and not tried again until the app restarts; one that stops is started again with the next file shown. Changes apply to servers started after them.
 
-`[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server.
+`[lsp.settings.NAME]` configures the server of a language, in the names its documentation uses, e.g. `rust-analyzer.check.command = "clippy"` under `[lsp.settings.rust]`. The table is sent as JSON when the server starts and answers its `workspace/configuration` requests by section. Restart Language Server applies a change to a running server. Settings... beside a language in the settings tab edits its table.
 
-`lsp.dont_ask` lists programs that are not offered to be installed. Don't Ask Again in the bar adds to it.
+`lsp.dont_ask` lists programs that are not offered to be installed. Don't Ask Again in the bar adds to it, and Offer Again in the settings tab takes one out.
 
 ## Agent behavior
 

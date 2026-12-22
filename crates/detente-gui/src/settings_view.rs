@@ -2,6 +2,7 @@
 //! settings on each draw, and a change is written to the file, which stays the source.
 
 mod fields;
+mod servers;
 
 use detente_core::settings::{
     Choice, DisplayChoice, Flag, Settings, Text, ThemeChoice, TokenSource,
@@ -19,6 +20,7 @@ pub struct SettingsView {
     pub(crate) focus: FocusHandle,
     fields: Vec<fields::Field>,
     adding: fields::Adding,
+    servers: Vec<servers::Editing>,
 }
 
 /// How wide the names of the settings are, with the space after them.
@@ -41,6 +43,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             fields: Vec::new(),
             adding,
+            servers: Vec::new(),
         };
         view.sync(window, cx);
         view
@@ -335,12 +338,22 @@ impl Render for SettingsView {
             "Where Copy Phone Link leads. Empty: no phone links.",
             cx,
         )];
-        let servers = vec![flag(
+        let mut servers = vec![flag(
             &settings,
             Flag::LanguageServers,
             "settings-lsp",
             "Start language servers",
         )];
+        servers.extend(self.servers(&settings, cx));
+        servers.push(
+            note(
+                "The command of each language's server; empty starts none. A change is for \
+                 servers started after it: Restart Language Server starts one again."
+                    .into(),
+            )
+            .into_any_element(),
+        );
+        servers.extend(self.not_offered(&settings, cx));
         let updates = vec![flag(
             &settings,
             Flag::CheckForUpdates,
@@ -369,14 +382,8 @@ impl Render for SettingsView {
             cx,
         ));
         starting.push(note("Read when the app starts.".into()).into_any_element());
-        let in_file = vec![
-            note(
-                "Colors, key bindings, and each language server's command and settings are \
-                 edited in the file."
-                    .into(),
-            )
-            .into_any_element(),
-        ];
+        let in_file =
+            vec![note("Colors and key bindings are edited in the file.".into()).into_any_element()];
         page.child(section("Appearance", appearance))
             .child(section("Editing", editing))
             .child(section("Agents", agents))

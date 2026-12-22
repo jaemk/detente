@@ -611,9 +611,12 @@ raising, following, the notifications, side by side diffs, reading ahead, ssh fo
 servers, and the check for updates; where the GitHub token comes from, and the display server;
 boxes for the texts (`Text`), each written with enter or once another place has the focus
 (`settings_view/fields.rs`); and the GitHub Enterprise hosts and the repositories with a test
-command of their own, which are added, changed, and removed. A text that cannot be one is not
-written, and why is said under its box. Colors, key bindings, and language server commands and
-settings are edited in the file, and Open File opens it. The file stays the source: a change is
+command of their own, which are added, changed, and removed. Each language's server
+(`settings_view/servers.rs`) has a box for its command, typed as in a shell, and Settings..., which
+opens a box of its `[lsp.settings.NAME]` table as TOML (`server_settings`), comments included; it is
+not saved over settings the file was given since. The programs of `lsp.dont_ask` are listed, each
+with Offer Again. A text that cannot be one is not written, and why is said under its box. Colors
+and key bindings are edited in the file, and Open File opens it. The file stays the source: a change is
 written to it, on the line where the sample has the setting commented out, keeping the rest and
 its comments (`Choice`, `write_choice`), and the tab shows the file's edits, but not over what is
 being typed. While the file does not parse, the tab shows why and offers no changes

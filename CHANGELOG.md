@@ -12,6 +12,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in which terminal, test commands (for all repositories and for one), where clones go and whether
   ssh is tried first, the phone site, the token's environment variable, GitHub Enterprise hosts,
   the display server, and the socket.
+- The settings tab edits each language server's command and what it is configured with, and offers
+  again to install one that was not to be offered.
 
 ### Changed
 
@@ -20,6 +22,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An agent's patch is edited in the code font.
 - What was discarded can be put back whatever `diff.*` settings git has (`noprefix`, `external`,
   `context`), and code moved is found with `diff.interHunkContext` set.
 - Push of a branch whose upstream is a local branch goes to a remote.

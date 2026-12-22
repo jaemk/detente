@@ -865,6 +865,14 @@ pub enum Choice {
     CodeSize(u16),
     /// A program added to [`Lsp::dont_ask`].
     DontAsk(String),
+    /// A program taken out of [`Lsp::dont_ask`].
+    AskAgain(String),
+    /// [`Lsp::servers`]: a language's name and its server's command, empty to start none,
+    /// `None` for the default.
+    Server(String, Option<Vec<String>>),
+    /// [`Lsp::settings`]: a language's name and what its server is configured with, as
+    /// [`server_settings`] gives it. Without a setting in it, the table is taken out.
+    ServerSettings(String, String),
     Flag(Flag, bool),
     /// [`GitHub::token`].
     TokenSource(TokenSource),
@@ -975,13 +983,25 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
         Choice::Size(size) => (font, "size", Some(toml_edit::value(i64::from(*size)))),
         Choice::CodeFamily(family) => (font, "code_family", Some(toml_edit::value(family))),
         Choice::CodeSize(size) => (font, "code_size", Some(toml_edit::value(i64::from(*size)))),
-        Choice::DontAsk(program) => {
+        Choice::DontAsk(program) | Choice::AskAgain(program) => {
             let mut programs = Settings::parse(&text).map_err(unread)?.lsp.dont_ask;
-            if !programs.contains(program) {
+            if matches!(choice, Choice::AskAgain(_)) {
+                programs.retain(|known| known != program);
+            } else if !programs.contains(program) {
                 programs.push(program.clone());
             }
             let programs = toml_edit::Array::from_iter(programs);
             (&["lsp"], "dont_ask", Some(toml_edit::value(programs)))
+        }
+        Choice::Server(language, command) => {
+            let command = (command.as_ref())
+                .map(|command| toml_edit::value(toml_edit::Array::from_iter(command)));
+            (&["lsp", "servers"], language, command)
+        }
+        Choice::ServerSettings(language, body) => {
+            let mut file: toml_edit::DocumentMut = text.parse().map_err(of_toml)?;
+            put_server_settings(&mut file, language, body)?;
+            return write_checked(path, &file);
         }
         Choice::Flag(flag, on) => {
             let (table, key) = flag.place();
@@ -1036,6 +1056,93 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
     let mut file: toml_edit::DocumentMut = text.parse().map_err(of_toml)?;
     put(table_at(&mut file, table)?, key, value);
     write_checked(path, &file)
+}
+
+/// The table `[lsp.settings.LANGUAGE]` of the settings file `text`, as toml of its own: its
+/// settings with their comments, and the headers of the tables in it without its name. Empty
+/// when there is none.
+pub fn server_settings(text: &str, language: &str) -> Result<String, String> {
+    let file: toml_edit::DocumentMut = text.parse().map_err(of_toml)?;
+    let table = (file.get("lsp")).and_then(|lsp| {
+        lsp.get("settings")?
+            .get(language)?
+            .clone()
+            .into_table()
+            .ok()
+    });
+    let Some(mut table) = table else {
+        return Ok(String::new());
+    };
+    table.set_dotted(false);
+    table.decor_mut().clear();
+    let text = toml_edit::DocumentMut::from(table).to_string();
+    Ok(text.trim_start_matches('\n').to_owned())
+}
+
+/// Puts `body` in place of what [`server_settings`] gives of `file`.
+fn put_server_settings(
+    file: &mut toml_edit::DocumentMut,
+    language: &str,
+    body: &str,
+) -> Result<(), String> {
+    let body: toml_edit::DocumentMut = body.parse().map_err(|e| format!("{e}"))?;
+    // It would go with the next table of the file.
+    if !body
+        .trailing()
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
+        return Err("a comment is kept only above a setting".into());
+    }
+    let mut table = body.into_table();
+    let settings: &[&str] = &["lsp", "settings"];
+    if table.is_empty() {
+        let has = (file.get("lsp")).and_then(|lsp| lsp.get("settings")?.get(language));
+        if has.is_some() {
+            table_at(file, settings)?.remove(language);
+        }
+        return Ok(());
+    }
+    // Made as one that is not there is, then replaced.
+    table_at(file, &[settings, &[language]].concat())?;
+    let parent = table_at(file, settings)?;
+    let was = parent.get_mut(language).ok_or("there is no table")?;
+    match was {
+        toml_edit::Item::Table(was) if !was.is_dotted() => {
+            follow(&mut table);
+            table.set_position(was.position());
+            *table.decor_mut() = was.decor().clone();
+            *was = table;
+        }
+        // Within a line, which has no room for comments.
+        was => {
+            let mut table = table.into_inline_table();
+            table.fmt();
+            *was = toml_edit::value(table);
+        }
+    }
+    Ok(())
+}
+
+/// Has the tables in `table` written after it, in their order.
+fn follow(table: &mut toml_edit::Table) {
+    for (_, item) in table.iter_mut() {
+        match item {
+            toml_edit::Item::Table(table) => {
+                table.set_position(None);
+                follow(table);
+            }
+            toml_edit::Item::ArrayOfTables(tables) => {
+                for table in tables.iter_mut() {
+                    table.set_position(None);
+                    follow(table);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn of_toml(error: toml_edit::TomlError) -> String {
@@ -1555,6 +1662,86 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         write_choice(&path, &Choice::DontAsk("gopls".into())).unwrap();
         assert_eq!(Settings::load(&path).unwrap().lsp.dont_ask, ["gopls"]);
+    }
+
+    #[test]
+    fn a_servers_command_and_the_programs_offered_again_are_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[lsp]\ndont_ask = [\"gopls\", \"pylsp\"]\n\n[lsp.servers]\nrust = [\"ra\"] # mine\n",
+        )
+        .unwrap();
+        let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        write_choice(&path, &Choice::AskAgain("gopls".into())).unwrap();
+        let rust = Choice::Server("rust".into(), Some(words(&["ra", "a b"])));
+        write_choice(&path, &rust).unwrap();
+        write_choice(&path, &Choice::Server("go".into(), Some(Vec::new()))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[lsp]\ndont_ask = [\"pylsp\"]\n\n[lsp.servers]\nrust = [\"ra\", \"a b\"] # mine\ngo = []\n"
+        );
+        write_choice(&path, &Choice::Server("go".into(), None)).unwrap();
+        let lsp = Settings::load(&path).unwrap().lsp;
+        assert_eq!(lsp.servers.keys().collect::<Vec<_>>(), ["rust"]);
+        let unknown = Choice::Server("rsut".into(), Some(words(&["ra"])));
+        assert!(write_choice(&path, &unknown).is_err());
+        assert_eq!(Settings::load(&path).unwrap().lsp, lsp);
+    }
+
+    #[test]
+    fn a_servers_settings_are_read_and_written_with_their_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let put =
+            |body: &str| write_choice(&path, &Choice::ServerSettings("rust".into(), body.into()));
+        let text = "# over it\n[lsp.settings.rust] # beside\n# why\na.b = 1 # one\n\n\
+                    [lsp.settings.rust.c]\nd = 2\n\n[[lsp.settings.rust.e]]\nf = 3\n\n\
+                    # next\n[lsp.settings.go]\ng = 4\n";
+        std::fs::write(&path, text).unwrap();
+        let body = server_settings(text, "rust").unwrap();
+        assert_eq!(body, "# why\na.b = 1 # one\n\n[c]\nd = 2\n\n[[e]]\nf = 3\n");
+        put(&body).unwrap();
+        assert_eq!(read(), text, "what was read changes nothing");
+
+        put("# why not\na.b = 5\n[h.i]\nj = 6\n").unwrap();
+        assert_eq!(
+            read(),
+            "# over it\n[lsp.settings.rust] # beside\n# why not\na.b = 5\n\
+             [lsp.settings.rust.h.i]\nj = 6\n\n# next\n[lsp.settings.go]\ng = 4\n"
+        );
+        // One that is not toml, or would lose a comment, is not written.
+        let was = read();
+        for refused in ["a =", "a = 1\n# last\n", "# all\n"] {
+            assert!(put(refused).is_err(), "{refused}");
+        }
+        assert_eq!(read(), was);
+        put("\n").unwrap();
+        assert_eq!(server_settings(&read(), "rust").unwrap(), "");
+        assert_eq!(server_settings(&read(), "go").unwrap(), "g = 4\n");
+
+        // In a file from the sample, and in ones that write it another way.
+        std::fs::write(&path, SAMPLE).unwrap();
+        put("a.b = 1\n").unwrap();
+        assert!(read().contains("\n[lsp.settings.rust]\na.b = 1\n"));
+        for other in [
+            "[lsp]\nsettings = { rust = { a = 1, b = 2 }, go = { g = 4 } }\n",
+            "[lsp]\nsettings.rust.a = 1\nsettings.rust.b = 2\nsettings.go.g = 4\n",
+            "lsp.settings.rust.a = 1\nlsp.settings.rust.b = 2\nlsp.settings.go.g = 4\n",
+        ] {
+            std::fs::write(&path, other).unwrap();
+            let body = server_settings(other, "rust").unwrap();
+            assert_eq!(body, "a = 1\nb = 2\n", "{other}");
+            put("# two\na = 2\n[c]\nd = 3\n").unwrap();
+            let settings = Settings::load(&path).unwrap().lsp.settings;
+            assert_eq!(settings["rust"], serde_json::json!({"a": 2, "c": {"d": 3}}));
+            assert_eq!(settings["go"], serde_json::json!({"g": 4}), "{other}");
+            put("").unwrap();
+            let settings = Settings::load(&path).unwrap().lsp.settings;
+            assert_eq!(settings.keys().collect::<Vec<_>>(), ["go"], "{other}");
+        }
     }
 
     #[test]
