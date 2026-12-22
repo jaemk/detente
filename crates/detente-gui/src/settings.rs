@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use detente_core::settings::{Choice, Colors, Palette, Settings, ThemeChoice};
+use detente_core::settings::{Choice, Color, Colors, Palette, Settings, ThemeChoice};
 use gpui::component::theme::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use gpui::{
-    Action, App, Global, KeyBinding, KeyBindingContextPredicate, NoAction, Window, WindowAppearance,
+    Action, App, Global, Hsla, KeyBinding, KeyBindingContextPredicate, NoAction, Window,
+    WindowAppearance,
 };
 
 /// The settings in effect, the file they come from, and what in it could not be put in effect.
@@ -341,6 +342,32 @@ pub fn zoom(by: Option<i32>, cx: &mut App) {
     };
     apply_fonts(cx);
     cx.refresh_windows();
+}
+
+/// The dark theme, else the light one, with the colors the settings give.
+pub(crate) fn theme_of(dark: bool, cx: &App) -> Theme {
+    let mut theme = Theme::global(cx).clone();
+    let config = match dark {
+        true => theme.dark_theme.clone(),
+        false => theme.light_theme.clone(),
+    };
+    theme.apply_config(&config);
+    theme
+}
+
+/// The color `theme` has for `color`: none for a token kind shown as other text is.
+pub(crate) fn color_in(theme: &Theme, color: Color) -> Option<Hsla> {
+    Some(match color {
+        Color::Syntax(kind) => return theme.highlight_theme.style(kind)?.color,
+        Color::Theme("foreground") => theme.foreground,
+        Color::Theme("focus") => theme.primary,
+        Color::Theme("info") => theme.info,
+        Color::Theme("warning") => theme.warning,
+        Color::Theme("error") => theme.danger,
+        Color::Theme("added") => theme.success,
+        Color::Theme("removed") => theme.red,
+        Color::Theme(_) => theme.background,
+    })
 }
 
 /// `config` with the colors of `palette` in place of its own.

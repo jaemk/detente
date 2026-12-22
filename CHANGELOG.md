@@ -14,6 +14,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the display server, and the socket.
 - The settings tab edits each language server's command and what it is configured with, and offers
   again to install one that was not to be offered.
+- The settings tab has a picker for each color of the light and dark themes, and for the syntax
+  colors by token kind.
+- The settings tab has links to its sections, and the login over the list of pull requests opens it
+  at GitHub's.
 
 ### Changed
 

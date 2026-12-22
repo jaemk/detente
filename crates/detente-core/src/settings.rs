@@ -466,7 +466,38 @@ pub struct Palette {
     pub syntax: BTreeMap<String, String>,
 }
 
+/// A color a [`Palette`] may give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Color {
+    /// One of [`THEME_COLORS`].
+    Theme(&'static str),
+    /// The syntax color of one of [`SYNTAX_KINDS`].
+    Syntax(&'static str),
+}
+
+/// The theme colors of a [`Palette`].
+pub const THEME_COLORS: [&str; 8] = [
+    "background",
+    "foreground",
+    "focus",
+    "info",
+    "warning",
+    "error",
+    "added",
+    "removed",
+];
+
 impl Palette {
+    /// The color given for `color`: not a syntax scheme's.
+    pub fn given(&self, color: Color) -> Option<&str> {
+        match color {
+            Color::Theme(name) => self
+                .theme_colors()
+                .find_map(|(known, value)| (known == name).then_some(value)),
+            Color::Syntax(kind) => self.syntax.get(kind).map(String::as_str),
+        }
+    }
+
     /// The syntax colors given, by token kind: the scheme's, with [`Palette::syntax`] over them.
     pub fn syntax_colors(&self) -> BTreeMap<String, String> {
         let mut colors = self
@@ -481,18 +512,18 @@ impl Palette {
 
     /// The theme colors given, by name.
     pub fn theme_colors(&self) -> impl Iterator<Item = (&'static str, &str)> {
-        [
-            ("background", &self.background),
-            ("foreground", &self.foreground),
-            ("focus", &self.focus),
-            ("info", &self.info),
-            ("warning", &self.warning),
-            ("error", &self.error),
-            ("added", &self.added),
-            ("removed", &self.removed),
-        ]
-        .into_iter()
-        .filter_map(|(name, color)| Some((name, color.as_deref()?)))
+        let colors = [
+            &self.background,
+            &self.foreground,
+            &self.focus,
+            &self.info,
+            &self.warning,
+            &self.error,
+            &self.added,
+            &self.removed,
+        ];
+        (THEME_COLORS.into_iter().zip(colors))
+            .filter_map(|(name, color)| Some((name, color.as_deref()?)))
     }
 
     fn check(&self, theme: &str) -> Result<(), String> {
@@ -855,6 +886,12 @@ pub enum Choice {
         dark: bool,
         name: String,
     },
+    /// A color of the dark theme, else of the light one, `None` for the theme's.
+    Color {
+        dark: bool,
+        color: Color,
+        value: Option<String>,
+    },
     /// [`Font::family`].
     Family(String),
     /// [`Font::size`].
@@ -978,6 +1015,15 @@ pub fn write_choice(path: &Path, choice: &Choice) -> Result<(), String> {
                 false => &["colors", "light"],
             };
             (theme, "syntax_scheme", Some(toml_edit::value(name)))
+        }
+        Choice::Color { dark, color, value } => {
+            let (table, key): (&[&str], _) = match (dark, color) {
+                (true, Color::Theme(name)) => (&["colors", "dark"], name),
+                (false, Color::Theme(name)) => (&["colors", "light"], name),
+                (true, Color::Syntax(kind)) => (&["colors", "dark", "syntax"], kind),
+                (false, Color::Syntax(kind)) => (&["colors", "light", "syntax"], kind),
+            };
+            (table, key, value.as_ref().map(toml_edit::value))
         }
         Choice::Family(family) => (font, "family", Some(toml_edit::value(family))),
         Choice::Size(size) => (font, "size", Some(toml_edit::value(i64::from(*size)))),
@@ -1662,6 +1708,31 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         write_choice(&path, &Choice::DontAsk("gopls".into())).unwrap();
         assert_eq!(Settings::load(&path).unwrap().lsp.dont_ask, ["gopls"]);
+    }
+
+    #[test]
+    fn colors_are_written_in_their_themes_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let put = |dark, color, value: Option<&str>| {
+            let value = value.map(str::to_owned);
+            write_choice(&path, &Choice::Color { dark, color, value })
+        };
+        let (focus, doc) = (Color::Theme("focus"), Color::Syntax("comment.doc"));
+        put(true, focus, Some("#123")).unwrap();
+        put(false, doc, Some("#456789")).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\nfocus = \"#123\"\n"), "{text}");
+        assert!(text.contains("\n\"comment.doc\" = \"#456789\"\n"), "{text}");
+        let colors = Settings::load(&path).unwrap().colors;
+        assert_eq!(colors.dark.given(focus), Some("#123"));
+        assert_eq!(colors.dark.given(doc), None);
+        assert_eq!(colors.light.given(doc), Some("#456789"));
+        assert_eq!(colors.light.given(focus), None);
+        assert!(put(true, focus, Some("blue")).is_err());
+        put(true, focus, None).unwrap();
+        put(false, doc, None).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().colors, Colors::default());
     }
 
     #[test]

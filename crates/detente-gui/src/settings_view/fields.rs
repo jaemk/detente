@@ -2,8 +2,9 @@
 //! has the focus.
 
 use detente_core::lsp::{LANGUAGES, Language};
-use detente_core::settings::{Choice, Host, Settings, Text, TokenSource};
+use detente_core::settings::{Choice, Color, Host, Settings, Text, TokenSource};
 use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::color_picker::ColorPickerState;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui::prelude::*;
@@ -22,6 +23,11 @@ pub(super) enum What {
     Variable(String),
     /// The command of a language's server.
     Server(&'static Language),
+    /// A color of the dark theme, else of the light one.
+    Color {
+        dark: bool,
+        color: Color,
+    },
 }
 
 const TEXTS: [Text; 8] = [
@@ -36,14 +42,15 @@ const TEXTS: [Text; 8] = [
 ];
 
 impl What {
-    /// All that `settings` has.
-    fn all(settings: &Settings) -> Vec<What> {
+    /// All that `settings` has, the syntax colors with `syntax`.
+    fn all(settings: &Settings, syntax: bool) -> Vec<What> {
         let repositories = settings.tests.repositories.keys().cloned();
         let hosts = settings.github.hosts.keys().cloned();
         (TEXTS.into_iter().map(What::Text))
             .chain(repositories.map(What::Tests))
             .chain(hosts.map(What::Variable))
             .chain(LANGUAGES.iter().map(What::Server))
+            .chain(super::colors::all(syntax))
             .collect()
     }
 
@@ -60,6 +67,11 @@ impl What {
                 Some(command) => words(command.iter().map(String::as_str)),
                 None => What::default_of(language),
             },
+            What::Color { dark, color } => {
+                let colors = &settings.colors;
+                let palette = if *dark { &colors.dark } else { &colors.light };
+                palette.given(*color).unwrap_or_default().to_owned()
+            }
         }
     }
 
@@ -82,6 +94,15 @@ impl What {
                 let token_env = Some(typed).filter(|typed| !typed.is_empty());
                 Choice::Host(name.clone(), Some(Host { token, token_env }))
             }
+            What::Color { dark, color } => {
+                let value = match typed.as_str() {
+                    "" => None,
+                    hex if hex.starts_with('#') => Some(typed),
+                    hex => Some(format!("#{hex}")),
+                };
+                let (dark, color) = (*dark, *color);
+                Choice::Color { dark, color, value }
+            }
             What::Server(language) => {
                 let command = shlex::split(&typed).ok_or("a quote or \\ in it is not finished")?;
                 let own = command != language.command;
@@ -97,6 +118,11 @@ impl What {
             What::Tests(name) => format!("settings-tests-{name}"),
             What::Variable(host) => format!("settings-variable-{host}"),
             What::Server(language) => format!("settings-server-{}", language.name),
+            What::Color { dark, color } => {
+                let theme = if *dark { "dark" } else { "light" };
+                let (Color::Theme(name) | Color::Syntax(name)) = color;
+                format!("settings-{theme}-{name}")
+            }
         }
     }
 }
@@ -117,9 +143,11 @@ pub(super) struct Field {
     pub(super) what: What,
     pub(super) input: Entity<InputState>,
     /// The file's text when the box was last given it.
-    known: String,
+    pub(super) known: String,
     /// Why what is typed was not written.
     pub(super) error: Option<String>,
+    /// For a color.
+    pub(super) picker: Option<Entity<ColorPickerState>>,
 }
 
 /// The boxes of what is added, and why the last was not.
@@ -163,7 +191,7 @@ impl SettingsView {
     pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = crate::settings::settings(cx);
         let mut was = std::mem::take(&mut self.fields);
-        for what in What::all(&settings) {
+        for what in What::all(&settings, self.syntax) {
             let text = what.read(&settings);
             if let Some(at) = was.iter().position(|field| field.what == what) {
                 let mut field = was.swap_remove(at);
@@ -192,8 +220,10 @@ impl SettingsView {
                 input,
                 known: text,
                 error: None,
+                picker: None,
             });
         }
+        self.sync_colors(window, cx);
         cx.notify();
     }
 
@@ -236,7 +266,7 @@ impl SettingsView {
     }
 
     /// Writes `choice`, said at `what`'s box when it cannot be.
-    fn choose_at(
+    pub(super) fn choose_at(
         &mut self,
         what: &What,
         choice: Choice,

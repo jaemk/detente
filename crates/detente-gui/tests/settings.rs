@@ -619,6 +619,7 @@ fn the_settings_tab_switches_the_file_s_settings(cx: &mut TestAppContext) {
         (window.handle, window.workspace.clone())
     });
     let vcx = VisualTestContext::from_window(handle, cx).into_mut();
+    vcx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(4000.)));
 
     // One tab, shown again when asked for again.
     vcx.dispatch_action(detente_gui::ShowSettings);
@@ -769,6 +770,61 @@ fn a_language_servers_command_and_settings_are_edited_in_the_settings_tab(cx: &m
     click(vcx, "settings-server-rust-save");
     assert!(!refused(vcx));
     assert!(lsp(vcx).settings.is_empty());
+}
+
+#[gpui::test]
+fn colors_are_typed_and_picked_in_the_settings_tab(cx: &mut TestAppContext) {
+    use gpui::component::{ActiveTheme as _, Colorize as _};
+    let (_dir, path, vcx) = settings_tab("theme = \"dark\"\n", cx);
+    let colors = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|_, cx| {
+            let theme = cx.theme();
+            let keyword = theme.highlight_theme.style("keyword").unwrap().color;
+            let [focus, keyword] = [theme.primary, keyword.unwrap()].map(|c| c.to_hex());
+            (focus, keyword)
+        })
+    };
+    let own = colors(vcx);
+    put(vcx, "settings-dark-focus", "12345");
+    press(vcx, "enter");
+    assert!(refused(vcx));
+    // The # may be left out.
+    put(vcx, "settings-dark-focus", "123456");
+    press(vcx, "enter");
+    assert!(!refused(vcx));
+    assert_eq!(colors(vcx).0, "#123456");
+    put(vcx, "settings-light-focus", "#abc");
+    press(vcx, "enter");
+    assert_eq!(colors(vcx).0, "#123456", "of the other theme");
+
+    assert!(vcx.debug_bounds("settings-dark-keyword").is_none());
+    click(vcx, "settings-syntax-kinds");
+    put(vcx, "settings-dark-keyword", "#654321");
+    press(vcx, "enter");
+    assert_eq!(colors(vcx).1, "#654321");
+    click(vcx, "settings-dark-keyword-default");
+    click(vcx, "settings-syntax-kinds");
+    assert!(vcx.debug_bounds("settings-dark-keyword").is_none());
+    click(vcx, "settings-dark-focus-default");
+    assert_eq!(colors(vcx), own);
+
+    // A color picked is written once its picker is left alone.
+    let read = || std::fs::read_to_string(&path).unwrap();
+    click(vcx, "settings-dark-focus-picker");
+    let was = read();
+    let picker = vcx.debug_bounds("settings-dark-focus-picker").unwrap();
+    // One of the palette's under it.
+    let at = picker.center() + gpui::point(gpui::px(88.), gpui::px(165.));
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(read(), was);
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    vcx.run_until_parked();
+    let picked = colors(vcx).0;
+    assert_ne!(picked, own.0);
+    let written = format!("focus = \"{}\"", picked.to_lowercase());
+    assert!(read().contains(&written), "{}", read());
 }
 
 #[gpui::test]

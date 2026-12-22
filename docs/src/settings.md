@@ -2,7 +2,7 @@
 
 Settings live in `$XDG_CONFIG_HOME/detente/config.toml`, or `~/.config/detente/config.toml` without it. `DETENTE_CONFIG` names another file. `detente config edit` opens it in your editor, and in the app detente > Open Settings File (`secondary-,`) opens it in the system's editor for `.toml` files; either starts a new file with every option commented out. `detente config path` prints where it is. The file is read at start and again within a second of changing, so edits apply without a restart.
 
-detente > Settings shows the settings in a tab: the theme, colors, and fonts with their lists, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts, of repositories with a test command of their own, and of language servers. A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. Colors and key bindings are edited in the file.
+detente > Settings shows the settings in a tab, with links to its sections at the top: the theme, syntax color schemes, and fonts with their lists, each theme's colors with a picker, switches for the on and off ones, boxes for the texts, where the GitHub token comes from, and lists of GitHub Enterprise hosts, of repositories with a test command of their own, and of language servers. A change there is written to the file, which keeps your comments: a text with `enter`, or once you go to another box. One that cannot be written says why under its box. Key bindings are edited in the file.
 
 A missing file is the defaults. A file that does not parse, or has a key it does not know, is logged and the settings in effect stay.
 
