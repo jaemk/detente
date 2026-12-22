@@ -2,7 +2,7 @@
 //! tree from `HEAD`, as a work tree diff shows it: the index has all of a file's, some of its
 //! lines', or none.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -338,11 +338,36 @@ impl Repo {
         if files.is_empty() {
             return Ok(());
         }
+        self.index_as_work_tree(files, &[])
+    }
+
+    /// Makes the index have `files` as the work tree does, with `env` set for git.
+    fn index_as_work_tree(
+        &self,
+        files: &[ChangedPath],
+        env: &[(&str, &Path)],
+    ) -> Result<(), Error> {
+        // A directory in the place of a file: the file is gone, and git refuses to be told of
+        // the directory once the index has a file in it.
+        let (gone, rest): (Vec<&Path>, Vec<&Path>) =
+            (files.iter().flat_map(ChangedPath::paths)).partition(|path| self.is_plain_dir(path));
+        if !gone.is_empty() {
+            let remove = ["update-index", "--force-remove", "-z", "--stdin"];
+            self.git_with(&remove, env, &ended_by_nul(gone))?;
+        }
         // Not `add` alone: a path that is in neither the work tree nor the index any more, as
         // the old one of a rename already staged, is an error to it. The index has no file and
         // directory of one name: staging one takes the other out.
         let update = ["update-index", "--add", "--remove", "--replace"];
-        self.on_index(&[&update[..], &["-z", "--stdin"]].concat(), files)
+        let update = [&update[..], &["-z", "--stdin"]].concat();
+        self.git_with(&update, env, &ended_by_nul(rest)).map(drop)
+    }
+
+    /// Whether the work tree has a directory at `path` that is not a repository of its own.
+    fn is_plain_dir(&self, path: &Path) -> bool {
+        let at = self.root().join(path);
+        let is_dir = std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.is_dir());
+        is_dir && !at.join(".git").exists()
     }
 
     /// Takes all that is staged of `files` out of the index, leaving the work tree.
@@ -357,11 +382,7 @@ impl Repo {
     /// Runs `git args`, which reads paths ended by NUL, on the paths of `files`.
     fn on_index(&self, args: &[&str], files: &[ChangedPath]) -> Result<(), Error> {
         let args = [&["--literal-pathspecs"], args].concat();
-        let mut paths = Vec::new();
-        for path in files.iter().flat_map(ChangedPath::paths) {
-            paths.extend_from_slice(path.as_os_str().as_encoded_bytes());
-            paths.push(0);
-        }
+        let paths = ended_by_nul(files.iter().flat_map(ChangedPath::paths));
         self.git_with(&args, &[], &paths).map(drop)
     }
 
@@ -446,32 +467,85 @@ impl Repo {
             .or_else(|| mode_in(&["--literal-pathspecs", "ls-tree", "--full-tree", "HEAD"]))
             .unwrap_or_else(|| new_file_mode(&self.root().join(path)).into());
         let entry = format!("{mode},{id},{shown}");
-        self.git(&["update-index", "--add", "--cacheinfo", &entry])
+        self.git(&["update-index", "--add", "--replace", "--cacheinfo", &entry])
             .map(drop)
     }
 
     /// Puts `files` back as `HEAD` has them, in the index and the work tree; one it does not
     /// have is deleted. Returns where what was discarded is kept, for [`Self::undiscard`].
+    /// Refuses when that would take a file with it that is not one of them.
     pub fn discard(&self, files: &[ChangedPath]) -> Result<PathBuf, String> {
+        let paths: Vec<&Path> = files.iter().flat_map(ChangedPath::paths).collect();
+        if let Some(path) = paths
+            .iter()
+            .find(|p| self.root().join(p).join(".git").exists())
+        {
+            let path = path.display();
+            return Err(format!("{path} is a repository of its own: discard in it"));
+        }
+        let (kept, added): (Vec<&Path>, Vec<&Path>) = paths.iter().partition(|path| {
+            let object = format!("HEAD:{}", path.display());
+            self.git(&["cat-file", "-e", &object]).is_ok()
+        });
+        let of: HashSet<&Path> = paths.iter().copied().collect();
+        for path in &kept {
+            if let Some(other) = self.in_the_way(path, &of) {
+                let (path, other) = (path.display(), other.display());
+                return Err(format!(
+                    "{other} is in the place of {path}: discard or move it first"
+                ));
+            }
+        }
         self.keeping(files, || {
             self.unstage(files).map_err(|e| e.to_string())?;
-            for path in files.iter().flat_map(ChangedPath::paths) {
-                let object = format!("HEAD:{}", path.display());
-                if self.git(&["cat-file", "-e", &object]).is_ok() {
-                    let shown = path.to_string_lossy();
-                    self.git(&["--literal-pathspecs", "checkout", "HEAD", "--", &shown])
-                        .map_err(|e| e.to_string())?;
-                } else {
-                    match std::fs::remove_file(self.root().join(path)) {
-                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                            return Err(format!("could not delete {}: {e}", path.display()));
-                        }
-                        _ => {}
+            // Before the others: one of them can be in the place of one of these.
+            for path in added {
+                match std::fs::remove_file(self.root().join(path)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(format!("could not delete {}: {e}", path.display()));
                     }
+                    _ => {}
                 }
+            }
+            for path in kept {
+                let shown = path.to_string_lossy();
+                self.git(&["--literal-pathspecs", "checkout", "HEAD", "--", &shown])
+                    .map_err(|e| e.to_string())?;
             }
             Ok(())
         })
+    }
+
+    /// A file of the work tree, not one of `files`, that git deletes to write a file at `path`:
+    /// one in a directory there, or one where a directory of the path is to be.
+    fn in_the_way(&self, path: &Path, files: &HashSet<&Path>) -> Option<PathBuf> {
+        let is_dir = |path: &Path| {
+            let meta = std::fs::symlink_metadata(self.root().join(path));
+            meta.ok().map(|meta| meta.is_dir())
+        };
+        let above = path.ancestors().skip(1);
+        let above = above.filter(|path| !path.as_os_str().is_empty());
+        if let Some(at) = above.into_iter().find(|at| is_dir(at) == Some(false)) {
+            return (!files.contains(at)).then(|| at.to_owned());
+        }
+        let mut dirs = match is_dir(path) {
+            Some(true) => vec![path.to_owned()],
+            _ => Vec::new(),
+        };
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = std::fs::read_dir(self.root().join(&dir)) else {
+                return Some(dir);
+            };
+            for entry in entries.flatten() {
+                let at = dir.join(entry.file_name());
+                match is_dir(&at) {
+                    Some(true) => dirs.push(at),
+                    _ if files.contains(at.as_path()) => {}
+                    _ => return Some(at),
+                }
+            }
+        }
+        None
     }
 
     /// Puts the lines `lines` of `file`'s changes back as `HEAD` has them, as
@@ -497,7 +571,10 @@ impl Repo {
         self.keeping(files, || {
             let text = compose(&rows, head, work, &kept, Shared::Work);
             let text = (self.smudged(&file.path, text.as_bytes())).map_err(|e| e.to_string())?;
-            std::fs::write(self.root().join(&file.path), text)
+            let at = self.root().join(&file.path);
+            // Its directory can be gone with it.
+            (at.parent().map_or(Ok(()), std::fs::create_dir_all))
+                .and_then(|()| std::fs::write(&at, text))
                 .map_err(|e| format!("could not write {}: {e}", file.path.display()))?;
             // Those staged leave the index too, when it is known which are.
             match staged.map(|staged| (staged.without(lines), staged)) {
@@ -573,13 +650,7 @@ impl Repo {
                 false => "--empty",
             };
             self.git_with(&["read-tree", from], &env, b"")?;
-            let mut paths = Vec::new();
-            for path in files.iter().flat_map(ChangedPath::paths) {
-                paths.extend_from_slice(path.as_os_str().as_encoded_bytes());
-                paths.push(0);
-            }
-            let update = ["update-index", "--add", "--remove", "-z", "--stdin"];
-            self.git_with(&update, &env, &paths)?;
+            self.index_as_work_tree(files, &env)?;
             self.git_with(&["write-tree"], &env, b"")
         })();
         let _ = std::fs::remove_file(&index);
@@ -659,6 +730,16 @@ pub fn staged_of(staged: &BTreeMap<PathBuf, Staged>, file: &ChangedPath) -> Stag
         (all, one) if all == one => all,
         _ => Staged::Part,
     })
+}
+
+/// `paths` as git reads a list of them.
+fn ended_by_nul<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<u8> {
+    let mut list = Vec::new();
+    for path in paths {
+        list.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        list.push(0);
+    }
+    list
 }
 
 #[cfg(unix)]
@@ -935,6 +1016,97 @@ mod tests {
         // As the file is in the index again.
         repo.unstage(&[at("d")]).unwrap();
         assert_eq!(staged(), [Staged::No; 2]);
+    }
+
+    #[test]
+    fn a_file_moved_into_a_directory_of_its_name_is_staged_and_discarded() {
+        let (dir, repo) = repo(&[("d", "1\n")]);
+        let d = dir.path();
+        std::fs::remove_file(d.join("d")).unwrap();
+        std::fs::create_dir(d.join("d")).unwrap();
+        std::fs::write(d.join("d/f"), "1\n").unwrap();
+        let moved = [ChangedPath {
+            path: "d/f".into(),
+            old: Some("d".into()),
+        }];
+        repo.stage(&moved).unwrap();
+        repo.stage(&moved).unwrap();
+        assert_eq!(git(d, &["status", "--porcelain"]), "R  d -> d/f\n");
+        let kept = repo.discard(&moved).unwrap();
+        assert_eq!(git(d, &["status", "--porcelain"]), "");
+        repo.undiscard(&kept).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("d/f")).unwrap(), "1\n");
+        repo.unstage(&moved).unwrap();
+        let status = git(d, &["status", "--porcelain", "-uall"]);
+        assert_eq!(status, " D d\n?? d/f\n");
+    }
+
+    #[test]
+    fn a_discard_takes_no_other_file_with_it() {
+        let (dir, repo) = repo(&[("d", "1\n")]);
+        let d = dir.path();
+        let read = |name: &str| std::fs::read_to_string(d.join(name)).ok();
+        let status = || git(d, &["status", "--porcelain", "-uall"]);
+        std::fs::create_dir(d.join("e")).unwrap();
+        std::fs::write(d.join("e/f"), "a\nb\n").unwrap();
+        std::fs::write(d.join(".gitignore"), "*.log\n").unwrap();
+        git(d, &["add", "."]);
+        git(d, &["commit", "-qm", "two"]);
+        // A directory in the place of a file, and a file in the place of a directory.
+        std::fs::remove_file(d.join("d")).unwrap();
+        std::fs::create_dir_all(d.join("d/in")).unwrap();
+        std::fs::write(d.join("d/in/new"), "2\n").unwrap();
+        std::fs::remove_dir_all(d.join("e")).unwrap();
+        std::fs::write(d.join("e"), "3\n").unwrap();
+        let was = status();
+        for (file, other) in [("d", "d/in/new"), ("e/f", "e")] {
+            let refused = repo.discard(&[at(file)]).unwrap_err();
+            let why = format!("{other} is in the place of {file}: discard or move it first");
+            assert_eq!(refused, why);
+            assert_eq!(status(), was);
+        }
+        // Together, in any order, all of it is kept.
+        let all = ["d", "d/in/new", "e", "e/f"].map(at);
+        let mut back = all.clone();
+        back.reverse();
+        for files in [all, back] {
+            let kept = repo.discard(&files).unwrap();
+            assert_eq!(status(), "");
+            assert_eq!(read("e/f").unwrap(), "a\nb\n");
+            repo.undiscard(&kept).unwrap();
+            assert_eq!(status(), was);
+            assert_eq!(
+                (read("d/in/new"), read("e")),
+                (Some("2\n".into()), Some("3\n".into()))
+            );
+        }
+        // One git ignores is not listed, and not lost.
+        std::fs::write(d.join("d/x.log"), "4\n").unwrap();
+        let refused = repo.discard(&[at("d"), at("d/in/new")]).unwrap_err();
+        assert!(
+            refused.starts_with("d/x.log is in the place of d"),
+            "{refused}"
+        );
+        assert_eq!(read("d/in/new").unwrap(), "2\n");
+        // A line of a file whose directory is gone comes back.
+        std::fs::remove_file(d.join("e")).unwrap();
+        repo.discard_lines(&at("e/f"), &lines(&[1], &[])).unwrap();
+        assert_eq!(read("e/f").unwrap(), "a\n");
+    }
+
+    #[test]
+    fn a_repository_within_is_not_discarded() {
+        let (dir, repo) = repo(&[("a", "1\n")]);
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        git(&sub, &["init", "-q"]);
+        std::fs::write(sub.join("x"), "2\n").unwrap();
+        let refused = repo.discard(&[at("sub/")]).unwrap_err();
+        assert!(
+            refused.ends_with("is a repository of its own: discard in it"),
+            "{refused}"
+        );
+        assert!(sub.join("x").exists());
     }
 
     #[test]
