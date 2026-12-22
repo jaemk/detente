@@ -76,8 +76,9 @@ impl Repo {
         let base = self.revision("diff", base)?;
         let rev = rev.map(|rev| self.revision("diff", rev)).transpose()?;
         let scope = scope.map(|s| format!(":(literal){}", s.to_string_lossy()));
-        // A path with a quote or a control character is quoted still: its hunks are of no file.
+        // A path with a quote or a control character is quoted still: its hunks are left out.
         let mut args = vec!["-c", "core.quotePath=false", "diff", "-U0", "-M"];
+        args.extend(["--inter-hunk-context=0", "--submodule=short"]);
         args.extend(["--patience", "--no-color", "--no-ext-diff", "--no-textconv"]);
         args.extend(["--src-prefix=a/", "--dst-prefix=b/", base]);
         args.extend(rev);
@@ -94,6 +95,7 @@ impl Repo {
 /// The hunks of `patch`, a diff in git's format without context.
 fn read(patch: &str) -> Vec<Hunk> {
     let mut hunks: Vec<Hunk> = Vec::new();
+    // Empty for a file whose name is not read.
     let mut path = PathBuf::new();
     // How many lines are left of those the hunk removes and adds: a line of the file can look
     // like a header.
@@ -112,7 +114,9 @@ fn read(patch: &str) -> Vec<Hunk> {
         // The new path comes last, and is `/dev/null` for a file deleted. Git ends one that has
         // a space in it with a tab.
         let named = (line.strip_prefix("--- a/")).or_else(|| line.strip_prefix("+++ b/"));
-        if let Some(named) = named {
+        if line.starts_with("diff --git ") {
+            path = PathBuf::new();
+        } else if let Some(named) = named {
             path = PathBuf::from(named.trim_end_matches('\t'));
         } else if let Some((old, new)) = ranges(line) {
             left = (old.len(), new.len());
@@ -125,6 +129,7 @@ fn read(patch: &str) -> Vec<Hunk> {
             });
         }
     }
+    hunks.retain(|hunk| !hunk.path.as_os_str().is_empty());
     hunks
 }
 
@@ -381,6 +386,27 @@ mod tests {
         assert!(words.contains("* 2") && !words.contains("price"), "{words}");
     }
 
+    #[test]
+    fn hunks_have_no_lines_around_them_whatever_git_is_set_to() {
+        let (_dir, repo) = repository(&[("a.rs", "1\n2\n3\n4\n"), ("b.rs", "1\n")]);
+        for (name, value) in [("interHunkContext", "9"), ("context", "5")] {
+            let name = format!("diff.{name}");
+            repo.git(&["config", &name, value]).unwrap();
+        }
+        write(&repo, &[("a.rs", "one\n2\n3\nfour\n"), ("b.rs", "one\n")]);
+        let hunks = repo.hunks("HEAD", None, None).unwrap();
+        let at: Vec<_> = (hunks.iter())
+            .map(|h| (h.path.to_str().unwrap(), h.old, h.added.join(" ")))
+            .collect();
+        let one = || "one".to_owned();
+        let expected = [
+            ("a.rs", 1, one()),
+            ("a.rs", 4, "four".into()),
+            ("b.rs", 1, one()),
+        ];
+        assert_eq!(at, expected);
+    }
+
     /// A hunk of file `path` at line 10 of both versions.
     fn hunk(path: &str, removed: &str, added: &str) -> Hunk {
         let lines = |text: &str| text.lines().map(str::to_owned).collect();
@@ -423,8 +449,10 @@ mod tests {
         let patch = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n\
             @@ -3,2 +3 @@ fn f() {\n--- a/y\n-@@ -1 +1 @@\n+++ b/z\n\
             \\ No newline at end of file\n\
+            diff --git \"a/q\\\"\" \"b/q\\\"\"\n--- \"a/q\\\"\"\n+++ \"b/q\\\"\"\n@@ -1 +1 @@\n-of\n+x\n\
             diff --git a/gone b/gone\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\r\n";
         let hunks = read(patch);
+        // Those of a name git quotes are not taken for the file's before it.
         let texts: Vec<_> = (hunks.iter())
             .map(|h| (h.path.to_str().unwrap(), h.old, h.new))
             .collect();

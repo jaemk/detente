@@ -141,7 +141,9 @@ impl Repo {
             "remote.pushDefault".into(),
             format!("branch.{branch}.remote"),
         ];
-        if let Some(remote) = configured.iter().find_map(|key| self.config(key)) {
+        // `.` is this repository: the branch's upstream is another one here.
+        let set = configured.iter().filter_map(|key| self.config(key));
+        if let Some(remote) = set.into_iter().find(|remote| remote != ".") {
             return Ok(remote);
         }
         let mut remotes = self.remotes().map_err(|e| e.to_string())?;
@@ -420,5 +422,22 @@ mod tests {
                      disabled";
         assert!(said(&error(asked)).contains("gh auth setup-git"));
         assert_eq!(said(&error(CANCELLED)), CANCELLED);
+    }
+
+    #[test]
+    fn a_branch_on_a_local_one_is_pushed_to_the_remote() {
+        let (_dir, ours, _) = clones();
+        let d = ours.root().to_owned();
+        git(&d, &["switch", "-q", "-c", "next", "--track", "main"]);
+        commit(&d, "b", "1\n");
+        assert_eq!(
+            ours.push_branch(false).unwrap(),
+            "pushed next to origin/next, its upstream now"
+        );
+        let hub = d.parent().unwrap().join("hub");
+        assert_eq!(
+            git(&hub, &["rev-parse", "next"]),
+            git(&d, &["rev-parse", "HEAD"])
+        );
     }
 }

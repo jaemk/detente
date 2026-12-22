@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use crate::diff::{Diff, Row};
 use crate::git::{Error, Repo};
@@ -73,14 +74,21 @@ impl ChangedLines {
 /// How many places [`staged_rows`] looks at before it gives up on a file.
 const PLACES: usize = 2_000_000;
 
-/// The text between `head` and `work`, whose diff is `rows`, that has the changes `taken`. A
-/// line both have is as `head` has it.
-fn compose(rows: &[Row], head: &str, work: &str, taken: &ChangedLines) -> String {
+/// Whose line a line both texts have is: they can end it differently.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shared {
+    Head,
+    Work,
+}
+
+/// The text between `head` and `work`, whose diff is `rows`, that has the changes `taken`.
+fn compose(rows: &[Row], head: &str, work: &str, taken: &ChangedLines, shared: Shared) -> String {
     let head: Vec<&str> = head.split_inclusive('\n').collect();
     let work: Vec<&str> = work.split_inclusive('\n').collect();
     let mut text = String::new();
     for row in rows {
         let line = match row {
+            Row::Same { new, .. } if shared == Shared::Work => work.get(new - 1),
             Row::Same { old, .. } => head.get(old - 1),
             Row::Removed { old } if !taken.has(row) => head.get(old - 1),
             Row::Added { new } if taken.has(row) => work.get(new - 1),
@@ -161,7 +169,7 @@ pub struct ChangedPath {
 }
 
 impl ChangedPath {
-    fn paths(&self) -> impl Iterator<Item = &Path> {
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
         std::iter::once(self.path.as_path()).chain(self.old.as_deref())
     }
 }
@@ -419,7 +427,7 @@ impl Repo {
         if file.old.is_some() {
             return Err("a renamed file is staged as a whole".into());
         }
-        let text = compose(&rows, head, work, &wanted);
+        let text = compose(&rows, head, work, &wanted, Shared::Head);
         self.put_in_index(&file.path, &text)
             .map_err(|e| e.to_string())
     }
@@ -488,14 +496,14 @@ impl Repo {
         }
         let staged = staged_rows(&rows, head, work, index);
         self.keeping(files, || {
-            let text = compose(&rows, head, work, &kept);
+            let text = compose(&rows, head, work, &kept, Shared::Work);
             let text = (self.smudged(&file.path, text.as_bytes())).map_err(|e| e.to_string())?;
             std::fs::write(self.root().join(&file.path), text)
                 .map_err(|e| format!("could not write {}: {e}", file.path.display()))?;
             // Those staged leave the index too, when it is known which are.
             match staged.map(|staged| (staged.without(lines), staged)) {
                 Some((left, was)) if left != was && file.old.is_none() => {
-                    let text = compose(&rows, head, work, &left);
+                    let text = compose(&rows, head, work, &left, Shared::Head);
                     self.put_in_index(&file.path, &text)
                         .map_err(|e| e.to_string())
                 }
@@ -505,7 +513,8 @@ impl Repo {
     }
 
     /// Does `work`, which changes `files` in the work tree, and keeps a patch that takes that
-    /// back in the repository's directory.
+    /// back in the repository's directory. When `work` fails partway, what it changed is put
+    /// back.
     fn keeping(
         &self,
         files: &[ChangedPath],
@@ -513,11 +522,18 @@ impl Repo {
     ) -> Result<PathBuf, String> {
         static KEPT: AtomicU64 = AtomicU64::new(0);
         let before = self.tree_with(files)?;
-        work()?;
+        let done = work();
         let after = self.tree_with(files)?;
-        let patch = self
-            .git(&["diff", "--binary", "--no-renames", &after, &before, "--"])
-            .map_err(|e| e.to_string())?;
+        // As `git apply` reads it, whatever the user's settings make of a diff.
+        let mut args = vec!["diff", "-U3", "--binary", "--no-renames", "--no-color"];
+        args.extend(["--no-ext-diff", "--no-textconv"]);
+        args.extend(["--src-prefix=a/", "--dst-prefix=b/", &after, &before, "--"]);
+        let patch = self.git(&args).map_err(|e| e.to_string())?;
+        if patch.is_empty()
+            && let Err(why) = done
+        {
+            return Err(why);
+        }
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let name = format!(
             "detente/discarded/{}-{}.patch",
@@ -529,7 +545,14 @@ impl Repo {
         std::fs::create_dir_all(dir)
             .and_then(|()| std::fs::write(&at, patch))
             .map_err(|e| format!("could not keep what was discarded: {e}"))?;
-        Ok(at)
+        forget_old(dir);
+        match done {
+            Ok(()) => Ok(at),
+            Err(why) => Err(match self.undiscard(&at) {
+                Ok(()) => why,
+                Err(_) => format!("{why}. What was discarded is in {}", at.display()),
+            }),
+        }
     }
 
     /// Where git keeps file `name` of the repository's own.
@@ -607,6 +630,22 @@ impl Repo {
     pub fn last_message(&self) -> Option<String> {
         let out = self.git(&["log", "-1", "--format=%B"]).ok()?;
         Some(String::from_utf8_lossy(&out).trim_end().to_owned())
+    }
+}
+
+/// How long what was discarded is kept.
+const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Removes the patches in `dir` that were kept longer than [`KEEP`] ago.
+fn forget_old(dir: &Path) {
+    let old = |path: &Path| {
+        let written = path.metadata().and_then(|meta| meta.modified());
+        path.extension().is_some_and(|e| e == "patch")
+            && written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEEP))
+    };
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for path in entries.map(|entry| entry.path()).filter(|path| old(path)) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -913,8 +952,18 @@ mod tests {
         assert_eq!(read("a").unwrap(), b"one\n2\nthree\n");
         // The last change of a file discards the file's.
         let all = lines(&[1, 3], &[1, 3]);
-        repo.discard_lines(&files[0], &all).unwrap();
+        let kept = repo.discard_lines(&files[0], &all).unwrap();
         assert_eq!(read("a").unwrap(), b"1\n2\n3\n");
+
+        // One discarded long ago is not kept for ever.
+        let old = kept.with_file_name("1-0.patch");
+        std::fs::copy(&kept, &old).unwrap();
+        let file = std::fs::File::options().write(true).open(&old).unwrap();
+        let long_ago = std::time::SystemTime::now() - KEEP - Duration::from_secs(60);
+        file.set_modified(long_ago).unwrap();
+        std::fs::write(d.join("a"), "one\n").unwrap();
+        repo.discard(&files[..1]).unwrap();
+        assert!(kept.exists() && !old.exists());
     }
 
     #[test]
@@ -954,5 +1003,61 @@ mod tests {
         assert_eq!(repo.last_message().as_deref(), Some("second\n\n#5 is why"));
         assert_ne!(amended, made);
         assert_eq!(git(d, &["log", "--format=%s"]), "second\none\n");
+    }
+
+    #[test]
+    fn a_discard_is_put_back_whatever_diffs_are_set_to_look_like() {
+        let (dir, repo) = repo(&[("a", "1\n")]);
+        let d = dir.path();
+        for (name, value) in [
+            ("diff.noprefix", "true"),
+            ("diff.external", "true"),
+            ("color.ui", "always"),
+        ] {
+            git(d, &["config", name, value]);
+            std::fs::write(d.join("a"), "2\n").unwrap();
+            let kept = repo.discard(&[at("a")]).unwrap();
+            assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "1\n");
+            repo.undiscard(&kept).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(d.join("a")).unwrap(),
+                "2\n",
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_discard_that_fails_partway_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, repo) = repo(&[("a", "1\n")]);
+        let d = dir.path();
+        std::fs::write(d.join("a"), "2\n").unwrap();
+        std::fs::create_dir(d.join("locked")).unwrap();
+        std::fs::write(d.join("locked/x"), "n\n").unwrap();
+        let mode = |mode| {
+            let to = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(d.join("locked"), to).unwrap();
+        };
+        mode(0o555);
+        let refused = repo.discard(&[at("a"), at("locked/x")]).unwrap_err();
+        mode(0o755);
+        assert!(
+            refused.starts_with("could not delete locked/x"),
+            "{refused}"
+        );
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "2\n");
+        assert_eq!(std::fs::read_to_string(d.join("locked/x")).unwrap(), "n\n");
+    }
+
+    #[test]
+    fn discarding_lines_leaves_how_the_others_end() {
+        let (dir, repo) = repo(&[("a", "a\nb\nc\nd\n")]);
+        let path = dir.path().join("a");
+        std::fs::write(&path, "a\r\nB\r\nc\r\nD\r\n").unwrap();
+        repo.discard_lines(&at("a"), &lines(&[2], &[2])).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "a\r\nb\nc\r\nD\r\n");
     }
 }

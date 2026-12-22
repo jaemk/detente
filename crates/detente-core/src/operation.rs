@@ -101,28 +101,29 @@ impl Repo {
                 false => op.done(shown),
             }));
         };
-        self.stopped(error).map_err(|(op, why)| {
-            failed(match op {
-                Some(Operation::CherryPick | Operation::Revert) => {
-                    "that changes nothing here".into()
-                }
-                _ => why,
+        // Not one that changed something and could not be committed, as when signing it failed.
+        let picks = matches!(op, Operation::CherryPick | Operation::Revert);
+        let empty = picks
+            && self.operation() == Some(op)
+            && self.git(&["diff", "--cached", "--quiet"]).is_ok();
+        self.stopped(error).map_err(|why| {
+            failed(match empty {
+                true => "that changes nothing here".into(),
+                false => why,
             })
         })
     }
 
     /// What starting an operation came to when git failed with `error`: conflicts to resolve, or
-    /// else why, once what it left in progress (returned too) is aborted.
-    pub(crate) fn stopped(&self, error: Error) -> Result<Started, (Option<Operation>, String)> {
-        let op = self.operation();
-        if let Some(op) = op {
+    /// else why, once what it left in progress is aborted.
+    pub(crate) fn stopped(&self, error: Error) -> Result<Started, String> {
+        if let Some(op) = self.operation() {
             if self.unmerged().is_ok_and(|files| !files.is_empty()) {
                 return Ok(Started::Conflicts);
             }
-            self.abort_operation(op)
-                .map_err(|e| (Some(op), e.message))?;
+            self.abort_operation(op).map_err(|e| e.message)?;
         }
-        Err((op, error.message.trim().to_owned()))
+        Err(error.message.trim().to_owned())
     }
 
     /// The operation in progress, if any. A rebase (or `git am`) is checked first, since its
@@ -534,5 +535,18 @@ mod tests {
         assert_eq!(repo.operation(), Some(Operation::Revert));
         repo.skip_operation(Operation::Revert).unwrap();
         assert_eq!(repo.operation(), None);
+    }
+
+    #[test]
+    fn a_pick_that_cannot_be_signed_says_so() {
+        let (dir, repo) = diverged();
+        let d = dir.path();
+        git(d, &["config", "commit.gpgsign", "true"]);
+        git(d, &["config", "gpg.program", "false"]);
+        let refused = repo.start_operation(Operation::CherryPick, "topic");
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("failed to sign"), "{refused}");
+        assert_eq!(repo.operation(), None);
+        assert_eq!(std::fs::read_to_string(d.join("g")).unwrap(), "g\n");
     }
 }

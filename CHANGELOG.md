@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- What was discarded can be put back whatever `diff.*` settings git has (`noprefix`, `external`,
+  `context`), and code moved is found with `diff.interHunkContext` set.
+- Push of a branch whose upstream is a local branch goes to a remote.
+- A cherry-pick, revert, or rebase that fails says why.
+- Patches of discarded changes under `.git/detente/discarded/` are removed after 30 days.
+
 ## [0.13.0] - 2026-12-22
 
 ### Added

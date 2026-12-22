@@ -797,9 +797,11 @@ impl Repo {
 
 /// The environment git runs in: commands that would open an editor (a merge or rebase
 /// continuing) keep the message git prepared; nothing prompts on the terminal (a fetch that
-/// needs credentials fails instead of waiting); and reads such as `status` take no optional
-/// locks, so polling them never holds `index.lock` against the user's own git commands.
-const QUIET: [(&str, &str); 3] = [
+/// needs credentials fails instead of waiting); reads such as `status` take no optional
+/// locks, so polling them never holds `index.lock` against the user's own git commands; and
+/// messages are in English, as some are looked for in what git says.
+const QUIET: [(&str, &str); 4] = [
+    ("LANGUAGE", "en"),
     ("GIT_EDITOR", "true"),
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_OPTIONAL_LOCKS", "0"),
