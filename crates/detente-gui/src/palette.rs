@@ -80,6 +80,11 @@ impl Entry {
 }
 
 impl Palette {
+    /// The text typed.
+    pub fn text(&self, cx: &gpui::App) -> String {
+        self.input.read(cx).value().to_string()
+    }
+
     /// Highlights the entry shown at `index`, scrolled to.
     pub(crate) fn highlight(&mut self, index: usize) {
         self.chosen = index;

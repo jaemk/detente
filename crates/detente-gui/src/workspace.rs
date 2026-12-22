@@ -4719,6 +4719,26 @@ impl Render for Workspace {
                 });
                 this.open_tree_file(open.path.clone(), side, open.at, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::NewFile, window, cx| {
+                this.ask_files(crate::files::Ask::File, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::NewFolder, window, cx| {
+                this.ask_files(crate::files::Ask::Folder, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::RenameFile, window, cx| {
+                this.ask_files(crate::files::Ask::Rename, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::DuplicateFile, window, cx| {
+                this.ask_files(crate::files::Ask::Copy, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::TrashFile, window, cx| {
+                this.ask_files(crate::files::Ask::Trash, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, files: &crate::files::ChangeFiles, window, cx| {
+                    this.change_files(files.0.clone(), window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
                 this.choose_and_open(true, window, cx)
             }))

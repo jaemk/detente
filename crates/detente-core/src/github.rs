@@ -281,6 +281,20 @@ pub fn parse_pull(arg: &str) -> Option<PullRef> {
     }
 }
 
+/// `path` in a URL: unreserved characters and `/` as they are, other bytes percent-encoded.
+pub(crate) fn percent_encoded(path: &[u8]) -> String {
+    let mut encoded = String::new();
+    for &byte in path {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
 /// The link to `path` (relative to the root) at `commit` on GitHub, with `lines` (from 1,
 /// inclusive) selected: `https://github.com/OWNER/NAME/blob/COMMIT/PATH#L10-L20`.
 pub fn permalink(
@@ -289,16 +303,7 @@ pub fn permalink(
     path: &Path,
     lines: Option<(usize, usize)>,
 ) -> String {
-    // Unreserved characters and `/` as they are; other bytes percent-encoded.
-    let mut encoded = String::new();
-    for byte in path.to_string_lossy().replace('\\', "/").bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                encoded.push(byte as char)
-            }
-            _ => encoded.push_str(&format!("%{byte:02X}")),
-        }
-    }
+    let encoded = percent_encoded(path.to_string_lossy().replace('\\', "/").as_bytes());
     let anchor = match lines {
         Some((start, end)) if end > start => format!("#L{start}-L{end}"),
         Some((start, _)) => format!("#L{start}"),

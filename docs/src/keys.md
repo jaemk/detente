@@ -270,6 +270,9 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `left` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list. |
 | `escape` | `Cancel` | Close a picker, or leave a list. |
+| `f2` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file (WORKSP-18). |
+| `delete` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed (WORKSP-18). |
+| `secondary-backspace` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed (WORKSP-18). |
 
 ## `PullList`
 
@@ -491,6 +494,10 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `l` | `OpenDirectory` | Open the file tree's directory at the cursor, or go into it when open. |
 | `h` | `CloseDirectory` | Close the file tree's directory at the cursor, or go to the one holding the row. |
 | `o` | `Confirm` | Take the highlighted item of a picker or list. |
+| `a` | `NewFile` | Ask for the path of a file to make, in the directory at the file tree's cursor or of the shown file (WORKSP-18). |
+| `shift-a` | `NewFolder` | Ask for the path of a directory to make, as for a file (WORKSP-18). |
+| `r` | `RenameFile` | Ask for the new path of the file or directory at the file tree's cursor, or of the shown file (WORKSP-18). |
+| `d` | `TrashFile` | Move the file or directory at the file tree's cursor, or the shown file, to the trash, once confirmed (WORKSP-18). |
 | `g g` | `vim::FileStart` | Move to the first line, or the count's (`gg`). |
 | `shift-g` | `vim::FileEnd` | Move to the last line, or the count's (`G`). |
 

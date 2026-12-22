@@ -23,10 +23,18 @@ struct Dir {
     files: Vec<String>,
 }
 
-/// The rows to show for `files` (paths from the repository root): directories before files,
-/// each sorted by name, with the contents of only the directories in `expanded`.
-pub fn rows(files: &[PathBuf], expanded: &HashSet<PathBuf>) -> Vec<Row> {
+/// The rows to show for `files` and the directories `dirs`, which may hold none of them (paths
+/// from the repository root): directories before files, each sorted by name, with the contents
+/// of only the directories in `expanded`.
+pub fn rows(files: &[PathBuf], dirs: &[PathBuf], expanded: &HashSet<PathBuf>) -> Vec<Row> {
     let mut root = Dir::default();
+    for path in dirs {
+        let mut dir = &mut root;
+        for part in path.components() {
+            let name = part.as_os_str().to_string_lossy().into_owned();
+            dir = dir.dirs.entry(name).or_default();
+        }
+    }
     for file in files {
         let parts: Vec<String> = file
             .components()
@@ -110,7 +118,7 @@ mod tests {
         let all = files(&["z.md", "src/lib.rs", "src/ui/a.rs", "a.md", "docs/x.md"]);
         let none = HashSet::new();
         assert_eq!(
-            paths(&rows(&all, &none)),
+            paths(&rows(&all, &[], &none)),
             [
                 ("docs".to_string(), 0, true, false),
                 ("src".to_string(), 0, true, false),
@@ -121,7 +129,7 @@ mod tests {
 
         let open: HashSet<PathBuf> = ["src", "src/ui"].iter().map(PathBuf::from).collect();
         assert_eq!(
-            paths(&rows(&all, &open)),
+            paths(&rows(&all, &[], &open)),
             [
                 ("docs".to_string(), 0, true, false),
                 ("src".to_string(), 0, true, true),
@@ -132,6 +140,14 @@ mod tests {
                 ("z.md".to_string(), 0, false, false),
             ]
         );
+
+        // An empty directory shows, and one with files once.
+        let shown = rows(&files(&["src/lib.rs"]), &files(&["src", "a/b"]), &none);
+        let expected = [
+            ("a".to_string(), 0, true, false),
+            ("src".to_string(), 0, true, false),
+        ];
+        assert_eq!(paths(&shown), expected);
     }
 
     #[test]
