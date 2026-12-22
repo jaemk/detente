@@ -62,8 +62,9 @@ the open pull requests of every repository that ask for the viewer's review, wit
 archived repositories (`Client::review_requests`, the 50 updated last, with how many there are),
 each row naming its repository. It is read again with the lists and stays when another work tree
 is listed. Opening one shows it from the listed work tree, else from a folder shown lately, whose
-remote is its repository (`Workspace::open_request`); with neither, the tab says so and offers
-its page in the browser. Nothing is cloned (`crates/detente-gui/tests/pull_list.rs`). A row of a
+remote is its repository, or its clone (`Workspace::open_request`); with none, the tab says so
+and offers to clone it (REVIEW-11) or its page in the browser
+(`crates/detente-gui/tests/pull_list.rs`). A row of a
 pull request that changed since it was viewed has a dot: the recently viewed are kept with when
 (`Viewed::viewed_at`), a pull request showing in front counts as viewed each time it is read,
 and one never viewed has no dot. Above a search's results, Author puts `author:` at the end of
@@ -515,3 +516,17 @@ so. Nothing is pushed until asked: Actions has Push N commits while the branch h
 over the pull request's head (`Repo::unpushed`, read when the panel opens), which pushes it to
 the branch the pull request is from, in the fork when it is from one, never forced
 (`Repo::push_pull`), then reads the pull request again (`crates/detente-gui/tests/pulls.rs`).
+
+## REVIEW-11 Cloning
+
+Get a repository that is not on disk, to review its pull requests.
+
+Built: `detente_core::clones` clones `OWNER/NAME` to that path under `[clone] dir` (`~/src`), with
+the host before it for an Enterprise one, by https and then ssh (`[clone] ssh = true`: the other
+way around), with git's own credentials. It is a blobless partial clone: every commit and tree,
+and a file's contents when first read, which a diff gets all at once. It is made in a folder beside
+and moved into place whole, so a failed or cancelled one leaves nothing. A folder already there is
+used when a remote of it is the repository, and otherwise left alone. The For You tab's Clone
+(`Workspace::clone_unfound`, cancelled from the activity indicator) and `detente clone` (CLI-14) use
+it, and the clone is then among the folders opened lately, where pull requests are looked for.
+Asking whether a commit is here never fetches it (`GIT_NO_LAZY_FETCH`).

@@ -353,8 +353,8 @@ impl Repo {
     /// Whether `rev` names a commit.
     pub fn has_commit(&self, rev: &str) -> bool {
         let spec = format!("{rev}^{{commit}}");
-        self.git(&["rev-parse", "--verify", "-q", "--end-of-options", &spec])
-            .is_ok()
+        let args = ["rev-parse", "--verify", "-q", "--end-of-options", &spec];
+        self.git_with(&args, &[no_lazy_fetch()], &[]).is_ok()
     }
 
     /// The files of the work tree (tracked, and untracked but not ignored), or of the commit
@@ -713,57 +713,9 @@ impl Repo {
         self.git(&["cat-file", "--filters", &format!("--path={shown}"), &id])
     }
 
-    /// Runs `git args`, a `--quiet` `fetch` or `push`, dropping its output. As part of a
-    /// [`Wait`] its progress is said there, and it is killed when that is cancelled.
+    /// Runs `git args`, a `--quiet` `fetch` or `push`, as [`transfer`] does.
     pub(crate) fn git_transfer(&self, args: &[&str]) -> Result<(), Error> {
-        let Some(wait) = Wait::current() else {
-            return self.git(args).map(drop);
-        };
-        let command = args.join(" ");
-        let failed = |message: String| Error {
-            command: command.clone(),
-            message,
-        };
-        if wait.is_cancelled() {
-            return Err(failed(CANCELLED.into()));
-        }
-        // `--quiet` leaves out how much was received, `--progress` or not.
-        let args = args.iter().map(|arg| match *arg {
-            "--quiet" => "--progress",
-            arg => arg,
-        });
-        let mut child = git_command()
-            .args(args)
-            .current_dir(&self.root)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| failed(e.to_string()))?;
-        // Read on its own thread: a git that is stuck says nothing, and has to be killed.
-        let stderr = child.stderr.take();
-        let said = wait.clone();
-        let reader = std::thread::spawn(move || match stderr {
-            Some(stderr) => read_progress(stderr, &said),
-            None => String::new(),
-        });
-        let status = loop {
-            if wait.is_cancelled() {
-                let _ = child.kill();
-                let _ = child.wait();
-                // The reader ends once what git started has, which is not waited for.
-                return Err(failed(CANCELLED.into()));
-            }
-            match child.try_wait().map_err(|e| failed(e.to_string()))? {
-                Some(status) => break status,
-                None => std::thread::sleep(std::time::Duration::from_millis(5)),
-            }
-        };
-        let message = reader.join().unwrap_or_default();
-        match status.success() {
-            true => Ok(()),
-            false => Err(failed(message.trim().to_owned())),
-        }
+        transfer(&self.root, args)
     }
 
     /// Runs `git args` with `env` set and `input` on its standard input.
@@ -826,6 +778,86 @@ fn git_command() -> Command {
         command.env_remove(name);
     }
     command
+}
+
+/// Runs `git args`, a `--quiet` `clone`, `fetch`, or `push`, in `dir`, dropping its output. As part of a
+/// [`Wait`] its progress is said there, and it is killed when that is cancelled.
+fn transfer(dir: &Path, args: &[&str]) -> Result<(), Error> {
+    let Some(wait) = Wait::current() else {
+        return run(dir, args).map(drop);
+    };
+    let command = args.join(" ");
+    let failed = |message: String| Error {
+        command: command.clone(),
+        message,
+    };
+    if wait.is_cancelled() {
+        return Err(failed(CANCELLED.into()));
+    }
+    // `--quiet` leaves out how much was received, `--progress` or not.
+    let args = args.iter().map(|arg| match *arg {
+        "--quiet" => "--progress",
+        arg => arg,
+    });
+    let mut child = git_command()
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| failed(e.to_string()))?;
+    // Read on its own thread: a git that is stuck says nothing, and has to be killed.
+    let stderr = child.stderr.take();
+    let said = wait.clone();
+    let reader = std::thread::spawn(move || match stderr {
+        Some(stderr) => read_progress(stderr, &said),
+        None => String::new(),
+    });
+    let status = loop {
+        if wait.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            // The reader ends once what git started has, which is not waited for.
+            return Err(failed(CANCELLED.into()));
+        }
+        match child.try_wait().map_err(|e| failed(e.to_string()))? {
+            Some(status) => break status,
+            None => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    };
+    let message = reader.join().unwrap_or_default();
+    match status.success() {
+        true => Ok(()),
+        false => Err(failed(message.trim().to_owned())),
+    }
+}
+
+/// Clones the repository at `url` to `to`, whose parent is there, as a blobless partial clone.
+pub(crate) fn clone(url: &str, to: &Path) -> Result<(), Error> {
+    crate::ui_thread::waits("a git command to a remote");
+    let dir = to.parent().unwrap_or(to);
+    let mut args = match own_ssh() || run(dir, &["config", "core.sshCommand"]).is_ok() {
+        true => Vec::new(),
+        false => BATCH_SSH.to_vec(),
+    };
+    let to = to.to_string_lossy();
+    args.extend(["clone", "--quiet", "--filter=blob:none", "--", url, &to]);
+    transfer(dir, &args)
+}
+
+/// Whether the environment picks the command git runs as ssh.
+pub(crate) fn own_ssh() -> bool {
+    (["GIT_SSH_COMMAND", "GIT_SSH"].iter()).any(|name| std::env::var_os(name).is_some())
+}
+
+/// The options that make ssh fail instead of asking on the terminal.
+pub(crate) const BATCH_SSH: [&str; 2] = ["-c", "core.sshCommand=ssh -o BatchMode=yes"];
+
+/// What keeps git from asking the remote of a partial clone for an object that is not here, for
+/// a command that asks whether it is.
+pub(crate) fn no_lazy_fetch() -> (&'static str, &'static Path) {
+    ("GIT_NO_LAZY_FETCH", Path::new("1"))
 }
 
 /// Says in `wait` how far the transfer `stderr` reports is, until it ends. Returns the rest of

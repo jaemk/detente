@@ -127,6 +127,20 @@ enum Command {
         #[arg(long, requires = "pull")]
         new_window: bool,
     },
+    /// Clone a GitHub repository, or find its clone, and print the folder (CLI-14).
+    ///
+    /// The folder is `OWNER/NAME` under `[clone] dir` (`~/src` by default) unless FOLDER is
+    /// given. The clone has every commit, and gets a file's contents when they are first read.
+    /// Exits 2 when it can't be cloned.
+    Clone {
+        /// `OWNER/NAME`, `HOST/OWNER/NAME`, or a GitHub URL.
+        repository: String,
+        /// Clone to this folder instead.
+        folder: Option<PathBuf>,
+        /// Then open it, as `detente PATH` does.
+        #[arg(long)]
+        open: bool,
+    },
     /// List the issues of the current repository's GitHub remote (CLI-10, REVIEW-1).
     ///
     /// Prints `#N TITLE (AUTHOR) [LABEL]...` lines, most recently updated first (up to 100).
@@ -714,6 +728,11 @@ fn main() -> ExitCode {
                 None => list_pulls(),
             }
         }
+        Some(Command::Clone {
+            repository,
+            folder,
+            open,
+        }) => clone(&repository, folder, open),
         Some(Command::Issues { query, closed, all }) => {
             use detente_core::github::Open;
             let open = match (closed, all) {
@@ -1508,6 +1527,41 @@ fn send(_json: &str, _target: Target, _session: Option<String>) -> ExitCode {
 fn review(_arg: &str, _target: Target) -> ExitCode {
     eprintln!("error: `detente review` needs a Unix socket, which this platform lacks");
     ExitCode::from(2)
+}
+
+/// Clones `repository` (REVIEW-11) and prints the folder.
+fn clone(repository: &str, folder: Option<PathBuf>, open: bool) -> ExitCode {
+    use detente_core::{clones, recent};
+
+    let cloned = clones::parse_repository(repository)
+        .ok_or("not a repository (OWNER/NAME or a URL)".to_owned())
+        .and_then(|named| {
+            let clones = clones::configured()?;
+            let to = match folder {
+                Some(folder) => std::path::absolute(folder).map_err(|e| e.to_string())?,
+                None => clones.folder_of(&named)?,
+            };
+            if !to.exists() {
+                eprintln!("Cloning {named}...");
+            }
+            clones.clone_to(&named, &to)
+        });
+    let repo = match cloned {
+        Ok(repo) => repo,
+        Err(error) => {
+            eprintln!("error: {repository}: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(folders) = recent::folders_path() {
+        // Best effort: a pull request of it is then found from anywhere.
+        let _ = recent::record_folder(&folders, repo.root());
+    }
+    println!("{}", repo.root().display());
+    match open {
+        true => open_gui(Some(repo.root().to_path_buf())),
+        false => ExitCode::SUCCESS,
+    }
 }
 
 #[cfg(unix)]

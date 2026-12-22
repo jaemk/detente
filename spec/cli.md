@@ -142,3 +142,9 @@ it is not itself a revision, and REV is then refused. BASE `reviewed` is the las
 review snapshot (WORKSP-9); PATH limits it to a file or directory. The repository is the one
 containing the working directory. Prints `window W, view V`; exits 2 when nothing changed, a
 revision is unknown, or no app answers (`crates/detente/tests/open.rs`).
+
+## CLI-14 `detente clone [--open] REPOSITORY [FOLDER]`
+
+Clones a repository (REVIEW-11), named as `OWNER/NAME`, `HOST/OWNER/NAME`, or a GitHub URL, to
+FOLDER or the place the settings give it, and prints the folder; a clone already there is found.
+`--open` opens it as CLI-1 does. Exits 2 when it can't be cloned (`crates/detente/tests/cli.rs`).

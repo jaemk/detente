@@ -15,7 +15,7 @@ The plus on the Issues tab, or Review > New Issue..., opens a new issue: a title
 
 A dot marks a pull request that changed since you last viewed it. Above a search's results, Author, Label, and Draft add `author:`, `label:`, and `draft:true` to the box (Label and Draft take them out again).
 
-For You lists the pull requests of every repository that ask for your review, leaving out archived repositories. One opens from the listed repository or a folder you opened lately whose remote is its repository. With neither, open that repository first, or use Open in Browser; detente does not clone.
+For You lists the pull requests of every repository that ask for your review, leaving out archived repositories. One opens from the listed repository or a folder you opened lately whose remote is its repository. With neither, Clone puts the repository in `~/src/OWNER/NAME` ([`detente clone`](cli.md) does the same) and opens the pull request, or Open in Browser shows it on GitHub.
 
 `secondary-alt-n`, or Review > Next Review, opens the next pull request that asks for your review, of those For You lists while it shows, else of the listed repository. Once you submit a review, the header offers the next one and says how many are left.
 

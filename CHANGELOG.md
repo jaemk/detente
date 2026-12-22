@@ -55,6 +55,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Copy, until a repository was opened.
 - A preview of Markdown files: `secondary-shift-v` or Preview draws one in place of its text, with
   its links to other files and headings, and images. The README a repository opens on is drawn.
+- Clone, for a pull request in For You whose repository is not on disk, and `detente clone
+  OWNER/NAME`: a blobless clone in `~/src/OWNER/NAME` (`[clone] dir`).
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
