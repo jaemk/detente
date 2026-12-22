@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use detente_core::git::Repo;
 use detente_core::github::{PullRequest, Repository};
 use detente_core::links::{self, Link, Place};
-use gpui::{App, AppContext as _, Context, Window};
+use gpui::{App, AppContext as _, AsyncApp, Context, Window};
 
 use crate::palette::Entry;
 use crate::start::{RecentFolders, home_relative, record_recent};
@@ -88,7 +88,24 @@ pub fn open_all(urls: Vec<String>, cx: &mut App) {
 }
 
 /// Opens `url` in the window in front, or in a new one, and brings it forward.
-pub(crate) async fn open_url(url: String, cx: &mut gpui::AsyncApp) -> Result<(), String> {
+pub(crate) async fn open_url(url: String, cx: &mut AsyncApp) -> Result<(), String> {
+    in_front(cx, |ws, window, cx| ws.follow_link(&url, window, cx)).await
+}
+
+/// Opens what `link` is to, at `thread` of a pull request, as [`open_url`] does.
+pub(crate) async fn open(
+    link: Link,
+    thread: Option<String>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    in_front(cx, |ws, window, cx| ws.open_link(link, thread, window, cx)).await
+}
+
+/// Has the window in front, or a new one, do `what`, and brings it forward.
+async fn in_front(
+    cx: &mut AsyncApp,
+    what: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>),
+) -> Result<(), String> {
     let window = match cx.update(crate::instance::front) {
         Some(window) => window,
         None => crate::instance::new_window(cx).await?,
@@ -97,7 +114,7 @@ pub(crate) async fn open_url(url: String, cx: &mut gpui::AsyncApp) -> Result<(),
     let shown = window.handle.update(cx, |_, window, cx| {
         window.activate_window();
         cx.activate(true);
-        workspace.update(cx, |ws, cx| ws.follow_link(&url, window, cx));
+        workspace.update(cx, |ws, cx| what(ws, window, cx));
     });
     shown.map_err(|e| e.to_string())
 }
@@ -112,12 +129,23 @@ impl Workspace {
         self.palette_types(&copied.unwrap_or_default(), Box::new(entry), window, cx);
     }
 
-    /// Opens what the link `text` is to in this window (`detente_core::links`). What stops it
-    /// is said here; a link whose repository is in no folder known offers to clone it.
+    /// Opens what the link `text` is to in this window (`detente_core::links`).
     pub fn follow_link(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = links::parse(text) else {
             return self.tell(format!("not a link detente opens: {text}"), cx);
         };
+        self.open_link(link, None, window, cx);
+    }
+
+    /// Opens what `link` is to in this window, at `thread` (a node id) of a pull request. What
+    /// stops it is said here; a link whose repository is in no folder known offers to clone it.
+    fn open_link(
+        &mut self,
+        link: Link,
+        thread: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut folders: Vec<PathBuf> = (cx.try_global::<RecentFolders>())
             .map(|recent| recent.folders.clone())
             .unwrap_or_default();
@@ -128,7 +156,8 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let opened = found.and_then(|found| this.open_found(found, &link, window, cx));
+                let opened =
+                    found.and_then(|found| this.open_found(found, &link, thread, window, cx));
                 if let Err(error) = opened {
                     let error = format!("could not open {}: {error}", link.title());
                     this.tell(&error, cx);
@@ -144,6 +173,7 @@ impl Workspace {
         &mut self,
         found: Found,
         link: &Link,
+        thread: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -157,7 +187,13 @@ impl Workspace {
                     Some((pull, base)) => (pull, Some(base)),
                     None => (PullRequest::unread(repository, number), None),
                 };
-                self.start_pull(repo, pull, base, window, cx).map(drop)
+                let id = self.start_pull(repo, pull, base, window, cx)?;
+                if let (Some(thread), Some(diff)) = (thread, self.diff(id).cloned()) {
+                    diff.update(cx, |diff, cx| {
+                        diff.go_to_thread_once_read(thread, window, cx)
+                    });
+                }
+                Ok(())
             }
             Found::Repository(repo) => {
                 record_recent(repo.root(), cx);
@@ -217,7 +253,8 @@ impl Workspace {
             let cloned = cloned.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let found = cloned.and_then(|repo| find(link.clone(), Some(repo), Vec::new()));
-                let opened = found.and_then(|found| this.open_found(found, &link, window, cx));
+                let opened =
+                    found.and_then(|found| this.open_found(found, &link, None, window, cx));
                 if let Err(error) = opened {
                     this.offer_clone(&link, format!("could not clone {repository}: {error}"), cx);
                 }

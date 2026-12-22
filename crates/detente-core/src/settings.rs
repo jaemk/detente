@@ -277,6 +277,8 @@ pub struct Notify {
     pub agent: bool,
     /// The checks of the pull request in front finished.
     pub checks: bool,
+    /// A review asked of you, a reply in a thread of yours, or a review of your pull request.
+    pub reviews: bool,
 }
 
 impl Default for Notify {
@@ -284,6 +286,7 @@ impl Default for Notify {
         Notify {
             agent: true,
             checks: true,
+            reviews: true,
         }
     }
 }
@@ -692,6 +695,8 @@ pub enum Flag {
     NotifyAgent,
     /// [`Notify::checks`].
     NotifyChecks,
+    /// [`Notify::reviews`].
+    NotifyReviews,
     /// [`DiffSettings::side_by_side`].
     SideBySide,
     /// [`GitHub::read_ahead`].
@@ -713,6 +718,7 @@ impl Flag {
             Flag::FollowAgent => (&[], "follow_agent"),
             Flag::NotifyAgent => (&["notify"], "agent"),
             Flag::NotifyChecks => (&["notify"], "checks"),
+            Flag::NotifyReviews => (&["notify"], "reviews"),
             Flag::SideBySide => (&["diff"], "side_by_side"),
             Flag::ReadAhead => (&["github"], "read_ahead"),
             Flag::LanguageServers => (&["lsp"], "enabled"),
@@ -730,6 +736,7 @@ impl Flag {
             Flag::FollowAgent => settings.follow_agent,
             Flag::NotifyAgent => settings.notify.agent,
             Flag::NotifyChecks => settings.notify.checks,
+            Flag::NotifyReviews => settings.notify.reviews,
             Flag::SideBySide => settings.diff.side_by_side,
             Flag::ReadAhead => settings.github.read_ahead,
             Flag::LanguageServers => settings.lsp.enabled,
@@ -986,6 +993,7 @@ mod tests {
             Flag::FollowAgent,
             Flag::NotifyAgent,
             Flag::NotifyChecks,
+            Flag::NotifyReviews,
             Flag::SideBySide,
             Flag::ReadAhead,
             Flag::LanguageServers,
