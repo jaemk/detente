@@ -18,6 +18,8 @@ const KEPT: usize = 100;
 const LARGEST: usize = 8 * 1024 * 1024;
 /// The extension of the file with where the user was ([`Left`]), beside the copy.
 const LEFT: &str = "at";
+/// The extension of the file with the hunks marked read ([`ReadHunk`]), beside it too.
+const READ: &str = "read";
 
 /// A pull request as it was read last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +39,16 @@ pub struct Left {
     /// The cursor's line in the old and the new version, those it is in.
     pub old: Option<usize>,
     pub new: Option<usize>,
+}
+
+/// A hunk of a diff marked read. A pull request's are in the file `N.read` beside its copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadHunk {
+    pub path: PathBuf,
+    /// Its number in the file ([`crate::diff::Diff::numbered_hunks`]).
+    pub hunk: u64,
+    /// How many lines it removes and adds.
+    pub lines: usize,
 }
 
 /// The directory the copies are in, when one is known.
@@ -136,6 +148,31 @@ pub fn left(dir: &Path, repository: &Repository, number: u64) -> Option<Left> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
+/// Keeps in `dir` that `read` are the hunks marked read of pull request `number` of
+/// `repository`.
+pub fn keep_read(
+    dir: &Path,
+    repository: &Repository,
+    number: u64,
+    read: &[ReadHunk],
+) -> Result<(), String> {
+    let path = file(dir, repository, number)
+        .ok_or(format!("{repository}: not a repository's name"))?
+        .with_extension(READ);
+    let text = serde_json::to_vec(read).map_err(|e| e.to_string())?;
+    write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The hunks marked read of pull request `number` of `repository`, as [`keep_read`] kept them
+/// in `dir`.
+pub fn read_hunks(dir: &Path, repository: &Repository, number: u64) -> Vec<ReadHunk> {
+    let path = file(dir, repository, number).map(|path| path.with_extension(READ));
+    let bytes = path.and_then(|path| std::fs::read(path).ok());
+    bytes
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 /// Writes `bytes` to `path` for the user alone, in directories made for it.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -206,7 +243,9 @@ fn drop_oldest(dir: &Path, keep: usize) {
     copies.sort_by(|a, b| b.cmp(a));
     for (_, path) in &copies[keep..] {
         let _ = std::fs::remove_file(path);
-        let _ = std::fs::remove_file(path.with_extension(LEFT));
+        for beside in [LEFT, READ] {
+            let _ = std::fs::remove_file(path.with_extension(beside));
+        }
     }
 }
 
@@ -290,10 +329,19 @@ mod tests {
         leave(dir.path(), &repo, 1, &at).unwrap();
         assert_eq!(left(dir.path(), &repo, 1), Some(at.clone()));
         assert!(!kept(dir.path(), &repo, 1), "it is no copy");
+        let read = [ReadHunk {
+            path: "a.rs".into(),
+            hunk: u64::MAX,
+            lines: 3,
+        }];
+        assert_eq!(read_hunks(dir.path(), &repo, 1), []);
+        keep_read(dir.path(), &repo, 1, &read).unwrap();
         save(dir.path(), &copy(repo.clone(), 1)).unwrap();
         assert_eq!(left(dir.path(), &repo, 1), Some(at.clone()));
+        assert_eq!(read_hunks(dir.path(), &repo, 1), read);
         drop_oldest(dir.path(), 0);
         assert_eq!(left(dir.path(), &repo, 1), None);
+        assert_eq!(read_hunks(dir.path(), &repo, 1), []);
         assert!(leave(dir.path(), &repository("..", "n"), 1, &at).is_err());
     }
 

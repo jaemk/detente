@@ -678,3 +678,132 @@ fn a_stack_is_named_listed_and_stepped_through(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(tabs(vcx).len(), 3, "one shown already is gone to");
 }
+
+#[gpui::test]
+fn changes_are_marked_read_one_by_one(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let kept = tempfile::tempdir().unwrap();
+    let copies = kept.path().to_path_buf();
+    cx.update(|cx| cx.set_global(detente_gui::diff::PullCopies(Some(copies.clone()))));
+    let sent = github(cx, |_, _| None);
+    let dir = tempfile::tempdir().unwrap();
+    let (pull, base) = repository(dir.path());
+    let repository = pull.repository.clone();
+    let (diff, vcx) = open(cx, dir.path(), pull, base);
+    let show = |vcx: &mut VisualTestContext, name: &str| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| d.show_file(Path::new(name), None, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+    };
+    // The file, the change in it, and the lines viewed.
+    let place = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let place = d.change_place().unwrap_or_default();
+            let lines = d.progress().unwrap().viewed_lines;
+            (d.path().display().to_string(), place, lines)
+        })
+    };
+    let at = |path: &str, change: &str, lines| (path.to_owned(), change.to_owned(), lines);
+    let marked = |sent: &Sent, name: &str| sent_as(sent, name).len();
+    show(vcx, "a.rs");
+    assert_eq!(place(vcx), at("a.rs", "change 1 of 2", 0));
+    press(vcx, "x");
+    assert_eq!(place(vcx), at("a.rs", "change 2 of 2", 2));
+    press(vcx, "shift-space");
+    assert_eq!(place(vcx), at("a.rs", "change 1 of 2, read", 2));
+    assert_eq!(marked(&sent, "markFileAsViewed"), 0);
+    let on_disk = || detente_core::saved::read_hunks(&copies, &repository, 12);
+    assert_eq!(on_disk().len(), 1);
+
+    // On a read one the mark goes.
+    press(vcx, "x");
+    assert_eq!(place(vcx), at("a.rs", "change 1 of 2", 0));
+    assert!(on_disk().is_empty());
+
+    // From the last one, the unread one before it; then the file is viewed.
+    press(vcx, "space");
+    press(vcx, "x");
+    assert_eq!(place(vcx), at("a.rs", "change 1 of 2", 2));
+    press(vcx, "x");
+    assert_eq!(place(vcx), at("b.rs", "change 1 of 1", 4));
+    assert_eq!(sent_as(&sent, "markFileAsViewed")[0]["path"], "a.rs");
+
+    // One unread again, the file is not viewed, and its other one stays read.
+    show(vcx, "a.rs");
+    assert_eq!(place(vcx), at("a.rs", "change 1 of 2, read", 4));
+    press(vcx, "x");
+    assert_eq!(place(vcx), at("a.rs", "change 1 of 2", 2));
+    assert_eq!(marked(&sent, "unmarkFileAsViewed"), 1);
+    // Marked not viewed, none of its changes is read.
+    press(vcx, "alt-v");
+    press(vcx, "alt-v");
+    assert_eq!(place(vcx), at("a.rs", "change 1 of 2", 0));
+
+    // Every one the selection touches.
+    vcx.update(|window, cx| {
+        diff.update(cx, |d, cx| {
+            let rows = d.diff.rows.len();
+            d.extend_by(rows as isize, window, cx);
+        })
+    });
+    press(vcx, "x");
+    assert_eq!(place(vcx), at("b.rs", "change 1 of 1", 4));
+}
+
+#[gpui::test]
+fn a_change_of_the_work_tree_stays_read_until_its_lines_change(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    repository(d);
+    let file = d.join("a.rs");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let write = |two: &str, last: &str| {
+        let text = text.replace("new2", two).replace("new38", last);
+        std::fs::write(&file, text).unwrap();
+    };
+    write("mine", "mine");
+    let open = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        base: Some("HEAD".into()),
+        rev: None,
+        path: None,
+        pane: None,
+    };
+    run(cx, open);
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let read = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            diff.update(cx, |d, cx| {
+                d.reload(window, cx).unwrap();
+            })
+        });
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            let hunks = d.diff.hunks();
+            let read = hunks.into_iter().map(|row| d.is_read(row));
+            (read.collect::<Vec<_>>(), d.lines_read(Path::new("a.rs")))
+        })
+    };
+    press(vcx, "x");
+    assert_eq!(read(vcx), (vec![true, false], 2));
+    // Lines over it, and another change, leave it read.
+    std::fs::write(
+        &file,
+        format!("top\n{}", std::fs::read_to_string(&file).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(read(vcx), (vec![false, true, false], 2));
+    write("other", "mine");
+    assert_eq!(read(vcx), (vec![false, false], 0));
+    // Its marks are dropped: back as it was, it is to be read again.
+    write("mine", "mine");
+    assert_eq!(read(vcx), (vec![false, false], 0));
+}

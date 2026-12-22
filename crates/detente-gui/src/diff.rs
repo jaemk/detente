@@ -54,6 +54,7 @@ mod opening;
 mod people;
 mod pull;
 mod range;
+mod read_hunks;
 mod review;
 mod stack;
 mod staging;
@@ -122,6 +123,9 @@ pub struct Progress {
 
 /// Unchanged rows shown on each side of a change; the rest are folded.
 const CONTEXT: usize = 3;
+
+/// How opaque the rows of a change marked read are.
+const READ: f32 = 0.4;
 
 /// The fewest rows worth folding.
 const FOLD: usize = 4;
@@ -497,6 +501,9 @@ pub struct DiffView {
     pub collapsed_dirs: HashSet<PathBuf>,
     /// The files of a work tree diff marked viewed ([`local_viewed`]).
     viewed_marks: local_viewed::Marks,
+    /// The hunks marked read ([`read_hunks`]), and the rows of the shown file's.
+    read_marks: read_hunks::Marks,
+    read_rows: Vec<Range<usize>>,
     /// Comments sent to the agent that it has not read yet.
     pub for_agent: Vec<AgentNote>,
     /// The find bar and what it found in the shown file.
@@ -831,6 +838,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> Self {
         let viewed_marks = local_viewed::marks(repo.root(), &base, cx);
+        let read_marks = read_hunks::of_tree(repo.root(), &base, cx);
         let commit = rev
             .as_deref()
             .filter(|rev| detente_core::git::is_parent_of(&base, rev))
@@ -899,6 +907,8 @@ impl DiffView {
             lsp_opened: None,
             pictures: Default::default(),
             viewed_marks,
+            read_marks,
+            read_rows: Vec::new(),
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
             declarations: InDiff::default(),
@@ -1661,6 +1671,7 @@ impl DiffView {
         self.declarations = prepared.declarations;
         self.error = error;
         self.loaded = true;
+        self.find_read();
     }
 
     /// Closes the new comment box, keeping its text and saying so. Returns whether one was open.
@@ -2203,7 +2214,12 @@ impl DiffView {
             (0, _) => None,
             (count, true) => {
                 let at = hunks.partition_point(|&start| start <= self.cursor);
-                Some(format!("change {at} of {count}"))
+                let read = if self.is_read(self.cursor) {
+                    ", read"
+                } else {
+                    ""
+                };
+                Some(format!("change {at} of {count}{read}"))
             }
             (1, false) => Some("1 change".into()),
             (count, false) => Some(format!("{count} changes")),
@@ -2914,6 +2930,7 @@ impl DiffView {
             } else {
                 gpui::transparent_black()
             })
+            .when(self.is_read(row), |d| d.opacity(READ))
             .when_some(color, |d, c| d.bg(c.opacity(0.15)))
             .when(selected, |d| d.bg(selection.opacity(0.5)))
             .children(fill)
@@ -2998,6 +3015,7 @@ impl DiffView {
                 } else {
                     gpui::transparent_black()
                 })
+                .when(self.is_read(row), |d| d.opacity(READ))
                 .when_some(color, |d, c| d.bg(c.opacity(0.15)))
                 .when(selected, |d| d.bg(selection.opacity(0.5)))
                 .children(fill)
@@ -3145,6 +3163,12 @@ impl DiffView {
             (comment, Box::new(NewComment)),
             ("Copy", Box::new(CopyRows)),
         ]];
+        if self.marks_read() && self.touched_hunks().next().is_some() {
+            groups[0].push((
+                "Mark Change Read or Unread",
+                Box::new(crate::MarkChangeRead),
+            ));
+        }
         if self.stages() {
             groups.push(vec![
                 ("Stage or Unstage Lines", Box::new(crate::ToggleStaged)),
@@ -3632,10 +3656,8 @@ impl DiffView {
             .when(!viewed, |b| b.opacity(0.4))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                if let Err(error) = this.set_viewed(&path, !viewed, cx) {
-                    this.pr.sync_error = Some(error);
-                    cx.notify();
-                }
+                let result = this.check_viewed(&path, !viewed, cx);
+                this.report(result, cx);
             }));
         Some(button)
     }
@@ -3702,10 +3724,23 @@ impl DiffView {
                     }),
             ),
         };
+        let lines = file.additions + file.deletions;
+        let read = self.lines_read(&file.path).min(lines);
+        let read = (read > 0 && !viewed).then(|| {
+            let of = format!("{read} of {lines} changed lines read");
+            div()
+                .id(("read", i))
+                .text_color(muted)
+                .child(format!("{}%", read * 100 / lines))
+                .tooltip(move |window, cx| {
+                    gpui::component::tooltip::Tooltip::new(of.clone()).build(window, cx)
+                })
+        });
         let counts = h_flex()
             .flex_none()
             .gap_1()
             .text_xs()
+            .children(read)
             .when(file.additions > 0, |d| {
                 d.child(
                     div()
@@ -4322,7 +4357,11 @@ impl Render for DiffView {
                 this.mark_viewed_and_next(window, cx)
             }))
             .when(self.pull.is_some() || self.local(), |d| {
-                d.on_action(cx.listener(|this, _: &crate::MarkGeneratedViewed, _, cx| {
+                d.on_action(cx.listener(|this, _: &crate::MarkChangeRead, window, cx| {
+                    let result = this.mark_hunk_read(window, cx);
+                    this.report(result, cx);
+                }))
+                .on_action(cx.listener(|this, _: &crate::MarkGeneratedViewed, _, cx| {
                     let result = this.view_generated(cx);
                     this.report(result, cx);
                 }))

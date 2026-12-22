@@ -62,6 +62,7 @@ struct FileState {
     thread_rows: Vec<(usize, usize)>,
     cursor: usize,
     problems: Vec<RowProblem>,
+    read_rows: Vec<Range<usize>>,
     found: Vec<(usize, Range<usize>)>,
     found_of: String,
 }
@@ -90,6 +91,7 @@ impl FileState {
             thread_rows: Vec::new(),
             cursor: 0,
             problems: Vec::new(),
+            read_rows: Vec::new(),
             found: Vec::new(),
             found_of: String::new(),
         }
@@ -114,6 +116,7 @@ impl FileState {
         swap(&mut self.thread_rows, &mut view.pr.thread_rows);
         swap(&mut self.cursor, &mut view.cursor);
         swap(&mut self.problems, &mut view.problems);
+        swap(&mut self.read_rows, &mut view.read_rows);
         swap(&mut self.found, &mut view.find.found);
         swap(&mut self.found_of, &mut view.find.found_of);
     }

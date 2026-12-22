@@ -2310,9 +2310,12 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
         ["Go to Definition", "Find References"],
     );
     let open = ["Open in Code View", "Open in GitHub"];
-    let without: Vec<_> = [line, open].concat();
-    let with: Vec<_> = [line, name, open].concat();
-    assert_eq!(menu(vcx, "row-3", 125.), (3..4, with.clone()), "on a name");
+    // On a changed row too.
+    let read = &["Mark Change Read or Unread"][..];
+    let without: Vec<_> = [&line, read, &open].concat();
+    let with: Vec<_> = [&line, read, &name, &open].concat();
+    let same: Vec<_> = [line, name, open].concat();
+    assert_eq!(menu(vcx, "row-3", 125.), (3..4, same), "on a name");
     assert_eq!(
         menu(vcx, "row-2", 20.),
         (2..3, without.clone()),
@@ -2332,8 +2335,8 @@ fn a_right_click_is_for_the_selection_or_the_row_under_it(cx: &mut TestAppContex
     vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
     vcx.run_until_parked();
     assert_eq!(menu(vcx, "right-2", 80.), (2..3, with));
-    // Picked from the menu, the fifth item opens the line in a code view.
-    vcx.simulate_keystrokes("down down down down down enter");
+    // Picked from the menu, the sixth item opens the line in a code view.
+    vcx.simulate_keystrokes("down down down down down down enter");
     vcx.run_until_parked();
     let shown = vcx.update(|_, cx| {
         let code = w.workspace.read(cx).active_view().unwrap().code().cloned();
