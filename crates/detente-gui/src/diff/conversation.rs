@@ -10,7 +10,7 @@ use gpui::component::spinner::Spinner;
 use gpui::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, h_flex, v_flex,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Hsla, SharedString, Window, div, prelude::*, px, rgb,
@@ -98,6 +98,15 @@ fn label_color(hex: &str, cx: &App) -> Hsla {
         .ok()
         .filter(|_| hex.len() == 6)
         .map_or(cx.theme().muted_foreground, |c| rgb(c).into())
+}
+
+/// A place in a pull request to go to once it is read.
+#[derive(Debug, Clone)]
+pub(crate) enum GoTo {
+    /// The review thread with this node id.
+    Thread(String),
+    /// A changed file.
+    File(PathBuf),
 }
 
 impl DiffView {
@@ -190,6 +199,7 @@ impl DiffView {
                                 number: pull.number,
                                 lines: None,
                                 pending: false,
+                                thread: None,
                             };
                             cx.emit(crate::activity::UserDid { path: None, did });
                         }
@@ -256,31 +266,62 @@ impl DiffView {
         Ok(())
     }
 
-    /// Goes to the thread with node id `thread`, once the pull request read has it and its diff
-    /// shows (WORKSP-7).
-    pub(crate) fn go_to_thread_once_read(
-        &mut self,
-        thread: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pr.go_thread = Some(thread);
+    /// Goes to `to` once the pull request read has it and its diff shows (WORKSP-7).
+    pub(crate) fn go_once_read(&mut self, to: GoTo, window: &mut Window, cx: &mut Context<Self>) {
+        self.pr.go_to = Some(to);
         if self.pr.opening.is_none() {
-            self.go_to_wanted_thread(window, cx);
+            self.go_to_wanted(window, cx);
         }
     }
 
-    pub(super) fn go_to_wanted_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Goes to the thread with node id `thread`, or to file `path` when the pull request no
+    /// longer has it (it was deleted, or sent since under another id).
+    pub(crate) fn go_to_place(
+        &mut self,
+        thread: Option<&str>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
-        let wanted = self.pr.go_thread.as_ref();
-        let Some(index) = threads.iter().position(|t| Some(&t.id) == wanted) else {
-            return;
+        let to = thread
+            .filter(|id| self.pr.opening.is_some() || threads.iter().any(|t| t.id == *id))
+            .map_or(GoTo::File(path), |id| GoTo::Thread(id.to_owned()));
+        self.go_once_read(to, window, cx);
+    }
+
+    pub(super) fn go_to_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (what, went) = match self.pr.go_to.take() {
+            None => return,
+            Some(GoTo::Thread(id)) => {
+                let threads = self.pull.as_ref().map_or(&[][..], |p| &p.threads[..]);
+                let Some(index) = threads.iter().position(|t| t.id == id) else {
+                    // The next read may have it.
+                    self.pr.go_to = Some(GoTo::Thread(id));
+                    return;
+                };
+                ("thread", self.go_to_thread(index, window, cx))
+            }
+            Some(GoTo::File(path)) => ("file", self.go_to_file(&path, window, cx)),
         };
-        self.pr.go_thread = None;
-        if let Err(error) = self.go_to_thread(index, window, cx) {
-            self.notice = Some(format!("could not show the thread: {error}"));
+        if let Err(error) = went {
+            self.notice = Some(format!("could not show the {what}: {error}"));
             cx.notify();
         }
+    }
+
+    /// Shows file `path`, among all the changes when those shown leave it out.
+    fn go_to_file(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let listed = self.files.iter().any(|f| f.path == path);
+        if !listed && self.pr.full_range.is_some() {
+            self.limit(None, window, cx)?;
+        }
+        self.show_file(path, None, window, cx)
     }
 
     /// Goes to the unresolved thread `by` after the one last gone to, or after the cursor once

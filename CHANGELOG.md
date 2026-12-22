@@ -33,6 +33,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what failed after a while stays said until it is dismissed.
 - Interactive Rebase keeps the commits being edited when it is asked for again.
 - A work tree diff matches what is staged to its files once it is read, not in every frame.
+- An entry of the activity list for a comment, reply, resolved thread, or viewed mark goes to its
+  thread or file, not only to the pull request.
 
 ## [0.13.0] - 2026-12-22
 

@@ -62,14 +62,22 @@ pub enum Did {
         number: u64,
         lines: Option<Lines>,
         pending: bool,
+        /// The node id of the thread it started, when on lines.
+        thread: Option<String>,
     },
-    /// Replied to a thread on `lines` of pull request `number`.
-    Replied { number: u64, lines: Option<Lines> },
-    /// Resolved a thread on `lines` of pull request `number`, or unresolved it.
+    /// Replied to the thread with node id `thread`, on `lines` of pull request `number`.
+    Replied {
+        number: u64,
+        lines: Option<Lines>,
+        thread: String,
+    },
+    /// Resolved the thread with node id `thread`, on `lines` of pull request `number`, or
+    /// unresolved it.
     Resolved {
         number: u64,
         lines: Option<Lines>,
         resolved: bool,
+        thread: String,
     },
     /// Marked a file of pull request `number` viewed, or unviewed.
     Viewed { number: u64, viewed: bool },
@@ -203,6 +211,7 @@ impl Activity {
                 number,
                 lines,
                 pending,
+                ..
             } => {
                 let verb = if *pending { "add to review" } else { "comment" };
                 match path {
@@ -210,13 +219,14 @@ impl Activity {
                     None => format!("{verb} #{number}"),
                 }
             }
-            Did::Replied { number, lines } => {
+            Did::Replied { number, lines, .. } => {
                 format!("reply #{number} {}{}", path.unwrap_or_default(), at(*lines))
             }
             Did::Resolved {
                 number,
                 lines,
                 resolved,
+                ..
             } => format!(
                 "{} #{number} {}{}",
                 if *resolved { "resolve" } else { "unresolve" },
@@ -446,6 +456,19 @@ impl Workspace {
             .find_map(|p| Some((p.id, p.tabs.iter().position(|t| t.id == entry.view)?)))
             .ok_or(format!("no view {}", entry.view))?;
         self.activate(pane, tab, window, cx);
+        // The thread, or the file, of what was done in a pull request.
+        let thread = match &entry.did {
+            Did::Commented { thread, .. } => Some(thread.as_deref()),
+            Did::Replied { thread, .. } | Did::Resolved { thread, .. } => Some(Some(&thread[..])),
+            Did::Viewed { .. } => Some(None),
+            _ => None,
+        };
+        if let (Some(thread), Some(path), Some(diff)) =
+            (thread, &entry.path, self.diff(entry.view).cloned())
+        {
+            let path = path.clone();
+            diff.update(cx, |diff, cx| diff.go_to_place(thread, path, window, cx));
+        }
         if let (Did::Opened { lines: Some(lines) }, Some(path), Some(code)) =
             (&entry.did, entry.path, self.view(entry.view).cloned())
         {
@@ -770,6 +793,7 @@ mod tests {
                         number: 12,
                         lines: Some(lines(2, 4)),
                         pending: true,
+                        thread: Some("T_1".into()),
                     },
                 ),
                 "add to review #12 a.rs:2-4",
@@ -781,6 +805,7 @@ mod tests {
                         number: 12,
                         lines: None,
                         pending: false,
+                        thread: None,
                     },
                 ),
                 "comment #12",
@@ -792,6 +817,7 @@ mod tests {
                         number: 12,
                         lines: Some(lines(3, 3)),
                         resolved: false,
+                        thread: "T_1".into(),
                     },
                 ),
                 "unresolve #12 a.rs:3",

@@ -41,8 +41,8 @@ pub struct PullViewState {
     pub(super) thread_rows: Vec<(usize, usize)>,
     /// What the view waits for while its pull request opens, until its diff shows.
     pub opening: Option<Opening>,
-    /// The thread to go to once it is read.
-    pub(super) go_thread: Option<String>,
+    /// Where to go once it is read.
+    pub(super) go_to: Option<GoTo>,
     /// Where the user was when they left it, until its diff shows there.
     pub(super) left: Option<detente_core::saved::Left>,
     /// The head it was shown at then.
@@ -198,7 +198,7 @@ impl PullViewState {
             at_thread: None,
             thread_rows: Vec::new(),
             opening: None,
-            go_thread: None,
+            go_to: None,
             left: None,
             left_head: None,
             since_left: None,
@@ -777,7 +777,7 @@ impl DiffView {
             Some(_) => self.show_read(read, window, cx),
             None => self.reload_with(read.files, window, cx),
         }
-        self.go_to_wanted_thread(window, cx);
+        self.go_to_wanted(window, cx);
         self.follow_head(cx);
     }
 
@@ -1090,6 +1090,7 @@ impl DiffView {
                 number,
                 lines: thread_lines(thread),
                 resolved,
+                thread: id.clone(),
             },
         };
         // A thread resolved here collapses.
@@ -1488,7 +1489,11 @@ impl DiffView {
                         this.lay_out();
                         Some(UserDid {
                             path,
-                            did: Did::Replied { number, lines },
+                            did: Did::Replied {
+                                number,
+                                lines,
+                                thread: id,
+                            },
                         })
                     }
                     Err(error) => {
