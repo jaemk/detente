@@ -43,6 +43,14 @@ In a pull request, definitions and references are searched for by name. Start la
 
 A server can run the code it reads (rust-analyzer runs build scripts and macros), so it never starts by itself, and detente asks first unless the pull request is yours. Start it only on code you trust. While it runs, it follows what is pushed. A diff limited to some commits, and rows removed from the base, are still searched by name. Stop language server, or closing the pull request, ends it and removes the copy, with anything built there.
 
+## Running the tests
+
+Run tests, in Actions (or Review > Run Tests), runs the tests of the pull request's code in a hidden copy like the one above, in a tab. The output shows as it is written, and each place it names in the repository (`src/a.rs:12:5`, `File "a.py", line 3`) is a link to that line at the pull request's head. When the tests fail, the first place about a failure is selected; up and down go to the others, and enter opens one. Stop ends the run and what it started. Code that is not yours is asked about first: it runs on your computer, as you.
+
+The command is in a box at the top of the tab, to edit and run again with enter; it is kept until detente quits. It starts as `[tests]` in the [settings](settings.md) says, or as the usual one for the repository's files: `cargo test`, `go test ./...`, `npm test`, `pytest`, and so on. The copy stays until the tab is closed, so a second run builds only what changed.
+
+With no pull request in front, Run Tests runs the tests of the work tree.
+
 ## Reviewing
 
 While you are not typing in a box, each step has one key:
@@ -69,7 +77,7 @@ The header says when something stands in the way of merging: conflicts with the 
 
 The header's Actions opens a row with Squash and merge, Merge commit, and Rebase and merge, those the repository allows (each asks to confirm, and fails if the branch moved since it was read; a merge or squash shows its commit's title and message to edit, filled as GitHub would, and Delete the branch after merging removes the branch from GitHub, not your local one; while merging is blocked, Merge when ready turns on auto-merge, where the repository allows it), Turn off auto-merge, Convert to draft, Ready for review for a draft, Update branch when the base has commits the branch lacks (GitHub merges them into it), Close (which asks to confirm) or Reopen, Check out, which switches the work tree to the pull request's branch at its head, and Start language server ([below](#a-language-server-on-the-code)). In the conversation, a check opens its run and logs in the browser, a failed GitHub Actions check's Show Log opens its log in a tab at the first error, Re-run failed starts the failed jobs of each Actions run again, and a reviewer who reviewed has a button to request their review again. A check the base branch requires says so. If you can write to the repository, a review that approves or requests changes has Dismiss, which asks why. When you can edit it, the reviewers, assignees, and labels there each have a button that lists what to add, and assignees and labels can be removed. Edit, in the header of a pull request you can change, opens boxes for its title and description (ctrl-enter saves), and Change base in Actions opens it into another branch.
 
-The Review menu and the [command palette](views.md#command-palette) also have these: suggest a change, reply to or resolve a thread, resolve the outdated ones, finish the review, approve, approve and merge, show the conversation or threads, check out, start or stop its language server, and merge or close (which opens the Actions row, and merges nothing by itself).
+The Review menu and the [command palette](views.md#command-palette) also have these: suggest a change, reply to or resolve a thread, resolve the outdated ones, finish the review, approve, approve and merge, show the conversation or threads, check out, start or stop its language server, run its tests, and merge or close (which opens the Actions row, and merges nothing by itself).
 
 When the pull request conflicts with its base, Actions has Resolve conflicts: it checks the branch out, merges the base's latest commits into it, and opens the [conflict view](conflicts.md#the-conflict-view). Settle the conflicts and Continue, then go back to the pull request and choose Push in Actions. Commit or stash your own changes first. Nothing is pushed until you choose Push, which shows whenever the branch here has commits the pull request lacks.
 

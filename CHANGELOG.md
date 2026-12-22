@@ -114,6 +114,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A language server on a pull request's code: Actions > Start language server checks the head out in
   a hidden `git worktree`, for definitions, references, hovers, and errors without touching the work
   tree. It asks first, since a server can run the code it reads.
+- Review > Run Tests runs the tests of a pull request's code in a hidden copy, or of the work tree,
+  in a tab. The places its output names are links, and it goes to the first failure. `[tests]` sets
+  the command, for every repository or for one.
 
 ### Changed
 

@@ -43,6 +43,12 @@
 # command = "claude"   # what starts it, run by your shell in the repository
 # terminal = ""        # e.g. "kitty", or "iTerm" on macOS; "": the system's
 
+[tests]                # Run Tests
+# command = ""         # run by your shell at the repository's root; "": by its files (cargo test)
+
+# [tests.repositories] # a repository's own, by its name on GitHub or its directory's
+# "owner/name" = "make test"
+
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"

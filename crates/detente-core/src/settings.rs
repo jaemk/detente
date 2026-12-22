@@ -269,6 +269,17 @@ impl Default for Agent {
     }
 }
 
+/// Running a repository's tests (REVIEW-12).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tests {
+    /// What runs them, in the user's shell at the repository's root; empty: the usual command
+    /// for its files ([`crate::runs::command`]).
+    pub command: String,
+    /// A repository's own command, by its name on GitHub (`owner/name`) or its directory's.
+    pub repositories: BTreeMap<String, String>,
+}
+
 /// Desktop notifications, sent when the window they are about is not active (WORKSP-7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -329,6 +340,8 @@ pub struct Settings {
     pub clone: Clones,
     /// The agent started from a window.
     pub agent: Agent,
+    /// Running a repository's tests.
+    pub tests: Tests,
     /// The window's and the code's fonts (WORKSP-11).
     pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -360,6 +373,7 @@ impl Default for Settings {
             update: Update::default(),
             clone: Clones::default(),
             agent: Agent::default(),
+            tests: Tests::default(),
             font: Font::default(),
             colors: Colors::default(),
             leader: "\\".into(),
@@ -1129,6 +1143,10 @@ mod tests {
                 github: GitHub {
                     hosts: BTreeMap::new(),
                     ..all.github.clone()
+                },
+                tests: Tests {
+                    repositories: BTreeMap::new(),
+                    ..all.tests.clone()
                 },
                 lsp: Lsp {
                     servers: BTreeMap::new(),

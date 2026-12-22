@@ -106,6 +106,14 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list. |
 
+## `TestRun`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `down` | `SelectNext` | Highlight the next item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+
 ## `Rebase`
 
 | Keys | Action | Does |
