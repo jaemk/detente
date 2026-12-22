@@ -23,7 +23,7 @@ pub const BUNDLE_ID: &str = "io.github.jaemk.detente";
 /// The workspace version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The app icon's source.
-pub const ICON_SVG: &str = include_str!("../../assets/icon.svg");
+pub const ICON_SVG: &str = include_str!("../../crates/detente/assets/icon.svg");
 
 /// Icon slots written to the `.icns`, with their pixel sizes.
 pub const ICON_SLOTS: [(IconType, u32); 10] = [
@@ -63,7 +63,7 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Write detente.icns and detente.png from assets/icon.svg.
+    /// Write detente.icns and detente.png from crates/detente/assets/icon.svg.
     Icon {
         /// Directory to write the icon files into.
         #[arg(long)]

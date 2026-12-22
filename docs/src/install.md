@@ -25,6 +25,14 @@ cargo install detente
 
 Binaries for macOS and Linux (arm64 and x86_64) and a universal `Detente.app` are attached to each [release](https://github.com/jaemk/detente/releases).
 
+## Linux applications menu
+
+```sh
+detente install-desktop   # --remove undoes it
+```
+
+This writes `~/.local/share/applications/detente.desktop` and an icon, so detente is listed among the applications and opens `detente://` [links](views.md#links).
+
 ## Updates
 
 detente looks for a newer release once a day, and Help > Check for Updates... looks at once. When there is one, a panel shows your version, the latest one, and what changed:

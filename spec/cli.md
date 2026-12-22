@@ -148,3 +148,12 @@ revision is unknown, or no app answers (`crates/detente/tests/open.rs`).
 Clones a repository (REVIEW-11), named as `OWNER/NAME`, `HOST/OWNER/NAME`, or a GitHub URL, to
 FOLDER or the place the settings give it, and prints the folder; a clone already there is found.
 `--open` opens it as CLI-1 does. Exits 2 when it can't be cloned (`crates/detente/tests/cli.rs`).
+
+## CLI-15 `detente install-desktop [--remove]`
+
+Linux and FreeBSD. Writes `applications/detente.desktop` and
+`icons/hicolor/scalable/apps/detente.svg` under `$XDG_DATA_HOME` (`~/.local/share`), makes the entry
+the handler of `detente://` (WORKSP-17) with `xdg-mime`, and prints both paths. The entry's name is
+the windows' app id, so a dock groups them under it. It runs the `detente` on `PATH` when that is a
+link to this binary, which outlasts an upgrade, else this binary's path. `--remove` deletes both
+(`crates/detente/src/desktop.rs`, `crates/detente/tests/cli.rs`).

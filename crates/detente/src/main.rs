@@ -10,6 +10,9 @@
     )
 )]
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod desktop;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -224,6 +227,17 @@ enum Command {
         /// Write `detente.1` and a `detente-COMMAND.1` for each command into this directory.
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+    /// Put detente among the desktop's applications, and open `detente://` links with it
+    /// (Linux, CLI-15).
+    ///
+    /// Writes `detente.desktop` and its icon under `~/.local/share` and prints their paths. Run it
+    /// again when detente is moved. `Detente.app` does the same on macOS by being installed.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    InstallDesktop {
+        /// Remove them instead.
+        #[arg(long)]
+        remove: bool,
     },
     /// Run the app with no window, serving `detente open` and agents (ARCH-6).
     #[command(hide = true)]
@@ -769,6 +783,25 @@ fn main() -> ExitCode {
             args,
             session,
         }) => agent(&tool, args.as_deref(), session),
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        Some(Command::InstallDesktop { remove }) => {
+            let done = match remove {
+                true => desktop::remove(),
+                false => desktop::install().map(Vec::from),
+            };
+            match done {
+                Ok(files) => {
+                    for file in files {
+                        println!("{}", file.display());
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         Some(Command::Serve) => serve(),
         Some(Command::Completions { shell }) => {
             let mut cli = <Cli as clap::CommandFactory>::command();
