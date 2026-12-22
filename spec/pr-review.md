@@ -589,7 +589,8 @@ repository's work tree. Code that is not the viewer's is asked about first, unle
 was allowed on it. The command is the one in the tab's box, else the last typed for the repository
 in this run of the app, else the `[tests]` settings' for it, else theirs for any, else the usual one
 for the files at the root (`detente_core::runs::command`); with none it asks for one. It is run by
-the user's login shell, in a process group of its own, which Stop ends (`runs::Run`). Output is read
+the user's login shell, in a process group of its own, which Stop asks to end, and makes end when
+pressed again (`runs::Run`); quitting the app stops it. Output is read
 every 100 ms with colors left out, the last 100,000 lines of it, and the end stays in view while it
 is. The places it names in the repository's files are links: a path from the root, a full one, or
 the end of only one file's, with a line (`runs::Files::places`). When the run fails, the first of

@@ -10,8 +10,10 @@ pub fn language_for(path: &Path, text: &str) -> Option<&'static str> {
     match name {
         "Makefile" | "makefile" | "GNUmakefile" => return Some("make"),
         "CMakeLists.txt" => return Some("cmake"),
-        "Gemfile" | "Rakefile" => return Some("ruby"),
-        ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" => return Some("bash"),
+        "Gemfile" | "Rakefile" | "Podfile" | "Brewfile" => return Some("ruby"),
+        ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" | ".zshenv" => return Some("bash"),
+        "Cargo.lock" | "poetry.lock" | "uv.lock" => return Some("toml"),
+        "composer.lock" | "Pipfile.lock" | "flake.lock" => return Some("json"),
         _ => {}
     }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -27,9 +29,9 @@ pub fn language_for(path: &Path, text: &str) -> Option<&'static str> {
         "cs" => "csharp",
         "java" => "java",
         "kt" | "kts" => "kotlin",
-        "scala" | "sc" => "scala",
+        "scala" | "sc" | "sbt" => "scala",
         "swift" => "swift",
-        "rb" => "ruby",
+        "rb" | "rake" | "gemspec" => "ruby",
         "php" => "php",
         "lua" => "lua",
         "zig" => "zig",
@@ -41,10 +43,10 @@ pub fn language_for(path: &Path, text: &str) -> Option<&'static str> {
         "cmake" => "cmake",
         "diff" | "patch" => "diff",
         "sh" | "bash" | "zsh" => "bash",
-        "json" | "jsonc" => "json",
+        "json" | "jsonc" | "ipynb" => "json",
         "toml" => "toml",
         "yaml" | "yml" => "yaml",
-        "md" | "markdown" => "markdown",
+        "md" | "markdown" | "mdown" => "markdown",
         "html" | "htm" => "html",
         "css" => "css",
         _ => return shebang_language(text),

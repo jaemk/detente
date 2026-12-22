@@ -156,16 +156,20 @@ impl Run {
         self.output().end.clone()
     }
 
-    /// Ends the command and what it started.
+    /// Ends the command and what it started: asks it to end, and the second time makes it.
     pub fn stop(&self) {
-        if self.end().is_some() || self.0.stopped.swap(true, Ordering::Relaxed) {
+        if self.end().is_some() {
             return;
         }
+        #[cfg_attr(not(unix), allow(unused_variables))]
+        let asked = self.0.stopped.swap(true, Ordering::Relaxed);
         let pid = self.0.pid;
         #[cfg(unix)]
         let mut kill = Command::new("kill");
         #[cfg(unix)]
-        kill.args(["-TERM", "--", &format!("-{pid}")]);
+        kill.args([if asked { "-KILL" } else { "-TERM" }, "--"]);
+        #[cfg(unix)]
+        kill.arg(format!("-{pid}"));
         #[cfg(not(unix))]
         let mut kill = Command::new("taskkill");
         #[cfg(not(unix))]
@@ -175,6 +179,38 @@ impl Run {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+        #[cfg(unix)]
+        if !asked {
+            let run = self.clone();
+            let again = std::thread::Builder::new().name("test-run-stop".into());
+            let _ = again.spawn(move || run.ask_those_left());
+        }
+    }
+
+    /// Asks what the command started to end once more when the command itself ended and they did
+    /// not: macOS does not signal a group at once, so a process started meanwhile is left out.
+    #[cfg(unix)]
+    fn ask_those_left(&self) {
+        use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+        let Some(command) = i32::try_from(self.0.pid).ok().and_then(Pid::from_raw) else {
+            return;
+        };
+        // Left to be waited for by the thread that reads: until then no other process has its id.
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if self.end().is_some() {
+                return;
+            }
+            match waitid(WaitId::Pid(command), look) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    let _ = kill_process_group(command, Signal::TERM);
+                    return;
+                }
+                Err(_) => return,
+            }
+        }
     }
 }
 
@@ -485,6 +521,27 @@ mod tests {
 
         // Stopped, what it started ends too: else the output would not.
         let (_dir, run) = start("sleep 90 & sleep 90");
+        assert_eq!(run.end(), None);
+        run.stop();
+        assert_eq!(end(&run), End::Stopped);
+
+        // So does one that was missed: this takes the first signal, and ends at the next.
+        let (_dir, run) = start(
+            r#"sh -c "trap 'trap - TERM' TERM; echo ready; while :; do sleep 0.1; done" & sleep 90"#,
+        );
+        while !run.lines(0).1.contains(&"ready".to_owned()) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        run.stop();
+        assert_eq!(end(&run), End::Stopped);
+
+        // One that does not end when asked to does the second time.
+        let (_dir, run) = start("trap '' TERM; echo ready; while :; do sleep 0.1; done");
+        while !run.lines(0).1.contains(&"ready".to_owned()) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        run.stop();
+        std::thread::sleep(Duration::from_millis(300));
         assert_eq!(run.end(), None);
         run.stop();
         assert_eq!(end(&run), End::Stopped);

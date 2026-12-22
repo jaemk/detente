@@ -22,6 +22,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A sign in that ended is said when GitHub refuses its token.
 - A list detente keeps (the outbox, unsent text) that cannot be read is set aside as
   `NAME.broken` in place of being written over.
+- Quitting stops the tests that run. Stop, pressed again, ends one that does not stop when asked.
+- Stopping tests on macOS ends a process they were starting just then too.
+- `detente auth login` says it copied the code only when the clipboard has it.
+- `Cargo.lock`, `flake.lock`, and other lock files, `.gemspec`, `.sbt`, and `.ipynb` files are
+  highlighted.
 
 ## [0.13.0] - 2026-12-22
 

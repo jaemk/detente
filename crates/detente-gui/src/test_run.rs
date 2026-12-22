@@ -137,6 +137,16 @@ impl TestRun {
             }
         })
         .detach();
+        // Nothing is released when the app quits, and what runs would run on.
+        cx.on_app_quit(|this, _| {
+            let run = this.run.take().filter(|_| this.state == State::Running);
+            async move {
+                if let Some(run) = run {
+                    run.stop();
+                }
+            }
+        })
+        .detach();
         TestRun {
             repo,
             of,

@@ -1203,7 +1203,15 @@ fn copy_to_clipboard(text: &str) -> bool {
         };
         let written =
             (child.stdin.take()).is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
-        // Some keep running to serve the selection: not waited for.
+        // One that cannot reach a display fails at once. Some keep running to serve the
+        // selection: not waited for.
+        for _ in 0..20 {
+            match child.try_wait() {
+                Ok(Some(status)) => return written && status.success(),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(_) => return false,
+            }
+        }
         std::thread::spawn(move || child.wait());
         written
     })
