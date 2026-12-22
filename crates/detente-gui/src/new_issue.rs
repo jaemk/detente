@@ -149,7 +149,7 @@ impl Workspace {
         form.read_id = crate::pulls::next_read();
         let read_id = form.read_id;
         let at = root.clone();
-        let reading = cx.background_spawn(async move {
+        let reading = crate::busy::read("Reading the repository...", cx, async move {
             let repo = Repo::discover(&at).map_err(|e| e.to_string())?;
             let (_, repository) = repo.github()?;
             let target = connect.0(&repository.host)?.issue_target(&repository)?;
@@ -316,7 +316,7 @@ impl Workspace {
         form.picking = None;
         form.replacing = None;
         let labels: Vec<String> = form.labels.iter().map(|(id, _)| id.clone()).collect();
-        let created = cx.background_spawn(async move {
+        let created = crate::busy::spawn("Opening the issue...", cx, async move {
             connect.0(&host)?.create_issue(&repository, &title, &body, &labels)
         });
         cx.notify();

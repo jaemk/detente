@@ -133,7 +133,7 @@ impl Picking {
         let of = self.of;
         let typed = self.filter.read(cx).value().trim().to_owned();
         let connect = cx.default_global::<GitHub>().clone();
-        let read = cx.background_spawn(async move {
+        let read = crate::busy::read("Reading from GitHub...", cx, async move {
             let mut client = connect.0(&repository.host)?;
             Ok(match of {
                 Pick::Label => client.repo_labels(&repository)?,

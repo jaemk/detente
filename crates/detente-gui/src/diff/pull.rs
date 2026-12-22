@@ -244,11 +244,16 @@ fn commits_of(pull: &PullRequest) -> Commits {
     (pull.base_oid.clone(), pull.head_oid.clone())
 }
 
+/// What fetching the commits of pull request `number` is called while it lasts.
+pub(super) fn fetching(number: u64) -> String {
+    format!("Fetching the commits of #{number}...")
+}
+
 /// Fetches the commits of `unfetched` off the UI thread, then reads its diff: its first file
 /// too when the view is `opening`, else only the list of them.
 fn fetch(unfetched: github::Unfetched, opening: bool, cx: &App) -> Task<Fetched> {
-    let label = format!("Fetching the commits of #{}...", unfetched.pull.number);
-    crate::busy::spawn(label, cx, async move {
+    let label = fetching(unfetched.pull.number);
+    crate::busy::read(label, cx, async move {
         let started = std::time::Instant::now();
         let loaded = unfetched.fetch()?;
         let (repo, base) = (&loaded.repo, &loaded.base);
@@ -497,7 +502,7 @@ impl DiffView {
         let (connect, host) = (cx.default_global::<GitHub>().clone(), self.host());
         let reading = format!("Reading {named} from GitHub...");
         let (first, overviews) = async_channel::unbounded();
-        let read = crate::busy::spawn(reading, cx, async move {
+        let read = crate::busy::read(reading, cx, async move {
             let started = std::time::Instant::now();
             let mut client = connect.0(&host)?;
             let read = github::read_pull_in_stages(&root, &named, &mut client, &mut |overview| {
@@ -594,7 +599,7 @@ impl DiffView {
         }
         self.pr.earlier = Earlier::Fetching(head.clone());
         let (repo, pull) = (self.repo.clone(), pull.clone());
-        let fetched = crate::busy::spawn("Fetching earlier commits...", cx, async move {
+        let fetched = crate::busy::transfer("Fetching earlier commits...", cx, async move {
             let started = std::time::Instant::now();
             let source = github::source_for(&repo, &pull.repository);
             let missing = repo.fetch_earlier(&source, &pull);

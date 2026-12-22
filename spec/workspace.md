@@ -784,12 +784,24 @@ window, at its left, once the call has lasted 150 ms, and stays at least 300 ms 
 read. With several under way the newest is said. Reads the app makes of itself (the lists
 read again in the background) say nothing.
 
+A fetch or push adds how far it is, from git's progress (`45%, 12 MiB`), also in the place of
+the diff of a pull request that opens. After 5 s a wait adds for how long it has lasted, and has
+a Cancel when it can be ended: a read, which then fails with "cancelled" (a pull request offers
+Try again), or the git command of a push or of merging the base. Nothing that was sent to GitHub
+is given up on, as it may have been done. After 30 s without a sign of progress it says that the
+connection may be down.
+
+A list, issue, conversation, or list of threads read for the first time shows grey rows where
+its content will be.
+
 Built (`crates/detente-gui/src/busy.rs`; tests there and in `crates/detente-gui/tests/busy.rs`):
 `busy::spawn(label, cx, work)` runs `work` as `background_spawn` does and shows `label` while
-it lasts; `busy::start` gives a guard for work made of several steps. A pull request's read,
-fetch, earlier commits, comments, replies, reviews, suggestions, viewed marks, thread
-resolution, actions, and pushes go through it, as do issue reads and changes, searches, the
-lists when asked for, and a check's log.
+it lasts, `busy::read` does so for a read that can be cancelled, and `busy::transfer` for work
+whose git command can be; `busy::start` gives a guard for work made of several steps. Every call
+to GitHub and git command to a remote goes through them, except those the app makes of itself.
+`detente_core::wait::Wait` is what they share with the thread that works: `Repo::git_transfer`
+says git's progress there, and kills git when it is cancelled. `busy::placeholder` draws the
+grey rows.
 
 The button pressed to send something shows a spinner until it is done, and those beside it
 take no clicks (`DiffView::pressed` and `pending`); a command from an agent shows on none.
@@ -798,6 +810,3 @@ None of these may run on the thread that draws: a request to GitHub, `gh auth to
 keychain read, or a git command to a remote panics there in a debug build
 (`detente_core::ui_thread`), which the acceptance suite runs. `ssh -G`, which reads ssh's
 configuration here and is asked once for each host alias, may.
-
-Planned: stages and progress of a fetch, placeholders where content will be, and cancelling
-a slow call.

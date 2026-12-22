@@ -75,7 +75,7 @@ impl Repo {
         };
         let mut fetch = self.ssh_options();
         fetch.extend(["fetch", "--no-tags", "--quiet", "--", &source, &spec]);
-        self.git(&fetch)
+        self.git_transfer(&fetch)
             .map_err(|e| format!("could not fetch {base}: {}", e.message.trim()))?;
         let fetched = match &remote {
             Some(remote) => format!("refs/remotes/{remote}/{base}"),
@@ -136,7 +136,7 @@ impl Repo {
             args.push("--set-upstream");
         }
         args.extend(["--", to, spec]);
-        self.git(&args).map(drop).map_err(|e| {
+        self.git_transfer(&args).map_err(|e| {
             let why = e.message.lines().find(|l| l.contains("[rejected]"));
             let why = why.map_or(e.message.as_str(), str::trim);
             format!("could not push {branch}: {why}")

@@ -2,7 +2,7 @@
 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::{Disableable, Sizable};
-use gpui::{App, AppContext, Context, InteractiveElement, SharedString, Window};
+use gpui::{App, Context, InteractiveElement, SharedString, Window};
 
 use super::{ChooseBase, DiffView};
 
@@ -87,7 +87,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let (sent_title, sent_body) = (new_title.clone(), new_body.clone());
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Saving to GitHub...", cx, async move {
             let (title, body) = (sent_title.as_deref(), sent_body.as_deref());
             connect.client()?.update_pull(&id, title, body, None)
         });
@@ -161,7 +161,9 @@ impl DiffView {
         let own = head.is_some_and(|head| head.eq_ignore_ascii_case(&base));
         let head = own.then(|| pull.head_ref.clone());
         let repo = self.repo.clone();
-        let listing = cx.background_spawn(async move { repo.remote_branches(&repository) });
+        let listing = crate::busy::read("Reading the branches...", cx, async move {
+            repo.remote_branches(&repository)
+        });
         cx.spawn(async move |this, cx| {
             let listed = listing.await;
             let _ = this.update(cx, |this, cx| match listed {
@@ -208,7 +210,7 @@ impl DiffView {
         cx.notify();
         let (connect, writing) = super::writer(&self.pr.writes, self.host(), cx);
         let sent_base = base.clone();
-        let sent = cx.background_spawn(async move {
+        let sent = crate::busy::spawn("Changing the base...", cx, async move {
             connect
                 .client()?
                 .update_pull(&id, None, None, Some(&sent_base))

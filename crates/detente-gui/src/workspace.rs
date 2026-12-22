@@ -2150,7 +2150,7 @@ impl Workspace {
         } = show.clone();
         let connect = cx.default_global::<crate::diff::GitHub>().clone();
         let path = crate::code::log_path(job, &name);
-        let reading = crate::busy::spawn("Reading the log...", cx, async move {
+        let reading = crate::busy::read("Reading the log...", cx, async move {
             let repo = Repo::discover(&root).map_err(|e| e.to_string())?;
             let log = connect.0(&repository.host)?.check_log(&repository, job)?;
             Ok::<_, String>((repo, log))

@@ -542,7 +542,7 @@ impl Repo {
             args.extend(tip.as_deref());
             args.extend(["--", source.as_str()]);
             args.extend(oids);
-            !oids.is_empty() && self.git(&args).is_ok()
+            !oids.is_empty() && self.git_transfer(&args).is_ok()
         };
         let all: Vec<&str> = wanted.iter().map(String::as_str).collect();
         let mut left = EARLIER_FETCHES - 1;
@@ -627,7 +627,7 @@ impl Repo {
             args.extend(options);
             args.extend(["--", source]);
             args.extend(specs);
-            self.git(&args).is_ok()
+            self.git_transfer(&args).is_ok()
         };
         let wanted = [
             (&pull.base_oid, format!("refs/heads/{}", pull.base_ref)),

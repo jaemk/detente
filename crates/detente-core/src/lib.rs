@@ -34,3 +34,4 @@ pub mod saved;
 pub mod settings;
 pub mod ui_thread;
 pub mod vim;
+pub mod wait;

@@ -232,17 +232,17 @@ impl DiffView {
             true => "Fetching its commits...",
             false => "Reading it from GitHub...",
         };
+        let number = self.pull.as_ref().map_or(0, |pull| pull.number);
+        let far = crate::busy::progress(&super::pull::fetching(number), cx);
         let seconds = opening.since.elapsed().as_secs();
+        let seconds = (seconds > 1).then(|| format!("{seconds} s"));
+        let said: Vec<String> = far.into_iter().chain(seconds).collect();
         Some(
             body.child(Spinner::new().color(muted))
                 .child(doing)
                 // The line is there from the start, so nothing moves when the time shows.
-                .child(
-                    div()
-                        .h(px(18.))
-                        .text_xs()
-                        .when(seconds > 1, |d| d.child(format!("{seconds}s"))),
-                )
+                .child(div().h(px(18.)).text_xs().child(said.join(", ")))
+                .children(crate::busy::cancel_button("opening-cancel", cx))
                 .into_any_element(),
         )
     }
