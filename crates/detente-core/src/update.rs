@@ -676,7 +676,7 @@ mod tests {
         std::fs::write(app.join("Contents/old"), "").unwrap();
         let new = dir.path().join("new/Detente.app");
         program(&new.join(inside), "9.9.9");
-        let download = |_: &Asset, to: &Path, _: &Wait| {
+        let download = move |_: &Asset, to: &Path, _: &Wait| {
             run(Command::new("ditto")
                 .args(["-c", "-k", "--keepParent"])
                 .arg(&new)
