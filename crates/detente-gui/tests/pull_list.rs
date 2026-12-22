@@ -2278,6 +2278,21 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
         ["is:pr is:open review-requested:@me archived:false sort:updated-desc"]
     );
 
+    // Those assigned to the viewer, or mentioning them, list there too.
+    for (button, qualifier) in [
+        ("concern-assigned", "assignee"),
+        ("concern-mentioned", "mentions"),
+        ("concern-review", "review-requested"),
+    ] {
+        let button = vcx.debug_bounds(button).expect("the button");
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let last = searched.lock().unwrap().last().cloned();
+        let query = format!("is:pr is:open {qualifier}:@me archived:false sort:updated-desc");
+        assert_eq!(last, Some(query));
+        assert!(rows(vcx) == (ListTab::ForYou, both.clone(), 2));
+    }
+
     // With no folder of its repository, it says so and offers its page.
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_request(1, window, cx)));
     vcx.run_until_parked();
@@ -2349,6 +2364,7 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
     );
 
     // Listing again moves to that work tree and stays on the tab.
+    let before = searched.lock().unwrap().len();
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.refresh_list(window, cx)))
         .unwrap();
     vcx.run_until_parked();
@@ -2358,7 +2374,7 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
         list.repository.as_ref().map(|r| r.to_string())
     });
     assert_eq!(listed.as_deref(), Some("them/tool"));
-    assert_eq!(searched.lock().unwrap().len(), 2, "read again");
+    assert_eq!(searched.lock().unwrap().len(), before + 1, "read again");
 }
 
 #[gpui::test]

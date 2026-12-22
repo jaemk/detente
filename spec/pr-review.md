@@ -59,7 +59,9 @@ places say it is still being read, and no copy is kept. A failure shows in the h
 again in the diff's place; one of the threads and timeline leaves the diff. One read before, also before the app last quit, shows from its copy (ARCH-5)
 until it is read, its diff too when its commits are still in the repository. A For You tab lists
 the open pull requests of every repository that ask for the viewer's review, without those of
-archived repositories (`Client::review_requests`, the 50 updated last, with how many there are),
+archived repositories (`Client::concerning`, the 50 updated last, with how many there are), or with its Assigned and
+Mentioned those assigned to the viewer or mentioning them (NextReview then goes by the listed
+repository's requests),
 each row naming its repository. It is read again with the lists and stays when another work tree
 is listed. Opening one shows it from the listed work tree, else from a folder shown lately, whose
 remote is its repository, or its clone (`Workspace::open_request`); with none, the tab says so

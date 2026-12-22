@@ -24,9 +24,14 @@ pub struct NextUp {
 }
 
 impl PullList {
+    /// Whether the For You tab shows, listing what asks for the user's review.
+    fn lists_requests(&self) -> bool {
+        self.tab == ListTab::ForYou && self.for_you.concern == Concern::Review
+    }
+
     /// The pull requests asking for the user's review, in the list's order.
     fn asking(&self) -> Vec<Asking> {
-        if self.tab == ListTab::ForYou {
+        if self.lists_requests() {
             let requests = self.for_you.requests.iter().enumerate();
             return requests
                 .map(|(at, (repository, item))| Asking {
@@ -50,9 +55,9 @@ impl PullList {
 
     /// Whether what would list them is being read, and nothing is known of it yet.
     fn asking_unread(&self) -> bool {
-        match self.tab {
-            ListTab::ForYou => self.for_you.loading && self.for_you.requests.is_empty(),
-            _ => self.loading && self.lists.review_requested.is_empty(),
+        match self.lists_requests() {
+            true => self.for_you.loading && self.for_you.requests.is_empty(),
+            false => self.loading && self.lists.review_requested.is_empty(),
         }
     }
 }
@@ -150,10 +155,12 @@ impl Workspace {
             return;
         };
         list.reviewed_at = at;
-        let requests = &mut list.for_you.requests;
-        let requested = requests.len();
-        requests.retain(|(repository, item)| !same(&(repository.clone(), item.number), &shown));
-        list.for_you.total -= (requested - requests.len()) as u64;
+        if list.for_you.concern == Concern::Review {
+            let requests = &mut list.for_you.requests;
+            let requested = requests.len();
+            requests.retain(|(repository, item)| !same(&(repository.clone(), item.number), &shown));
+            list.for_you.total -= (requested - requests.len()) as u64;
+        }
         if (list.repository.as_ref()).is_some_and(|listed| listed.same(&shown.0)) {
             let mut lists = list.lists.clone();
             lists.review_requested.retain(|p| p.number != shown.1);

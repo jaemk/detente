@@ -11,7 +11,8 @@ use std::rc::Rc;
 
 use detente_core::git::Repo;
 use detente_core::github::{
-    self, Item, Kind, Open, Page, PullLists, PullRequest, PullState, PullSummary, Repository,
+    self, Concern, Item, Kind, Open, Page, PullLists, PullRequest, PullState, PullSummary,
+    Repository,
 };
 use detente_core::saved;
 use gpui::assets::IconName;
@@ -128,7 +129,8 @@ pub enum ListTab {
     /// The viewer's pull requests: those asking for review, their own, and those viewed lately.
     #[default]
     Yours,
-    /// The pull requests of every repository that ask for the viewer's review.
+    /// The pull requests of every repository that ask for the viewer's review, are assigned to
+    /// them, or mention them.
     ForYou,
     /// All pull requests, searched.
     Pulls,
@@ -172,9 +174,11 @@ pub struct ItemSearch {
     id: u64,
 }
 
-/// The pull requests of every repository that ask for the viewer's review (the For You tab).
+/// The pull requests of every repository that concern the viewer (the For You tab): those that
+/// ask for their review, or as they chose.
 #[derive(Default)]
 pub struct ForYou {
+    pub concern: Concern,
     /// Each with its repository.
     pub requests: Vec<(Repository, Item)>,
     /// How many there are in all; more than `requests` when GitHub has more.
@@ -492,7 +496,23 @@ impl Workspace {
         }
     }
 
-    /// Reads the pull requests of every repository that ask for the viewer's review, off the UI
+    /// Lists the pull requests that concern the viewer as `concern` says in the For You tab.
+    pub fn set_concern(&mut self, concern: Concern, cx: &mut Context<Self>) {
+        let Some(list) = self.pull_list.as_mut() else {
+            return;
+        };
+        if list.for_you.concern == concern {
+            return;
+        }
+        list.for_you = ForYou {
+            concern,
+            ..ForYou::default()
+        };
+        list.cursor = None;
+        self.read_for_you(false, cx);
+    }
+
+    /// Reads the pull requests of every repository that concern the viewer, off the UI
     /// thread. A `quiet` read shows nothing of itself, and one that fails leaves them as they
     /// were.
     fn read_for_you(&mut self, quiet: bool, cx: &mut Context<Self>) {
@@ -511,10 +531,14 @@ impl Workspace {
         let connect = cx.default_global::<GitHub>().clone();
         let root = list.repo.root().to_path_buf();
         // Those of the listed repository's host; github.com's when it has none.
-        let reading = "Reading review requests...";
+        let concern = list.for_you.concern;
+        let reading = match concern {
+            Concern::Review => "Reading review requests...",
+            Concern::Assigned | Concern::Mentioned => "Reading pull requests...",
+        };
         let read = crate::busy::read_when(!quiet, reading, cx, async move {
             let host = github::repo_host(&root).unwrap_or_else(|_| github::GITHUB.into());
-            connect.0(&host)?.review_requests(ITEM_LIMIT)
+            connect.0(&host)?.concerning(concern, ITEM_LIMIT)
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -1680,14 +1704,36 @@ impl Workspace {
             let status = match (for_you.requests.is_empty(), for_you.loading) {
                 (true, true) => None,
                 (true, false) if for_you.error.is_none() => {
-                    Some("No open pull request asks for your review".to_string())
+                    let none = match for_you.concern {
+                        Concern::Review => "No open pull request asks for your review",
+                        Concern::Assigned => "No open pull request is assigned to you",
+                        Concern::Mentioned => "No open pull request mentions you",
+                    };
+                    Some(none.to_string())
                 }
                 (true, false) => None,
                 (false, _) => Some(github::results(for_you.requests.len(), for_you.total)),
             };
+            let choices = [
+                (Concern::Review, "concern-review", "To review"),
+                (Concern::Assigned, "concern-assigned", "Assigned"),
+                (Concern::Mentioned, "concern-mentioned", "Mentioned"),
+            ]
+            .map(|(concern, id, label)| {
+                Button::new(id)
+                    .xsmall()
+                    .map(|b| match for_you.concern == concern {
+                        true => b.secondary().selected(true),
+                        false => b.ghost(),
+                    })
+                    .label(label)
+                    .debug_selector(move || id.into())
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_concern(concern, cx)))
+            });
             body = body
+                .child(h_flex().gap_1().children(choices))
                 .children((for_you.error.as_ref()).map(|error| {
-                    let page = "https://github.com/pulls/review-requested".to_owned();
+                    let page = for_you.concern.page().to_owned();
                     crate::sign_in::error_line("for-you-sign-in", error, Some(page), cx)
                 }))
                 .children((for_you.unfound.as_ref()).map(|unfound| self.draw_unfound(unfound, cx)))

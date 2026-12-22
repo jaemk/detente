@@ -916,6 +916,37 @@ pub fn results(read: usize, total: u64) -> String {
     }
 }
 
+/// How a pull request concerns the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Concern {
+    /// It asks for their review.
+    #[default]
+    Review,
+    /// It is assigned to them.
+    Assigned,
+    /// It or a comment on it mentions them.
+    Mentioned,
+}
+
+impl Concern {
+    fn qualifier(self) -> &'static str {
+        match self {
+            Concern::Review => "review-requested",
+            Concern::Assigned => "assignee",
+            Concern::Mentioned => "mentions",
+        }
+    }
+
+    /// GitHub's page of them.
+    pub fn page(self) -> &'static str {
+        match self {
+            Concern::Review => "https://github.com/pulls/review-requested",
+            Concern::Assigned => "https://github.com/pulls/assigned",
+            Concern::Mentioned => "https://github.com/pulls/mentioned",
+        }
+    }
+}
+
 /// A pull request or issue in a search result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -3001,11 +3032,12 @@ impl Client {
         Ok(Items { items, total, next })
     }
 
-    /// The open pull requests of any repository that ask for the viewer's review, each with its
-    /// repository, most recently updated first: up to `limit` (at most 100) of them, and how
-    /// many there are in all. Those of archived repositories are left out.
-    pub fn review_requests(
+    /// The open pull requests of any repository that concern the viewer as `concern` says, each
+    /// with its repository, most recently updated first: up to `limit` (at most 100) of them,
+    /// and how many there are in all. Those of archived repositories are left out.
+    pub fn concerning(
         &mut self,
+        concern: Concern,
         limit: usize,
     ) -> Result<(Vec<(Repository, Item)>, u64), String> {
         let query = format!(
@@ -3014,7 +3046,10 @@ impl Client {
              ... on PullRequest {{ {} repository {{ name owner {{ login }} }} }} }} }} }}",
             pull_item_fields()
         );
-        let q = "is:pr is:open review-requested:@me archived:false sort:updated-desc";
+        let q = format!(
+            "is:pr is:open {}:@me archived:false sort:updated-desc",
+            concern.qualifier()
+        );
         let data = self.graphql_skipping(
             &query,
             json!({ "q": q, "limit": limit.clamp(1, 100) }),
@@ -5500,7 +5535,7 @@ mod tests {
             {},
         ]}}});
         let mut client = Client::new(transport(vec![page], sent.clone()));
-        let (requests, total) = client.review_requests(30).unwrap();
+        let (requests, total) = client.concerning(Concern::Review, 30).unwrap();
         assert_eq!(total, 9);
         assert_eq!(requests.len(), 1);
         let (repository, item) = &requests[0];
