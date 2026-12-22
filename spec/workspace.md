@@ -290,7 +290,9 @@ list is virtualized, keeps the latest 1,000 entries (`ACTIVITY_LIMIT`), and is d
 "you": a highlight made with alt-h, and, in a pull request once GitHub has taken them, a comment
 (on lines, in the pending review, or in the conversation), a reply, resolving or unresolving a
 thread, marking a file viewed or unviewed, and submitting or discarding the pending review
-(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). Over the entries,
+(`crates/detente-gui/tests/workspace.rs`, `crates/detente-gui/tests/pulls.rs`). An entry on a
+review thread goes to the thread, or to its file once the thread is gone, and one on a viewed
+mark goes to the file (`DiffView::go_to_place`). Over the entries,
 the shown repository's kept highlights (WORKSP-4) are listed by file and line with their notes:
 a click goes to one, opening its file when no view shows it, and buttons write its note and
 remove it (`crates/detente-gui/tests/bookmarks.rs`).

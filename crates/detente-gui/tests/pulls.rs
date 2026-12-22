@@ -890,6 +890,80 @@ fn threads_are_replied_to_and_resolved_here_and_on_github(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn activity_in_a_pull_request_goes_to_its_thread_or_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    cx.update(|cx| {
+        cx.set_global(GitHub(Arc::new(move |_: &str| {
+            Ok(Client::new(Box::new(|_| Ok(json!({"data": {}})))))
+        })));
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.threads = vec![
+        thread("a.rs", Side::Right, Some(1), "new"),
+        thread("a.rs", Side::Left, Some(1), "old"),
+    ];
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_resolved(1, true, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.update(|_, cx| diff.update(cx, |d, cx| d.set_viewed(Path::new("b.rs"), true, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    let listed: Vec<String> = vcx.update(|_, cx| {
+        let activity = &w.workspace.read(cx).activity;
+        activity.iter().map(|a| a.summary()).collect()
+    });
+    assert_eq!(
+        listed,
+        [
+            "pull request #12 Fix",
+            "resolve #12 a.rs:1",
+            "viewed #12 b.rs"
+        ]
+    );
+
+    let show = |vcx: &mut VisualTestContext, entry| {
+        vcx.update(|window, cx| {
+            (w.workspace).update(cx, |ws, cx| ws.show_activity(entry, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let d = diff.read(cx);
+            (d.path().display().to_string(), d.cursor_row())
+        })
+    };
+    assert_eq!(show(vcx, 2).0, "b.rs");
+    // On the removed line, not the line of that number in the new version.
+    assert_eq!(show(vcx, 1), ("a.rs".into(), Some(Row::Removed { old: 1 })));
+    assert!(!vcx.update(|_, cx| diff.read(cx).collapsed(1)), "in full");
+
+    // A thread gone since: its file.
+    show(vcx, 2);
+    vcx.update(|_, cx| {
+        diff.update(cx, |d, _| {
+            d.pull.as_mut().unwrap().threads.remove(1);
+        })
+    });
+    assert_eq!(show(vcx, 1).0, "a.rs");
+    assert_eq!(vcx.update(|_, cx| diff.read(cx).notice.clone()), None);
+}
+
+#[gpui::test]
 fn comments_are_edited_deleted_and_reacted_to(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     // GitHub refuses changes to comment C_bad and takes the rest.

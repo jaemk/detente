@@ -484,6 +484,7 @@ impl DiffView {
                                     number: pull.number,
                                     lines: super::thread_lines(&thread),
                                     pending: in_review,
+                                    thread: Some(thread.id.clone()),
                                 },
                             });
                             pull.threads.extend(new.then_some(thread));

@@ -9,6 +9,7 @@ use detente_core::github::{PullRequest, Repository};
 use detente_core::links::{self, Link, Place};
 use gpui::{App, AppContext as _, AsyncApp, Context, Window};
 
+use crate::diff::GoTo;
 use crate::palette::Entry;
 use crate::start::{RecentFolders, home_relative, record_recent};
 use crate::workspace::{NoticeMore, Workspace};
@@ -190,7 +191,7 @@ impl Workspace {
                 let id = self.start_pull(repo, pull, base, window, cx)?;
                 if let (Some(thread), Some(diff)) = (thread, self.diff(id).cloned()) {
                     diff.update(cx, |diff, cx| {
-                        diff.go_to_thread_once_read(thread, window, cx)
+                        diff.go_once_read(GoTo::Thread(thread), window, cx)
                     });
                 }
                 Ok(())
