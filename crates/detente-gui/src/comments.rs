@@ -270,6 +270,7 @@ pub(crate) fn body<V: Comments>(
         .primary()
         .small()
         .label(if open.saving { "Saving..." } else { "Save" })
+        .loading(open.saving)
         .disabled(open.saving)
         .on_click(on_click(Act::SaveEdit, panel, cx));
     let cancel = Button::new("cancel-edit")

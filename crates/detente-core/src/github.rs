@@ -594,6 +594,7 @@ impl Repo {
     /// host key on the terminal, which may be an agent's: unless the user picked a command, it
     /// runs in batch mode and fails instead.
     fn ssh_options(&self) -> Vec<&'static str> {
+        crate::ui_thread::waits("a git command to a remote");
         let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
             .iter()
             .any(|name| std::env::var_os(name).is_some())
@@ -1208,6 +1209,7 @@ pub fn token_for(host: &str) -> Result<String, String> {
 
 /// The token from `gh auth token` for `host`, if it gives one.
 pub fn from_gh(host: &str) -> Option<String> {
+    crate::ui_thread::waits("`gh auth token`");
     let mut gh = std::process::Command::new("gh");
     // gh gives these for some hosts besides github.com (`*.ghe.com`).
     if !host.eq_ignore_ascii_case(GITHUB) {
@@ -1332,6 +1334,7 @@ fn renewal_lock() -> Option<std::fs::File> {
 
 /// The keychain entry `host`'s token is stored in.
 fn keychain_entry(host: &str) -> Result<keyring::Entry, String> {
+    crate::ui_thread::waits("the keychain");
     keyring::Entry::new("detente", &host.to_ascii_lowercase())
         .map_err(|e| format!("the keychain cannot be used: {e}"))
 }
@@ -1357,6 +1360,7 @@ pub fn keychain_token(host: &str) -> Result<Option<String>, Unkept> {
 
 /// How many installations of the GitHub App the token of `host` can use.
 pub fn installations(host: &str, token: &str) -> Result<u64, String> {
+    crate::ui_thread::waits("a request to GitHub");
     let url = format!("{}/user/installations?per_page=1", api_urls(host).1);
     let mut response = rest_headers(agent().get(url), token)
         .call()
@@ -1533,6 +1537,7 @@ fn confirmed(answer: Result<Value, Refused>) -> Result<String, Unconfirmed> {
 }
 
 fn send(agent: &ureq::Agent, host: &str, token: &str, body: &Value) -> Result<Value, Refused> {
+    crate::ui_thread::waits("a request to GitHub");
     let failed = |message: String| Refused {
         message,
         unauthorized: false,
@@ -1621,6 +1626,7 @@ fn send_rest(
     method: &RestMethod,
     path: &str,
 ) -> Result<Vec<u8>, Refused> {
+    crate::ui_thread::waits("a request to GitHub");
     let failed = |message: String| Refused {
         message,
         unauthorized: false,

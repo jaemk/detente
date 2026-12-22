@@ -86,6 +86,7 @@ fn site(host: &str, path: &str) -> String {
 const UNREACHED: &str = "could not reach GitHub";
 
 fn post(host: &str, path: &str, form: &[(&str, &str)]) -> Result<Value, String> {
+    crate::ui_thread::waits("a request to GitHub");
     let mut response = crate::github::agent()
         .post(site(host, path))
         .header("Accept", "application/json")

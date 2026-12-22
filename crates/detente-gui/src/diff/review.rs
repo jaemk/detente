@@ -11,7 +11,7 @@ use detente_core::github::{
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::input::{Textarea, TextareaState};
 use gpui::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
-use gpui::{AnyElement, App, Context, Entity, Hsla, Task, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, ElementId, Entity, Hsla, Task, Window, div, prelude::*, px};
 
 use super::{DiffView, Item, Writer};
 use crate::activity::{Did, UserDid};
@@ -775,6 +775,23 @@ impl DiffView {
         }
     }
 
+    /// [`Self::report`]s `result`, of what button `id` was pressed for: when it is being sent,
+    /// the button shows so.
+    pub fn pressed(
+        &mut self,
+        id: impl Into<ElementId>,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pr.pressed = result.is_ok().then(|| id.into());
+        self.report(result, cx);
+    }
+
+    /// Whether what button `id` was pressed for is being sent.
+    pub fn pending(&self, id: impl Into<ElementId>) -> bool {
+        (self.sending || self.pr.acting) && self.pr.pressed == Some(id.into())
+    }
+
     /// The new comment box, under the rows it is on.
     pub(super) fn draft_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(rows) = self.drafting.clone() else {
@@ -808,11 +825,12 @@ impl DiffView {
         let post = |id: &'static str, label: &'static str, in_review: bool| {
             Button::new(id)
                 .small()
-                .label(if sending { "Sending..." } else { label })
+                .label(label)
+                .loading(self.pending(id))
                 .disabled(sending)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let result = this.post_draft(in_review, window, cx);
-                    this.report(result, cx);
+                    this.pressed(id, result, cx);
                 }))
         };
         // GitHub keeps one pending review: with one, comments go into it; without, posting at
@@ -931,11 +949,13 @@ impl DiffView {
                 .debug_selector(move || id.into())
                 .small()
                 .label(label)
+                .loading(self.pending(id))
                 .disabled(sending || why.is_some())
                 .when_some(why, |button, why| button.tooltip(why))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.submit_from_box(event, window, cx)),
-                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.submit_from_box(event, window, cx);
+                    this.pressed(id, Ok(()), cx);
+                }))
         };
         let comment = submit("submit-comment", "Comment", ReviewEvent::Comment).primary();
         let approve = submit("submit-approve", "Approve", ReviewEvent::Approve);
@@ -968,10 +988,11 @@ impl DiffView {
                 .danger()
                 .small()
                 .label("Confirm: discard the review")
+                .loading(self.pending("confirm-discard-review"))
                 .disabled(sending)
                 .on_click(cx.listener(|this, _, window, cx| {
                     let result = this.discard_review(window, cx);
-                    this.report(result, cx);
+                    this.pressed("confirm-discard-review", result, cx);
                 }));
             let keep = Button::new("keep-review")
                 .ghost()

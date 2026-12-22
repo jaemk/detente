@@ -507,6 +507,7 @@ impl Workspace {
                                 .primary()
                                 .small()
                                 .label(if form.sending { "Opening..." } else { "Open" })
+                                .loading(form.sending)
                                 .disabled(!ready)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| {
