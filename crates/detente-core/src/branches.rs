@@ -1,0 +1,488 @@
+//! Listing, creating, switching, renaming, and deleting branches (GITOPS-4), and setting changes
+//! aside in stashes (GITOPS-7).
+
+use crate::git::{Error, Repo};
+
+/// A branch, as [`Repo::branch_list`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Branch {
+    /// Its name, without its remote's when it is one of a remote.
+    pub name: String,
+    /// The remote it is of; `None` for a local one.
+    pub remote: Option<String>,
+    /// Whether it is the one checked out.
+    pub current: bool,
+    /// The subject of its last commit, and how long ago that was made (`2 days ago`).
+    pub subject: String,
+    pub age: String,
+}
+
+impl Branch {
+    /// What git takes: `main`, `origin/main`.
+    pub fn rev(&self) -> String {
+        match &self.remote {
+            Some(remote) => format!("{remote}/{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// What a switch to another branch did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switched {
+    /// It is checked out; said in a line.
+    Done(String),
+    /// It is not: changes in the work tree would be lost.
+    WouldLose,
+}
+
+/// What deleting a branch did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Deleted {
+    /// It is gone; said in a line, with the commit it was at.
+    Done(String),
+    /// It is not: this many of its commits are on no other branch.
+    Unmerged(usize),
+}
+
+/// Changes set aside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stash {
+    /// The commit that holds them, whose first parent is the commit they were made on.
+    pub oid: String,
+    /// What it was stashed as (`On main: a message`), and how long ago.
+    pub message: String,
+    pub age: String,
+}
+
+/// What applying a stash did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Applied {
+    Done(String),
+    /// Files conflict, and the stash is kept.
+    Conflicts,
+}
+
+fn text(out: Vec<u8>) -> String {
+    String::from_utf8_lossy(&out).trim_end().to_owned()
+}
+
+fn plain(error: Error) -> String {
+    error.message.trim().to_owned()
+}
+
+impl Repo {
+    /// The branches, the one checked out first and then by last commit, newest first. A
+    /// remote's branch is left out when there is a local one of its name.
+    pub fn branch_list(&self) -> Result<Vec<Branch>, Error> {
+        let out = self.git(&[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%00%(HEAD)%00%(subject)%00%(committerdate:relative)%00%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ])?;
+        let remotes = self.remotes()?;
+        let mut branches: Vec<Branch> = (text(out).lines())
+            .filter_map(|line| {
+                let mut fields = line.split('\0');
+                let mut next = || fields.next();
+                let (full, head, subject, age) = (next()?, next()?, next()?, next()?);
+                // `origin/HEAD` names another.
+                if next().is_some_and(|symref| !symref.is_empty()) {
+                    return None;
+                }
+                let (name, remote) = match full.strip_prefix("refs/remotes/") {
+                    None => (full.strip_prefix("refs/heads/")?, None),
+                    // The longest: a remote's name can start with another's.
+                    Some(rest) => (remotes.iter())
+                        .filter_map(|r| Some((rest.strip_prefix(r)?.strip_prefix('/')?, Some(r))))
+                        .min_by_key(|(name, _)| name.len())?,
+                };
+                Some(Branch {
+                    name: name.to_owned(),
+                    remote: remote.cloned(),
+                    current: head == "*",
+                    subject: subject.to_owned(),
+                    age: age.to_owned(),
+                })
+            })
+            .collect();
+        let local: std::collections::HashSet<String> = (branches.iter())
+            .filter(|b| b.remote.is_none())
+            .map(|b| b.name.clone())
+            .collect();
+        branches.retain(|b| b.remote.is_none() || !local.contains(&b.name));
+        branches.sort_by_key(|b| !b.current);
+        Ok(branches)
+    }
+
+    /// Whether `name` can be a new branch's.
+    pub fn is_branch_name(&self, name: &str) -> bool {
+        !name.starts_with('-') && self.git(&["check-ref-format", "--branch", name]).is_ok()
+    }
+
+    /// Checks out `branch`: a remote's as a new local one that tracks it. Changes in the work
+    /// tree carry over, unless that would lose some.
+    pub fn switch_to(&self, branch: &Branch) -> Result<Switched, String> {
+        let rev = branch.rev();
+        let done = match branch.remote {
+            None => self.git(&["switch", "--quiet", "--no-guess", &rev]),
+            Some(_) => self.git(&[
+                "switch",
+                "--quiet",
+                "--create",
+                &branch.name,
+                "--track",
+                &rev,
+            ]),
+        };
+        match done {
+            Ok(_) => Ok(Switched::Done(match branch.remote {
+                None => format!("switched to {rev}"),
+                Some(_) => format!("switched to {}, a new branch tracking {rev}", branch.name),
+            })),
+            Err(error) if error.message.contains("would be overwritten") => Ok(Switched::WouldLose),
+            Err(error) => Err(format!("could not switch to {rev}: {}", plain(error))),
+        }
+    }
+
+    /// Makes branch `name` at `from` (`HEAD` when `None`) and checks it out.
+    pub fn create_branch(&self, name: &str, from: Option<&str>) -> Result<Switched, String> {
+        let failed = |why: String| format!("could not make branch {name}: {why}");
+        if !self.is_branch_name(name) {
+            return Err(failed("git does not take that name".into()));
+        }
+        // From a remote's branch, it is a new one, not that one's copy.
+        let mut args = vec!["switch", "--quiet", "--no-track", "--create", name];
+        args.extend(from);
+        match self.git(&args) {
+            Ok(_) => Ok(Switched::Done(format!(
+                "made branch {name} and switched to it"
+            ))),
+            Err(error) if error.message.contains("would be overwritten") => Ok(Switched::WouldLose),
+            Err(error) => Err(failed(plain(error))),
+        }
+    }
+
+    /// Renames local branch `from` to `to`.
+    pub fn rename_branch(&self, from: &str, to: &str) -> Result<String, String> {
+        let failed = |why: String| format!("could not rename {from}: {why}");
+        if !self.is_branch_name(to) {
+            return Err(failed("git does not take that name".into()));
+        }
+        self.git(&["branch", "--move", "--", from, to])
+            .map_err(|e| failed(plain(e)))?;
+        Ok(format!("renamed {from} to {to}"))
+    }
+
+    /// Deletes local branch `name`. One with commits no other branch has, a remote's included,
+    /// is deleted only with `force`.
+    pub fn delete_branch(&self, name: &str, force: bool) -> Result<Deleted, String> {
+        let failed = |e: Error| format!("could not delete {name}: {}", plain(e));
+        let full = format!("refs/heads/{name}");
+        let at = text(
+            self.git(&[
+                "rev-parse",
+                "--short",
+                "--verify",
+                "--end-of-options",
+                &full,
+            ])
+            .map_err(failed)?,
+        );
+        if !force {
+            // Not a stash made on it, which `--all` would count.
+            let exclude = format!("--exclude={name}");
+            let args = [
+                "rev-list",
+                "--count",
+                &full,
+                "--not",
+                &exclude,
+                "--branches",
+                "--remotes",
+                "--tags",
+                "HEAD",
+            ];
+            let alone = text(self.git(&args).map_err(failed)?);
+            let alone = alone.parse().unwrap_or(0);
+            if alone > 0 {
+                return Ok(Deleted::Unmerged(alone));
+            }
+        }
+        // git's own check is against the upstream and `HEAD` alone.
+        self.git(&["branch", "--delete", "--force", "--quiet", "--", name])
+            .map_err(failed)?;
+        Ok(Deleted::Done(format!(
+            "deleted branch {name}, which was at {at}"
+        )))
+    }
+
+    /// The stashes, newest first.
+    pub fn stashes(&self) -> Result<Vec<Stash>, Error> {
+        if !self.has_commit("refs/stash") {
+            return Ok(Vec::new());
+        }
+        let out = self.git(&["stash", "list", "--format=%H%x00%gs%x00%cr"])?;
+        Ok((text(out).lines())
+            .filter_map(|line| {
+                let mut fields = line.split('\0');
+                Some(Stash {
+                    oid: fields.next()?.to_owned(),
+                    message: fields.next()?.to_owned(),
+                    age: fields.next()?.to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    /// Sets the work tree's changes aside, the staged ones and the untracked files too, as
+    /// `message` when it says something.
+    pub fn stash(&self, message: &str) -> Result<String, String> {
+        let before = self.stash_tip();
+        let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
+        let message = message.trim();
+        if !message.is_empty() {
+            args.extend(["--message", message]);
+        }
+        self.git(&args)
+            .map_err(|e| format!("could not stash: {}", plain(e)))?;
+        match self.stash_tip() == before {
+            true => Err("there is nothing to stash".into()),
+            false => Ok("stashed the changes".into()),
+        }
+    }
+
+    fn stash_tip(&self) -> Option<String> {
+        let out = self.git(&["rev-parse", "-q", "--verify", "refs/stash"]);
+        out.ok().map(text)
+    }
+
+    /// Makes the changes of stash `oid` in the work tree again, and with `drop` then drops it.
+    pub fn apply_stash(&self, oid: &str, drop: bool) -> Result<Applied, String> {
+        if let Err(error) = self.git(&["stash", "apply", "--quiet", oid]) {
+            return match self.unmerged().is_ok_and(|files| !files.is_empty()) {
+                true => Ok(Applied::Conflicts),
+                false => Err(format!("could not apply the stash: {}", plain(error))),
+            };
+        }
+        if drop {
+            self.drop_stash(oid)?;
+        }
+        Ok(Applied::Done(match drop {
+            true => "applied the stash and dropped it".into(),
+            false => "applied the stash".into(),
+        }))
+    }
+
+    /// Drops stash `oid`.
+    pub fn drop_stash(&self, oid: &str) -> Result<String, String> {
+        let failed = |why: String| format!("could not drop the stash: {why}");
+        let all = self.stashes().map_err(|e| failed(plain(e)))?;
+        // Its place, which is what git takes, changes as others come and go.
+        let at = (all.iter().position(|stash| stash.oid == oid))
+            .ok_or_else(|| failed("it is gone".into()))?;
+        self.git(&["stash", "drop", "--quiet", &format!("stash@{{{at}}}")])
+            .map_err(|e| failed(plain(e)))?;
+        let short = oid.get(..8).unwrap_or(oid);
+        Ok(format!("dropped the stash, which was {short}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(dir: &Path, text: &str) {
+        std::fs::write(dir.join("a"), text).unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-qm", text.trim()]);
+    }
+
+    fn repo() -> (tempfile::TempDir, Repo) {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        for (name, value) in [
+            ("user.name", "Me"),
+            ("user.email", "me@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(d, &["config", name, value]);
+        }
+        commit(d, "one\n");
+        let repo = Repo::discover(d).unwrap();
+        (dir, repo)
+    }
+
+    fn named(repo: &Repo, rev: &str) -> Branch {
+        let all = repo.branch_list().unwrap();
+        all.into_iter().find(|b| b.rev() == rev).unwrap()
+    }
+
+    #[test]
+    fn branches_are_listed_once_and_switched_to() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        git(d, &["branch", "old"]);
+        for (remote, branch) in [("up", "main"), ("up", "theirs"), ("up/x", "deep/one")] {
+            if !git(d, &["remote"]).lines().any(|r| r == remote) {
+                git(d, &["config", &format!("remote.{remote}.url"), "."]);
+                let fetch = format!("+refs/heads/*:refs/remotes/{remote}/*");
+                git(d, &["config", &format!("remote.{remote}.fetch"), &fetch]);
+            }
+            let name = format!("refs/remotes/{remote}/{branch}");
+            git(d, &["update-ref", &name, "HEAD"]);
+        }
+        let head = [
+            "symbolic-ref",
+            "refs/remotes/up/HEAD",
+            "refs/remotes/up/main",
+        ];
+        git(d, &head);
+        let all = repo.branch_list().unwrap();
+        let mut names: Vec<_> = all.iter().map(|b| (b.rev(), b.name.as_str())).collect();
+        assert!(all[0].current && names.remove(0).0 == "main");
+        names.sort();
+        // `up/main` is `main` here.
+        let expected = [
+            ("old", "old"),
+            ("up/theirs", "theirs"),
+            ("up/x/deep/one", "deep/one"),
+        ];
+        assert_eq!(names, expected.map(|(rev, name)| (rev.to_owned(), name)));
+        assert_eq!(all[0].subject, "one");
+
+        let done = |said: &str| Ok(Switched::Done(said.into()));
+        assert_eq!(
+            repo.switch_to(&named(&repo, "old")),
+            done("switched to old")
+        );
+        assert_eq!(
+            repo.switch_to(&named(&repo, "up/theirs")),
+            done("switched to theirs, a new branch tracking up/theirs")
+        );
+        assert_eq!(git(d, &["config", "branch.theirs.remote"]), "up");
+        assert!(named(&repo, "theirs").current);
+    }
+
+    #[test]
+    fn a_switch_carries_changes_unless_they_would_be_lost() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        git(d, &["branch", "old"]);
+        commit(d, "two\n");
+        std::fs::write(d.join("new"), "n\n").unwrap();
+        let old = named(&repo, "old");
+        assert!(matches!(repo.switch_to(&old), Ok(Switched::Done(_))));
+        assert!(d.join("new").exists());
+        std::fs::write(d.join("a"), "mine\n").unwrap();
+        let main = named(&repo, "main");
+        assert_eq!(repo.switch_to(&main), Ok(Switched::WouldLose));
+        assert_eq!(
+            repo.create_branch("from-main", Some("main")),
+            Ok(Switched::WouldLose)
+        );
+
+        // Set aside, they do not stand in the way, and conflict where they come back.
+        repo.stash("mine").unwrap();
+        assert!(!d.join("new").exists());
+        assert!(matches!(repo.switch_to(&main), Ok(Switched::Done(_))));
+        let stashes = repo.stashes().unwrap();
+        assert_eq!(stashes[0].message, "On old: mine");
+        assert_eq!(
+            repo.apply_stash(&stashes[0].oid, true),
+            Ok(Applied::Conflicts)
+        );
+        assert_eq!(repo.stashes().unwrap(), stashes, "kept");
+    }
+
+    #[test]
+    fn branches_are_made_renamed_and_deleted() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        assert_eq!(
+            repo.create_branch("fix", None),
+            Ok(Switched::Done("made branch fix and switched to it".into()))
+        );
+        for name in ["-x", "a b", "a..b", ""] {
+            assert!(repo.create_branch(name, None).is_err(), "{name:?}");
+            assert!(repo.rename_branch("fix", name).is_err(), "{name:?}");
+        }
+        assert_eq!(
+            repo.create_branch("fix", None),
+            Err("could not make branch fix: fatal: a branch named 'fix' already exists".into())
+        );
+        assert_eq!(
+            repo.rename_branch("fix", "f/2").unwrap(),
+            "renamed fix to f/2"
+        );
+        commit(d, "two\n");
+        assert!(repo.delete_branch("f/2", true).is_err(), "checked out");
+        git(d, &["switch", "-q", "main"]);
+        assert_eq!(repo.delete_branch("f/2", false), Ok(Deleted::Unmerged(1)));
+        // On a remote too, nothing is lost.
+        git(d, &["update-ref", "refs/remotes/up/f/2", "f/2"]);
+        let at = git(d, &["rev-parse", "--short", "f/2"]);
+        let said = format!("deleted branch f/2, which was at {at}");
+        assert_eq!(repo.delete_branch("f/2", false), Ok(Deleted::Done(said)));
+
+        git(d, &["branch", "gone", "up/f/2"]);
+        git(d, &["update-ref", "-d", "refs/remotes/up/f/2"]);
+        assert_eq!(repo.delete_branch("gone", false), Ok(Deleted::Unmerged(1)));
+        assert!(matches!(
+            repo.delete_branch("gone", true),
+            Ok(Deleted::Done(_))
+        ));
+    }
+
+    #[test]
+    fn changes_are_stashed_and_brought_back() {
+        let (dir, repo) = repo();
+        let d = dir.path();
+        assert_eq!(repo.stashes().unwrap(), []);
+        assert_eq!(repo.stash(""), Err("there is nothing to stash".into()));
+        let write = |text: &str| std::fs::write(d.join("a"), text).unwrap();
+        let read = || std::fs::read_to_string(d.join("a")).unwrap();
+        write("first\n");
+        repo.stash("").unwrap();
+        write("second\n");
+        std::fs::write(d.join("new"), "n\n").unwrap();
+        repo.stash("with a new file").unwrap();
+        assert_eq!(repo.stash("again"), Err("there is nothing to stash".into()));
+        assert!(!d.join("new").exists() && read() == "one\n");
+
+        let all = repo.stashes().unwrap();
+        let messages: Vec<_> = all.iter().map(|s| s.message.as_str()).collect();
+        assert_eq!(messages[0], "On main: with a new file");
+        assert!(messages[1].starts_with("WIP on main: "));
+        // The older one, and only it.
+        assert!(repo.apply_stash(&all[1].oid, true).is_ok());
+        assert_eq!(read(), "first\n");
+        assert_eq!(repo.stashes().unwrap(), all[..1]);
+        assert!(repo.drop_stash(&all[1].oid).is_err());
+        git(d, &["checkout", "-q", "."]);
+        assert_eq!(
+            repo.apply_stash(&all[0].oid, false),
+            Ok(Applied::Done("applied the stash".into()))
+        );
+        assert!(d.join("new").exists());
+        repo.drop_stash(&all[0].oid).unwrap();
+        assert_eq!(repo.stashes().unwrap(), []);
+    }
+}

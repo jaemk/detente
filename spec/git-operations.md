@@ -1,7 +1,7 @@
 # Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails. GITOPS-1 to GITOPS-3 and GITOPS-6 are built; the rest is *(planned)*.
+error output when it fails. GITOPS-1 to GITOPS-4, GITOPS-6, and GITOPS-7 are built; the rest is *(planned)*.
 
 ## GITOPS-1 Status and staging
 
@@ -74,6 +74,20 @@ Tests: `remotes.rs` in the core and `crates/detente-gui/tests/remotes.rs`.
 List, create, switch, rename, and delete local branches; switch to remote branches (creating a
 tracking branch); check out a pull request's branch (REVIEW-8).
 
+Built (`detente_core::branches`, `crates/detente-gui/src/branches.rs`), in the Git menu, each a
+list in the palette (WORKSP-12):
+
+- SwitchBranch (secondary-alt-s, or the branch in the file tree's header) lists the branches, the
+  one checked out first and then by last commit, a remote's when no local branch has its name. A
+  name typed that no branch has makes a branch at `HEAD`. Changes in the work tree carry over. When
+  that would lose some, it asks to stash them first.
+- NewBranch asks for a name, and RenameBranch for a branch and its new name.
+- DeleteBranch lists the local branches that are not checked out. One whose commits are all on
+  another branch, a remote's, a tag, or `HEAD` is deleted at once, saying the commit it was at. For
+  one with commits of its own it asks, saying how many.
+
+Tests: `branches.rs` in the core and `crates/detente-gui/tests/branches.rs`.
+
 ## GITOPS-5 Merge, rebase, cherry-pick, revert
 
 Start each from a branch or commit. Interactive rebase edits the todo list in the window:
@@ -109,6 +123,13 @@ the operation finished or was aborted.
 ## GITOPS-7 Stash
 
 Stash (with message, optionally including untracked files), list, show, apply, pop, and drop.
+
+Built (`detente_core::branches`): StashChanges (Git menu) asks for a message, which can be none,
+and stashes staged and unstaged changes and untracked files. ListStashes lists the stashes, newest
+first. For the one chosen, a second list offers to show what it changes in a diff tab (without its
+untracked files), apply it and drop it, apply it and keep it, or drop it. One that conflicts is
+kept, and the conflict view opens. A stash is known by its commit, so one made or dropped meanwhile
+does not change which is meant.
 
 ## GITOPS-8 History
 
