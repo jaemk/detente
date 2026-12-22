@@ -145,7 +145,7 @@ impl DiffView {
         }
     }
 
-    fn go_to_landing(
+    pub(super) fn go_to_landing(
         &mut self,
         index: usize,
         landing: Landing,

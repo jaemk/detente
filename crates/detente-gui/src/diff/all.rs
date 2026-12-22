@@ -63,6 +63,7 @@ struct FileState {
     cursor: usize,
     problems: Vec<RowProblem>,
     read_rows: Vec<Range<usize>>,
+    moved: super::moved::MovedRows,
     found: Vec<(usize, Range<usize>)>,
     found_of: String,
 }
@@ -92,6 +93,7 @@ impl FileState {
             cursor: 0,
             problems: Vec::new(),
             read_rows: Vec::new(),
+            moved: Default::default(),
             found: Vec::new(),
             found_of: String::new(),
         }
@@ -117,6 +119,7 @@ impl FileState {
         swap(&mut self.cursor, &mut view.cursor);
         swap(&mut self.problems, &mut view.problems);
         swap(&mut self.read_rows, &mut view.read_rows);
+        swap(&mut self.moved, &mut view.moved);
         swap(&mut self.found, &mut view.find.found);
         swap(&mut self.found_of, &mut view.find.found_of);
     }

@@ -2894,3 +2894,95 @@ fn the_next_file_is_computed_while_one_is_read(cx: &mut TestAppContext) {
     assert!(text.contains("three and more"), "{text}");
     assert_eq!(ready(vcx), None, "it is the last");
 }
+
+#[gpui::test]
+fn moved_code_says_where_its_other_end_is_and_goes_there(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let function = "fn total(prices: &[u32]) -> u32 {\n    let mut total = 0;\n    \
+        for price in prices {\n        total += price;\n    }\n    total\n}\n";
+    let head = "use one;\n".repeat(20);
+    std::fs::write(d.join("from.rs"), format!("{head}{function}")).unwrap();
+    std::fs::write(d.join("to.rs"), "mod to;\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "three"]);
+    std::fs::write(d.join("from.rs"), &head).unwrap();
+    let edited = function.replace("+= price", "+= price * 2");
+    std::fs::write(d.join("to.rs"), format!("mod to;\n{edited}")).unwrap();
+    let opens = Command::OpenDiff {
+        repo: d.to_path_buf(),
+        path: None,
+        base: Some("HEAD".into()),
+        rev: None,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    // The shown file, its cursor's row, the lines over blocks with the item after each, and the
+    // changed rows that only moved.
+    let shown = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let v = view.read(cx);
+            let labels = v.items.windows(2).filter_map(|items| match &items[0] {
+                Item::Moved(index, was) => {
+                    Some((v.moved_label(*index, *was).unwrap(), items[1].clone()))
+                }
+                _ => None,
+            });
+            let moved = (0..v.diff.rows.len())
+                .filter(|&row| v.is_moved(row))
+                .count();
+            let path = v.path().display().to_string();
+            (
+                path,
+                v.selected_rows().start,
+                labels.collect::<Vec<_>>(),
+                moved,
+            )
+        })
+    };
+    let to = "Moved to to.rs, lines 2-8, 1 line edited".to_owned();
+    let from = "Moved from from.rs, lines 21-27, 1 line edited".to_owned();
+    let was = ("from.rs".into(), 20, vec![(to.clone(), Item::Row(20))], 6);
+    let is = ("to.rs".into(), 1, vec![(from, Item::Row(1))], 6);
+    assert_eq!(shown(vcx), was);
+    vcx.simulate_keystrokes("m");
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), is);
+    // In the line edited, only the words that differ are filled.
+    let filled = vcx.update(|_, cx| {
+        let v = view.read(cx);
+        let line = v.rows_text(4..5);
+        let styles = v.row_styles(4, false, cx).into_iter();
+        let filled = styles.filter(|(_, style)| style.background_color.is_some());
+        filled
+            .map(|(range, _)| line[range].to_owned())
+            .collect::<String>()
+    });
+    assert!(
+        filled.contains("* 2") && !filled.contains("price"),
+        "{filled:?}"
+    );
+    let line = vcx.debug_bounds("moved-to-0").unwrap();
+    vcx.simulate_click(line.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(shown(vcx), was);
+
+    // Side by side, and with every file in one scroll, both say so.
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_split(cx)));
+    assert_eq!(shown(vcx).2, [(to, Item::Pair(Some(20), None))]);
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_all_files(cx)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("moved-from-0").is_some());
+    assert!(vcx.debug_bounds("moved-to-0").is_some());
+
+    // Put back, nothing moved.
+    std::fs::write(d.join("to.rs"), "mod to;\nmod other;\n").unwrap();
+    vcx.update(|window, cx| view.update(cx, |v, cx| v.reload(window, cx).unwrap()));
+    vcx.run_until_parked();
+    assert_eq!((shown(vcx).2, shown(vcx).3), (vec![], 0));
+}

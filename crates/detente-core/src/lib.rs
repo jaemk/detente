@@ -34,6 +34,7 @@ pub mod lsp;
 pub mod markdown;
 pub mod mcp;
 pub mod merge;
+pub mod moved;
 pub mod navigate;
 pub mod operation;
 pub mod palette;

@@ -177,6 +177,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `shift-space` | `PreviousChange` | Go to the previous change. |
 | `v` | `MarkViewedAndNext` | Mark the shown file of a pull request or work tree diff viewed and show the next one not viewed (REVIEW-3). |
 | `x` | `MarkChangeRead` | Mark the change at a diff's cursor, or those selected, read, and go to the file's next one that is not; after its last, mark the file viewed and show the next one not viewed. |
+| `m` | `FollowMove` | Go from code that a diff moves to where it was, or from there to where it is (REVIEW-3). |
 | `c` | `NewComment` | Open the box for a new comment on a pull request's selected lines (REVIEW-6). |
 | `r` | `ReplyToThread` | Reply to the pull request thread at a diff's cursor (REVIEW-5). |
 | `shift-r` | `ResolveThread` | Resolve the pull request thread at a diff's cursor, or unresolve it (REVIEW-5). |

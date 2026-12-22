@@ -46,6 +46,7 @@ While you are not typing in a box, each step has one key:
 | `space`, `shift-space` | next change, previous change |
 | `v` | mark the file viewed and go to the next one not viewed |
 | `x` | mark the change read and go to the file's next unread one, or take the mark off |
+| `m` | go from moved code to where it was, or from there to where it is |
 | `c` | comment on the line or the selected ones |
 | `r` | reply to the thread on the line |
 | `e` | resolve or unresolve the thread on the line |

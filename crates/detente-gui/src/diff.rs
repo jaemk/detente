@@ -50,6 +50,7 @@ mod find;
 mod flow;
 mod images;
 mod local_viewed;
+mod moved;
 mod opening;
 mod people;
 mod pull;
@@ -154,6 +155,9 @@ pub enum Item {
     /// Comments for the agent (indexes into [`DiffView::for_agent`]) whose last line is the
     /// row before.
     ForAgent(Vec<usize>),
+    /// The line over a block of code that moved: which of the diff's moves it is, and whether it
+    /// is over where the block was.
+    Moved(usize, bool),
     /// Side by side, a removed row beside the added row across from it; either can be absent.
     Pair(Option<usize>, Option<usize>),
 }
@@ -504,6 +508,10 @@ pub struct DiffView {
     /// The hunks marked read ([`read_hunks`]), and the rows of the shown file's.
     read_marks: read_hunks::Marks,
     read_rows: Vec<Range<usize>>,
+    /// What the diff moves ([`moved`]), and the shown file's part in it.
+    pub moves: Vec<detente_core::moved::Moved>,
+    moved: moved::MovedRows,
+    finding_moves: Task<()>,
     /// Comments sent to the agent that it has not read yet.
     pub for_agent: Vec<AgentNote>,
     /// The find bar and what it found in the shown file.
@@ -909,6 +917,9 @@ impl DiffView {
             viewed_marks,
             read_marks,
             read_rows: Vec::new(),
+            moves: Vec::new(),
+            moved: Default::default(),
+            finding_moves: Task::ready(()),
             for_agent: Vec::new(),
             find: FindState::new(window, cx),
             declarations: InDiff::default(),
@@ -919,6 +930,7 @@ impl DiffView {
             staging: StagingState::new(window, cx),
         };
         view.follow_scrolling(cx);
+        view.find_moves(cx);
         cx.observe(&view.filter, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| {
             this.release_images(|_| false, cx);
@@ -1072,6 +1084,7 @@ impl DiffView {
 
     /// Makes `items` of the shown diff, without telling the list drawn.
     fn list_items(&mut self) {
+        self.find_moved_rows();
         let mut after: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut outdated = Vec::new();
         let mut on_file = Vec::new();
@@ -1188,6 +1201,11 @@ impl DiffView {
             };
             self.item_of_row.resize(row, 0);
             for (left, right) in pairs {
+                for row in [left, right].into_iter().flatten() {
+                    if let Some((index, was)) = self.block_at(row) {
+                        self.items.push(Item::Moved(index, was));
+                    }
+                }
                 for row in [left, right].into_iter().flatten() {
                     self.item_of_row[row] = self.items.len();
                 }
@@ -1452,6 +1470,7 @@ impl DiffView {
         self.ahead = None;
         self.files = files;
         self.selected = listed.unwrap_or(self.files.len());
+        self.find_moves(cx);
         self.select_later(selected, false, window, cx);
     }
 
@@ -2697,6 +2716,8 @@ impl DiffView {
                     .id(("mark", start))
                     .cursor_pointer()
                     .bg(match change {
+                        // Nothing in it but what moved.
+                        _ if rows.clone().all(|row| self.is_moved(row)) => resolved,
                         Change::Removed => red,
                         Change::Added => green,
                     })
@@ -2798,6 +2819,7 @@ impl DiffView {
                     .children(cards)
                     .into_any_element()
             }
+            Some(Item::Moved(index, was)) => self.moved_row(index, was, cx),
             Some(Item::Draft) => self.draft_card(cx),
             Some(Item::Notes(ids)) => self.notes_card(&ids, cx),
             Some(Item::ForAgent(notes)) => self.agent_notes_card(&notes, cx),
@@ -3228,11 +3250,12 @@ impl DiffView {
         self.select_text(from, to, window, cx);
     }
 
-    /// The color of a removed or an added row.
+    /// The color of a removed or an added row, and of one that only moved.
     fn row_color(&self, row: usize, cx: &gpui::App) -> Option<gpui::Hsla> {
         let theme = cx.theme();
         match self.diff.rows[row] {
             Row::Same { .. } => None,
+            _ if self.is_moved(row) => Some(theme.muted_foreground),
             Row::Removed { .. } => Some(theme.red),
             Row::Added { .. } => Some(theme.success),
         }
@@ -3432,7 +3455,7 @@ impl DiffView {
                 background_color: color.map(|c| c.opacity(0.35)),
                 ..Default::default()
             };
-            let words = self.words.get(row).into_iter().flatten();
+            let words = self.words_of(row).iter();
             gpui::combine_highlights(syntax, words.map(|r| (shown(r), fill))).collect()
         } else {
             Vec::new()
@@ -4348,6 +4371,12 @@ impl Render for DiffView {
                     this.step_declaration(-1, window, cx)
                 }),
             )
+            .when(!self.moves.is_empty(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::FollowMove, window, cx| {
+                    let result = this.follow_move(window, cx);
+                    this.report(result, cx);
+                }))
+            })
             .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(1, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(-1, window, cx)),
