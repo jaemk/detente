@@ -199,6 +199,42 @@ impl Web {
     }
 }
 
+/// Where repositories are cloned to, and how (REVIEW-11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Clones {
+    /// The folder clones go in, as `OWNER/NAME`.
+    pub dir: String,
+    /// Whether ssh is tried before https.
+    pub ssh: bool,
+}
+
+impl Default for Clones {
+    fn default() -> Self {
+        Clones {
+            dir: "~/src".into(),
+            ssh: false,
+        }
+    }
+}
+
+impl Clones {
+    /// `dir`, with `~/` as the home directory.
+    pub fn folder(&self) -> Result<PathBuf, String> {
+        let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+        let dir = match (self.dir.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+            _ => PathBuf::from(&self.dir),
+        };
+        (dir.is_absolute()).then_some(dir).ok_or_else(|| {
+            format!(
+                "clone.dir: `{}` is not a folder that is absolute or starts with ~/",
+                self.dir
+            )
+        })
+    }
+}
+
 /// Looking for a newer release (WORKSP-16).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -267,6 +303,7 @@ pub struct Settings {
     pub web: Web,
     /// Looking for a newer release.
     pub update: Update,
+    pub clone: Clones,
     /// The window's and the code's fonts (WORKSP-11).
     pub font: Font,
     /// Colors in place of the light and dark themes' own (WORKSP-11).
@@ -296,6 +333,7 @@ impl Default for Settings {
             diff: DiffSettings::default(),
             web: Web::default(),
             update: Update::default(),
+            clone: Clones::default(),
             font: Font::default(),
             colors: Colors::default(),
             leader: "\\".into(),

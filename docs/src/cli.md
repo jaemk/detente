@@ -16,6 +16,10 @@ Shows the files changed from BASE to REV in the running app, starting it when no
 
 Opens a pull request in the running app, starting it when none runs. `PR` is `N` or `#N` of the current repository's GitHub remote (`upstream` first, then `origin`), `OWNER/NAME#N`, `HOST/OWNER/NAME#N`, or a URL. Without one, lists the pull requests asking for your review and your own, then those you opened lately (`--window` and `--new-window` need a `PR`). Needs a [GitHub token](github-token.md). Exits 2 when it can't be read, fetched, or shown.
 
+## `detente clone [--open] REPOSITORY [FOLDER]`
+
+Clones a GitHub repository (`OWNER/NAME` or a URL) to `~/src/OWNER/NAME` and prints the folder, or finds the clone already there. `[clone] dir` in the [settings](settings.md) changes `~/src`. The clone has every commit, and gets a file's contents when they are first read (a blobless partial clone). `--open` then opens it. `git`'s own credentials apply: https is tried, then ssh.
+
 ## `detente issues [--closed | --all] [QUERY...]`
 
 Lists the current repository's open issues (closed ones with `--closed`, both with `--all`), most recently updated first, e.g. `detente issues label:bug crash`. QUERY is GitHub's search syntax. Needs a [GitHub token](github-token.md).

@@ -368,9 +368,9 @@ pub fn source_for(repo: &Repo, repository: &Repository) -> Source {
 /// What is said of a pull request whose repository is in none of the folders tried.
 fn elsewhere(pull: &PullRequest) -> String {
     format!(
-        "{} is not in a folder opened here, and shares no history with this one: open a \
-         folder of it first, or see {}",
-        pull.repository, pull.url
+        "{} is not in a folder opened here, and shares no history with this one: run \
+         `detente clone {}` first, or see {}",
+        pull.repository, pull.repository, pull.url
     )
 }
 
@@ -495,7 +495,12 @@ impl Repo {
         if tips.is_empty() {
             return false;
         }
-        (self.git_with(&["cat-file", "--batch-check"], &[], tips)).is_ok_and(|out| {
+        (self.git_with(
+            &["cat-file", "--batch-check"],
+            &[crate::git::no_lazy_fetch()],
+            tips,
+        ))
+        .is_ok_and(|out| {
             (String::from_utf8_lossy(&out).lines()).any(|line| !line.ends_with(" missing"))
         })
     }
@@ -595,13 +600,10 @@ impl Repo {
     /// runs in batch mode and fails instead.
     fn ssh_options(&self) -> Vec<&'static str> {
         crate::ui_thread::waits("a git command to a remote");
-        let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some())
-            || self.git(&["config", "core.sshCommand"]).is_ok();
+        let own_ssh = crate::git::own_ssh() || self.git(&["config", "core.sshCommand"]).is_ok();
         match own_ssh {
             true => Vec::new(),
-            false => vec!["-c", "core.sshCommand=ssh -o BatchMode=yes"],
+            false => crate::git::BATCH_SSH.to_vec(),
         }
     }
 
@@ -1082,17 +1084,14 @@ impl Unfetched {
 }
 
 /// Reads pull request `arg` (as [`parse_pull`] takes) with `client`, fetching nothing. One
-/// of a repository named in `arg` belongs in the work tree at `dir` or in a folder opened
-/// lately ([`crate::recent::load_folders`]), whichever has that repository.
+/// of a repository named in `arg` belongs in the work tree at `dir`, a folder opened
+/// lately, or its clone ([`crate::clones::known`]), whichever has that repository.
 pub fn read_pull(
     dir: &std::path::Path,
     arg: &str,
     client: &mut Client,
 ) -> Result<Unfetched, String> {
-    let lately = (crate::recent::folders_path())
-        .map(|path| crate::recent::load_folders(&path))
-        .unwrap_or_default();
-    read_pull_among(dir, &lately, arg, client)
+    read_pull_among(dir, &known_folders(arg), arg, client)
 }
 
 /// Reads as [`read_pull`] does, with `others` the folders tried after `dir`.
@@ -1113,10 +1112,12 @@ pub fn read_pull_in_stages(
     client: &mut Client,
     first: &mut dyn FnMut(Unfetched),
 ) -> Result<Unfetched, String> {
-    let lately = (crate::recent::folders_path())
-        .map(|path| crate::recent::load_folders(&path))
-        .unwrap_or_default();
-    read_named(named_pull(dir, &lately, arg)?, client, first)
+    read_named(named_pull(dir, &known_folders(arg), arg)?, client, first)
+}
+
+/// The folders pull request `arg` may belong in ([`crate::clones::known`]).
+fn known_folders(arg: &str) -> Vec<std::path::PathBuf> {
+    crate::clones::known(parse_pull(arg).and_then(|named| named.repository).as_ref())
 }
 
 fn read_named(
@@ -6391,8 +6392,8 @@ mod tests {
         let refused = unrelated.fetch_pull(&url, &one).unwrap_err();
         assert_eq!(
             refused,
-            "o/n is not in a folder opened here, and shares no history with this one: open a \
-             folder of it first, or see https://github.com/o/n/pull/1"
+            "o/n is not in a folder opened here, and shares no history with this one: run \
+             `detente clone o/n` first, or see https://github.com/o/n/pull/1"
         );
         assert_eq!(objects(ours.path()), before, "nothing was downloaded");
         let refs = git(ours.path(), &["for-each-ref", PULL_REFS]);

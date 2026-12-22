@@ -2218,7 +2218,11 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
     let searched = Arc::new(Mutex::new(Vec::<String>::new()));
     let record = searched.clone();
     let folder = tool.path().to_path_buf();
+    let clones = tempfile::tempdir().unwrap();
     cx.update(|cx| {
+        let mut settings = detente_gui::settings::settings(cx).clone();
+        settings.clone.dir = clones.path().display().to_string();
+        detente_gui::settings::set(settings, cx);
         cx.set_global(Recent(None));
         cx.set_global(detente_gui::start::RecentFolders {
             file: None,
@@ -2280,12 +2284,47 @@ fn review_requests_of_every_repository_open_from_a_known_folder(cx: &mut TestApp
     let unfound = vcx.update(|_, cx| {
         let list = ws.read(cx).pull_list.as_ref().unwrap();
         let unfound = list.for_you.unfound.clone();
-        unfound.map(|(repository, url)| (repository.to_string(), url))
+        unfound.map(|unfound| (unfound.repository.to_string(), unfound.item.url))
     });
     assert_eq!(unfound, Some(("who/else".into(), "u4".into())));
     let page = vcx.debug_bounds("open-unfound").expect("the button");
     vcx.simulate_click(page.center(), gpui::Modifiers::none());
     assert_eq!(vcx.opened_url().as_deref(), Some("u4"));
+
+    // Clone opens it from where the settings keep clones, here one made meanwhile.
+    let to = clones.path().join("who/else");
+    std::fs::create_dir_all(&to).unwrap();
+    let clone = |vcx: &mut VisualTestContext| {
+        let button = vcx.debug_bounds("clone-unfound").expect("the button");
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    std::fs::write(to.join("mine"), "").unwrap();
+    clone(vcx);
+    let error = vcx.update(|_, cx| {
+        let list = ws.read(cx).pull_list.as_ref().unwrap();
+        list.for_you.unfound.as_ref().expect("shown").error.clone()
+    });
+    let error = error.expect("a folder in the way is left alone");
+    assert!(error.contains("not a clone of it"), "{error}");
+    git(&to, &["init", "-q", "-b", "main"]);
+    git(
+        &to,
+        &["remote", "add", "origin", "https://github.com/who/else"],
+    );
+    clone(vcx);
+    let (unfound, root) = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let view = ws.active_view().and_then(|v| v.diff().cloned());
+        let view = view.expect("a diff").read(cx);
+        let list = ws.pull_list.as_ref().unwrap();
+        (
+            list.for_you.unfound.is_some(),
+            view.repo().root().to_path_buf(),
+        )
+    });
+    assert!(!unfound);
+    assert_eq!(root, to.canonicalize().unwrap());
 
     // One of a folder shown lately opens from it.
     vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_request(0, window, cx)));

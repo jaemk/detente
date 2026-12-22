@@ -78,3 +78,67 @@ fn completions_and_man_pages_cover_the_commands() {
     // Hidden commands get no page.
     assert!(!pages.iter().any(|p| p == "detente-serve.1"), "{pages:?}");
 }
+
+#[test]
+fn clone_prints_the_folder_and_finds_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let there = root.join("there");
+    std::fs::create_dir(&there).unwrap();
+    for args in [
+        vec!["init", "-q", "-b", "main"],
+        vec![
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "one",
+        ],
+    ] {
+        let git = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&there)
+            .status();
+        assert!(git.unwrap().success());
+    }
+    // Stands in for github.com.
+    let config = format!(
+        "[url \"file://{}\"]\n\tinsteadOf = https://github.com/o/n.git\n",
+        there.display()
+    );
+    std::fs::write(root.join("gitconfig"), config).unwrap();
+    std::fs::write(root.join("config.toml"), "[clone]\ndir = \"~/code\"\n").unwrap();
+    let clone = |args: &[&str]| {
+        let mut command = detente();
+        command
+            .arg("clone")
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", &root)
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env_remove("DETENTE_RECENT")
+            .env("DETENTE_CONFIG", root.join("config.toml"))
+            .env("GIT_CONFIG_GLOBAL", root.join("gitconfig"))
+            .env("GIT_SSH_COMMAND", "false");
+        command.assert()
+    };
+    let to = root.join("code/o/n");
+    let printed = format!("{}\n", to.display());
+    clone(&["o/n"]).success().stdout(printed.clone());
+    assert!(to.join(".git").is_dir());
+    let folders = std::fs::read_to_string(root.join("state/detente/folders.json")).unwrap();
+    assert!(folders.contains("code/o/n"), "{folders}");
+    clone(&["https://github.com/o/n/pull/3", "here"])
+        .success()
+        .stdout(format!("{}\n", root.join("here").display()));
+    // Found without asking the remote.
+    std::fs::write(root.join("gitconfig"), "").unwrap();
+    clone(&["o/n"]).success().stdout(printed);
+    clone(&["o"])
+        .code(2)
+        .stderr(predicate::str::contains("not a repository"));
+}

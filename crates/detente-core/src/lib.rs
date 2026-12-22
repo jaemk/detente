@@ -12,6 +12,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod branches;
+pub mod clones;
 pub mod command;
 pub mod conflict;
 pub mod crash;

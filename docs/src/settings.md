@@ -36,6 +36,10 @@ url = "https://detente.kominick.com" # "": none
 [update]
 check = true         # false: GitHub is not asked once a day for a newer release; see "Install"
 
+[clone]              # where Clone and `detente clone` put a repository: OWNER/NAME in dir
+dir = "~/src"
+ssh = false          # true: ssh is tried before https; the other is tried when one fails
+
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"

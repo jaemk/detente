@@ -182,9 +182,19 @@ pub struct ForYou {
     pub loading: bool,
     /// Why they could not be read.
     pub error: Option<String>,
-    /// The repository of a pull request no folder is known of, and that pull request's page.
-    pub unfound: Option<(Repository, String)>,
+    /// The pull request chosen whose repository no folder is known of.
+    pub unfound: Option<Unfound>,
     id: u64,
+}
+
+/// A pull request whose repository is in no folder known, which can be cloned to open it.
+#[derive(Clone)]
+pub struct Unfound {
+    pub repository: Repository,
+    pub item: Item,
+    pub cloning: bool,
+    /// Why it could not be cloned.
+    pub error: Option<String>,
 }
 
 /// The pull requests listed in a window.
@@ -1033,8 +1043,9 @@ impl Workspace {
     }
 
     /// Opens the pull request at `at` of the For You tab in the focused pane, from the listed
-    /// work tree or a folder shown lately whose repository on GitHub is that pull request's.
-    /// With no such folder, says so and offers its page; nothing is cloned.
+    /// work tree, a folder shown lately, or a clone made of it, whichever has that pull
+    /// request's repository. With no such folder, says so and offers to clone it
+    /// ([`Self::clone_unfound`]) or to open its page.
     pub fn open_request(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(list) = self.pull_list.as_mut() else {
             return;
@@ -1048,6 +1059,7 @@ impl Workspace {
         if let Some(recent) = cx.try_global::<RecentFolders>() {
             folders.extend(recent.folders.iter().cloned());
         }
+        folders.extend((crate::settings::settings(cx).clone).folder_of(&repository));
         let wanted = repository.clone();
         let found = cx.background_spawn(async move {
             folders.iter().find_map(|folder| {
@@ -1064,10 +1076,92 @@ impl Workspace {
                 }
                 None => {
                     if let Some(list) = this.pull_list.as_mut() {
-                        list.for_you.unfound = Some((repository, item.url));
+                        list.for_you.unfound = Some(Unfound {
+                            repository,
+                            item,
+                            cloning: false,
+                            error: None,
+                        });
                         cx.notify();
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    fn draw_unfound(&self, unfound: &Unfound, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let to = (crate::settings::settings(cx).clone).folder_of(&unfound.repository);
+        let url = unfound.item.url.clone();
+        let error = (unfound.error.clone()).or(to.as_ref().err().cloned());
+        let theme = cx.theme();
+        v_flex()
+            .items_start()
+            .gap_1()
+            .text_xs()
+            .child(format!(
+                "{} is in no folder opened here",
+                unfound.repository
+            ))
+            .children(error.map(|error| div().text_color(theme.danger).child(error)))
+            .children(to.ok().map(|to| {
+                Button::new("clone-unfound")
+                    .primary()
+                    .xsmall()
+                    .loading(unfound.cloning)
+                    .label(format!("Clone to {}", crate::start::home_relative(&to)))
+                    .debug_selector(|| "clone-unfound".into())
+                    .on_click(cx.listener(|this, _, window, cx| this.clone_unfound(window, cx)))
+            }))
+            .child(
+                Button::new("open-unfound")
+                    .outline()
+                    .xsmall()
+                    .label("Open in Browser")
+                    .debug_selector(|| "open-unfound".into())
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            )
+    }
+
+    /// Clones the repository of the pull request no folder was found for (REVIEW-11), then
+    /// opens it.
+    pub fn clone_unfound(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let unfound = (self.pull_list.as_mut()).and_then(|list| list.for_you.unfound.as_mut());
+        let Some(unfound) = unfound.filter(|unfound| !unfound.cloning) else {
+            return;
+        };
+        (unfound.cloning, unfound.error) = (true, None);
+        let (repository, item) = (unfound.repository.clone(), unfound.item.clone());
+        let clones = crate::settings::settings(cx).clone.clone();
+        let wanted = repository.clone();
+        let label = format!("Cloning {repository}...");
+        let cloned = crate::busy::transfer(label, cx, async move {
+            clones.clone_to(&wanted, &clones.folder_of(&wanted)?)
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let cloned = cloned.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Ok(repo) = &cloned {
+                    crate::start::record_recent(repo.root(), cx);
+                }
+                // Another may have been chosen since, which is not to be covered.
+                let Some(list) = this.pull_list.as_mut() else {
+                    return;
+                };
+                let waited = (list.for_you.unfound.as_mut()).filter(|unfound| {
+                    unfound.item.number == item.number && unfound.repository.same(&repository)
+                });
+                let Some(unfound) = waited else { return };
+                match cloned {
+                    Ok(repo) => {
+                        list.for_you.unfound = None;
+                        let result = this.open_request_of(repo, repository, item, window, cx);
+                        this.list_failed(result, cx);
+                    }
+                    Err(error) => (unfound.cloning, unfound.error) = (false, Some(error)),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -1604,25 +1698,7 @@ impl Workspace {
                     let page = "https://github.com/pulls/review-requested".to_owned();
                     crate::sign_in::error_line("for-you-sign-in", error, Some(page), cx)
                 }))
-                .children(for_you.unfound.clone().map(|(repository, url)| {
-                    v_flex()
-                        .items_start()
-                        .gap_1()
-                        .text_xs()
-                        .child(
-                            div().text_color(danger).child(format!(
-                                "no folder of {repository} is known; open it first"
-                            )),
-                        )
-                        .child(
-                            Button::new("open-unfound")
-                                .outline()
-                                .xsmall()
-                                .label("Open in Browser")
-                                .debug_selector(|| "open-unfound".into())
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
-                }))
+                .children((for_you.unfound.as_ref()).map(|unfound| self.draw_unfound(unfound, cx)))
                 .children(status.map(|status| div().text_xs().text_color(muted).child(status)))
                 .when(for_you.requests.is_empty() && for_you.loading, |d| {
                     d.child(crate::busy::placeholder("requests-reading", 6))

@@ -33,6 +33,10 @@
 [update]
 # check = true         # false: GitHub is not asked once a day for a newer release
 
+[clone]                # where Clone and `detente clone` put a repository: OWNER/NAME in dir
+# dir = "~/src"
+# ssh = false          # true: ssh is tried before https
+
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"
