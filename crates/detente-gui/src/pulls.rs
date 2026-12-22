@@ -1364,9 +1364,20 @@ impl Workspace {
                     "Review requested",
                     "requested",
                     &list.lists.review_requested,
+                    "No open pull request asks for your review",
                 ),
-                ("Mine", "mine", &list.lists.mine),
-                ("Recently viewed", "recent", &list.lists.recent),
+                (
+                    "Mine",
+                    "mine",
+                    &list.lists.mine,
+                    "You have no open pull request here",
+                ),
+                (
+                    "Recently viewed",
+                    "recent",
+                    &list.lists.recent,
+                    "Those you open are listed here",
+                ),
             ]
         };
         if let (true, Some(search)) = (searched, &list.search) {
@@ -1593,7 +1604,7 @@ impl Workspace {
                 .children(rows);
         }
         let mut first = 0;
-        for (heading, key, pulls) in sections {
+        for (heading, key, pulls, none) in sections {
             let rows = pulls.iter().zip(first..).map(|(pull, at)| {
                 let number = pull.number;
                 // The recently viewed have no state: their icon is muted.
@@ -1657,13 +1668,12 @@ impl Workspace {
                     )
                     .children(rows)
                     .when(pulls.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .px_2()
-                                .text_xs()
-                                .text_color(muted.opacity(0.7))
-                                .child("none"),
-                        )
+                        d.child(div().px_2().text_xs().text_color(muted.opacity(0.7)).child(
+                            match list.error {
+                                Some(_) => "not read",
+                                None => none,
+                            },
+                        ))
                     }),
             );
         }

@@ -853,10 +853,7 @@ impl DiffView {
         }
         match next {
             Some(next) => self.select_later(next, false, window, cx),
-            None => {
-                self.notice = Some("no other file left to view".into());
-                cx.notify();
-            }
+            None => self.say_done("no other file left to view", cx),
         }
     }
 
@@ -1109,7 +1106,7 @@ impl DiffView {
                                 let _ = this.refresh_pull(window, cx);
                             }
                         }
-                        this.notice = Some(format!("committed the suggestion as {short}"));
+                        this.say_done(format!("committed the suggestion as {short}"), cx);
                     }
                     Err(error) => {
                         this.pr.committed.remove(&id);
@@ -1964,10 +1961,11 @@ impl DiffView {
             .child(
                 buttons
                     .items_center()
-                    .child(cancel)
                     .children(suggest)
-                    .child(resolve)
-                    .child(crate::chrome::send_hint(cx)),
+                    .child(cancel)
+                    .child(crate::chrome::send_hint(cx))
+                    .child(div().flex_1())
+                    .child(resolve),
             )
             .into_any_element()
     }

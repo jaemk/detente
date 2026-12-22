@@ -138,7 +138,7 @@ impl DiffView {
                         this.pr.picking = None;
                         let _ = this.refresh_pull(window, cx);
                         // After the refresh, which clears the notice.
-                        this.notice = Some(format!("changed {what}"));
+                        this.say_done(format!("changed {what}"), cx);
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not change {what}: {error}"));

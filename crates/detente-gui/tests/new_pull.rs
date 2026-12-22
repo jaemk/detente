@@ -368,6 +368,18 @@ fn a_pull_request_is_opened_from_the_branch_checked_out(cx: &mut TestAppContext)
         told.as_deref(),
         Some("Opened pull request #12, but could not add the assignees: not allowed")
     );
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    vcx.run_until_parked();
+    let after = vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(after, told, "what failed stays until it is dismissed");
+    vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.tell("nothing to undo", cx)));
+    let said = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).notice.clone());
+    assert_eq!(said(vcx).as_deref(), Some("nothing to undo"));
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    vcx.run_until_parked();
+    assert_eq!(said(vcx), None, "why nothing was done leaves");
     assert_eq!(creating(vcx), Some(false));
     assert!(!unsaved(vcx));
     let pull = vcx.update(|_, cx| {

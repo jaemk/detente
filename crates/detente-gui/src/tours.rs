@@ -466,7 +466,7 @@ impl Workspace {
             if verdict == Some(v) {
                 button.primary()
             } else {
-                button.ghost()
+                button.outline()
             }
         };
         let agree = judge("agree", "Agree", Verdict::Agree);

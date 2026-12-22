@@ -163,7 +163,8 @@ pub fn checkout_branch(pull: &PullRequest) -> String {
 }
 
 impl DiffView {
-    /// Opens the pull request's actions panel under its header, or closes it.
+    /// Opens the pull request's actions panel under its header, in place of the box submitting
+    /// the review, or closes it.
     pub fn show_actions(&mut self, open: bool, cx: &mut Context<Self>) {
         self.pr.actions_open = open;
         self.pr.merging = None;
@@ -172,6 +173,8 @@ impl DiffView {
         self.pr.closing = false;
         self.pr.rebasing = None;
         if open {
+            self.pr.finishing = false;
+            self.pr.discarding = false;
             self.read_unpushed(cx);
         }
         cx.notify();
@@ -276,7 +279,7 @@ impl DiffView {
                         this.pr.unpushed = None;
                         let _ = this.refresh_pull(window, cx);
                         // After the refresh, which clears the notice.
-                        this.notice = Some(format!("pushed {branch}"));
+                        this.say_done(format!("pushed {branch}"), cx);
                     }
                     Err(error) => this.pr.sync_error = Some(error),
                 }
@@ -453,12 +456,19 @@ impl DiffView {
                         let _ = this.refresh_pull(window, cx);
                         let done = format!("the pull request was {}", action.done());
                         // After the refresh, which clears the notice.
-                        this.notice = Some(match kept {
-                            Some(error) => format!("merged; could not delete the branch: {error}"),
-                            None if deleting => format!("{done}, and its branch deleted"),
-                            None if kept_later => format!("{done}; its branch is not deleted"),
-                            None => done,
-                        });
+                        match kept {
+                            Some(error) => {
+                                let why = format!("merged; could not delete the branch: {error}");
+                                this.notice = Some(why)
+                            }
+                            None if deleting => {
+                                this.say_done(format!("{done}, and its branch deleted"), cx)
+                            }
+                            None if kept_later => {
+                                this.say_done(format!("{done}; its branch is not deleted"), cx)
+                            }
+                            None => this.say_done(done, cx),
+                        }
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not {}: {error}", action.verb()));
@@ -488,7 +498,7 @@ impl DiffView {
                 match done {
                     Ok(what) => {
                         this.pr.actions_open = false;
-                        this.notice = Some(what);
+                        this.say_done(what, cx);
                     }
                     Err(error) => {
                         this.pr.sync_error = Some(format!("could not check out: {error}"))

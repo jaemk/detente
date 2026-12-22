@@ -893,7 +893,7 @@ impl Workspace {
                         )
                         .child(
                             Button::new("reject-patch")
-                                .ghost()
+                                .outline()
                                 .label("Reject")
                                 .disabled(deciding)
                                 .debug_selector(|| "reject-patch".into())
@@ -912,12 +912,12 @@ impl Workspace {
                         })
                         .child(
                             Button::new("edit-patch")
-                                .ghost()
+                                .outline()
                                 .label("Edit")
                                 .disabled(deciding)
                                 .on_click(edit),
                         )
-                        .child(Button::new("show-patch").ghost().label("Show").on_click(
+                        .child(Button::new("show-patch").outline().label("Show").on_click(
                             cx.listener(move |this, _, window, cx| {
                                 if let Err(error) = this.show_proposal(id, window, cx) {
                                     this.tell(error, cx);

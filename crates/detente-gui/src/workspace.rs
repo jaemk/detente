@@ -362,6 +362,8 @@ pub struct Workspace {
     pub pull_list: Option<crate::pulls::PullList>,
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
     pub notice: Option<String>,
+    /// Takes a notice away after a while ([`Workspace::tell`]).
+    notice_leaves: Option<gpui::Task<()>>,
     /// The panel signing in to GitHub, when open.
     pub signing_in: Option<crate::sign_in::SignInPanel>,
     /// Comments written on issues in the list panel and not posted, by work tree and issue
@@ -495,6 +497,7 @@ impl Workspace {
             proposal_shown: None,
             pull_list: None,
             notice: None,
+            notice_leaves: None,
             signing_in: None,
             issue_drafts: HashMap::new(),
             issue_edits: HashMap::new(),
@@ -741,11 +744,23 @@ impl Workspace {
         )
     }
 
-    /// Shows why an action the user took did nothing, in the notice bar, and logs it.
+    /// Shows why an action the user took did nothing, in the notice bar, and logs it. It leaves
+    /// after a while, unless something failed (it says what could not be done) or it offers to
+    /// sign in.
     pub fn tell(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
         let error = error.to_string();
         log::info!("{error}");
-        self.notice = Some(error);
+        self.notice = Some(error.clone());
+        let stays = error.contains("could not") || crate::sign_in::offers(&error);
+        self.notice_leaves = (!stays).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(crate::NOTICE_LASTS).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.notice.take_if(|notice| *notice == error);
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 

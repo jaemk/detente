@@ -311,7 +311,7 @@ scenario_list() {
   reaches "the list is in front" '.side.section == "pull_requests" and (.side.hidden | not)'
   key Down Down
   reaches "the keys are at the second row" '.side.row == "#2 Change 2"'
-  shot list-keys "the side panel lists pull requests: 'no GitHub token' in red with a Sign In button, Review requested and Mine with 'none', then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
+  shot list-keys "the side panel lists pull requests: 'no GitHub token' in red with a Sign In button, Review requested and Mine with 'not read', then Recently viewed 30 with #1 Change 1 to the bottom of the panel; the second row (#2 Change 2) has a ring around it"
   for _ in $(seq 24); do key Down; done
   reaches "the keys are at the row 24 below" '.side.row == "#26 Change 26"'
   shot list-scrolled "the list scrolled so the ringed row #26 Change 26 is whole above the panel's bottom edge, with a small gap under it, the heading out of view above"

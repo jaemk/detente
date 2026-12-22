@@ -49,8 +49,16 @@ pub fn title(name: &str) -> String {
     }
 }
 
-/// The indices of `titles` that match `query`, best first: titles starting with it, then those
-/// holding each of its words, then those with each word's characters in order, the closest
+/// What `title` acts on, for one that says how in its first word: `blame` for `toggle blame`.
+fn object(title: &str) -> &str {
+    let acts = ["toggle", "show", "open", "go to", "find", "close"];
+    let after = |act: &&str| title.strip_prefix(*act)?.strip_prefix(' ');
+    acts.iter().find_map(after).unwrap_or(title)
+}
+
+/// The indices of `titles` that match `query`, best first: the title it is, or is of (`blame`
+/// for `Toggle Blame`), then titles starting with it, those having each of its words, those
+/// holding them within others, then those with each word's characters in order, the closest
 /// first; ties keep their order. Case is ignored. Every title, in order, for an empty query.
 pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
     let query = query.trim().to_lowercase();
@@ -63,16 +71,25 @@ pub fn rank(query: &str, titles: &[String]) -> Vec<usize> {
         .enumerate()
         .filter_map(|(i, title)| {
             let title = title.to_lowercase();
-            let tier = if title.starts_with(&query) {
+            let has = |word: &&str| {
+                title
+                    .split(' ')
+                    .any(|own| own.trim_end_matches(':') == *word)
+            };
+            let tier = if title == query || object(&title) == query {
                 (0, 0)
-            } else if words.iter().all(|w| title.contains(w)) {
+            } else if title.starts_with(&query) {
                 (1, 0)
+            } else if words.iter().all(has) {
+                (2, 0)
+            } else if words.iter().all(|w| title.contains(w)) {
+                (3, 0)
             } else {
                 let spread = words
                     .iter()
                     .map(|w| crate::navigate::subsequence_spread(&title, w))
                     .sum::<Option<usize>>()?;
-                (2, spread)
+                (4, spread)
             };
             Some((tier, i))
         })
@@ -157,10 +174,42 @@ mod tests {
                 .collect()
         };
         assert_eq!(ranked("").len(), 6);
-        assert_eq!(ranked("split"), ["Split Right", "Toggle Split"]);
+        assert_eq!(ranked("split r"), ["Split Right"]);
+        assert_eq!(
+            ranked("s"),
+            ["Split Right", "Show Tab 1", "Close Tab", "Toggle Split"]
+        );
         assert_eq!(ranked("tab next"), ["Next Tab"]);
         assert_eq!(ranked("NXT"), ["Next Tab", "Next Pane"]);
         assert_eq!(ranked("zzz"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn ranks_what_is_meant_first() {
+        let titles: Vec<String> = [
+            "Blame Before",
+            "File History",
+            "Show Blamed Lines",
+            "Open the Blame",
+            "Toggle Blame",
+            "Show History",
+        ]
+        .map(String::from)
+        .to_vec();
+        let ranked = |q: &str| -> Vec<&str> {
+            let ranked = rank(q, &titles).into_iter();
+            ranked.map(|i| titles[i].as_str()).collect()
+        };
+        assert_eq!(
+            ranked("blame"),
+            [
+                "Toggle Blame",
+                "Blame Before",
+                "Open the Blame",
+                "Show Blamed Lines"
+            ]
+        );
+        assert_eq!(ranked("history"), ["Show History", "File History"]);
     }
 
     #[test]
