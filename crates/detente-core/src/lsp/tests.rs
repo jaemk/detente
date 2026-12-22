@@ -183,6 +183,9 @@ fn a_file_is_opened_once_and_sent_again_only_when_changed() {
         json!(file_uri(&dir.path().join("a.rs")))
     );
     assert_eq!(received(&log, "textDocument/didOpen").len(), 2);
+
+    client.close_all().unwrap();
+    assert!(!client.is_open(a));
 }
 
 #[test]
@@ -853,6 +856,15 @@ fn a_server_says_what_it_is_busy_with_and_can_be_removed() {
     );
     assert!(servers.remove(&root, go).is_none());
     assert_eq!(servers.state(&root, go), State::None, "to be tried again");
+
+    // A work tree that goes away takes its servers with it, and what failed there.
+    let client = servers.get(&root, a).unwrap().unwrap();
+    assert!(servers.get(&root, go).is_err());
+    assert!(servers.remove_root(Path::new("/other")).is_empty());
+    let removed = servers.remove_root(&root);
+    assert!(removed.len() == 1 && Arc::ptr_eq(&removed[0], &client));
+    assert_eq!(servers.state(&root, a), State::None);
+    assert_eq!(servers.state(&root, go), State::None);
 }
 
 #[test]

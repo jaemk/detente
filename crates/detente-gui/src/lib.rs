@@ -30,6 +30,7 @@ pub mod first_run;
 pub mod follow;
 pub mod graph;
 pub mod guard;
+pub mod hidden;
 pub mod highlights;
 pub mod instance;
 pub mod issue;
@@ -415,6 +416,9 @@ actions!(
         ShowThreads,
         /// Check out the shown pull request's branch (REVIEW-8).
         CheckOutPull,
+        /// Start a language server on the shown pull request's code, checked out beside the
+        /// work tree, or stop it (NAVIGA-8).
+        TogglePullServer,
         /// Show the buttons that merge or close the shown pull request (REVIEW-2).
         MergePull,
         /// Dismiss the agent's open question without answering (AGENT-4).
@@ -1317,6 +1321,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Show Conversation", ShowConversation),
                 MenuItem::action("Show Threads", ShowThreads),
                 MenuItem::action("Check Out Pull Request", CheckOutPull),
+                MenuItem::action("Start or Stop Language Server on It", TogglePullServer),
                 MenuItem::action("Merge or Close Pull Request...", MergePull),
                 MenuItem::separator(),
                 MenuItem::action("Show Changes", ShowChanges),
@@ -1660,6 +1665,7 @@ pub fn serve() -> anyhow::Result<()> {
         init(cx);
         watch_settings(cx);
         lsp::init(cx);
+        hidden::init(cx);
         start::init_recent(cx);
         layout::init(cx);
         restore::init(cx);
@@ -1781,6 +1787,7 @@ pub fn run(path: Option<&Path>) {
         init(cx);
         watch_settings(cx);
         lsp::init(cx);
+        hidden::init(cx);
         start::init_recent(cx);
         layout::init(cx);
         restore::init(cx);

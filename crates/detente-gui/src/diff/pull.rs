@@ -17,6 +17,8 @@ fn checks_passed(state: &str) -> Option<bool> {
 
 /// What a [`DiffView`] keeps for its pull request; unused for other diffs.
 pub struct PullViewState {
+    /// The language server on its code (NAVIGA-8).
+    pub server: super::pull_server::PullServer,
     /// Where each of the pull request's files is in its `files`, by path.
     pub(super) pull_files: HashMap<String, usize>,
     /// Why the last change sent to GitHub failed.
@@ -243,6 +245,7 @@ impl PullViewState {
             dismissing: None,
             dismiss_why,
             reacting: None,
+            server: Default::default(),
             actions_open: false,
             merging: None,
             merge_title: cx.new(|cx| InputState::new(window, cx).placeholder("Commit title")),
@@ -773,6 +776,7 @@ impl DiffView {
             None => self.reload_with(read.files, window, cx),
         }
         self.go_to_wanted_thread(window, cx);
+        self.follow_head(cx);
     }
 
     /// The pull request's review threads on the shown file (REVIEW-4), as indexes into its

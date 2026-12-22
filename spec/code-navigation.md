@@ -141,7 +141,7 @@ Each is its kind and name, each file's under it in the order of its best
 
 Hovering an identifier shows its type and docs from the language server.
 
-Built for the work tree's files: the editor's hover popover, filled from the server's
+Built for the files a server reads (NAVIGA-8): the editor's hover popover, filled from the server's
 `textDocument/hover`, for the identifier under the mouse, or at the cursor with
 secondary-k secondary-i (`ShowHover`, Go > Show Hover; `K` in vim's normal mode) (`detente_gui::lsp::Hovers`, `crates/detente-gui/tests/lsp.rs`). Other
 revisions show none.
@@ -150,7 +150,8 @@ revisions show none.
 
 Navigation works within any revision (the work tree, HEAD, the merge base, ours, theirs, a PR's
 base or head) by reading files from git objects. The current revision is shown in the view.
-Language servers run against the work tree; other revisions use the symbol index.
+Language servers run against the work tree, and a pull request's head when asked; other revisions
+use the symbol index.
 
 `Repo::read(rev, path)` and `Repo::definitions(rev, name)` take any tree-ish, or `None` for the
 work tree's tracked files, and the code view keeps its revision while navigating.
@@ -165,6 +166,20 @@ standard library's) are left out; definitions there open as NAVIGA-1 says. Posit
 the server's UTF-8 or UTF-16 units (`detente_core::lsp::Client`, tests in
 `crates/detente-core/src/lsp/tests.rs` and `crates/detente-gui/tests/lsp.rs`). The servers
 and their commands are WORKSP-12's `[lsp]` settings.
+
+A pull request's head can have a server too: `TogglePullServer` (Actions > Start language server)
+checks it out in a hidden linked work tree under the cache directory, one no hook runs in and Git
+LFS's files stay pointers in (`detente_core::hidden_trees::HiddenTree`), and the servers of its
+languages are rooted there. It is never automatic, since a server may run the code it reads: a
+prompt says so and asks, but for the viewer's own pull request. `detente_gui::hidden::root` says
+where a server reads a revision, which definitions, references, what only a server knows, hovers,
+diagnostics, problems, and workspace symbols go by, in the diff and in code views of that commit;
+other revisions, a diff limited to earlier commits, and removed rows are searched. A new head is
+checked out in the same tree, whose server is told what changed (`DiffView::follow_head`). Views of
+the same commit share a tree. The last to close, or `TogglePullServer` again, ends its servers and
+removes it. A lock file beside each tree is held while it is used: the next start of the app
+removes those a run left (`crates/detente-core/src/hidden_trees.rs`,
+`crates/detente-gui/tests/lsp.rs`).
 
 ## NAVIGA-10 Diagnostics
 

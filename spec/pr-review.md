@@ -508,7 +508,8 @@ row's revision, listed in a code view's picker. A right-click places the cursor 
 Find References when the caret is on an identifier, Open in Code View (`OpenLineInCode`), and
 Open in GitHub (`DiffView::menu_items`). In a diff of the work tree, an identifier in a row of the work
 tree's file asks its language server first (NAVIGA-8), at its place in the file on disk, and
-showing such a file starts the server (`crates/detente-gui/tests/lsp.rs`). Actions > Check out
+showing such a file starts the server (`crates/detente-gui/tests/lsp.rs`). Actions > Start language
+server has one on the pull request's head (NAVIGA-8). Actions > Check out
 (REVIEW-1) switches the work tree to the pull request's head branch, named after the fork's
 owner when it is from a fork (`checkout_branch`): it makes the branch at the head when there is
 none, switches to it when it is at the head, and refuses when it is elsewhere, leaving it

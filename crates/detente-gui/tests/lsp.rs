@@ -10,16 +10,19 @@ use std::time::{Duration, Instant};
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_core::diff::Row;
 use detente_core::git::Repo;
+use detente_core::github::PullRequest;
 use detente_core::lsp::fake::{self, Received};
 use detente_core::lsp::{Client, Servers, State, file_uri};
 use detente_core::navigate::Location;
 use detente_core::settings::{Lsp, Settings};
 use detente_gui::FormatDocument;
 use detente_gui::GoToSymbol;
+use detente_gui::TogglePullServer;
 use detente_gui::code::{self, CodeView};
 use detente_gui::diff::RowProblem;
+use detente_gui::hidden::{self, HiddenTrees};
 use detente_gui::instance::Instance;
-use detente_gui::lsp::LanguageServers;
+use detente_gui::lsp::{Ask, LanguageServers};
 use gpui::component::input::GoToDefinition;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -1556,4 +1559,201 @@ fn servers_are_told_of_files_changed_on_disk_before_they_are_asked(cx: &mut Test
     assert_eq!(changes.len(), 1, "{changes:?}");
     assert_eq!(changes[0]["type"], 1);
     assert!(changes[0]["uri"].as_str().unwrap().ends_with("/made.rs"));
+}
+
+/// A pull request at `head`, of someone else unless it is `mine`.
+fn pull(base: &str, head: &str, mine: bool) -> PullRequest {
+    serde_json::from_value(json!({
+        "id": "PR_1", "repository": {"owner": "o", "name": "n"}, "number": 1, "title": "t",
+        "body": "", "url": "u", "state": "open", "draft": false, "author": "ana",
+        "base_ref": "main", "head_ref": "fix", "base_oid": base, "head_oid": head,
+        "head_repository": "o/n", "additions": 1, "deletions": 0, "files": [], "threads": [],
+        "pending_review": null, "reviewed_oid": null, "viewer_is_author": mine,
+    }))
+    .unwrap()
+}
+
+/// Waits for `done`, which another thread does.
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn a_pull_requests_code_has_a_server_of_its_own_when_asked(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    let id = || repo.head_id().unwrap();
+    let base = id();
+    // The pull request's `lib.rs` has a line the work tree's does not.
+    git(d, &["checkout", "-qb", "fix"]);
+    std::fs::write(d.join("lib.rs"), "// More.\npub fn helper() {}\n").unwrap();
+    let main = "fn main() {\n    helper();\n    helper();\n}\n";
+    std::fs::write(d.join("main.rs"), main).unwrap();
+    git(d, &["commit", "-qam", "two"]);
+    let head = id();
+    std::fs::write(d.join("main.rs"), main.replace("();", "(1);")).unwrap();
+    git(d, &["commit", "-qam", "three"]);
+    let newer = id();
+    git(d, &["checkout", "-q", "main"]);
+
+    let (servers, started) = fakes(|root, method| match method {
+        "textDocument/definition" => json!([place(&root.join("lib.rs"), 1, 7)]),
+        "textDocument/implementation" => json!([place(&root.join("lib.rs"), 1, 7)]),
+        "textDocument/didOpen" => json!({
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": file_uri(&root.join("main.rs")),
+                "diagnostics": [diagnostic(2, 4, 10, 1, "wrong")],
+            },
+        }),
+        _ => Value::Null,
+    });
+    let trees = tempfile::tempdir().unwrap();
+    cx.update(detente_gui::init);
+    cx.update(|cx| {
+        cx.set_global(LanguageServers(servers.clone()));
+        cx.set_global(HiddenTrees::at(trees.path().join("trees")));
+    });
+    let open = |head: &str| Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull(&base, head, false)),
+        base: base.clone(),
+        pane: None,
+    };
+    run(cx, open(&head)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            let main = v.files.iter().position(|f| f.path == Path::new("main.rs"));
+            v.select(main.unwrap(), window, cx)
+        })
+    });
+    vcx.run_until_parked();
+    assert!(started.lock().unwrap().is_empty(), "none unasked");
+    let status = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).status.clone().unwrap_or_default())
+    };
+    let ask = |vcx: &mut VisualTestContext, ask: Ask| {
+        vcx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                let added = |r: &Row| matches!(r, Row::Added { .. });
+                let row = v.diff.rows.iter().position(added).unwrap();
+                v.set_caret(row, 6, window, cx);
+                v.find(ask, cx)
+            })
+        });
+    };
+    ask(vcx, Ask::Implementations);
+    let needs = "implementations of a name need its language server (Actions)";
+    assert_eq!(status(vcx), needs);
+
+    // Someone else's code is asked about.
+    vcx.update(|window, cx| {
+        w.workspace
+            .update(cx, |ws, cx| ws.focus_view(Some(1), None, window, cx))
+    })
+    .unwrap();
+    vcx.dispatch_action(TogglePullServer);
+    vcx.simulate_prompt_answer("Cancel");
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| view.read(cx).pr.server.wanted()));
+    vcx.dispatch_action(TogglePullServer);
+    vcx.simulate_prompt_answer("Start");
+    vcx.run_until_parked();
+
+    let rev = Some(head.as_str());
+    let hidden = vcx.update(|_, cx| hidden::root(&repo, rev, cx)).unwrap();
+    assert!(hidden.starts_with(trees.path().canonicalize().unwrap()));
+    wait_running(&servers, &hidden, "main.rs");
+    assert!(
+        servers.clients(repo.root()).is_empty(),
+        "not on the work tree"
+    );
+    let client = servers.running(&hidden, Path::new("main.rs")).unwrap();
+    poll(vcx, &client, 1);
+    let ended = Arc::downgrade(&client);
+    drop(client);
+    let problems = |vcx: &mut VisualTestContext| {
+        let problems = vcx.update(|_, cx| view.read(cx).problems.clone());
+        problems.into_iter().map(|p| p.message).collect::<Vec<_>>()
+    };
+    assert_eq!(problems(vcx), ["wrong"]);
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| view.read(cx).pr.server.state().map(|(_, s)| s.clone()))
+    };
+    assert_eq!(state(vcx), Some(State::Ready));
+
+    // Its answers open in the pull request's head, where the server answers too.
+    ask(vcx, Ask::Implementations);
+    let short = detente_gui::short_rev(&head);
+    assert_eq!(status(vcx), format!("helper: 1 implementations in {short}"));
+    ask(vcx, Ask::Definitions);
+    assert_eq!(status(vcx), format!("helper: lib.rs:2 in {short}"));
+    let code = vcx.update(|_, cx| {
+        let ws = w.workspace.read(cx);
+        ws.active_view().unwrap().code().unwrap().clone()
+    });
+    vcx.update(|_, cx| {
+        let code = code.read(cx);
+        assert_eq!(code.location, at("lib.rs", 1, 7));
+        assert_eq!(code.rev.as_deref(), Some(head.as_str()));
+    });
+    vcx.update(|_, cx| code.update(cx, |code, cx| code.check_diagnostics(cx)));
+    let there = vcx.update(|_, cx| code.read(cx).server_state().map(|(_, s)| s.clone()));
+    assert_eq!(there, Some(State::Ready));
+
+    // A new head is read by the same server, in the same place.
+    run(vcx, open(&newer)).unwrap();
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(|_, cx| hidden::root(&repo, rev, cx)), None);
+    let rev = Some(newer.as_str());
+    let again = vcx.update(|_, cx| hidden::root(&repo, rev, cx));
+    assert_eq!(again.as_ref(), Some(&hidden));
+    let text = std::fs::read_to_string(hidden.join("main.rs")).unwrap();
+    assert!(text.contains("helper(1)"));
+    assert_eq!(started.lock().unwrap().len(), 1);
+    let received = started.lock().unwrap()[0].clone();
+    wait_until("the old text is closed", || {
+        !received.method("textDocument/didClose").is_empty()
+    });
+
+    // Stopped, it and its copy of the code are gone.
+    vcx.update(|window, cx| {
+        w.workspace
+            .update(cx, |ws, cx| ws.focus_view(Some(1), None, window, cx))
+    })
+    .unwrap();
+    vcx.dispatch_action(TogglePullServer);
+    vcx.run_until_parked();
+    assert!(!vcx.update(|_, cx| view.read(cx).pr.server.wanted()));
+    assert_eq!(ended.strong_count(), 0, "the server is let go of");
+    assert!(!hidden.exists());
+    assert!(servers.roots().is_empty());
+    assert_eq!((problems(vcx), state(vcx)), (Vec::new(), None));
+
+    // The user's own starts at once, and ends with its tab.
+    let mine = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull(&base, &newer, true)),
+        base: base.clone(),
+        pane: None,
+    };
+    run(vcx, mine).unwrap();
+    vcx.dispatch_action(TogglePullServer);
+    vcx.run_until_parked();
+    assert!(hidden.exists());
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    // The app sees that nothing holds the view as it next updates.
+    drop(view);
+    vcx.update(|_, _| ());
+    vcx.run_until_parked();
+    assert!(!hidden.exists());
 }
