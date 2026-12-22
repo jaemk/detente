@@ -3,7 +3,6 @@
 
 use detente_core::settings::schemes::{SCHEMES, Scheme};
 use detente_core::settings::{Choice, Font, ThemeChoice};
-use gpui::component::theme::Theme;
 use gpui::{App, Context, Window};
 
 use crate::palette::Entry;
@@ -62,10 +61,14 @@ impl Workspace {
         self.palette_previews(cx);
     }
 
-    /// Lists the syntax color schemes for the theme shown, light or dark: its own colors
+    /// Lists the syntax color schemes for the dark theme, else the light one: its own colors
     /// first, then the schemes made for its background, then the others.
-    pub fn choose_syntax_scheme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dark = Theme::global(cx).mode.is_dark();
+    pub fn choose_syntax_scheme(
+        &mut self,
+        dark: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let colors = crate::settings::settings(cx).colors;
         let (colors, placeholder) = match dark {
             true => (colors.dark, "The dark theme's syntax colors"),

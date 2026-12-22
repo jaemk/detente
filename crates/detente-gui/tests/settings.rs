@@ -837,6 +837,17 @@ fn colors_are_typed_and_picked_in_the_settings_tab(cx: &mut TestAppContext) {
     click(vcx, "settings-dark-focus-default");
     assert_eq!(colors(vcx), own);
 
+    // The scheme of the theme that is not shown is chosen too.
+    vcx.dispatch_action(detente_gui::ChooseSyntaxColorsOf { dark: false });
+    vcx.run_until_parked();
+    press(vcx, "s o l a r i z e d enter");
+    let chosen = vcx.update(|_, cx| settings::settings(cx).colors);
+    assert_eq!(
+        chosen.light.syntax_scheme.as_deref(),
+        Some("solarized-light")
+    );
+    assert_eq!(chosen.dark.syntax_scheme, None);
+
     // A color picked is written once its picker is left alone.
     let read = || std::fs::read_to_string(&path).unwrap();
     click(vcx, "settings-dark-focus-picker");

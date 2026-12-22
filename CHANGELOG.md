@@ -18,6 +18,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   colors by token kind.
 - The settings tab has links to its sections, and the login over the list of pull requests opens it
   at GitHub's.
+- The settings tab chooses the syntax color scheme of the theme that is not shown too.
 - The settings tab lists the key bindings the file makes, finds the default ones and the actions
   without keys, and changes, adds, and removes them, with the keys pressed or typed.
 
