@@ -19,6 +19,7 @@ pub mod filetree;
 pub mod git;
 pub mod github;
 pub mod github_app;
+pub mod graph;
 pub mod history;
 #[cfg(unix)]
 pub mod ipc;

@@ -1870,7 +1870,8 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     assert_eq!(
         run(cx, diff(d, "a.rs", Some("reviewed"), None)),
         Err(format!(
-            "nothing changed from {commit} to the work tree in a.rs"
+            "nothing changed from {} to the work tree in a.rs",
+            &commit[..7]
         ))
     );
 
@@ -1892,7 +1893,8 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
     assert_eq!(
         run(cx, diff(d, "new.rs", Some("reviewed"), None)),
         Err(format!(
-            "nothing changed from {marked} to the work tree in new.rs"
+            "nothing changed from {} to the work tree in new.rs",
+            &marked[..7]
         ))
     );
     std::fs::write(d.join("new.rs"), "fn new() {}\nfn more() {}\n").unwrap();
@@ -1946,7 +1948,10 @@ fn diffs_from_the_last_review_snapshot(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(
         notice,
-        Some(format!("nothing changed from {marked} to the work tree"))
+        Some(format!(
+            "nothing changed from {} to the work tree",
+            &marked[..7]
+        ))
     );
 }
 

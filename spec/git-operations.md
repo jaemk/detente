@@ -1,7 +1,7 @@
 # Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails. GITOPS-1 to GITOPS-4, GITOPS-6, and GITOPS-7 are built; the rest is *(planned)*.
+error output when it fails. All are built but interactive rebase (GITOPS-5), which is *(planned)*.
 
 ## GITOPS-1 Status and staging
 
@@ -90,8 +90,16 @@ Tests: `branches.rs` in the core and `crates/detente-gui/tests/branches.rs`.
 
 ## GITOPS-5 Merge, rebase, cherry-pick, revert
 
-Start each from a branch or commit. Interactive rebase edits the todo list in the window:
-reorder, pick, reword, edit, squash, fixup, drop.
+Start each from a branch or commit. Interactive rebase *(planned)* edits the todo list in the
+window: reorder, pick, reword, edit, squash, fixup, drop.
+
+Built (`Repo::start_operation` in `crates/detente-core/src/operation.rs`): MergeBranch and
+RebaseBranch (Git menu) list the branches that are not checked out, and a commit's menu in the
+graph (GITOPS-8) starts any of the four with it. Each runs off the UI thread. One that stops for
+conflicts opens the conflict view (GITOPS-6). One that fails for another reason, e.g. a
+cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
+while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
+was merged into.
 
 ## GITOPS-6 Operations in progress
 
@@ -135,3 +143,19 @@ does not change which is meant.
 
 Log with a branch graph, per-file history, and blame, with click-through from any commit to its
 diff.
+
+Per-file history and blame are NAVIGA-12's. The graph is built (`detente_core::graph`,
+`crates/detente-gui/src/graph.rs`): ShowGraph (secondary-alt-g, Git menu) opens a tab, one per
+repository, with a row per commit, each before its parents: its part of the graph, what points at
+it (`HEAD`, branches, remotes' branches, tags; the branch checked out in bold), subject, author,
+date, and hash. All branches, ticked at first, lists every branch's and tag's commits, else only
+those of `HEAD`. 500 are read, and 500 more as the end is reached. At most 16 lanes are drawn. The
+graph is read again when a ref or `HEAD` moved, looked for every 2 seconds while the tab is in
+front.
+
+Up and down select a commit; enter, or a click, shows what it changed. Its right-click menu copies
+the hash, switches to a branch there, checks the commit out, makes a branch at it, and starts the
+operations of GITOPS-5.
+
+Tests: `graph.rs` in the core and `crates/detente-gui/tests/graph.rs`, and the acceptance suite's
+`graph`.

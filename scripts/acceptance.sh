@@ -248,6 +248,36 @@ scenario_staging() {
   shot committed "a notice that the commit was made over the diff of src/lib.rs, which has only f9's change left; the message box is empty, and TODO.md is still listed with an empty box"
 }
 
+scenario_graph() {
+  local r own="$out/graph"
+  cp -r "$repo" "$own"
+  graph_git() { git -C "$own" -c user.name=acceptance -c user.email=acceptance@example.com -c commit.gpgsign=false "$@"; }
+  graph_git stash -q -u || true
+  graph_git switch -qc main-line
+  graph_git switch -qc topic
+  graph_git commit -q --allow-empty -m "start the topic"
+  graph_git commit -q --allow-empty -m "finish the topic"
+  graph_git switch -q main-line
+  graph_git commit -q --allow-empty -m "work beside the topic"
+  graph_git merge -q --no-ff -m "merge the topic" topic
+  graph_git tag v9
+  graph_git switch -qc later
+  graph_git commit -q --allow-empty -m "go on elsewhere"
+  graph_git switch -q main-line
+  r=$(gui send "$(jq -nc --arg repo "$own" '{command:"open", repo:$repo, path:"src/lib.rs"}')")
+  check "open answers with a view" "$r" '.outcome == "opened"'
+  shot opened "src/lib.rs in a code view"
+  focus
+  key ctrl+alt+g
+  reaches "ctrl-alt-g shows the commit graph" '[.views[].path] | index("commit graph") != null'
+  sleep 1
+  shot graph "a tab of commits: 'go on elsewhere' (later) at the top, 'merge the topic' under it with main-line in bold and the tag v9, and the lines parting into two lanes, the topic's two commits in one and 'work beside the topic' in the other, joined again below; each row with author, date, and hash"
+  key Down
+  key Return
+  sleep 1
+  shot commit "the graph with the second commit selected, and a notice that nothing changed in it, with short hashes"
+}
+
 scenario_pull() {
   local pull r
   pull=$(jq -nc --arg base "$tip" --arg head "$head" '{
@@ -611,7 +641,7 @@ scenario_docs() {
   kill "$app" 2>/dev/null || true
 }
 
-all=(open diff staging pull list question tour findings patch settings session agent docs)
+all=(open diff staging graph pull list question tour findings patch settings session agent docs)
 wanted=("$@")
 [ ${#wanted[@]} -gt 0 ] || wanted=("${all[@]}")
 

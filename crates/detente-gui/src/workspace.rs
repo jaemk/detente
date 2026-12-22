@@ -23,6 +23,7 @@ use crate::code::CodeView;
 use crate::conflicts::ConflictView;
 use crate::diff::{ChecksFinished, DiffView};
 use crate::findings::Found;
+use crate::graph::GraphView;
 use crate::guard::Loss;
 use crate::issue::{IssueTab, ShownIssue};
 use crate::notify::{Subject, notify};
@@ -117,6 +118,8 @@ pub enum View {
     Issue(Entity<IssueTab>),
     /// The settings, as controls (WORKSP-12).
     Settings(Entity<SettingsView>),
+    /// A repository's commit graph (GITOPS-8).
+    Graph(Entity<GraphView>),
     /// A tab kept from the last run and not read yet (WORKSP-1).
     Waiting(Entity<Waiting>),
 }
@@ -131,6 +134,7 @@ impl View {
             View::Conflicts(v) => v.read(cx).focus_handle(),
             View::Issue(v) => v.read(cx).focus.clone(),
             View::Settings(v) => v.read(cx).focus.clone(),
+            View::Graph(v) => v.read(cx).focus.clone(),
         }
     }
 
@@ -141,6 +145,7 @@ impl View {
             View::Conflicts(v) => v.read(cx).title(),
             View::Issue(v) => v.read(cx).title.clone(),
             View::Settings(_) => "Settings".to_owned(),
+            View::Graph(v) => v.read(cx).title(),
             View::Waiting(v) => v.read(cx).title.clone(),
         }
     }
@@ -150,6 +155,7 @@ impl View {
         match self {
             View::Code(v) => v.read(cx).in_front.set(front),
             View::Diff(v) => v.read(cx).in_front.set(front),
+            View::Graph(v) => v.read(cx).in_front.set(front),
             View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => {}
         }
     }
@@ -167,7 +173,7 @@ impl View {
             View::Diff(v) => v.read(cx).has_unsent(cx),
             View::Conflicts(v) => v.read(cx).has_unwritten(),
             // What is written on an issue is kept when its tab closes.
-            View::Issue(_) | View::Settings(_) | View::Waiting(_) => false,
+            View::Issue(_) | View::Settings(_) | View::Graph(_) | View::Waiting(_) => false,
         }
     }
 
@@ -190,6 +196,13 @@ impl View {
         }
     }
 
+    pub fn graph(&self) -> Option<&Entity<GraphView>> {
+        match self {
+            View::Graph(v) => Some(v),
+            _ => None,
+        }
+    }
+
     pub fn conflicts(&self) -> Option<&Entity<ConflictView>> {
         match self {
             View::Conflicts(v) => Some(v),
@@ -204,6 +217,7 @@ impl View {
             View::Conflicts(v) => v.clone().into_any_element(),
             View::Issue(v) => v.clone().into_any_element(),
             View::Settings(v) => v.clone().into_any_element(),
+            View::Graph(v) => v.clone().into_any_element(),
             View::Waiting(v) => v.clone().into_any_element(),
         }
     }
@@ -1311,6 +1325,7 @@ impl Workspace {
             View::Code(code) => code,
             View::Issue(_) => return Err(format!("view {} shows an issue", tab.id)),
             View::Settings(_) => return Err(format!("view {} shows the settings", tab.id)),
+            View::Graph(_) => return Err(format!("view {} shows the commit graph", tab.id)),
             View::Waiting(_) => return Err(format!("view {} is not read yet", tab.id)),
             View::Conflicts(_) => {
                 return Err(format!(
@@ -1388,9 +1403,11 @@ impl Workspace {
                 let lines = match &tab.view {
                     View::Code(code) => code.read(cx).visible_lines(cx),
                     View::Diff(diff) => diff.read(cx).visible_lines(),
-                    View::Conflicts(_) | View::Issue(_) | View::Settings(_) | View::Waiting(_) => {
-                        None
-                    }
+                    View::Conflicts(_)
+                    | View::Issue(_)
+                    | View::Settings(_)
+                    | View::Graph(_)
+                    | View::Waiting(_) => None,
                 };
                 Some(command::Visible {
                     pane: pane.id,
@@ -1446,6 +1463,7 @@ impl Workspace {
             (View::Code(_), _, Some(_)) => Err(format!("view {view} is not a diff")),
             (View::Issue(_), _, _) => Err(format!("view {view} shows an issue")),
             (View::Settings(_), _, _) => Err(format!("view {view} shows the settings")),
+            (View::Graph(_), _, _) => Err(format!("view {view} shows the commit graph")),
             (View::Waiting(_), _, _) => Err(format!("view {view} is not read yet; focus it first")),
             (View::Conflicts(_), _, _) => Err(format!(
                 "view {view} shows conflicts; go to one with resolve_conflict"
@@ -3192,6 +3210,7 @@ impl Workspace {
                 // It is never modified.
                 View::Issue(_) => format!("view {view} shows an issue"),
                 View::Settings(_) => format!("view {view} shows the settings"),
+                View::Graph(_) => format!("view {view} shows the commit graph"),
                 View::Waiting(_) => format!("view {view} is not read yet"),
                 View::Code(_) => format!("view {view} has unsaved edits; save them first"),
                 View::Diff(_) => format!("view {view} has text not sent; send or clear it first"),
@@ -3974,6 +3993,7 @@ fn tab_icon(view: &View, cx: &gpui::App) -> IconName {
         View::Conflicts(_) => IconName::GitMerge,
         View::Issue(_) => IconName::CircleDot,
         View::Settings(_) => IconName::Settings,
+        View::Graph(_) => IconName::GitGraph,
         View::Waiting(waiting) => match &waiting.read(cx).what {
             Reopen::Code { path, .. } => {
                 let name = path.file_name().map(|n| n.to_string_lossy());
@@ -4132,6 +4152,14 @@ impl Workspace {
                     agent,
                 }
             }
+            View::Graph(view) => ViewInfo {
+                view: tab.id,
+                repo: view.read(cx).repo().root().to_path_buf(),
+                path: "commit graph".into(),
+                rev: None,
+                base: None,
+                agent,
+            },
             View::Settings(_) => ViewInfo {
                 view: tab.id,
                 repo: Default::default(),
@@ -4383,6 +4411,7 @@ fn label(view: &View, cx: &gpui::App) -> String {
         View::Conflicts(view) => view.read(cx).label(),
         View::Issue(view) => crate::truncate(&view.read(cx).title, 40),
         View::Settings(_) => "Settings".to_owned(),
+        View::Graph(view) => view.read(cx).title(),
         View::Waiting(view) => view.read(cx).title.clone(),
     }
 }
@@ -4860,6 +4889,15 @@ impl Render for Workspace {
                     this.ask_force_push(window, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::ShowGraph, window, cx| this.show_graph(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::MergeBranch, window, cx| {
+                this.pick_branch(Pick::Merge, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::RebaseBranch, window, cx| {
+                this.pick_branch(Pick::Rebase, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::SwitchBranch, window, cx| {
                 this.pick_branch(Pick::Switch, window, cx)
             }))
