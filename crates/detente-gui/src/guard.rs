@@ -80,14 +80,19 @@ pub fn watch(
     });
 }
 
-/// Quits the app, after asking about each window with work to lose in turn. The check waits
-/// for the action that called it to finish, which still holds its window.
+/// Quits the app, after asking about each window with work to lose in turn.
 pub fn quit(cx: &mut App) {
-    cx.defer(|cx| quit_asking(Vec::new(), cx));
+    quit_then(cx, |cx| cx.quit());
 }
 
-/// Quits, after asking about the next window with work to lose that is not in `done`.
-fn quit_asking(mut done: Vec<AnyWindowHandle>, cx: &mut App) {
+/// Runs `end`, which quits, after asking as [`quit`] does. The check waits for the action that
+/// called it to finish, which still holds its window.
+pub fn quit_then(cx: &mut App, end: impl Fn(&mut App) + 'static) {
+    cx.defer(|cx| quit_asking(Vec::new(), Rc::new(end), cx));
+}
+
+/// Runs `end`, after asking about the next window with work to lose that is not in `done`.
+fn quit_asking(mut done: Vec<AnyWindowHandle>, end: Rc<dyn Fn(&mut App)>, cx: &mut App) {
     let open = cx.windows();
     let guards = cx
         .try_global::<Guards>()
@@ -101,18 +106,18 @@ fn quit_asking(mut done: Vec<AnyWindowHandle>, cx: &mut App) {
             loss.any().then_some((handle, guard, loss))
         });
     let Some((handle, guard, loss)) = next else {
-        cx.quit();
-        return;
+        return end(cx);
     };
+    let then = end.clone();
     let asked = handle.update(cx, |_, window, cx| {
         window.activate_window();
         guard.ask(loss, window, cx, move |_, cx| {
             done.push(handle);
-            cx.defer(|cx| quit_asking(done, cx));
+            cx.defer(|cx| quit_asking(done, then, cx));
         });
     });
     if asked.is_err() {
-        cx.quit();
+        end(cx);
     }
 }
 

@@ -30,6 +30,9 @@
 [web]                  # the site that shows a pull request on a phone ("Copy Phone Link")
 # url = "https://detente.kominick.com"  # "": none
 
+[update]
+# check = true         # false: GitHub is not asked once a day for a newer release
+
 [github]
 # token = "auto"       # where the token comes from: "gh", "env", or "keychain"
 # token_env = "GITHUB_TOKEN"

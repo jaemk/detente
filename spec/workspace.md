@@ -569,8 +569,8 @@ overrides (WORKSP-11), whether the agent may raise windows and move them while t
 The app menu's Settings (`ShowSettings`) shows them in a tab, one per window
 (`crates/detente-gui/src/settings_view.rs`): the theme, syntax colors, fonts and sizes, each with
 a button that opens its list; switches for vim mode, relative line numbers, restoring tabs,
-raising, following, the two notifications, side by side diffs, reading ahead, and language
-servers; and where the GitHub token comes from. `display`, `socket`, and language server
+raising, following, the two notifications, side by side diffs, reading ahead, language
+servers, and the check for updates; and where the GitHub token comes from. `display`, `socket`, and language server
 commands are edited in the file, and Open File opens it. The file stays the source: a change is
 written to it, keeping the rest and its comments (`Choice::Flag`, `Choice::TokenSource`,
 `write_choice`), and the tab shows the file's edits. While the file does not parse, the tab shows
@@ -816,3 +816,31 @@ None of these may run on the thread that draws: a request to GitHub, `gh auth to
 keychain read, or a git command to a remote panics there in a debug build
 (`detente_core::ui_thread`), which the acceptance suite runs. `ssh -G`, which reads ssh's
 configuration here and is asked once for each host alias, may.
+
+## WORKSP-16 Updates
+
+Help > "Check for Updates..." (`CheckForUpdates`) opens a panel over the window that asks GitHub
+for the releases (without a token) and shows the version running, the latest one, and the notes
+of each release between them, or says there is no newer one. The app looks on its own 10 s after
+it starts and then once a day (`update.json` beside `recent.json` keeps when), and opens the panel
+in the window in front only for a newer release, without taking the keys from what is being typed.
+A check that fails is made again after an hour and says nothing. `[update] check = false`
+(WORKSP-12) turns it off, and a build between releases (`-dev`) does not look on its own.
+
+Ignore closes the panel, which does not open on its own again for that version or an older one.
+Escape closes it until the next day. Update installs the latest release the way detente was
+installed (`detente_core::update::Install`, told by where the executable is):
+
+- Homebrew's formula or cask: `brew update`, then `brew upgrade`. When the version is not there
+  yet, it says so.
+- `cargo install`: nothing is run. The panel shows the command, with a button to copy it.
+- `Detente.app`, or an executable on its own: the release's file for the machine is downloaded
+  beside it, checked against the SHA-256 GitHub lists, unpacked, and run with `--version`; only
+  one that runs and is that version is renamed into place. A failure leaves the old one.
+
+Then Restart quits, asking about unsaved work as Quit does, and starts the new version on the
+repositories the windows are on, with their tabs (WORKSP-1). Later leaves it for the next start.
+
+Built (`crates/detente-core/src/update.rs`, `crates/detente-gui/src/update.rs`; tests in the
+former and in `crates/detente-gui/tests/update.rs`). Not verified on a Mac: the
+cask's upgrade.

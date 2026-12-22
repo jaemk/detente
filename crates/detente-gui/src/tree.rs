@@ -237,6 +237,11 @@ impl Default for FileTree {
 }
 
 impl FileTree {
+    /// The root of the repository it lists.
+    pub(crate) fn root(&self) -> Option<&Path> {
+        self.shown.as_ref().map(|(root, _)| root.as_path())
+    }
+
     /// What the tree lists now.
     pub fn rows(&self) -> &[Row] {
         &self.rows

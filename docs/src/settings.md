@@ -33,6 +33,9 @@ side_by_side = false # true: diffs open with the old and new versions side by si
 [web]                # the site that shows a pull request on a phone ("Copy Phone Link")
 url = "https://detente.kominick.com" # "": none
 
+[update]
+check = true         # false: GitHub is not asked once a day for a newer release; see "Install"
+
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"

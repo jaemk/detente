@@ -46,7 +46,7 @@ export DETENTE_RECENT="$state/recent.json"
 # Its own settings too, kept between runs, with no language servers unless turned on there.
 if [ -z "${DETENTE_CONFIG:-}" ]; then
   export DETENTE_CONFIG="$state/config.toml"
-  [ -f "$DETENTE_CONFIG" ] || printf '[lsp]\nenabled = false\n' >"$DETENTE_CONFIG"
+  [ -f "$DETENTE_CONFIG" ] || printf '[lsp]\nenabled = false\n[update]\ncheck = false\n' >"$DETENTE_CONFIG"
 fi
 # No GPU under Xvfb: gpui draws with Mesa's software Vulkan driver (lavapipe).
 lvp=/usr/share/vulkan/icd.d/lvp_icd.json

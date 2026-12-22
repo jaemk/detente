@@ -251,6 +251,12 @@ impl Render for SettingsView {
             note("Each language's command and settings are edited in the file.".into())
                 .into_any_element(),
         ];
+        let updates = vec![flag(
+            &settings,
+            Flag::CheckForUpdates,
+            "settings-update",
+            "Look for a newer release once a day",
+        )];
         let display = format!("{:?}", settings.display).to_lowercase();
         let socket = or_default(&settings.socket, "the default");
         let in_file = vec![
@@ -264,6 +270,7 @@ impl Render for SettingsView {
             .child(section("Diffs", diffs))
             .child(section("GitHub", github))
             .child(section("Language servers", servers))
+            .child(section("Updates", updates))
             .child(section("In the file", in_file))
     }
 }

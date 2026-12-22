@@ -52,6 +52,7 @@ pub mod sign_in;
 pub mod start;
 pub mod tours;
 pub mod tree;
+pub mod update;
 pub mod vim;
 pub mod workspace;
 
@@ -428,6 +429,8 @@ actions!(
         NewIssue,
         /// Sign in to GitHub with a code typed on its site, and install the GitHub App (ARCH-3).
         SignIn,
+        /// Look for a newer release of detente, and install it (WORKSP-16).
+        CheckForUpdates,
         /// Record the shown repository's work tree as reviewed (WORKSP-9).
         MarkReviewed,
         /// Show what changed in the shown repository's work tree since `HEAD` (WORKSP-8).
@@ -1367,6 +1370,8 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Documentation", OpenDocs),
                 MenuItem::action("Key Bindings", OpenKeyBindings),
                 MenuItem::action("Report an Issue", ReportIssue),
+                MenuItem::separator(),
+                MenuItem::action("Check for Updates...", CheckForUpdates),
             ],
         ),
     ]
@@ -1604,6 +1609,7 @@ pub fn serve() -> anyhow::Result<()> {
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
+        update::watch(cx);
         match serve_socket(cx) {
             Ok(true) => {}
             Ok(false) => cx.quit(),
@@ -1705,6 +1711,7 @@ pub fn run(path: Option<&Path>) {
         if let Some(file) = detente_core::recent::window_path() {
             instance::continue_window_ids(file, cx);
         }
+        update::watch(cx);
         if let Err(error) = serve_socket(cx) {
             log::error!("not serving the socket: {error:#}");
         }

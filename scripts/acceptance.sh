@@ -24,7 +24,7 @@ export DISPLAY=$GUI_DISPLAY
 # light theme so shots do not follow the display's appearance. No language servers: the
 # fixture is inside detente's own workspace, which rust-analyzer would index for each scenario.
 export DETENTE_CONFIG="$out/config.toml"
-settings() { printf "$1"'\n[lsp]\nenabled = false\n' >"$DETENTE_CONFIG"; }
+settings() { printf "$1"'\n[lsp]\nenabled = false\n[update]\ncheck = false\n' >"$DETENTE_CONFIG"; }
 settings_light() { settings 'theme = "light"\n'; }
 settings_light
 gui() { bash "$root/scripts/gui.sh" "$@"; }
