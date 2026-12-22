@@ -23,6 +23,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Interactive rebase: Git > Interactive Rebase..., or a commit's menu in the graph, lists the
   commits to reorder, reword, squash, fixup, or drop.
 - Git > Merge Branch... and Git > Rebase onto Branch....
+- Your highlights (`alt-h`) last between runs, for each repository, and take a note
+  (`alt-shift-h`). The side panel lists them over the activity. `clear` removes them only by id or
+  with owner `user`.
 - One key per step of a review, while no box has the focus: `space` and `shift-space` (next and
   previous change), `v` (viewed, and the next file), `c` (comment), `e` (resolve), `a`
   (approve, sent by `secondary-enter`), and `?` (what can be done, with its keys), beside `r`.

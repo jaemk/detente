@@ -288,8 +288,8 @@ pub fn tabs_dir() -> Option<PathBuf> {
     path().map(|p| p.with_file_name("tabs"))
 }
 
-/// The file in `dir` for the tabs of the repository at `root`, named by the root's FNV-1a hash.
-fn tabs_file(dir: &Path, root: &Path) -> PathBuf {
+/// The file in `dir` for the repository at `root`, named by the root's FNV-1a hash.
+pub(crate) fn root_file(dir: &Path, root: &Path) -> PathBuf {
     let hash = (root.as_os_str().as_encoded_bytes().iter())
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
             (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
@@ -300,7 +300,7 @@ fn tabs_file(dir: &Path, root: &Path) -> PathBuf {
 /// The tabs kept in `dir` for the repository at `root`; `None` when there are none, or the file
 /// is not what [`save_tabs`] writes.
 pub fn load_tabs(dir: &Path, root: &Path) -> Option<SavedTabs> {
-    let bytes = std::fs::read(tabs_file(dir, root)).ok()?;
+    let bytes = std::fs::read(root_file(dir, root)).ok()?;
     let saved: SavedTabs = serde_json::from_slice(&bytes).ok()?;
     // Another root can have the same hash.
     (saved.root == root).then_some(saved)
@@ -309,7 +309,7 @@ pub fn load_tabs(dir: &Path, root: &Path) -> Option<SavedTabs> {
 /// Writes `saved` to its repository's file in `dir`, removing the file when there are no tabs,
 /// and then the files written longest ago past 50.
 pub fn save_tabs(dir: &Path, saved: &SavedTabs) -> Result<(), String> {
-    let file = tabs_file(dir, &saved.root);
+    let file = root_file(dir, &saved.root);
     let failed = |e: std::io::Error| format!("{}: {e}", file.display());
     if saved.layout.is_empty() {
         return match std::fs::remove_file(&file) {

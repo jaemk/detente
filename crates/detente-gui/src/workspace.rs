@@ -312,7 +312,7 @@ pub struct Workspace {
     next_view: u64,
     /// The views an agent session opened.
     agent_views: std::collections::HashSet<u64>,
-    next_highlight: u64,
+    pub(crate) next_highlight: u64,
     /// The focus highlight `open` placed in each view, by view id; the next open replaces it.
     opened_at: HashMap<u64, u64>,
     /// Questions asked in the window (AGENT-4), oldest first, answered ones included.
@@ -1167,6 +1167,7 @@ impl Workspace {
                 style,
                 owner: Owner::Agent,
                 note: None,
+                bookmark: None,
             };
             return self.mark_diff(view, mark, cx);
         }
@@ -1223,6 +1224,7 @@ impl Workspace {
                 style,
                 owner,
                 note,
+                bookmark: None,
             };
             return self.mark_diff(view, mark, cx);
         }
@@ -1272,7 +1274,8 @@ impl Workspace {
     }
 
     /// Removes highlight `highlight`, else the highlights of `view`, else every highlight;
-    /// with `owner`, only those it made.
+    /// with `owner`, only those it made. The user's highlights kept between runs go only when
+    /// `highlight` or `owner` names them. A view that closes keeps them.
     pub fn clear(
         &mut self,
         view: Option<u64>,
@@ -1290,22 +1293,33 @@ impl Workspace {
             Some(id) => vec![self.code_view(id)?],
             None => self.tabs().filter_map(|t| t.view.code().cloned()).collect(),
         };
+        let named = highlight.is_some() || owner == Some(Owner::User);
+        let goes = |id: u64, of: Owner, bookmark: Option<u64>| {
+            highlight.is_none_or(|highlight| id == highlight)
+                && owner.is_none_or(|owner| of == owner)
+                && (named || bookmark.is_none())
+        };
         let mut count = 0;
+        // The bookmarks removed, by repository: other views show them too.
+        let mut kept: Vec<(std::path::PathBuf, Vec<u64>)> = Vec::new();
         for diff in diffs {
             count += diff.update(cx, |diff, cx| {
-                diff.remove_marks(
-                    |m| highlight.is_none_or(|id| m.id == id) && owner.is_none_or(|o| m.owner == o),
-                    cx,
-                )
+                let gone = (diff.marks.iter()).filter(|m| goes(m.id, m.owner, m.bookmark));
+                let gone = gone.filter_map(|m| m.bookmark).collect();
+                kept.push((diff.repo().root().to_path_buf(), gone));
+                diff.remove_marks(|m| goes(m.id, m.owner, m.bookmark), cx)
             });
         }
         for view in views {
             count += view.update(cx, |code, cx| {
-                code.clear_highlights(
-                    |h| highlight.is_none_or(|id| h.id == id) && owner.is_none_or(|o| h.owner == o),
-                    cx,
-                )
+                let gone = (code.highlights.iter()).filter(|h| goes(h.id, h.owner, h.bookmark));
+                let gone = gone.filter_map(|h| h.bookmark).collect();
+                kept.push((code.repo().root().to_path_buf(), gone));
+                code.clear_highlights(|h| goes(h.id, h.owner, h.bookmark), cx)
             });
+        }
+        for (root, ids) in kept {
+            crate::bookmarks::remove(&root, &ids, cx);
         }
         Ok(count)
     }
@@ -1992,7 +2006,7 @@ impl Workspace {
 
     /// Shows `location` in the tab showing its file, else in a new tab of pane `pane` (the
     /// focused one when `None`).
-    fn show(
+    pub(crate) fn show(
         &mut self,
         repo: Repo,
         rev: Option<String>,
@@ -4502,6 +4516,7 @@ impl Render for Workspace {
             _ => None,
         };
         let open = conversation.is_some();
+        self.sync_bookmarks(cx);
         let mut sections: Vec<(SideTab, AnyElement)> = [
             self.question_panel(window, cx)
                 .map(|p| (SideTab::Question, p)),
@@ -4971,6 +4986,18 @@ impl Render for Workspace {
                     this.tell(error, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::NoteLines, window, cx| {
+                if let Err(error) = this.ask_note(window, cx) {
+                    this.tell(error, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|this, note: &crate::bookmarks::WriteNote, _, cx| {
+                    if let Err(error) = this.write_note(note, cx) {
+                        this.tell(error, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::MarkReviewed, _, cx| {
                 if let Err(error) = this.mark_reviewed(cx) {
                     this.tell(error, cx);

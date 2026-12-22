@@ -1900,7 +1900,7 @@ pub fn tools() -> Value {
         {
             "name": "clear",
             "title": "Clear highlights",
-            "description": "Remove one highlight, every highlight of a view, or (with neither) every highlight in this session's window. With `owner`, only those the agent made (`agent`) or the user made in the window (`user`); pass `agent` to leave the user's marks alone. Returns how many were removed.",
+            "description": "Remove one highlight, every highlight of a view, or (with neither) every highlight in this session's window. With `owner`, only those the agent made (`agent`) or the user made in the window (`user`); pass `agent` to leave the user's marks alone. The user's highlights of a work tree or a commit are kept between runs, so they are removed only by id or with owner `user`. Returns how many were removed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

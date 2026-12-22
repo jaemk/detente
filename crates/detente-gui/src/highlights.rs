@@ -18,6 +18,8 @@ pub struct Listed {
     pub style: Style,
     pub owner: Owner,
     pub note: Option<String>,
+    /// The bookmark it shows, when it is kept between runs.
+    pub bookmark: Option<u64>,
 }
 
 impl Workspace {
@@ -36,6 +38,7 @@ impl Workspace {
                     style: h.style,
                     owner: h.owner,
                     note: h.note.clone(),
+                    bookmark: h.bookmark,
                 })
             })
             .collect();
@@ -52,6 +55,7 @@ impl Workspace {
                 style: m.style,
                 owner: m.owner,
                 note: m.note.clone(),
+                bookmark: m.bookmark,
             }));
         }
         listed.sort_by_key(|h| (h.view, h.id));
@@ -119,19 +123,40 @@ impl Workspace {
                 cx.notify();
                 Ok(None)
             }
-            None => {
-                let id = self.mark(view, lines, Style::Info, Owner::User, None, cx)?;
-                let did = crate::activity::Did::Highlighted {
-                    highlight: id,
-                    lines,
-                    style: Style::Info,
-                    note: None,
-                };
-                let path = Some(selected.view.path.clone());
-                self.record_user(view, crate::activity::UserDid { path, did }, cx);
-                cx.notify();
-                Ok(Some(id))
-            }
+            None => self.highlight_as_user(view, lines, None, cx).map(Some),
         }
+    }
+
+    /// Highlights `lines` of view `view` as the user's, with `note`, in the place of their
+    /// highlight of just those lines.
+    pub(crate) fn highlight_as_user(
+        &mut self,
+        view: u64,
+        lines: Lines,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let path = match (self.diff(view), self.view(view)) {
+            (Some(diff), _) => diff.read(cx).path().to_path_buf(),
+            (None, Some(code)) => code.read(cx).location.path.clone(),
+            (None, None) => return Err(format!("no view {view}")),
+        };
+        let was = self.listed_highlights(cx).into_iter().find(|h| {
+            h.owner == Owner::User && h.view == view && h.lines == lines && h.path == path
+        });
+        let id = self.bookmark(view, lines, note.clone(), cx)?;
+        if let Some(was) = was {
+            self.clear(Some(view), Some(was.id), None, cx)?;
+        }
+        let did = crate::activity::Did::Highlighted {
+            highlight: id,
+            lines,
+            style: Style::Info,
+            note,
+        };
+        let path = Some(path);
+        self.record_user(view, crate::activity::UserDid { path, did }, cx);
+        cx.notify();
+        Ok(id)
     }
 }

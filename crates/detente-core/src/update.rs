@@ -606,10 +606,21 @@ mod tests {
     /// A program that says it is detente `version`.
     #[cfg(unix)]
     fn program(path: &Path, version: &str) {
-        use std::os::unix::fs::PermissionsExt as _;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, format!("#!/bin/sh\necho detente {version}\n")).unwrap();
+        script(path, &format!("echo detente {version}"));
+    }
+
+    /// Writes shell script `text` at `path` and runs it, without arguments, until it starts: a
+    /// program another test is starting has the file open for writing for a moment too.
+    #[cfg(unix)]
+    fn script(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let busy = std::io::ErrorKind::ExecutableFileBusy;
+        while (Command::new(path).output()).is_err_and(|error| error.kind() == busy) {
+            std::thread::yield_now();
+        }
     }
 
     #[cfg(unix)]
@@ -695,7 +706,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn homebrew_updates_its_own() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("bin");
         let exe = dir.path().join("Cellar/detente/0.1.0/bin/detente");
@@ -710,9 +720,8 @@ mod tests {
                 cask: false
             }
         );
-        let brew_does = |script: &str| {
-            std::fs::write(&brew, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&brew, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let brew_does = |text: &str| {
+            script(&brew, text);
             install.update(&exe, &release_with(&[]))
         };
         let error = brew_does("echo no such tap >&2; exit 1").unwrap_err();

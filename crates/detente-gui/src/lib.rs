@@ -15,6 +15,7 @@ pub mod account;
 pub mod activity;
 pub mod appearance;
 pub mod assets;
+pub mod bookmarks;
 pub mod branches;
 pub mod busy;
 pub mod chrome;
@@ -474,6 +475,9 @@ actions!(
         GoToAgent,
         /// Highlight the selected lines as the user's, or remove that highlight (WORKSP-4).
         ToggleHighlight,
+        /// Highlight the selected lines as the user's with a note, or change its note
+        /// (WORKSP-4).
+        NoteLines,
         /// Choose the open question's first option (AGENT-4).
         ChooseOption1,
         /// Choose the open question's second option.
@@ -947,6 +951,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
         KeyBinding::new(secondary("cmd-alt-g", "ctrl-alt-g"), ShowGraph, w),
         KeyBinding::new("alt-h", ToggleHighlight, w),
+        KeyBinding::new("alt-shift-h", NoteLines, w),
         KeyBinding::new("alt-g", GoToAgent, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, w),
@@ -1237,6 +1242,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Copy Lines", CopyRows),
                 MenuItem::action("Highlight Lines", ToggleHighlight),
+                MenuItem::action("Highlight with a Note...", NoteLines),
                 MenuItem::separator(),
                 MenuItem::action("Find in File", input::Search),
                 MenuItem::action("Replace in File", input::Replace),
@@ -1685,6 +1691,7 @@ pub fn serve() -> anyhow::Result<()> {
         start::init_recent(cx);
         layout::init(cx);
         restore::init(cx);
+        bookmarks::init(cx);
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         if let Some(file) = detente_core::recent::window_path() {
@@ -1804,6 +1811,7 @@ pub fn run(path: Option<&Path>) {
         start::init_recent(cx);
         layout::init(cx);
         restore::init(cx);
+        bookmarks::init(cx);
         crash_log();
         cx.set_global(diff::PullCopies(detente_core::saved::path()));
         if let Some(file) = detente_core::recent::window_path() {

@@ -102,6 +102,8 @@ pub struct Mark {
     pub owner: Owner,
     /// A Markdown note on the lines, listed with the tour step.
     pub note: Option<String>,
+    /// The bookmark it shows, when it is kept between runs (`crate::bookmarks`).
+    pub bookmark: Option<u64>,
 }
 
 /// How much of a pull request was marked viewed.
@@ -463,6 +465,8 @@ pub struct DiffView {
     dragged: bool,
     /// Lines highlighted while a tour step shows them (AGENT-5).
     pub marks: Vec<Mark>,
+    /// The bookmarks shown.
+    pub(crate) bookmarks: crate::bookmarks::Shown,
     /// The rows the new comment box is on; empty for a comment on the whole file.
     pub drafting: Option<Range<usize>>,
     /// The lines its box was opened on last (`src/a.rs:12`).
@@ -855,6 +859,7 @@ impl DiffView {
             press: None,
             dragged: false,
             marks: Vec::new(),
+            bookmarks: Default::default(),
             drafting: None,
             draft_on: String::new(),
             draft: cx.new(|cx| {
@@ -1234,7 +1239,7 @@ impl DiffView {
     }
 
     /// Lays the list out again with the row at the top of the view kept there.
-    fn lay_out(&mut self) {
+    pub(crate) fn lay_out(&mut self) {
         let top = self.lines.logical_scroll_top();
         let before = self.first_item();
         // The list's top is in the shown file, not in another above or below it.
@@ -1585,6 +1590,7 @@ impl DiffView {
             .unwrap_or(rows.len() - 1)
         });
         self.take_prepared(prepared, error, folded);
+        self.bookmarks.replaced();
         self.find_matches(cx);
         if place.is_none() {
             self.unfolded.clear();
@@ -1847,7 +1853,7 @@ impl DiffView {
     }
 
     /// The text of line `line` of the shown file's new version, when the diff shows it.
-    fn new_line(&self, line: usize) -> Option<&str> {
+    pub(crate) fn new_line(&self, line: usize) -> Option<&str> {
         let row = self.diff.rows.iter().position(|row| match row {
             Row::Same { new, .. } | Row::Added { new } => *new == line,
             Row::Removed { .. } => false,
