@@ -38,6 +38,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-]` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
 | `alt-cmd-right / ctrl-alt-right` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
 | `enter` | `EditResult` | Edit the current conflict's result. |
+| `shift-enter` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
 
 ## `ResultEditor`
 
@@ -544,6 +545,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `c a` | `AcceptBase` | Resolve the current conflict with the merge base. |
 | `u` | `Reopen` | Reopen the current conflict. |
 | `i` | `EditResult` | Edit the current conflict's result. |
+| `shift-i` | `EditWholeResult` | Edit the shown file's whole result, open conflicts with their markers. |
 | `ctrl-i` | `GoForward` | Go forward to the location gone back from (NAVIGA-3). |
 
 ## `VimVisual`

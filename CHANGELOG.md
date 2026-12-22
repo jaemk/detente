@@ -119,6 +119,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Review > Run Tests runs the tests of a pull request's code in a hidden copy, or of the work tree,
   in a tab. The places its output names are links, and it goes to the first failure. `[tests]` sets
   the command, for every repository or for one.
+- `shift-enter` in the conflict view (Conflicts > Edit Whole Result) edits the file's whole result,
+  open conflicts between their markers. `FileResolution::editable` and `FileResolution::edited`
+  are the text and what an edit of it makes of the conflicts.
 
 ### Changed
 
@@ -177,6 +180,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account's) was used in its place.
 - The commits fetched for a pull request are kept under `refs/detente/pull/`, so a later open
   fetches only what is new, and `git gc` does not remove a pull request under review.
+- Vim motions with the cursor between the two characters of a `\r\n` line break panicked in an
+  operator (`d$`).
+- The conflict view's toolbar wraps in a narrow tab, where its last buttons were out of reach.
 
 ## [0.12.1] - 2026-12-20
 

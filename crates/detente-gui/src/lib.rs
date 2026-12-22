@@ -128,6 +128,8 @@ actions!(
         MarkResolved,
         /// Edit the current conflict's result.
         EditResult,
+        /// Edit the shown file's whole result, open conflicts with their markers.
+        EditWholeResult,
         /// Resolve the current conflict with the edited result.
         ApplyEdit,
         /// Close the result editor without changing the conflict; asks first when it was edited.
@@ -763,6 +765,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-]", "ctrl-]"), GoForward, c),
         KeyBinding::new(secondary("cmd-alt-right", "ctrl-alt-right"), GoForward, c),
         KeyBinding::new("enter", EditResult, c),
+        KeyBinding::new("shift-enter", EditWholeResult, c),
         KeyBinding::new("alt-enter", ApplyEdit, Some(RESULT_EDITOR_CONTEXT)),
         KeyBinding::new("f12", GoToDefinition, Some(CODE_CONTEXT)),
         KeyBinding::new(
@@ -1394,6 +1397,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Take Theirs, then Ours", AcceptTheirsThenOurs),
                 MenuItem::action("Take Base", AcceptBase),
                 MenuItem::action("Edit Result", EditResult),
+                MenuItem::action("Edit Whole Result", EditWholeResult),
                 MenuItem::action("Reopen", Reopen),
                 MenuItem::action("Mark Resolved", MarkResolved),
                 MenuItem::separator(),

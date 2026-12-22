@@ -37,7 +37,7 @@ once per region, `ConflictView::side_changes`). ToggleBase (alt-shift-b, the too
 or Conflicts > Show Base) shows the merge base as a column left of ours, highlighted and
 numbered as the others, its conflict rows a lighter fill; a definition opened from it is
 looked up in the base's revision (a merge's merge base, the commit a revert undoes, else the
-parent of the commit replayed). Editing the whole result *(planned)*.
+parent of the commit replayed).
 
 ## CONFLI-3 Magic wand
 
@@ -95,19 +95,29 @@ that conflict current and take the side, as the toolbar does.
 | Reopen | alt-backspace |
 | MarkResolved | secondary-s |
 | EditResult | enter |
+| EditWholeResult | shift-enter |
 | ApplyEdit | alt-enter (in the editor) |
 
 These bindings apply in the `Conflicts` key context only, so keys typed in the result editor
 never resolve a conflict. With vim mode on that context also has `VimConflicts`, which adds
 `] x [ x` and `] c [ c` (NextConflict, PreviousConflict), `co ct cb cB ca` (AcceptOurs,
 AcceptTheirs, AcceptOursThenTheirs, AcceptTheirsThenOurs, AcceptBase), `u` (Reopen), `i`
-(EditResult), and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
+(EditResult), `shift-i` (EditWholeResult), and `ctrl-i` (GoForward) (`crates/detente-gui/tests/conflicts.rs`).
 
 EditResult opens a code editor (gpui-component `EditorState`, highlighted by the file's
 extension) below the rows on the current conflict's result, or ours when it is open. ApplyEdit
 resolves the conflict with the edited text (`Choice::Custom`, ending in a line break) and moves
-on; escape closes the editor without a change. Editing the whole file's result *(planned)*
-waits on NAVIGA-9.
+on; escape closes the editor without a change.
+
+EditWholeResult (also the toolbar's file button) opens the same editor in the rows' place on the
+file's whole result, at the current conflict. Open conflicts are in it with their markers,
+numbered (`FileResolution::editable`). ApplyEdit gives each region the text it has now
+(`FileResolution::edited`): a conflict whose text changed is settled with it, one whose markers
+are untouched stays open, and other changed text is a `Region::Edited`, labelled "edited", its
+sides as they were. With only part of a conflict's markers left, nothing is applied and the
+editor stays, at that line. The edit is undone in one step. While it is open, the file's
+conflicts are not settled another way and the file is not marked resolved, by the user or an
+agent (test `the_whole_result_is_edited`).
 
 ## CONFLI-5 Marking resolved
 

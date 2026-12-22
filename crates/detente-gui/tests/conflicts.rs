@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use detente_core::command::Take;
 use detente_core::git::{Keep, Repo};
 use detente_core::operation::Operation;
 use detente_core::resolution::{Choice, Cursor, FileResolution, Region, Session, State};
@@ -11,8 +12,8 @@ use detente_gui::conflicts::{self, ConflictView, Side, display, display_numbers,
 use detente_gui::instance::Instance;
 use detente_gui::workspace::{View, Workspace};
 use detente_gui::{
-    AbortOperation, AcceptOurs, AcceptTheirs, ContinueOperation, EditResult, GoBack, GoForward,
-    MagicWand, MarkResolved, SkipOperation,
+    AbortOperation, AcceptOurs, AcceptTheirs, ContinueOperation, EditResult, EditWholeResult,
+    GoBack, GoForward, MagicWand, MarkResolved, SkipOperation,
 };
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
 
@@ -449,6 +450,201 @@ fn escape_cancels_the_edit(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-left");
     view.read_with(cx, |v, _| {
         assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+    });
+}
+
+/// The text of the open result editor.
+fn edited_text(view: &Entity<ConflictView>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |v, cx| {
+        let open = v.editing.as_ref().expect("an open editor");
+        open.editor.read(cx).editor.read(cx).value().to_string()
+    })
+}
+
+/// The line (from 0) the cursor of the open result editor is on.
+fn edited_line(view: &Entity<ConflictView>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |v, cx| {
+        let open = v.editing.as_ref().expect("an open editor");
+        let editor = open.editor.read(cx).editor.read(cx);
+        editor.cursor_position().line as usize
+    })
+}
+
+/// Replaces the text of the open result editor.
+fn retype(view: &Entity<ConflictView>, text: &str, cx: &mut VisualTestContext) {
+    let editor = view.read_with(cx, |v, cx| {
+        let open = v.editing.as_ref().expect("an open editor");
+        open.editor.read(cx).editor.clone()
+    });
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_value(text, window, cx)));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_whole_result_is_edited(cx: &mut TestAppContext) {
+    let mut session = session();
+    session.files[0] = FileResolution::new(
+        "one".into(),
+        "a b c\nk1\nk2\nk3\nx = 1\n",
+        "A b c\nk1\nk2\nk3\nx = 2\n",
+        "a b C\nk1\nk2\nk3\nx = 3\n",
+    );
+    let (view, cx) = open(cx, session, None);
+    let before = view.read_with(cx, |v, _| v.session.files[0].clone());
+    let row = cx.debug_bounds("take-ours-0");
+    assert!(row.is_some(), "the rows are drawn");
+    let button = cx.debug_bounds("edit-whole").expect("the button");
+    cx.simulate_click(button.center(), Default::default());
+    cx.run_until_parked();
+    let text = edited_text(&view, cx);
+    assert!(text.starts_with("<<<<<<< ours, conflict 1\n"), "{text}");
+    assert!(text.contains("k3\n<<<<<<< ours, conflict 2\n"), "{text}");
+    assert!(
+        cx.debug_bounds("take-ours-0").is_none(),
+        "the editor is in the rows' place"
+    );
+
+    // The first conflict settled, a line of the kept ones changed, and the second conflict left.
+    let second = text.find("<<<<<<< ours, conflict 2").expect("the second");
+    retype(
+        &view,
+        &format!("mine\nk1\nkept\nk3\n{}", &text[second..]),
+        cx,
+    );
+    cx.simulate_keystrokes("alt-enter");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none());
+        assert_eq!(
+            state(v, 0, 0),
+            State::Chosen(Choice::Custom("mine\n".into()))
+        );
+        // The kept text is split, so that only the changed line is an edit.
+        let regions = &v.session.files[0].regions;
+        assert_eq!(regions.len(), 5);
+        let kept = &regions[2];
+        assert_eq!(kept.result().as_deref(), Some("kept\n"));
+        assert_eq!(kept.ours(), "k2\n", "the sides stay as they were");
+        assert_eq!(conflicts::settled_by(kept), Some("edited"));
+        assert_eq!(state(v, 0, 4), State::Open);
+        assert_eq!(v.cursor, at(0, 4), "at the conflict that is left");
+        assert_eq!(v.status, "3 conflicts left");
+        assert!(v.has_unwritten());
+    });
+
+    // One undo takes all of it back, and choices are made as before.
+    cx.simulate_keystrokes("secondary-z");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.session.files[0], before);
+        assert_eq!(v.cursor, at(0, 0));
+        assert_eq!(v.status, "4 conflicts left");
+        assert!(!v.has_unwritten());
+    });
+    cx.simulate_keystrokes("alt-left");
+    view.read_with(cx, |v, _| {
+        assert_eq!(state(v, 0, 0), State::Chosen(Choice::Ours));
+    });
+}
+
+#[gpui::test]
+fn a_whole_result_with_part_of_a_conflict_s_markers_stays_open(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    view.update(cx, |v, _| v.select_region(2));
+    cx.simulate_keystrokes("shift-enter");
+    cx.run_until_parked();
+    let text = edited_text(&view, cx);
+    let current = text.lines().nth(edited_line(&view, cx));
+    assert_eq!(current, Some("<<<<<<< ours, conflict 2"));
+    let broken = text.replace("<<<<<<< ours, conflict 2\n", "");
+    let markers = broken.lines().enumerate();
+    let (left, _) = (markers.filter(|(_, l)| l.starts_with("|||||||")).last()).expect("a marker");
+    retype(&view, &broken, cx);
+    cx.simulate_keystrokes("alt-enter");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_some(), "the edits are kept");
+        assert!(v.status.starts_with("line "), "{}", v.status);
+        assert_eq!(state(v, 0, 0), State::Open);
+        assert_eq!(state(v, 0, 2), State::Open);
+    });
+    assert_eq!(edited_text(&view, cx), broken);
+    assert_eq!(edited_line(&view, cx), left, "at the marker that is left");
+    // An edit that is dropped asks first, as a conflict's does.
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| assert!(v.editing.is_some()));
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none());
+        assert_eq!(v.status, "4 conflicts left");
+        assert!(!v.has_unwritten());
+    });
+}
+
+#[gpui::test]
+fn what_is_typed_in_the_whole_result_is_not_the_view_s_keys(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_keystrokes("shift-enter");
+    // `shift-n` goes to the next conflict in the view.
+    cx.simulate_keystrokes("shift-n shift-p");
+    cx.simulate_input("NP");
+    cx.run_until_parked();
+    let text = edited_text(&view, cx);
+    assert!(text.contains("NP"), "{text}");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 0)));
+
+    // Nor is what is typed in the editor's own boxes, such as vim's `:`.
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(": u");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_some());
+        assert_eq!(
+            v.status,
+            "editing the result: alt-enter applies, escape cancels"
+        );
+    });
+}
+
+#[gpui::test]
+fn choices_wait_for_the_whole_result_s_edit(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.dispatch_action(EditWholeResult);
+    let refused = "finish editing the whole result first";
+    view.update(cx, |v, cx| {
+        v.set(State::Chosen(Choice::Ours));
+        assert_eq!((state(v, 0, 0), v.status.as_str()), (State::Open, refused));
+        v.status.clear();
+        v.magic_wand();
+        assert_eq!((state(v, 0, 0), v.status.as_str()), (State::Open, refused));
+        v.status.clear();
+        v.undo();
+        assert_eq!(v.status, refused);
+        v.status.clear();
+        v.mark_resolved();
+        assert_eq!(v.status, refused);
+        let taken = v.take(Path::new("one"), 1, Some(Take::Ours), None, cx);
+        assert!(taken.is_err_and(|e| e.contains("the user is editing")));
+        // The other file's conflicts are not in the editor.
+        let taken = v.take(Path::new("two"), 0, Some(Take::Ours), None, cx);
+        assert_eq!(taken, Ok(()));
+    });
+
+    // The other file shows its rows, and editing again goes back to the editor.
+    let other = cx.debug_bounds("conflict-file-1").expect("the other file");
+    cx.simulate_click(other.center(), Default::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("take-ours-2").is_some());
+    cx.dispatch_action(EditWholeResult);
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.file, 0);
+        assert!(v.status.starts_with("finish editing"), "{}", v.status);
+    });
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_none(), "nothing was typed");
+        assert_eq!(state(v, 0, 0), State::Open);
     });
 }
 

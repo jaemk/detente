@@ -678,6 +678,10 @@ scenario_docs() {
   key Return
   sleep 1
   shot result-editor "the result editor below the regions, on the greet conflict's ours (hi {name}), numbered 2 as the file's line is, a status line with the cursor position, and no file header"
+  key Escape
+  key shift+Return
+  sleep 1
+  shot result-whole "the whole result of lib.rs in an editor in the regions' place, its lines numbered from 1: 'Whole result' with its keys over it, the greet and add conflicts between numbered markers (ours, conflict 1; theirs, conflict 2), scale merged, the cursor on line 2, the first marker, and the toolbar's file button selected"
   kill "$app" 2>/dev/null || true
 }
 

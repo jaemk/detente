@@ -4,6 +4,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use similar::{Algorithm, DiffOp, capture_diff_slices};
+
 use crate::git::{self, Repo};
 use crate::merge::{Chunk, Conflict, How, Merge};
 
@@ -144,6 +146,11 @@ pub enum Region {
         conflict: Conflict,
         state: State,
     },
+    /// `was`, which is no conflict, with its text in the result edited by hand.
+    Edited {
+        was: Box<Region>,
+        text: String,
+    },
 }
 
 impl Region {
@@ -158,6 +165,7 @@ impl Region {
             } => base,
             Region::Merged { text, .. } => text,
             Region::Conflict { conflict, .. } => &conflict.ours,
+            Region::Edited { was, .. } => was.ours(),
         }
     }
 
@@ -172,6 +180,7 @@ impl Region {
             } => base,
             Region::Merged { text, .. } => text,
             Region::Conflict { conflict, .. } => &conflict.theirs,
+            Region::Edited { was, .. } => was.theirs(),
         }
     }
 
@@ -181,13 +190,16 @@ impl Region {
             Region::Unchanged(text) => text,
             Region::Merged { base, .. } => base,
             Region::Conflict { conflict, .. } => &conflict.base,
+            Region::Edited { was, .. } => was.base(),
         }
     }
 
     /// The region's text in the result; `None` for an open conflict.
     pub fn result(&self) -> Option<String> {
         match self {
-            Region::Unchanged(text) | Region::Merged { text, .. } => Some(text.clone()),
+            Region::Unchanged(text) | Region::Merged { text, .. } | Region::Edited { text, .. } => {
+                Some(text.clone())
+            }
             Region::Conflict { conflict, state } => match state {
                 State::Open => None,
                 State::Auto(text) => Some(text.clone()),
@@ -309,8 +321,10 @@ impl FileResolution {
         let found = unlabelled(&found);
         let mut loaded = self.clone();
         for region in &mut loaded.regions {
-            if let Region::Conflict { state, .. } = region {
-                *state = State::Open;
+            match region {
+                Region::Conflict { state, .. } => *state = State::Open,
+                Region::Edited { was, .. } => *region = (**was).clone(),
+                Region::Unchanged(_) | Region::Merged { .. } => {}
             }
         }
         let mut wand = loaded.clone();
@@ -400,16 +414,165 @@ impl FileResolution {
 
     /// The result text, with each open conflict as diff3-style markers.
     pub fn result(&self) -> String {
-        let chunks = self
-            .regions
-            .iter()
-            .map(|region| match (region, region.result()) {
-                (_, Some(text)) => Chunk::Unchanged(text),
-                (Region::Conflict { conflict, .. }, None) => Chunk::Conflict(conflict.clone()),
-                (_, None) => Chunk::Unchanged(String::new()),
+        self.pieces(false).concat()
+    }
+
+    /// The result to edit as a whole ([`Self::edited`]): each open conflict's markers have its
+    /// number, so that they are told apart.
+    pub fn editable(&self) -> String {
+        self.pieces(true).concat()
+    }
+
+    /// Each region's text in the result, an open conflict's with markers, `numbered` or not.
+    fn pieces(&self, numbered: bool) -> Vec<String> {
+        // Whether the text before a region ends its line, as a marker starts one.
+        let mut ended = true;
+        let mut number = 0;
+        (self.regions.iter())
+            .map(|region| {
+                let piece = match (region, region.result()) {
+                    (Region::Conflict { conflict, .. }, None) => {
+                        number += 1;
+                        let label = |side: &str| match numbered {
+                            true => format!("{side}, conflict {number}"),
+                            false => side.to_owned(),
+                        };
+                        let chunks = vec![Chunk::Conflict(conflict.clone())];
+                        let marked =
+                            Merge { chunks }.text_with_markers(&label("ours"), &label("theirs"));
+                        let start = if ended { "" } else { "\n" };
+                        format!("{start}{marked}")
+                    }
+                    (_, result) => result.unwrap_or_default(),
+                };
+                if !piece.is_empty() {
+                    ended = piece.ends_with('\n');
+                }
+                piece
             })
-            .collect();
-        Merge { chunks }.text_with_markers("ours", "theirs")
+            .collect()
+    }
+
+    /// The first line (from 0) of region `index` in [`Self::editable`].
+    pub fn editable_line(&self, index: usize) -> usize {
+        let before = self.pieces(true).into_iter().take(index);
+        before.map(|piece| piece.matches('\n').count()).sum()
+    }
+
+    /// The file once [`Self::editable`] is edited to `text`: a conflict it changes is settled by
+    /// hand, and other text it changes is a [`Region::Edited`]. An open conflict whose markers
+    /// are left as they were stays open; one with only some of them gone is refused, with the
+    /// line (from 0) of one that is left and why. Text added between two regions is the first's,
+    /// unless that is an open conflict.
+    pub fn edited(&self, text: &str) -> Result<FileResolution, (usize, String)> {
+        let pieces = self.pieces(true);
+        let open: HashSet<usize> = self.open().collect();
+        // Where each region starts, in lines.
+        let mut starts = vec![0];
+        let mut old: Vec<&str> = Vec::new();
+        for piece in &pieces {
+            old.extend(piece.split_inclusive('\n'));
+            starts.push(old.len());
+        }
+        let new: Vec<&str> = text.split_inclusive('\n').collect();
+        // The line of `new` each line of `old` is still at.
+        let mut kept: Vec<Option<usize>> = vec![None; old.len()];
+        for op in capture_diff_slices(Algorithm::Myers, &old, &new) {
+            if let DiffOp::Equal {
+                old_index,
+                new_index,
+                len,
+            } = op
+            {
+                for i in 0..len {
+                    kept[old_index + i] = Some(new_index + i);
+                }
+            }
+        }
+        // Where region `i` starts in `new`. Beside a line that was kept: its own first one, or
+        // the last of the region before, when its own is gone (what replaced it is this
+        // region's) or that is an open conflict (which nothing is added to).
+        let start = |i: usize| {
+            let at = starts[i];
+            let first = kept.get(at).copied().flatten();
+            let before = at.checked_sub(1).and_then(|last| kept[last]);
+            match before {
+                Some(last) if first.is_none() || open.contains(&(i - 1)) => last + 1,
+                _ => kept[at..].iter().flatten().next().map_or(new.len(), |i| *i),
+            }
+        };
+        let mut regions = Vec::new();
+        for (i, region) in self.regions.iter().enumerate() {
+            let from = if i == 0 { 0 } else { start(i) };
+            let to = match i + 1 == self.regions.len() {
+                true => new.len(),
+                false => start(i + 1),
+            };
+            let lines = &new[from.min(to)..to];
+            let text = lines.concat();
+            if text == pieces[i] {
+                regions.push(region.clone());
+                continue;
+            }
+            regions.push(match region {
+                Region::Conflict { conflict, .. } => {
+                    if open.contains(&i) {
+                        let sides = [&conflict.ours, &conflict.base, &conflict.theirs];
+                        let left = lines.iter().position(|line| {
+                            let line = line.trim_end_matches(['\n', '\r']);
+                            (line == "=======" || crate::conflict::is_marker(line))
+                                && !sides.iter().any(|side| side.lines().any(|l| l == line))
+                        });
+                        if let Some(left) = left {
+                            let why = "a conflict is settled once all its markers are gone, and \
+                                       left open with all of them and nothing changed between them";
+                            return Err((from + left, why.to_owned()));
+                        }
+                    }
+                    Region::Conflict {
+                        conflict: conflict.clone(),
+                        state: State::Chosen(Choice::Custom(text)),
+                    }
+                }
+                Region::Edited { was, .. } if was.result().as_ref() == Some(&text) => {
+                    (**was).clone()
+                }
+                Region::Edited { was, .. } => Region::Edited {
+                    was: was.clone(),
+                    text,
+                },
+                Region::Merged { .. } => Region::Edited {
+                    was: Box::new(region.clone()),
+                    text,
+                },
+                Region::Unchanged(was) => {
+                    // Only the lines from the first changed to the last.
+                    let was: Vec<&str> = was.split_inclusive('\n').collect();
+                    let same = |(a, b): &(&&str, &&str)| a == b;
+                    let top = was.iter().zip(lines).take_while(same).count();
+                    let (was_left, left) = (&was[top..], &lines[top..]);
+                    let end = (was_left.iter().rev().zip(left.iter().rev()))
+                        .take_while(same)
+                        .count();
+                    let (was_middle, bottom) = was_left.split_at(was_left.len() - end);
+                    if top > 0 {
+                        regions.push(Region::Unchanged(was[..top].concat()));
+                    }
+                    regions.push(Region::Edited {
+                        was: Box::new(Region::Unchanged(was_middle.concat())),
+                        text: left[..left.len() - end].concat(),
+                    });
+                    if end > 0 {
+                        regions.push(Region::Unchanged(bottom.concat()));
+                    }
+                    continue;
+                }
+            });
+        }
+        Ok(FileResolution {
+            path: self.path.clone(),
+            regions,
+        })
     }
 }
 
@@ -719,5 +882,92 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mixed.result_for_work_tree(&repo), "a\r\nk\n");
+    }
+
+    /// Two conflicts with a change of theirs before them, and text around each.
+    fn file() -> FileResolution {
+        let text = |a: &str, x: &str, y: &str| {
+            format!("one\n{a}\nthree\nfour\n{x}\nfive\nsix\n{y}\nseven\n")
+        };
+        let base = text("two", "x", "y");
+        let theirs = text("2", "xt", "yt");
+        FileResolution::new("a".into(), &base, &text("two", "xo", "yo"), &theirs)
+    }
+
+    fn edit(file: &FileResolution, text: &str) -> FileResolution {
+        file.edited(text).unwrap()
+    }
+
+    #[test]
+    fn the_whole_result_is_edited() {
+        let file = file();
+        let text = file.editable();
+        assert_eq!(text.matches("conflict 1").count(), 2, "{text}");
+        assert_eq!(text.matches("conflict 2").count(), 2);
+        assert_eq!(file.edited(&text).as_ref(), Ok(&file));
+        let line = file.editable_line(file.open().next().unwrap());
+        assert_eq!(text.lines().nth(line), Some("<<<<<<< ours, conflict 1"));
+
+        // The first conflict is settled, and text away from any changed.
+        let first = &text[text.find("<<<<<<<").unwrap()..text.find("five").unwrap()];
+        let settled = text
+            .replace(first, "x!\nand\n")
+            .replace("one\n2\n", "one\nTWO\n")
+            .replace("seven\n", "seven\neight\n");
+        let edited = edit(&file, &settled);
+        assert_eq!(edited.open().count(), 1);
+        assert_eq!(
+            edited.editable(),
+            settled.replace("conflict 2", "conflict 1")
+        );
+        assert!(edited.same_versions(&file));
+        let settled_as = edited.regions.iter().find_map(|r| match r {
+            Region::Conflict { state, .. } => Some(state.clone()),
+            _ => None,
+        });
+        let custom = Choice::Custom("x!\nand\n".into());
+        assert_eq!(settled_as, Some(State::Chosen(custom)));
+
+        // Of unchanged text, only the lines changed are apart from the rest.
+        let added = edited.regions.last().unwrap();
+        let was = Box::new(Region::Unchanged(String::new()));
+        let text = "eight\n".into();
+        assert_eq!(*added, Region::Edited { was, text });
+
+        // Put back, a region is what it was.
+        let back = edited.editable().replace("one\nTWO\n", "one\n2\n");
+        let back = edit(&edited, &back);
+        assert_eq!(back.regions[..2], file.regions[..2]);
+        // Text removed over several regions.
+        assert_eq!(edit(&back, "all\n").editable(), "all\n");
+        assert!(edit(&back, "").is_resolved());
+    }
+
+    #[test]
+    fn text_added_beside_an_open_conflict_leaves_it_open() {
+        let file = file();
+        let text = file.editable();
+        let beside = (text.replace(
+            "<<<<<<< ours, conflict 1",
+            "above\n<<<<<<< ours, conflict 1",
+        ))
+        .replace(
+            ">>>>>>> theirs, conflict 1",
+            ">>>>>>> theirs, conflict 1\nbelow",
+        );
+        let edited = edit(&file, &beside);
+        assert_eq!(edited.open().count(), 2);
+        assert_eq!(edited.editable(), beside);
+    }
+
+    #[test]
+    fn a_conflict_with_some_of_its_markers_left_is_refused() {
+        let file = file();
+        let text = file.editable();
+        let (line, why) = file.edited(&text.replacen("=======\n", "", 1)).unwrap_err();
+        assert_eq!(text.lines().nth(line), Some("<<<<<<< ours, conflict 1"));
+        assert!(why.starts_with("a conflict is settled once all its markers are gone"));
+        // Changed between its markers.
+        assert!(file.edited(&text.replacen("xo\n", "xo!\n", 1)).is_err());
     }
 }
