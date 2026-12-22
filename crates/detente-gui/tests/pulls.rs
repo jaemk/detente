@@ -2623,6 +2623,76 @@ fn text_is_kept_by_its_box_and_discard_and_close_ask(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn sections_of_the_conversation_fold_to_their_headings(cx: &mut TestAppContext) {
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("layout.json");
+    cx.update(|cx| {
+        detente_gui::init(cx);
+        detente_gui::layout::init_at(file.clone(), cx);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let (fork, head, base_tip) = forked(d);
+    let mut pull = pull(&base_tip, &head, "Fix");
+    pull.can_edit = true;
+    pull.checks = vec![Check {
+        name: "test".into(),
+        state: "success".into(),
+        url: None,
+        job: None,
+        run: None,
+    }];
+    let opens = Command::OpenPr {
+        repo: d.to_path_buf(),
+        pull: Box::new(pull),
+        base: fork,
+        pane: None,
+    };
+    run(cx, opens).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let button = vcx.debug_bounds(name).expect(name);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let top = |vcx: &mut VisualTestContext, name| vcx.debug_bounds(name).map(|b| b.top());
+
+    let checks = top(vcx, "fold-Checks").expect("the checks");
+    click(vcx, "fold-Description");
+    assert!(top(vcx, "fold-Checks").unwrap() < checks, "they move up");
+    assert!(top(vcx, "check-0").is_some());
+    click(vcx, "fold-Checks");
+    assert!(top(vcx, "check-0").is_none(), "only the heading is left");
+
+    // Folded, a section has no button to add to it.
+    let labels = top(vcx, "fold-Labels").expect("the labels");
+    let add = "add-label";
+    assert!(top(vcx, add).is_some());
+    click(vcx, "fold-Reviewers");
+    click(vcx, "fold-Labels");
+    assert!(top(vcx, "fold-Labels").unwrap() <= labels);
+    assert!(top(vcx, add).is_none());
+
+    // It is kept for the next pull request and run.
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    vcx.run_until_parked();
+    let folded = detente_core::recent::load_layout(&file).unwrap().folded;
+    let wanted = detente_core::recent::Folded {
+        description: true,
+        checks: true,
+        reviewers: true,
+        labels: true,
+        ..Default::default()
+    };
+    assert_eq!(folded, wanted);
+    click(vcx, "fold-Checks");
+    assert!(top(vcx, "check-0").is_some(), "shown again");
+}
+
+#[gpui::test]
 fn the_threads_panel_replaces_the_conversation(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = tempfile::tempdir().unwrap();

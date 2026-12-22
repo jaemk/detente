@@ -2,6 +2,7 @@
 //! the timeline of events, with a box for a top-level comment (REVIEW-2).
 
 use detente_core::github::{Check, Event, PullRequest};
+use detente_core::recent::Section;
 use gpui::assets::IconName;
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::spinner::Spinner;
@@ -850,11 +851,19 @@ impl DiffView {
         };
 
         let editing = self.pr.editing_pull;
+        let is_folded = |section: Section| crate::layout::folded(section, cx);
+        // One being added to shows what can be added.
+        let picking = |of: Pick| self.pr.picking.as_ref().is_some_and(|p| p.of == of);
+        let description_folded = is_folded(Section::Description) && !editing;
         let description = (editing || !pull.body.trim().is_empty()).then(|| {
-            let card = card(v_flex())
-                .id("pull-body")
-                .gap_1()
-                .child(heading("Description"));
+            let card = card(v_flex()).id("pull-body").gap_1().child(fold_heading(
+                Section::Description,
+                description_folded,
+                cx,
+            ));
+            if description_folded {
+                return card;
+            }
             if !editing {
                 return card.child(crate::chrome::github_markdown(
                     ("pull-description", pull.number as usize),
@@ -888,12 +897,14 @@ impl DiffView {
                         this.pressed("rerun-failed", result, cx);
                     }))
             });
+            let folded = is_folded(Section::Checks);
+            let listed = (!folded).then(|| failed_first(&pull.checks));
             card(v_flex())
                 .gap_1()
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(heading("Checks"))
+                        .child(fold_heading(Section::Checks, folded, cx))
                         .child(crate::chrome::chip(
                             detente_core::github::check_word(&state),
                             state_color(&state, cx),
@@ -901,7 +912,7 @@ impl DiffView {
                         .child(div().flex_1())
                         .children(rerun),
                 )
-                .children(failed_first(&pull.checks).map(|(i, check)| {
+                .children(listed.into_iter().flatten().map(|(i, check)| {
                     let color = state_color(&check.state, cx);
                     // A check with a page opens it: its run and logs.
                     let url = check.url.clone();
@@ -962,19 +973,26 @@ impl DiffView {
                 }))
         });
         // A card's title, with the button that adds to it.
-        let titled = |title: &'static str, of: Pick, cx: &Context<Self>| {
+        // Folded, it says how many there are instead.
+        let titled = |section, folded: bool, count: usize, of: Pick, cx: &Context<Self>| {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().flex_1().child(heading(title)))
-                .children(self.add_button(of, cx))
+                .child(div().flex_1().child(fold_heading(section, folded, cx)))
+                .map(|d| match folded {
+                    true => d.child(div().text_xs().text_color(muted).child(count.to_string())),
+                    false => d.children(self.add_button(of, cx)),
+                })
         };
         let shown = |empty: bool| !empty || pull.can_edit;
         let reviewers = shown(pull.reviewers.is_empty()).then(|| {
+            let folded = is_folded(Section::Reviewers) && !picking(Pick::Reviewer);
+            let (section, count) = (Section::Reviewers, pull.reviewers.len());
+            let listed = if folded { &[][..] } else { &pull.reviewers[..] };
             card(v_flex())
                 .gap_1()
-                .child(titled("Reviewers", Pick::Reviewer, cx))
-                .children(pull.reviewers.iter().map(|reviewer| {
+                .child(titled(section, folded, count, Pick::Reviewer, cx))
+                .children(listed.iter().map(|reviewer| {
                     let state = reviewer.state.clone().unwrap_or("requested".into());
                     h_flex()
                         .gap_2()
@@ -1012,24 +1030,31 @@ impl DiffView {
         });
         let reviewers = reviewers.map(|card| card.children(self.picker_list(Pick::Reviewer, cx)));
         let assignees = shown(pull.assignees.is_empty()).then(|| {
+            let folded = is_folded(Section::Assignees) && !picking(Pick::Assignee);
+            let (section, count) = (Section::Assignees, pull.assignees.len());
             card(v_flex())
                 .gap_1()
-                .child(titled("Assignees", Pick::Assignee, cx))
+                .child(titled(section, folded, count, Pick::Assignee, cx))
+                .children((!folded).then(|| {
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(self.assignee_pills(pull, cx))
+                }))
+                .children(self.picker_list(Pick::Assignee, cx))
+        });
+        let labels = shown(pull.labels.is_empty()).then(|| {
+            let folded = is_folded(Section::Labels) && !picking(Pick::Label);
+            let (section, count) = (Section::Labels, pull.labels.len());
+            let listed = if folded { &[][..] } else { &pull.labels[..] };
+            card(v_flex())
+                .gap_1()
+                .child(titled(section, folded, count, Pick::Label, cx))
                 .child(
                     h_flex()
                         .flex_wrap()
                         .gap_1()
-                        .children(self.assignee_pills(pull, cx)),
-                )
-                .children(self.picker_list(Pick::Assignee, cx))
-        });
-        let labels =
-            shown(pull.labels.is_empty()).then(|| {
-                card(v_flex())
-                    .gap_1()
-                    .child(titled("Labels", Pick::Label, cx))
-                    .child(h_flex().flex_wrap().gap_1().children(
-                        pull.labels.iter().enumerate().map(|(i, label)| {
+                        .children(listed.iter().enumerate().map(|(i, label)| {
                             let color = label_color(&label.color, cx);
                             h_flex()
                                 .gap_1()
@@ -1041,13 +1066,15 @@ impl DiffView {
                                 .bg(color.opacity(0.2))
                                 .child(label.name.clone())
                                 .children(self.remove_label(i, label, cx))
-                        }),
-                    ))
-                    .children(self.picker_list(Pick::Label, cx))
-            });
+                        })),
+                )
+                .children(self.picker_list(Pick::Label, cx))
+        });
         let open = pull.threads.iter().filter(|t| !t.resolved).count();
         let only = self.pr.unresolved_only;
         let threads = (count > 0).then(|| {
+            let folded = is_folded(Section::Threads);
+            let links = if folded { Vec::new() } else { links };
             let filter = Button::new("unresolved-only")
                 .ghost()
                 .xsmall()
@@ -1058,7 +1085,7 @@ impl DiffView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(heading("Threads"))
+                        .child(fold_heading(Section::Threads, folded, cx))
                         .child(
                             div()
                                 .flex_1()
@@ -1068,7 +1095,7 @@ impl DiffView {
                                 .text_color(muted)
                                 .child(format!("{open} open of {count}")),
                         )
-                        .child(filter),
+                        .children((!folded).then_some(filter)),
                 )
                 .children(links)
         });
@@ -1262,6 +1289,36 @@ impl DiffView {
                 .into_any_element(),
         )
     }
+}
+
+/// The heading of a section of the conversation: a click on it folds the section to its heading,
+/// or shows it again, in every pull request.
+fn fold_heading(section: Section, folded: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let title = match section {
+        Section::Description => "Description",
+        Section::Checks => "Checks",
+        Section::Reviewers => "Reviewers",
+        Section::Assignees => "Assignees",
+        Section::Labels => "Labels",
+        Section::Threads => "Threads",
+    };
+    let icon = match folded {
+        true => IconName::ChevronRight,
+        false => IconName::ChevronDown,
+    };
+    h_flex()
+        .id(title)
+        .debug_selector(move || format!("fold-{title}"))
+        .gap_1()
+        .items_center()
+        .cursor_pointer()
+        .text_sm()
+        .font_semibold()
+        .text_color(theme.foreground)
+        .child(Icon::new(icon).xsmall().text_color(theme.muted_foreground))
+        .child(title)
+        .on_click(move |_, _, cx| crate::layout::toggle_fold(section, cx))
 }
 
 /// A section of the workspace's side panel that takes most of its height, leaving a share

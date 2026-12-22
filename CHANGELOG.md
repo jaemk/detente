@@ -49,6 +49,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Text not sent is kept while you type it (review summaries, comments, replies, new pull requests
   and issues, and messages for the agent) and is back after a crash. The first window then says
   that detente quit unexpectedly, with Open Log for `crash.log`.
+- A click on Description, Checks, Reviewers, Assignees, Labels, or Threads in a pull request's
+  conversation folds it to its heading, in every pull request and after a restart.
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like
