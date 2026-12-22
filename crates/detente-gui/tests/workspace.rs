@@ -4160,6 +4160,40 @@ fn a_tree_row_s_menu_opens_a_file_beside(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn enter_on_a_button_of_the_tree_opens_no_file(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    run(cx, Target::Focused, open(dir.path(), "a.rs", None, None)).unwrap();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let ws = w.workspace.clone();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.run_until_parked();
+    let tabs = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ws.read(cx).tabs().count());
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    let left = vcx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            let focus = ws.tree_focus(cx);
+            focus.contains_focused(window, cx) && !focus.is_focused(window)
+        })
+    });
+    assert!(left, "a button of the tree has the keys");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 1);
+    // On the rows it opens the file.
+    vcx.dispatch_action(detente_gui::FocusFileTree);
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert_eq!(tabs(vcx), 2);
+}
+
+#[gpui::test]
 fn hiding_the_tree_with_the_keys_gives_them_to_the_pane(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

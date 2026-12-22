@@ -794,6 +794,9 @@ impl Workspace {
 
     /// Opens or closes the directory at the cursor, or shows its file in the focused pane.
     pub fn tree_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::chrome::on_button(&self.tree_focus(cx), window) {
+            return cx.propagate();
+        }
         let Some(row) = self.tree_cursor_at().map(|at| self.tree.rows[at].clone()) else {
             return;
         };
