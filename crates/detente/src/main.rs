@@ -210,6 +210,19 @@ enum Command {
         #[command(subcommand)]
         action: Auth,
     },
+    /// Print the link to give for each page on GitHub, as the setting `[agent] links` says
+    /// (AGENT-12).
+    ///
+    /// `github` (the default) prints it as it is, `web` its page on the site `[web] url` names,
+    /// and `desktop` a `detente://` link, which opens it in the app. A page the site or the app
+    /// does not show keeps its GitHub link. Agents run it before giving the user a link.
+    Link {
+        #[arg(required = true)]
+        urls: Vec<String>,
+        /// Where they lead, whatever the setting says.
+        #[arg(long, value_enum)]
+        to: Option<LinksTo>,
+    },
     /// Print the settings file, open it in an editor, or print where it is (WORKSP-12).
     ///
     /// Without an action, prints the file. The file is `~/.config/detente/config.toml`, or the
@@ -324,6 +337,14 @@ enum Config {
     /// Print the path of the app's socket (ARCH-6): `DETENTE_SOCKET`, else the setting
     /// `socket`, else the default place. Exits 2 when it can't be made.
     Socket,
+}
+
+/// Where `detente link` leads to.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum LinksTo {
+    Github,
+    Web,
+    Desktop,
 }
 
 /// What `detente wait` waits for.
@@ -776,6 +797,7 @@ fn main() -> ExitCode {
             timeout,
         }) => wait(what, id, window, timeout),
         Some(Command::Auth { action }) => auth(action),
+        Some(Command::Link { urls, to }) => link(&urls, to),
         Some(Command::Config { action }) => config(action.unwrap_or(Config::Show)),
         Some(Command::Mcp) => mcp(),
         Some(Command::Agent {
@@ -996,6 +1018,29 @@ fn socket() -> ExitCode {
 fn socket() -> ExitCode {
     eprintln!("error: the app has no socket on this platform");
     ExitCode::from(2)
+}
+
+fn link(urls: &[String], to: Option<LinksTo>) -> ExitCode {
+    use detente_core::settings::{self, Settings};
+    let mut settings = match settings::path().map(|path| (Settings::load(&path), path)) {
+        None => Settings::default(),
+        Some((Ok(settings), _)) => settings,
+        Some((Err(e), path)) => {
+            eprintln!("error: {}: {e}", path.display());
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(to) = to {
+        settings.agent.links = match to {
+            LinksTo::Github => settings::LinksTo::GitHub,
+            LinksTo::Web => settings::LinksTo::Web,
+            LinksTo::Desktop => settings::LinksTo::Desktop,
+        };
+    }
+    for url in urls {
+        println!("{}", detente_core::links::given(url, &settings));
+    }
+    ExitCode::SUCCESS
 }
 
 fn config(action: Config) -> ExitCode {

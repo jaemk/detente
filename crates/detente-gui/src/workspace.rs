@@ -3939,7 +3939,7 @@ impl Workspace {
                         .map(|p| {
                             let branch =
                                 (!p.head_ref.is_empty()).then(|| crate::diff::checkout_branch(p));
-                            let phone = crate::settings::settings(cx).web.pull_link(&p.url);
+                            let phone = crate::settings::settings(cx).web.link(&p.url);
                             (p.url.clone(), p.number, branch, phone)
                         });
                     let file = tab.view.code().map(|c| {

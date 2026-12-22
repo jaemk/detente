@@ -11,6 +11,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An install script: `curl --proto '=https' --tlsv1.2 -fsSL
   https://raw.githubusercontent.com/jaemk/detente/main/scripts/install.sh | sh` puts the latest
   release's binary in `~/.local/bin`.
+- `[agent] links` (Settings > Agents) has agents give links to the phone site or to the app
+  (`detente://`) in place of GitHub's. `detente link URL...` prints them, and the `detente` skill and
+  `detente mcp` tell the agent.
 
 ### Fixed
 

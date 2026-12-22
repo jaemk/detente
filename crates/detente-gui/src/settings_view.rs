@@ -7,7 +7,7 @@ mod keys;
 mod servers;
 
 use detente_core::settings::{
-    Choice, DisplayChoice, Flag, Settings, Text, ThemeChoice, TokenSource,
+    Choice, DisplayChoice, Flag, LinksTo, Settings, Text, ThemeChoice, TokenSource,
 };
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::switch::Switch;
@@ -261,6 +261,20 @@ impl Render for SettingsView {
                 cx,
             ),
         ];
+        let links = [
+            (LinksTo::GitHub, "GitHub"),
+            (LinksTo::Web, "The phone site"),
+            (LinksTo::Desktop, "This app"),
+        ]
+        .map(|(links, label)| {
+            let id = format!("settings-links-{}", links.name());
+            (
+                Choice::Links(links),
+                id,
+                label,
+                settings.agent.links == links,
+            )
+        });
         let agents = vec![
             self.text(
                 Text::AgentCommand,
@@ -274,6 +288,7 @@ impl Render for SettingsView {
                 "E.g. kitty, or iTerm on macOS. Empty: the system's.",
                 cx,
             ),
+            options("Agents' links to GitHub lead to", links),
             flag(
                 &settings,
                 Flag::Raise,
