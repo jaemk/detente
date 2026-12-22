@@ -4889,8 +4889,13 @@ impl Render for Workspace {
                     this.ask_force_push(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::ShowGraph, window, cx| {
+                this.show_graph(window, cx);
+            }))
             .on_action(
-                cx.listener(|this, _: &crate::ShowGraph, window, cx| this.show_graph(window, cx)),
+                cx.listener(|this, _: &crate::InteractiveRebase, window, cx| {
+                    this.edit_commits(None, window, cx)
+                }),
             )
             .on_action(cx.listener(|this, _: &crate::MergeBranch, window, cx| {
                 this.pick_branch(Pick::Merge, window, cx)

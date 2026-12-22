@@ -109,6 +109,16 @@ Git > Stash Changes... sets the work tree's changes aside, untracked files too. 
 
 Right-click a commit to copy its hash, switch to a branch there, check it out, make a branch at it, merge it, rebase onto it, cherry-pick it, or revert it. Git > Merge Branch... and Git > Rebase onto Branch... choose from a list of branches instead. What stops for conflicts opens the [conflicts](conflicts.md), with Continue and Abort.
 
+### Interactive rebase
+
+Git > Interactive Rebase... lists the commits your branch has over its upstream, oldest first. Interactive Rebase from Here... in a commit's menu in the graph starts from that commit instead.
+
+- Drag a commit, or press `alt-up` and `alt-down`, to move it.
+- Click the word before a commit, or press its letter, to pick (`p`), reword (`r`), squash (`s`, joined to the one before with both messages), fixup (`f`, without its own message), or drop (`d`) it. In the message box, `secondary-enter` takes the new message.
+- Rebase, or `secondary-enter`, starts it. A cloud marks the commits that are pushed: once those change, the branch has to be pushed with force.
+
+When it stops for conflicts, they open as for a merge. When it cannot be done, the branch is left as it was. The notice at the end names the commit the branch was at, to go back to with `git reset --hard`.
+
 ## Highlights and annotations
 
 A highlight marks lines or a range of characters, with a style (focus, info, warning, error, added, removed). An annotation is a highlight with a Markdown note, drawn below its lines in code and diff views. An agent makes them with the `highlight` and `annotate` tools; you make yours with `alt-h`. A side panel lists the agent's activity and yours (highlights, and pull request comments, replies, resolved threads, viewed files, and reviews), and `alt-]` and `alt-[` step through it. An entry whose view you closed opens it again; an entry for a highlight that is gone is dimmed.

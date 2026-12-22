@@ -228,13 +228,29 @@ fn a_commits_menu_offers_what_applies_to_it(cx: &mut TestAppContext) {
             "Merge topic into main",
             "Rebase main onto topic",
             "Cherry-Pick",
-            "Revert",
         ]
     );
-    // The commit checked out is not merged into itself.
+    // One in the branch is not merged into it.
     assert_eq!(
         menu(vcx, &graph, "second"),
-        ["Show Changes", "Copy Hash", "New Branch Here...", "Revert"]
+        [
+            "Show Changes",
+            "Copy Hash",
+            "New Branch Here...",
+            "Revert",
+            "Interactive Rebase from Here...",
+        ]
+    );
+    assert_eq!(
+        menu(vcx, &graph, "first"),
+        [
+            "Show Changes",
+            "Copy Hash",
+            "Check Out Commit",
+            "New Branch Here...",
+            "Revert",
+            "Interactive Rebase from Here...",
+        ]
     );
 }
 
@@ -282,4 +298,122 @@ fn operations_start_from_a_commit(cx: &mut TestAppContext) {
     let conflicts = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().conflicts().is_some());
     assert!(conflicts, "{}", notice(vcx, &ws));
     assert!(d.join(".git/MERGE_HEAD").exists());
+}
+
+/// What the rebase being edited does with each commit: `pick second`.
+fn steps(vcx: &mut VisualTestContext, graph: &Entity<GraphView>) -> Vec<String> {
+    use detente_core::rebase::Action;
+    vcx.update(|_, cx| {
+        let planning = graph.read(cx).planning.as_ref().expect("a rebase");
+        let steps = planning.plan.steps.iter().map(|step| {
+            let action = match step.action {
+                Action::Pick => "pick",
+                Action::Reword(_) => "reword",
+                Action::Squash => "squash",
+                Action::Fixup => "fixup",
+                Action::Drop => "drop",
+            };
+            format!("{action} {}", step.subject())
+        });
+        steps.collect()
+    })
+}
+
+fn keys(vcx: &mut VisualTestContext, keys: &str) {
+    // Each drawn before the next: a box just opened takes the keys once it is.
+    for key in keys.split(' ') {
+        vcx.simulate_keystrokes(&key.replace("secondary", detente_gui::SECONDARY));
+        vcx.run_until_parked();
+    }
+}
+
+const EDIT: &str = "Interactive Rebase from Here...";
+
+#[gpui::test]
+fn commits_are_edited_and_rebased(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    for name in ["third", "fourth", "fifth"] {
+        commit(d, name, name, name);
+    }
+    let (ws, graph, vcx) = open(cx, d);
+    choose(vcx, &ws, &graph, "second", EDIT);
+    let all = ["pick second", "pick third", "pick fourth", "pick fifth"];
+    assert_eq!(steps(vcx, &graph), all);
+
+    // Nothing edited: escape leaves.
+    keys(vcx, "escape");
+    assert!(vcx.update(|_, cx| graph.read(cx).planning.is_none()));
+
+    choose(vcx, &ws, &graph, "second", EDIT);
+    // The first has none before it to be added to.
+    keys(vcx, "s secondary-enter");
+    let refused = vcx.update(|_, cx| {
+        let planning = graph.read(cx).planning.as_ref().unwrap();
+        (planning.error.clone(), planning.running)
+    });
+    assert!(refused.0.is_some() && !refused.1);
+    // The letters are typed in the message's box.
+    keys(vcx, "p r");
+    vcx.simulate_input("fps ");
+    keys(vcx, "secondary-enter");
+    keys(vcx, "down f down alt-down d");
+    let edited = ["reword", "fixup third", "pick fifth", "drop fourth"];
+    let listed = steps(vcx, &graph);
+    assert!(listed[0].starts_with(edited[0]) && listed[0].contains("fps "));
+    assert_eq!(listed[1..], edited[1..]);
+    let subject = listed[0].trim_start_matches("reword ").to_owned();
+
+    // One escape does not lose that.
+    keys(vcx, "escape");
+    assert_eq!(steps(vcx, &graph), listed);
+    click(vcx, "rebase-start");
+    let log = git(d, &["log", "--reverse", "--format=%s"]);
+    assert_eq!(log, format!("first\n{subject}\nfifth"));
+    assert!(notice(vcx, &ws).starts_with("rebased: the branch was at "));
+    assert!(d.join("third").exists() && !d.join("fourth").exists());
+    vcx.update(|_, cx| assert!(graph.read(cx).planning.is_none()));
+    // The graph shows what was made.
+    assert_eq!(subjects(vcx, &graph)[0], "fifth");
+}
+
+#[gpui::test]
+fn a_rebase_that_conflicts_shows_the_conflicts(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    commit(d, "a.rs", "three\n", "third");
+    let (ws, graph, vcx) = open(cx, d);
+    choose(vcx, &ws, &graph, "second", EDIT);
+    keys(vcx, "d secondary-enter");
+    let conflicts = vcx.update(|_, cx| ws.read(cx).active_view().unwrap().conflicts().is_some());
+    assert!(conflicts, "{}", notice(vcx, &ws));
+    assert!(d.join(".git/rebase-merge").exists());
+
+    // Another does not start meanwhile.
+    vcx.dispatch_action(detente_gui::InteractiveRebase);
+    vcx.run_until_parked();
+    let error = vcx.update(|_, cx| graph.read(cx).error.clone());
+    assert_eq!(error.as_deref(), Some("a rebase is in progress"));
+}
+
+#[gpui::test]
+fn commits_are_dragged_to_another_place(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    commit(d, "third", "third", "third");
+    let (ws, graph, vcx) = open(cx, d);
+    choose(vcx, &ws, &graph, "first", EDIT);
+    let from = vcx.debug_bounds("step-0").unwrap().center();
+    let to = vcx.debug_bounds("step-2").unwrap().center();
+    let none = Modifiers::default();
+    let left = gpui::MouseButton::Left;
+    vcx.simulate_mouse_down(from, left, none);
+    vcx.simulate_mouse_move(from + gpui::point(gpui::px(0.), gpui::px(10.)), left, none);
+    vcx.simulate_mouse_move(to, left, none);
+    vcx.simulate_mouse_up(to, left, none);
+    vcx.run_until_parked();
+    let moved = ["pick second", "pick third", "pick first"];
+    assert_eq!(steps(vcx, &graph), moved);
+    click(vcx, "rebase-cancel");
+    vcx.update(|_, cx| assert!(graph.read(cx).planning.is_none()));
 }

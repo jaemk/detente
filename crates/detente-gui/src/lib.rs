@@ -285,6 +285,25 @@ actions!(
         MergeBranch,
         /// List branches to rebase the one checked out onto one (GITOPS-5).
         RebaseBranch,
+        /// List the commits the branch's upstream does not have, to reorder, reword, join, or
+        /// drop (GITOPS-5).
+        InteractiveRebase,
+        /// Take the selected commit of a rebase as it is.
+        PickCommit,
+        /// Write another message for the selected commit of a rebase.
+        RewordCommit,
+        /// Add the selected commit of a rebase to the one before, with both messages.
+        SquashCommit,
+        /// Add the selected commit of a rebase to the one before, dropping its message.
+        FixupCommit,
+        /// Leave the selected commit out of a rebase.
+        DropCommit,
+        /// Move the selected commit of a rebase before the one over it.
+        MoveCommitUp,
+        /// Move the selected commit of a rebase after the one under it.
+        MoveCommitDown,
+        /// Rebase the commits as they are listed.
+        StartRebase,
         /// List the shown repository's branches to switch to one, or make one of the name typed
         /// (GITOPS-4).
         SwitchBranch,
@@ -595,6 +614,9 @@ const PULL_SEARCH_INPUT_CONTEXT: &str = "PullSearch > Input";
 /// Key context of the commit graph.
 pub const GRAPH_CONTEXT: &str = "CommitGraph";
 
+/// Key context of the commits of a rebase being edited, in the commit graph's tab.
+pub const REBASE_CONTEXT: &str = "Rebase";
+
 /// Key context of the definition picker.
 pub const PICKER_CONTEXT: &str = "Picker";
 
@@ -748,6 +770,22 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("up", SelectPrevious, Some(GRAPH_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(GRAPH_CONTEXT)),
         KeyBinding::new("enter", Confirm, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("up", SelectPrevious, Some(REBASE_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(REBASE_CONTEXT)),
+        KeyBinding::new("enter", Confirm, Some(REBASE_CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(REBASE_CONTEXT)),
+        KeyBinding::new("p", PickCommit, Some(REBASE_CONTEXT)),
+        KeyBinding::new("r", RewordCommit, Some(REBASE_CONTEXT)),
+        KeyBinding::new("s", SquashCommit, Some(REBASE_CONTEXT)),
+        KeyBinding::new("f", FixupCommit, Some(REBASE_CONTEXT)),
+        KeyBinding::new("d", DropCommit, Some(REBASE_CONTEXT)),
+        KeyBinding::new("alt-up", MoveCommitUp, Some(REBASE_CONTEXT)),
+        KeyBinding::new("alt-down", MoveCommitDown, Some(REBASE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-enter", "ctrl-enter"),
+            StartRebase,
+            Some(REBASE_CONTEXT),
+        ),
         KeyBinding::new("f7", NextChange, d),
         KeyBinding::new("alt-down", NextChange, d),
         KeyBinding::new("shift-f7", PreviousChange, d),
@@ -1245,6 +1283,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Delete Branch...", DeleteBranch),
                 MenuItem::action("Merge Branch...", MergeBranch),
                 MenuItem::action("Rebase onto Branch...", RebaseBranch),
+                MenuItem::action("Interactive Rebase...", InteractiveRebase),
                 MenuItem::action("Commit Graph", ShowGraph),
                 MenuItem::separator(),
                 MenuItem::action("Stash Changes...", StashChanges),

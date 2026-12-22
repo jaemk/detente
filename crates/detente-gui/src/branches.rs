@@ -31,6 +31,8 @@ pub enum Choice {
     Detach(String),
     /// Start this operation with this branch or commit (GITOPS-5).
     Start(Operation, String),
+    /// List the commits from this one on, to rebase them as they are edited.
+    Edit(String),
     /// Set the changes aside, as this message.
     Stash(String),
     /// [`Choice::Stash`], then another.
@@ -289,19 +291,9 @@ impl Workspace {
             }
             Choice::Start(op, rev) => {
                 let work = move |repo: &Repo| repo.start_operation(op, &rev);
-                self.with_repo(
-                    window,
-                    cx,
-                    work,
-                    |this, done, repo, window, cx| match done {
-                        Started::Done(said) => this.did(said, repo, window, cx),
-                        Started::Conflicts => {
-                            this.read_marks_now(cx);
-                            this.show_conflicts_of(repo, window, cx)
-                        }
-                    },
-                );
+                self.with_repo(window, cx, work, Self::started);
             }
+            Choice::Edit(from) => self.edit_commits(Some(from), window, cx),
             Choice::Stash(message) => {
                 let work = move |repo: &Repo| repo.stash(&message);
                 self.with_repo(window, cx, work, Self::did);
@@ -372,6 +364,23 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Says what starting an operation came to, or shows the conflicts it stopped for.
+    pub(crate) fn started(
+        &mut self,
+        done: Started,
+        repo: Repo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match done {
+            Started::Done(said) => self.did(said, repo, window, cx),
+            Started::Conflicts => {
+                self.read_marks_now(cx);
+                self.show_conflicts_of(repo, window, cx)
+            }
+        }
     }
 
     /// Says what was done, and reads what is checked out again.

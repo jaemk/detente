@@ -101,17 +101,28 @@ impl Repo {
                 false => op.done(shown),
             }));
         };
-        let Some(op) = self.operation() else {
-            return Err(failed(error.message.trim().to_owned()));
-        };
-        if self.unmerged().is_ok_and(|files| !files.is_empty()) {
-            return Ok(Started::Conflicts);
+        self.stopped(error).map_err(|(op, why)| {
+            failed(match op {
+                Some(Operation::CherryPick | Operation::Revert) => {
+                    "that changes nothing here".into()
+                }
+                _ => why,
+            })
+        })
+    }
+
+    /// What starting an operation came to when git failed with `error`: conflicts to resolve, or
+    /// else why, once what it left in progress (returned too) is aborted.
+    pub(crate) fn stopped(&self, error: Error) -> Result<Started, (Option<Operation>, String)> {
+        let op = self.operation();
+        if let Some(op) = op {
+            if self.unmerged().is_ok_and(|files| !files.is_empty()) {
+                return Ok(Started::Conflicts);
+            }
+            self.abort_operation(op)
+                .map_err(|e| (Some(op), e.message))?;
         }
-        self.abort_operation(op).map_err(|e| failed(e.message))?;
-        Err(failed(match op {
-            Operation::CherryPick | Operation::Revert => "that changes nothing here".into(),
-            _ => error.message.trim().to_owned(),
-        }))
+        Err((op, error.message.trim().to_owned()))
     }
 
     /// The operation in progress, if any. A rebase (or `git am`) is checked first, since its
@@ -222,7 +233,7 @@ impl Repo {
         }
     }
 
-    fn git_path(&self, name: &str) -> Result<PathBuf, Error> {
+    pub(crate) fn git_path(&self, name: &str) -> Result<PathBuf, Error> {
         let out = self.git(&["rev-parse", "--git-path", name])?;
         Ok(self.root().join(String::from_utf8_lossy(&out).trim_end()))
     }
