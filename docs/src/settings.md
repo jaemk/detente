@@ -40,6 +40,10 @@ check = true         # false: GitHub is not asked once a day for a newer release
 dir = "~/src"
 ssh = false          # true: ssh is tried before https; the other is tried when one fails
 
+[agent]              # Start Agent Here; see "Working with an agent"
+command = "claude"   # what starts it, run by your shell in the repository
+terminal = ""        # e.g. "kitty", or "iTerm" on macOS; "": the system's
+
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"

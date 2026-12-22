@@ -61,6 +61,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - For You also lists the pull requests assigned to you, and those that mention you.
 - The file tree makes, renames, duplicates, and trashes files and folders, from its right-click menu,
   the File menu, and keys (`f2`, `delete`), and moves one dragged onto a directory.
+- Review > Start Agent Here opens a terminal at the repository running `claude` (`[agent] command`
+  and `terminal`), with the window as the agent's. `detente mcp` takes `DETENTE_SESSION`.
 - Replace everywhere: `secondary-shift-h` (Edit > Replace Everywhere...) replaces text in the
   tracked files of the work tree, shown first as a diff with a checkbox per file. The patch
   accepted last can be taken back one file at a time.

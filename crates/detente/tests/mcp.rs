@@ -40,6 +40,10 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
                     side: None,
                     held: false,
                 }),
+                Cmd::SessionWindow { name } => Ok(Outcome::Session {
+                    window: (name == "review 2").then_some(4),
+                }),
+                Cmd::EndSession { .. } => Ok(Outcome::Session { window: Some(4) }),
                 _ => Err("unsupported".into()),
             }
         })
@@ -47,21 +51,26 @@ fn app(socket: &Path) -> Arc<Mutex<Vec<Request>>> {
     seen
 }
 
-#[test]
-fn tools_drive_the_app() {
-    let sockets = tempfile::tempdir().unwrap();
-    let socket = sockets.path().join("detente.sock");
-    let seen = app(&socket);
-    let repo = tempfile::tempdir().unwrap();
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
     let ok = std::process::Command::new("git")
         .args(["init", "-q"])
-        .current_dir(repo.path())
+        .current_dir(dir.path())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .status()
         .unwrap()
         .success();
     assert!(ok);
+    dir
+}
+
+#[test]
+fn tools_drive_the_app() {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let repo = repo();
 
     let input = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}),
@@ -119,4 +128,55 @@ fn tools_drive_the_app() {
         ],
         "the session is labeled with its repository's name until it sets one"
     );
+}
+
+/// The commands sent by `detente mcp` with `DETENTE_SESSION` as `name`, opening a file: each
+/// with its target, session, and whether that is a named one.
+fn started_as(name: &str) -> Vec<(&'static str, Target, String, bool)> {
+    let sockets = tempfile::tempdir().unwrap();
+    let socket = sockets.path().join("detente.sock");
+    let seen = app(&socket);
+    let dir = repo();
+    let open = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "open", "arguments": {"path": "a.rs"}}});
+    Command::cargo_bin("detente")
+        .unwrap()
+        .arg("mcp")
+        .current_dir(dir.path())
+        .env(ipc::SOCKET_ENV, &socket)
+        .env("DETENTE_SESSION", name)
+        .write_stdin(open.to_string() + "\n")
+        .assert()
+        .success();
+    let seen = seen.lock().unwrap();
+    (seen.iter())
+        .map(|r| {
+            let command = match r.command {
+                Cmd::SessionWindow { .. } => "find",
+                Cmd::Open { .. } => "open",
+                Cmd::EndSession { .. } => "end",
+                _ => "other",
+            };
+            let session = r.session.clone().unwrap_or_default();
+            (command, r.target, session, r.named)
+        })
+        .collect()
+}
+
+#[test]
+fn a_named_session_uses_the_window_it_holds_and_ends_with_the_server() {
+    let sent = |command, target, session: &str| (command, target, session.to_string(), true);
+    let name = "review 2";
+    assert_eq!(
+        started_as(name),
+        [
+            sent("find", Target::Focused, name),
+            sent("open", Target::Window(4), name),
+            sent("end", Target::Focused, name),
+        ]
+    );
+    // With none held, its first command makes one.
+    assert_eq!(started_as("other")[1], sent("open", Target::New, "other"));
+    let unnamed = started_as(" ");
+    assert_eq!(unnamed.len(), 1);
+    assert!(!unnamed[0].3);
 }

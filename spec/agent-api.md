@@ -335,7 +335,26 @@ gives the window a named session's request ran in to the name rather than the co
 window is not marked disconnected when the connection closes. `session_window(NAME)` reads the
 window the name holds (the newest open one), whether or not it ended, and `end_session(NAME)`
 marks it disconnected as AGENT-1 does when an MCP session's connection closes; its next command
-takes it back. A window an MCP session holds is never a named session's, whatever its label.
+takes it back. A window an MCP session holds is never a named session's, whatever its label,
+unless `DETENTE_SESSION` names the session of `detente mcp` too: it then starts with the window
+the name holds, and ends the session when it exits.
 
 Built: the request field `named` and the commands `session_window` and `end_session`
 (`crates/detente-gui/tests/workspace.rs`), `detente agent` (CLI-12), and the skill `skills/detente/SKILL.md` with the `mind.toml` declaring the source, which follows the `vX.Y.Z` release tags so the skill matches the released binary; a test checks that every tool and argument the skill names exists (`crates/detente/tests/agent.rs`).
+
+## AGENT-11 Starting an agent
+
+Built: Review > Start Agent Here (`StartAgent`) runs `[agent] command` (`claude`) in the system's
+terminal at the shown repository, with `DETENTE_SESSION` set to a session name: the repository's
+directory name, numbered when another window's session has it. The window is held for that named
+session (AGENT-10) at once, so what the agent shows comes there. Used again, it starts another
+agent under the same name; a window an MCP session holds says so instead, and a terminal that
+does not open leaves the window as it was (`crates/detente-gui/src/start_agent.rs`,
+`crates/detente-gui/tests/start_agent.rs`).
+
+The command runs in the user's shell, interactive, so with the `PATH` and aliases of their
+terminals, and the shell stays when it ends. On Linux the terminal is `[agent] terminal`, else
+`$TERMINAL`, else the first known one installed (`xdg-terminal-exec` first); a setting of more
+than a program's name is run as it is with the command after it. On macOS the script is a
+`.command` file that removes itself, opened with the application `[agent] terminal` names, else
+the one the system opens such files with (`crates/detente-core/src/terminal.rs`).
