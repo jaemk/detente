@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use detente_core::github::{self, Account, GITHUB};
+use detente_core::github::{self, Account, GITHUB, Lacking};
 use detente_core::settings::TokenSource;
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Global, PromptLevel, SharedString, Task, Window,
     div, prelude::*,
@@ -61,12 +61,20 @@ pub fn init_with(service: Arc<dyn Service>, cx: &mut App) {
     });
 }
 
-/// Reads the account unless it is known or being read.
+/// Reads the account unless it is known, with nothing lacking, or being read.
 pub(crate) fn ensure(cx: &mut App) {
+    recheck(cx);
     if let Some(accounts) = cx.try_global::<Accounts>()
         && !matches!(accounts.read, Some(Ok(_)))
         && accounts.reading.is_none()
     {
+        read(cx);
+    }
+}
+
+/// Reads the account again while the GitHub App lacks permissions: they may be accepted by now.
+pub(crate) fn recheck(cx: &mut App) {
+    if !lacking(cx).is_empty() && cx.global::<Accounts>().reading.is_none() {
         read(cx);
     }
 }
@@ -110,6 +118,31 @@ pub(crate) fn gh_has_another(cx: &App) -> bool {
     matches!(current(cx), Some(Ok(account)) if account.gh)
 }
 
+/// Where the GitHub App, when its token is used, was not given every permission.
+fn lacking(cx: &App) -> &[Lacking] {
+    match current(cx) {
+        Some(Ok(account)) => &account.lacking,
+        _ => &[],
+    }
+}
+
+/// A button for each account the GitHub App lacks permissions on, to accept them on GitHub.
+pub(crate) fn accept_buttons(cx: &App) -> Vec<Button> {
+    let button = |(n, lacking): (usize, &Lacking)| {
+        let url = lacking.url.clone();
+        Button::new(("accept-permissions", n))
+            .debug_selector(move || format!("accept-permissions-{n}"))
+            .outline()
+            .label(SharedString::from(format!(
+                "Accept Permissions on {}...",
+                lacking.account
+            )))
+            .tooltip(format!("{}: accept them on GitHub", lacking.said()))
+            .on_click(move |_, _, cx| cx.open_url(&url))
+    };
+    lacking(cx).iter().enumerate().map(button).collect()
+}
+
 /// Where `account`'s token comes from, e.g. "through the GitHub App".
 fn from(account: &Account, cx: &App) -> String {
     match (account.source, account.app) {
@@ -126,13 +159,18 @@ fn from(account: &Account, cx: &App) -> String {
 /// The account's login for the list of pull requests, which opens the settings.
 pub(crate) fn chip(cx: &App) -> Option<AnyElement> {
     let account = current(cx)?.as_ref().ok()?;
-    let how = format!("Signed in as {} {}", account.login, from(account, cx));
+    let mut how = format!("Signed in as {} {}", account.login, from(account, cx));
+    for lacking in &account.lacking {
+        how.push_str(&format!("\n{}", lacking.said()));
+    }
+    let lacks = !account.lacking.is_empty();
     Some(
         Button::new("account")
             .debug_selector(|| "account".into())
             .ghost()
             .xsmall()
             .label(SharedString::from(account.login.clone()))
+            .when(lacks, |button| button.text_color(cx.theme().warning))
             .tooltip(how)
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(crate::ShowGitHubSettings), cx);
@@ -167,20 +205,33 @@ pub(crate) fn row(cx: &App) -> Option<AnyElement> {
                 .outline()
                 .label("Sign Out...")
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::SignOut), cx));
-            row.child(
-                div()
-                    .debug_selector(|| "settings-account".into())
-                    .child(format!(
-                        "Signed in as {} {}",
-                        account.login,
-                        from(account, cx)
-                    )),
-            )
-            .child(match kept {
-                true => sign_out,
-                false => sign_in(),
-            })
-            .into_any_element()
+            let row = row
+                .child(
+                    div()
+                        .debug_selector(|| "settings-account".into())
+                        .child(format!(
+                            "Signed in as {} {}",
+                            account.login,
+                            from(account, cx)
+                        )),
+                )
+                .child(match kept {
+                    true => sign_out,
+                    false => sign_in(),
+                });
+            let lacks =
+                (account.lacking.iter().zip(accept_buttons(cx))).map(|(lacking, accept)| {
+                    let warning = cx.theme().warning;
+                    h_flex()
+                        .gap_2()
+                        .child(div().text_color(warning).child(lacking.said()))
+                        .child(accept.small())
+                });
+            v_flex()
+                .gap_2()
+                .child(row)
+                .children(lacks)
+                .into_any_element()
         }
     })
 }

@@ -54,7 +54,7 @@ impl Service for Real {
 
     fn installed(&self, token: &AppToken) -> bool {
         // Not known, it is not asked for.
-        github::installations(GITHUB, &token.token).map_or(true, |n| n > 0)
+        github::installations(GITHUB, &token.token).map_or(true, |i| i.count > 0)
     }
 
     fn used(&self, cx: &mut App) {
@@ -124,8 +124,31 @@ pub fn of_token(error: &str) -> bool {
     offers(error) || error.contains(INSTALL)
 }
 
-/// `error` as the window says it: with buttons to sign in, or to install the GitHub App or use
-/// `gh`'s token, in place of the commands for a terminal, when that would mend it.
+/// The button for where the GitHub App cannot be installed: `gh`'s token when it has one, else
+/// the page on the others.
+fn other_token(cx: &App) -> Button {
+    let button = |id: &'static str, label: &'static str| {
+        Button::new(id)
+            .debug_selector(move || id.into())
+            .outline()
+            .label(label)
+    };
+    if !crate::account::gh_has_another(cx) {
+        return button("other-token", "Use Another Token...")
+            .tooltip("What to use where the GitHub App cannot be installed")
+            .on_click(|_, _, cx| cx.open_url(github::OTHER_TOKENS));
+    }
+    button("use-gh", "Use gh's Token")
+        .tooltip("Ask GitHub with gh's token from now on")
+        .on_click(|_, window, cx| {
+            let choice = Choice::TokenSource(TokenSource::Gh);
+            window.dispatch_action(Box::new(crate::appearance::SetSetting { choice }), cx);
+        })
+}
+
+/// `error` as the window says it: with buttons to sign in, or to install the GitHub App, accept
+/// the permissions it lacks, or use another token, in place of the commands for a terminal, when
+/// that would mend it.
 pub fn said(id: &'static str, error: &str, cx: &App) -> (SharedString, Option<AnyElement>) {
     let button = |id: &'static str, label: &'static str| {
         Button::new(id)
@@ -144,22 +167,17 @@ pub fn said(id: &'static str, error: &str, cx: &App) -> (SharedString, Option<An
     };
     let url = rest.split([',', ' ']).next().unwrap_or(rest).to_owned();
     // The app's page on github.com is of github.com's token.
-    let gh = crate::account::gh_has_another(cx) && url.starts_with("https://github.com/");
+    let github = url.starts_with("https://github.com/");
+    let lacking = github.then(|| crate::account::accept_buttons(cx));
     let buttons = h_flex()
         .gap_1()
         .flex_none()
+        .children(lacking.into_iter().flatten().map(|b| b.xsmall()))
         .child(
             button("install-app", "Install the GitHub App...")
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         )
-        .children(gh.then(|| {
-            button("use-gh", "Use gh's Token")
-                .tooltip("Ask GitHub with gh's token from now on")
-                .on_click(|_, window, cx| {
-                    let choice = Choice::TokenSource(TokenSource::Gh);
-                    window.dispatch_action(Box::new(crate::appearance::SetSetting { choice }), cx);
-                })
-        }));
+        .children(github.then(|| other_token(cx).xsmall()));
     (what.to_owned().into(), Some(buttons.into_any_element()))
 }
 
@@ -392,7 +410,8 @@ impl Workspace {
                 body.child(format!("Signed in as {login}."))
                     .child(div().text_color(muted).child(
                         "Install the GitHub App on the repositories to review. Until it is, \
-                         private ones cannot be read and nothing can be posted.",
+                         private ones cannot be read and nothing can be posted. Where an \
+                         organization does not allow it, use another token.",
                     ))
                     .child(
                         h_flex()
@@ -405,6 +424,7 @@ impl Workspace {
                                     .label("Choose Repositories on GitHub")
                                     .on_click(move |_, _, cx| cx.open_url(&url)),
                             )
+                            .child(other_token(cx).small())
                             .child(close("Later")),
                     )
                     .child(waiting("Waiting for it to be installed..."))

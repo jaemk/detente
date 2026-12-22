@@ -1168,7 +1168,7 @@ fn login(host: &str, client_id: Option<String>) -> Result<(String, bool), String
     })?;
     github::store_token(host, &token.to_stored())
         .map_err(|e| format!("signed in as {login}, but the token was not kept: {e}"))?;
-    let installed = |token: &str| github::installations(host, token).map_or(true, |n| n > 0);
+    let installed = |token: &str| github::installations(host, token).map_or(true, |i| i.count > 0);
     if installed(&token.token) {
         return Ok((login, true));
     }
@@ -1211,11 +1211,21 @@ fn say_kept(host: &str, token: &str, offline: bool) {
                 return;
             }
             match github::installations(host, token) {
-                Ok(0) => println!(
-                    "the GitHub App is not installed on any repository: install it at {}",
-                    github_app::install_url(host, github_app::SLUG)
+                Ok(installed) if installed.count == 0 => println!(
+                    "the GitHub App is not installed on any repository: install it at {}, or use \
+                     another token (see {})",
+                    github_app::install_url(host, github_app::SLUG),
+                    github::OTHER_TOKENS
                 ),
-                Ok(n) => println!("the GitHub App is installed for {n} account(s)"),
+                Ok(installed) => {
+                    println!(
+                        "the GitHub App is installed for {} account(s)",
+                        installed.count
+                    );
+                    for lacking in installed.lacking {
+                        println!("{}: accept them at {}", lacking.said(), lacking.url);
+                    }
+                }
                 Err(_) => {}
             }
         }
