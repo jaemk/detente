@@ -417,6 +417,8 @@ actions!(
         MessageAgent,
         /// List the shown repository's pull requests, or close the list (REVIEW-1).
         ListPulls,
+        /// Open the next pull request that asks for your review (REVIEW-1).
+        NextReview,
         /// List the shown repository's issues, or close the list (REVIEW-1).
         ListIssues,
         /// Open a pull request from the branch checked out in the repository the side panel
@@ -886,6 +888,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("alt-[", PreviousActivity, w),
         KeyBinding::new(secondary("cmd-alt-m", "ctrl-alt-m"), MessageAgent, w),
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
+        KeyBinding::new(secondary("cmd-alt-n", "ctrl-alt-n"), NextReview, w),
         KeyBinding::new(secondary("cmd-alt-o", "ctrl-alt-o"), ListIssues, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
         KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
@@ -1250,6 +1253,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
             "Review",
             vec![
                 MenuItem::action("Pull Requests", ListPulls),
+                MenuItem::action("Next Review", NextReview),
                 MenuItem::action("Issues", ListIssues),
                 MenuItem::action("New Pull Request...", NewPull),
                 MenuItem::action("New Issue...", NewIssue),

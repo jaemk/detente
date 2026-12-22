@@ -2,6 +2,8 @@
 //! repository that ask for the user's review, the user's own, and those viewed lately, and those
 //! of any repository that ask for their review, each opened from the list.
 
+mod queue;
+
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -25,6 +27,8 @@ use gpui::{
 use crate::diff::GitHub;
 use crate::start::RecentFolders;
 use crate::workspace::Workspace;
+
+pub use queue::NextUp;
 
 /// The file the pull requests viewed lately are kept in (`detente_core::recent`); an app global
 /// so tests name their own.
@@ -212,6 +216,8 @@ pub struct PullList {
     scroll: ScrollHandle,
     /// Set when the cursor moves: its row scrolls into view when next drawn.
     reveal: Rc<Cell<bool>>,
+    /// Where the pull request last reviewed was among those asking for review.
+    reviewed_at: usize,
     /// Reads pull requests ahead ([`Workspace::read_ahead`]), until the list closes or is read
     /// again.
     ahead: Option<Task<()>>,
@@ -409,6 +415,7 @@ impl Workspace {
             ),
             None => (None, cx.focus_handle(), ScrollHandle::new(), Rc::default()),
         };
+        let reviewed_at = kept.as_ref().map_or(0, |list| list.reviewed_at);
         let writing_issue = kept.as_ref().is_some_and(|list| list.writing_issue);
         let (tab, search, issue, creating, repository, lists) = kept.map_or(
             (first_tab, None, None, false, None, PullLists::default()),
@@ -439,6 +446,7 @@ impl Workspace {
             focus,
             scroll,
             reveal,
+            reviewed_at,
             ahead: None,
             _poll: cx.spawn(async move |this, cx| {
                 let mut ticks = 0;

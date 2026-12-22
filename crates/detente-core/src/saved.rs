@@ -16,6 +16,8 @@ use crate::github::{self, Client, PullRequest, PullSummary, Repository};
 const KEPT: usize = 100;
 /// The largest copy written, in bytes.
 const LARGEST: usize = 8 * 1024 * 1024;
+/// The extension of the file with where the user was ([`Left`]), beside the copy.
+const LEFT: &str = "at";
 
 /// A pull request as it was read last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +25,18 @@ pub struct SavedPull {
     pub pull: PullRequest,
     /// The merge base its diff starts from.
     pub base: String,
+}
+
+/// Where the user was in a pull request when they left it, in the file `N.at` beside its copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    /// The head it was shown at.
+    pub head: String,
+    /// The file shown.
+    pub path: PathBuf,
+    /// The cursor's line in the old and the new version, those it is in.
+    pub old: Option<usize>,
+    pub new: Option<usize>,
 }
 
 /// The directory the copies are in, when one is known.
@@ -101,21 +115,42 @@ pub fn save(dir: &Path, copy: &SavedPull) -> Result<(), String> {
         let _ = std::fs::remove_file(&path);
         return Ok(());
     }
+    write(&path, &text).map_err(failed)?;
+    drop_oldest(dir, KEPT);
+    Ok(())
+}
+
+/// Keeps in `dir` where the user was in pull request `number` of `repository`.
+pub fn leave(dir: &Path, repository: &Repository, number: u64, left: &Left) -> Result<(), String> {
+    let path = file(dir, repository, number)
+        .ok_or(format!("{repository}: not a repository's name"))?
+        .with_extension(LEFT);
+    let text = serde_json::to_vec(left).map_err(|e| e.to_string())?;
+    write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Where the user was in pull request `number` of `repository` when they left it, as [`leave`]
+/// kept it in `dir`.
+pub fn left(dir: &Path, repository: &Repository, number: u64) -> Option<Left> {
+    let path = file(dir, repository, number)?.with_extension(LEFT);
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// Writes `bytes` to `path` for the user alone, in directories made for it.
+fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        create_private(parent).map_err(failed)?;
+        create_private(parent)?;
     }
     // Written beside the file and renamed, so a reader never sees half of it; under a name of
     // its own, as another thread or process may write the same one.
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let write = WRITES.fetch_add(1, Ordering::Relaxed);
     let partial = path.with_extension(format!("{}-{write}.partial", std::process::id()));
-    let written = write_private(&partial, &text).and_then(|()| std::fs::rename(&partial, &path));
-    if let Err(error) = written {
+    let written = write_private(&partial, bytes).and_then(|()| std::fs::rename(&partial, path));
+    if written.is_err() {
         let _ = std::fs::remove_file(&partial);
-        return Err(failed(error));
     }
-    drop_oldest(dir, KEPT);
-    Ok(())
+    written
 }
 
 /// Whether `dir` has a copy of pull request `number` of `repository`.
@@ -171,6 +206,7 @@ fn drop_oldest(dir: &Path, keep: usize) {
     copies.sort_by(|a, b| b.cmp(a));
     for (_, path) in &copies[keep..] {
         let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_extension(LEFT));
     }
 }
 
@@ -238,6 +274,27 @@ mod tests {
         }
         std::fs::write(&path, r#"{"pull": {}}"#).unwrap();
         assert_eq!(load(&dir, &repo, 1), None, "another version's");
+    }
+
+    #[test]
+    fn where_the_user_was_is_kept_beside_the_copy_and_goes_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repository("o", "n");
+        assert_eq!(left(dir.path(), &repo, 1), None);
+        let at = Left {
+            head: "h".into(),
+            path: "a.rs".into(),
+            old: None,
+            new: Some(7),
+        };
+        leave(dir.path(), &repo, 1, &at).unwrap();
+        assert_eq!(left(dir.path(), &repo, 1), Some(at.clone()));
+        assert!(!kept(dir.path(), &repo, 1), "it is no copy");
+        save(dir.path(), &copy(repo.clone(), 1)).unwrap();
+        assert_eq!(left(dir.path(), &repo, 1), Some(at.clone()));
+        drop_oldest(dir.path(), 0);
+        assert_eq!(left(dir.path(), &repo, 1), None);
+        assert!(leave(dir.path(), &repository("..", "n"), 1, &at).is_err());
     }
 
     #[test]

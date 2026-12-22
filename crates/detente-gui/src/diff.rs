@@ -63,7 +63,7 @@ pub use find::{FIND_CONTEXT, FindState, find_in};
 pub use flow::Finish;
 pub use images::{ImageSide, Images};
 pub(crate) use opening::keep_copy;
-pub use opening::{Opening, PullCopies};
+pub use opening::{Opening, PullCopies, SinceLeft};
 pub use people::PeopleChange;
 pub use pull::PullViewState;
 pub use review::new_thread;
@@ -347,6 +347,12 @@ pub struct ChooseBase(pub Vec<String>);
 impl gpui::EventEmitter<ChooseBase> for DiffView {}
 
 impl gpui::EventEmitter<UserDid> for DiffView {}
+
+/// A review of the view's pull request was submitted, by the user or an agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewSent;
+
+impl gpui::EventEmitter<ReviewSent> for DiffView {}
 
 /// The checks of the view's pull request were seen to finish while its window was not active.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -897,6 +903,7 @@ impl DiffView {
                     .map_or(&this.base, |(base, _)| base);
                 remember(this.repo.root(), pull, base, cx);
                 keep_copy(pull, base, cx);
+                this.note_left(cx);
             }
         })
         .detach();
@@ -1400,12 +1407,7 @@ impl DiffView {
     ) {
         let shown = self.path().to_path_buf();
         let selected = files.iter().position(|f| f.path == shown).unwrap_or(0);
-        let (old, new) = match self.diff.rows.get(self.cursor) {
-            Some(Row::Same { old, new }) => (Some(*old), Some(*new)),
-            Some(Row::Added { new }) => (None, Some(*new)),
-            Some(Row::Removed { old }) => (Some(*old), None),
-            None => (None, None),
-        };
+        let (old, new) = self.cursor_lines();
         // The shown file's place in the new list, until the chosen one shows; none when it is
         // no longer listed, so nothing done meanwhile goes to the file now at its old place.
         let listed = files.iter().position(|f| f.path == shown);
@@ -1414,6 +1416,16 @@ impl DiffView {
         self.files = files;
         self.selected = listed.unwrap_or(self.files.len());
         self.select_later(selected, false, window, cx);
+    }
+
+    /// The cursor's line in the old and the new version of the shown file, those it is in.
+    fn cursor_lines(&self) -> (Option<usize>, Option<usize>) {
+        match self.cursor_row() {
+            Some(Row::Same { old, new }) => (Some(old), Some(new)),
+            Some(Row::Added { new }) => (None, Some(new)),
+            Some(Row::Removed { old }) => (Some(old), None),
+            None => (None, None),
+        }
     }
 
     /// Whether `file`'s diff is folded without computing it: generated, or with more changed

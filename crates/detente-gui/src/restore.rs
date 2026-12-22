@@ -35,7 +35,11 @@ pub fn init_at(dir: PathBuf, cx: &mut App) {
     // Quitting closes no window first.
     cx.on_app_quit(|cx| {
         for workspace in crate::instance::workspaces(cx) {
-            workspace.read(cx).write_tabs_now(cx);
+            let workspace = workspace.read(cx);
+            workspace.write_tabs_now(cx);
+            for diff in workspace.tabs().filter_map(|tab| tab.view.diff()) {
+                diff.read(cx).note_left(cx);
+            }
         }
         async {}
     })

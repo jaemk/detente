@@ -38,6 +38,14 @@ pub struct PullViewState {
     pub(super) thread_rows: Vec<(usize, usize)>,
     /// What the view waits for while its pull request opens, until its diff shows.
     pub opening: Option<Opening>,
+    /// Where the user was when they left it, until its diff shows there.
+    pub(super) left: Option<detente_core::saved::Left>,
+    /// The head it was shown at then.
+    pub(super) left_head: Option<String>,
+    /// What changed since, when something did.
+    pub since_left: Option<SinceLeft>,
+    /// The pull request to review next, once the review of this one is sent.
+    pub next_review: Option<crate::pulls::NextUp>,
     /// Whether what is said on the pull request (its threads and timeline) and what is past the
     /// first 100 of its files and checks is still to be read, or could not be.
     pub partial: bool,
@@ -170,6 +178,10 @@ impl PullViewState {
             at_thread: None,
             thread_rows: Vec::new(),
             opening: None,
+            left: None,
+            left_head: None,
+            since_left: None,
+            next_review: None,
             partial: false,
             refreshing: false,
             earlier: Earlier::default(),
@@ -730,6 +742,7 @@ impl DiffView {
         if let Some(pull) = &self.pull {
             keep_copy(pull, &self.base, cx);
         }
+        self.count_since_left(cx);
         match self.pr.opening.take() {
             Some(_) => self.show_read(read, window, cx),
             None => self.reload_with(read.files, window, cx),
@@ -1466,7 +1479,37 @@ impl DiffView {
                 this.notice = None;
             })
         });
-        (error.into_iter().chain(notice))
+        let next = self.pr.next_review.clone().map(|next| {
+            let button = Button::new("next-review")
+                .debug_selector(|| "next-review".into())
+                .primary()
+                .xsmall()
+                .label("Next review")
+                .tooltip_with_action(
+                    "Open it",
+                    &crate::NextReview,
+                    Some(crate::WORKSPACE_CONTEXT),
+                )
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::NextReview), cx);
+                })
+                .into_any_element();
+            let more = match next.left {
+                1 => "the last that asks for your review".to_owned(),
+                left => format!("{left} ask for your review"),
+            };
+            let text = format!("#{} {} ({more})", next.number, next.title);
+            message(
+                "dismiss-next-review",
+                text.into(),
+                Some(button),
+                muted,
+                |this| {
+                    this.pr.next_review = None;
+                },
+            )
+        });
+        (error.into_iter().chain(notice).chain(next))
             .map(IntoElement::into_any_element)
             .collect()
     }
@@ -1529,50 +1572,66 @@ impl DiffView {
             });
         // While limited: what is shown and All changes; else Since my review, when there is a
         // review of an older head.
-        let range =
-            if self.pr.full_range.is_some() {
-                Some(
-                    h_flex()
-                        .flex_none()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_color(theme.warning)
-                                .child(format!("showing {}", self.revs())),
-                        )
-                        .child(
-                            Button::new("all-changes")
-                                .ghost()
-                                .xsmall()
-                                .label("All changes")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    let result = this.limit(None, window, cx);
-                                    this.report(result, cx);
-                                })),
-                        ),
-                )
-            } else {
-                pull.reviewed_oid
-                    .as_ref()
-                    .filter(|oid| **oid != pull.head_oid)
-                    .map(|reviewed| {
-                        let unready = self.unready(&[reviewed.as_str()]);
-                        h_flex().child(
-                            Button::new("since-review")
-                                .ghost()
-                                .xsmall()
-                                .label("Since my review")
-                                .disabled(unready.is_some())
-                                .tooltip(unready.unwrap_or(
-                                    "Changes from the commit you last reviewed to the head",
-                                ))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    let result = this.since_review(window, cx);
-                                    this.report(result, cx);
-                                })),
-                        )
-                    })
-            };
+        let range = if self.pr.full_range.is_some() {
+            Some(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(theme.warning)
+                            .child(format!("showing {}", self.revs())),
+                    )
+                    .child(
+                        Button::new("all-changes")
+                            .ghost()
+                            .xsmall()
+                            .label("All changes")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let result = this.limit(None, window, cx);
+                                this.report(result, cx);
+                            })),
+                    ),
+            )
+        } else {
+            let reviewed = (pull.reviewed_oid.as_ref()).filter(|oid| **oid != pull.head_oid);
+            let since = self.pr.since_left.as_ref();
+            // Left at the head reviewed: one button says both.
+            let left = since.filter(|since| Some(&since.from) != reviewed);
+            let files = since
+                .filter(|_| left.is_none())
+                .map(|since| format!(" ({})", crate::activity::counted(since.files, "file")));
+            let review = reviewed.map(|reviewed| {
+                let unready = self.unready(&[reviewed.as_str()]);
+                Button::new("since-review")
+                    .ghost()
+                    .xsmall()
+                    .label(format!("Since my review{}", files.unwrap_or_default()))
+                    .disabled(unready.is_some())
+                    .tooltip(
+                        unready.unwrap_or("Changes from the commit you last reviewed to the head"),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let result = this.since_review(window, cx);
+                        this.report(result, cx);
+                    }))
+            });
+            let left = left.map(|since| {
+                let files = crate::activity::counted(since.files, "file");
+                Button::new("since-left")
+                    .debug_selector(|| "since-left".into())
+                    .ghost()
+                    .xsmall()
+                    .label(format!("{files} changed since you were here"))
+                    .tooltip("Changes from the head you last had open to this one")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let result = this.since_left(window, cx);
+                        this.report(result, cx);
+                    }))
+            });
+            (review.is_some() || left.is_some())
+                .then(|| h_flex().gap_2().children(review).children(left))
+        };
         let messages = self.header_messages(cx);
         let url = pull.url.clone();
         let github = Button::new("open-on-github")
