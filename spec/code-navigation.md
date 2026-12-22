@@ -27,8 +27,11 @@ finishes (`crates/detente-gui/tests/code.rs`).
 
 In the work tree, the language server answers first (NAVIGA-8). Otherwise, or when it gives
 none, definitions come from `Repo::definitions(rev, name)` (`crates/detente-core/src/navigate.rs`):
-`git grep` in the revision for the name after a declaration keyword (`fn`, `struct`, `class`,
-`def`, `func`, `const`, ...), optionally past a generic list or a Go receiver.
+the declarations of that name in the files of the revision `git grep` finds holding it (the
+first 400 in a language ARCH-4 parses, but for bundles), so not one in a comment or a string. Locals (`let`,
+`var`, `val`, `const`, `static`), and files in other languages, are found by their lines: the
+name after a declaration keyword (`fn`, `struct`, `class`, `def`, `func`, ...), optionally past a
+generic list or a Go receiver.
 
 A definition the server names only outside the work tree (a library's) is not searched for:
 it opens read-only, named by its full path with a `read-only` chip (`CodeView::outside`).
@@ -112,15 +115,15 @@ Built: `crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/diff.rs`. S
 A collapsible file tree of the current tree and an outline of the current file's symbols.
 
 The path bar shows, after the file's path, the declarations around the cursor, outermost
-first: the last one of the same outline starting at or before the cursor's line, and those it is
-nested in. Clicking one is a jump to it. The outline is read off the UI thread when the text is
+first: those of the same outline from whose name's line to whose last line the cursor's is. Clicking one is a jump to it. The outline is read off the UI thread when the text is
 shown and 300 ms after the last edit; markdown and plain text have none. A narrow bar cuts the
 outermost first (`crates/detente-gui/tests/code.rs`).
 
 Built: the file tree is WORKSP-13. Secondary-shift-o (`Outline`, and View > Outline) opens the
-picker on the shown file's declarations (`detente_core::navigate::outline`: lines starting,
-after modifiers such as `pub` or `export`, with a declaration keyword of NAVIGA-1 other than
-`let`, `var`, and `val`, nested by indentation), each as its keyword and name indented by its
+picker on the shown file's declarations (`detente_core::declarations::outline`: from
+the syntax tree in the languages of ARCH-4, locals left out; in others, lines starting, after
+modifiers such as `pub` or `export`, with a declaration keyword of NAVIGA-1 other than `let`,
+`var`, and `val`, nested by indentation), each as its keyword and name indented by its
 depth, at the last one starting at or before the cursor. Typing filters them by the name's
 characters in order, ignoring case; enter goes to one and closes the picker, and escape closes
 it (`crates/detente-gui/tests/code.rs`).
@@ -128,8 +131,8 @@ it (`crates/detente-gui/tests/code.rs`).
 Secondary-t (`GoToSymbol`, and Go > Go to Symbol...) opens the picker on the repository's
 declarations, starting with the selected text or the word at the cursor. In the work tree it
 asks the running language servers (`workspace/symbol`), keeping those in the work tree; with
-none running or none found, and in other revisions, it takes `Repo::symbols`: lines `git grep`
-finds holding the text, which NAVIGA-6's outline reads as a declaration whose name holds it
+none running or none found, and in other revisions, it takes `Repo::symbols`: the files
+`git grep` finds holding the text, and the declarations of NAVIGA-6's outline whose name holds it
 (exact names, then those starting with it, then the rest, shorter names first; at most 100).
 Each is its kind and name, each file's under it in the order of its best
 (`crates/detente-gui/tests/code.rs`, `crates/detente-gui/tests/lsp.rs`).

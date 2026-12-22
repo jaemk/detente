@@ -17,6 +17,7 @@ pub mod clones;
 pub mod command;
 pub mod conflict;
 pub mod crash;
+pub mod declarations;
 pub mod diff;
 pub mod files;
 pub mod filetree;
@@ -27,6 +28,7 @@ pub mod graph;
 pub mod history;
 #[cfg(unix)]
 pub mod ipc;
+pub mod language;
 pub mod links;
 pub mod lsp;
 pub mod markdown;

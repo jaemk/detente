@@ -22,21 +22,10 @@ pub(super) struct Symbols {
     epoch: u64,
 }
 
-/// The declarations `line` is in or under, outermost first: the last one starting at or before
-/// it, and those that one is inside.
+/// The declarations `line` is in, outermost first.
 fn around(symbols: &[Symbol], line: usize) -> Vec<&Symbol> {
-    let before = symbols.iter().rev().skip_while(|s| s.line > line);
-    let mut chain: Vec<&Symbol> = Vec::new();
-    for symbol in before {
-        if chain.last().is_none_or(|inner| symbol.depth < inner.depth) {
-            chain.push(symbol);
-        }
-        if symbol.depth == 0 {
-            break;
-        }
-    }
-    chain.reverse();
-    chain
+    let holds = |symbol: &&Symbol| (symbol.line..=symbol.end).contains(&line);
+    symbols.iter().filter(holds).collect()
 }
 
 impl CodeView {
@@ -59,8 +48,7 @@ impl CodeView {
         self.read_symbols(SETTLE, cx);
     }
 
-    /// Reads the declarations of the text off the UI thread, `after` the last call for it. Prose
-    /// has none: a line of it starting with a word such as "type" declares nothing.
+    /// Reads the declarations of the text off the UI thread, `after` the last call for it.
     pub(super) fn read_symbols(&mut self, after: Duration, cx: &mut Context<Self>) {
         self.symbols.epoch += 1;
         let epoch = self.symbols.epoch;
@@ -81,10 +69,7 @@ impl CodeView {
             let list = cx
                 .background_spawn(async move {
                     let text = text.to_string();
-                    match crate::language_for(&path, &text) {
-                        None | Some("markdown") => Vec::new(),
-                        Some(_) => detente_core::navigate::outline(&text),
-                    }
+                    detente_core::declarations::outline(&path, &text)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -147,8 +132,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_declarations_around_a_line_are_the_last_before_it_and_its_holders() {
-        let outline = detente_core::navigate::outline(
+    fn the_declarations_around_a_line_hold_it() {
+        let outline = detente_core::declarations::outline(
+            std::path::Path::new("a.rs"),
             "use x;\nmod a {\n    impl B {\n        fn c() {}\n        fn d() {\n            e();\n        }\n    }\n}\nfn f() {}\n",
         );
         let names = |line| {
@@ -159,6 +145,9 @@ mod tests {
         assert!(names(0).is_empty());
         assert_eq!(names(1), ["a"]);
         assert_eq!(names(5), ["a", "B", "d"]);
+        // Past the functions, in what holds them.
+        assert_eq!(names(7), ["a", "B"]);
+        assert_eq!(names(8), ["a"]);
         assert_eq!(names(9), ["f"]);
     }
 }
