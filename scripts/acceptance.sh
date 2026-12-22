@@ -44,15 +44,19 @@ check() { # check DESCRIPTION JSON JQ_FILTER
   fi
 }
 
-# Waits up to 10s for the layout to be as said, then checks that it is.
-reaches() { # reaches DESCRIPTION JQ_FILTER
+# Waits up to 10s for a command's answer to be as said, then checks that it is.
+answers() { # answers DESCRIPTION COMMAND JQ_FILTER
   local r=null
   for _ in $(seq 50); do
-    r=$(gui send '{"command":"get_layout"}')
-    jq -e "$2" >/dev/null <<<"$r" && break
+    r=$(gui send "$2")
+    jq -e "$3" >/dev/null <<<"$r" && break
     sleep 0.2
   done
-  check "$1" "$r" "$2"
+  check "$1" "$r" "$3"
+}
+
+reaches() { # reaches DESCRIPTION JQ_FILTER, of the layout
+  answers "$1" '{"command":"get_layout"}' "$2"
 }
 
 shot() { # shot NAME WHAT_IT_SHOULD_SHOW
@@ -186,8 +190,7 @@ scenario_diff() {
   shot diff-find "a bar under the path bar with a box holding 'x + 2', '3 of 11' beside it, up and down arrows, and a close button at the right; enter went from removed line 80 (x + 20, its 'x + 2' filled grey) to line 84 (x + 21), its fold opened, the row outlined and its 'x + 2' filled in the selection color; the lines below (x + 22 ...) have theirs filled grey"
   key Escape
   key F8
-  r=$(gui send '{"command":"get_layout"}')
-  check "F8 shows the next file" "$r" '.views[0].path == "src/new.rs"'
+  reaches "F8 shows the next file" '.views[0].path == "src/new.rs"'
   shot new "diff of src/new.rs, all added; src/new.rs selected in the file list"
   gui click 588 142
   sleep 0.5
@@ -444,8 +447,8 @@ scenario_tour() {
   shot step1 "tour panel 'Step 1 of 2' with the note (code and bold), Agree/Dismiss, comment box, Back/Next; the diff of src/lib.rs at f3, the added line 12 'x * 3' filled teal (blue over its green) with a '1' badge by its number, and a note 'Was +.' under it; the panel lists 'line 12: Was +.'"
   focus
   key F9
-  r=$(gui send "{\"command\":\"get_tour\",\"tour\":$t}")
-  check "F9 moves to the second step" "$r" '.step == 1 and .status == "pending"'
+  answers "F9 moves to the second step" "{\"command\":\"get_tour\",\"tour\":$t}" \
+    '.step == 1 and .status == "pending"'
   reaches "the second step's file is shown" '[.views[].path] | index("src/new.rs") != null'
   shot step2 "tour panel 'Step 2 of 2', Done instead of Next; the diff of src/new.rs"
 }
@@ -465,9 +468,8 @@ scenario_findings() {
   local id
   id=$(xdotool search --classname detente | tail -1)
   xdotool mousemove --window "$id" 1087 73 click 1
-  sleep 0.4
-  r=$(gui send '{"command":"list_findings"}')
-  check "ticking Overflow's box chooses it (accepted), oldest first" "$r" '[.findings[].status] == ["open", "accepted"]'
+  answers "ticking Overflow's box chooses it (accepted), oldest first" '{"command":"list_findings"}' \
+    '[.findings[].status] == ["open", "accepted"]'
   xdotool mousemove --window "$id" 1180 75 click 1
   sleep 0.4
   r=$(gui send '{"command":"list_findings"}')
@@ -526,9 +528,7 @@ scenario_session() {
   reaches "the message box is in front" '.side.section == "messages"'
   shot message "the side panel's 'Message the agent' shows 'src/lib.rs:1', the note box with 'Why is this public?', and Send and Cancel"
   key ctrl+Return
-  sleep 0.3
-  r=$(gui send '{"command":"get_messages"}')
-  check "get_messages returns the note and selection" "$r" \
+  answers "get_messages returns the note and selection" '{"command":"get_messages"}' \
     '.messages[0].note == "Why is this public?" and .messages[0].selection.path == "src/lib.rs"'
 }
 
@@ -673,6 +673,10 @@ for scenario in "${wanted[@]}"; do
   printf '\n## %s\n\n' "$scenario" >>"$report"
   gui start >/dev/null
   "scenario_$scenario" || { echo "  FAILED: $scenario stopped early"; failed=1; }
+  if [ -e "$GUI_STATE/opened.log" ]; then
+    echo "  FAILED: $scenario opened a browser at $(<"$GUI_STATE/opened.log")"
+    failed=1
+  fi
   cp "$GUI_STATE/app.log" "$out/$scenario.log"
   gui stop >/dev/null
   # What one scenario hides or resizes is not the next one's.
