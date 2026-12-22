@@ -265,7 +265,7 @@ fn a_log_that_cannot_be_read_links_to_github(cx: &mut TestAppContext) {
         job: 7,
         name: "build".into(),
     });
-    click(vcx, "notice-more");
+    click(vcx, "notice-page");
     assert_eq!(
         vcx.opened_url().as_deref(),
         Some("https://github.com/o/n/runs/7")
@@ -273,5 +273,5 @@ fn a_log_that_cannot_be_read_links_to_github(cx: &mut TestAppContext) {
     // Another notice is not of that page.
     vcx.update(|_, cx| ws.update(cx, |ws, cx| ws.tell("something else", cx)));
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("notice-more").is_none());
+    assert!(vcx.debug_bounds("notice-page").is_none());
 }

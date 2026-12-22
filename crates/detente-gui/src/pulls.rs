@@ -1132,19 +1132,11 @@ impl Workspace {
         };
         (unfound.cloning, unfound.error) = (true, None);
         let (repository, item) = (unfound.repository.clone(), unfound.item.clone());
-        let clones = crate::settings::settings(cx).clone.clone();
-        let wanted = repository.clone();
-        let label = format!("Cloning {repository}...");
-        let cloned = crate::busy::transfer(label, cx, async move {
-            clones.clone_to(&wanted, &clones.folder_of(&wanted)?)
-        });
+        let cloned = crate::links::clone(&repository, cx);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let cloned = cloned.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Ok(repo) = &cloned {
-                    crate::start::record_recent(repo.root(), cx);
-                }
                 // Another may have been chosen since, which is not to be covered.
                 let Some(list) = this.pull_list.as_mut() else {
                     return;

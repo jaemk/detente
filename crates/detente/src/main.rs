@@ -31,7 +31,7 @@ use detente_core::conflict;
 )]
 struct Cli {
     /// A directory or file in the repository to open: a file is shown when there are no
-    /// conflicts.
+    /// conflicts. Or a link: `detente://...`, or GitHub's to a pull request, file, or repository.
     path: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -1998,6 +1998,8 @@ fn open_gui(path: Option<PathBuf>) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_default();
     // Started plainly outside a repository (e.g. from its icon), it opens the welcome page.
     let path = match path {
+        // A link is no path from here.
+        Some(path) if (path.to_str()).is_some_and(detente_core::links::is_url) => Some(path),
         Some(path) => Some(cwd.join(path)),
         None => (!detente_core::git::Repo::is_outside(&cwd)).then_some(cwd),
     };

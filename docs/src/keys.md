@@ -211,6 +211,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-t` | `GoToSymbol` | List the repository's declarations whose name holds what is typed, in a picker: the language servers' workspace symbols, else those found by name. |
 | `secondary-o` | `OpenFile` | Choose a file in the system's dialog and show it, in this window (WORKSP-14). |
 | `secondary-k secondary-o` | `OpenFolder` | Choose a folder in the system's dialog and open its repository as `detente PATH` does, in this window. |
+| `secondary-k secondary-l` | `OpenLink` | Open a link to a pull request, a file, or a repository, typed or pasted: GitHub's, or detente's own (WORKSP-17). |
 | `secondary-shift-m` | `Problems` | List the errors and warnings the work tree's language servers reported, by file (NAVIGA-10). |
 | `alt-]` | `NextActivity` | Go to the next entry of the activity list (WORKSP-10). |
 | `alt-[` | `PreviousActivity` | Go to the previous entry of the activity list. |

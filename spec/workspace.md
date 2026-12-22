@@ -854,3 +854,24 @@ repositories the windows are on, with their tabs (WORKSP-1). Later leaves it for
 Built (`crates/detente-core/src/update.rs`, `crates/detente-gui/src/update.rs`; tests in the
 former and in `crates/detente-gui/tests/update.rs`). Not verified on a Mac: the
 cask's upgrade.
+
+## WORKSP-17 Links
+
+A pull request, file, or repository opens from a link.
+
+Built: `detente_core::links` parses `detente://pr/[HOST/]OWNER/NAME/N`,
+`detente://open?repo=[HOST/]OWNER/NAME&path=PATH&line=N[-M]&rev=REV`, GitHub's URLs of a pull
+request, a file (`/blob/`), and a repository, and what `detente review` takes. A name that is not
+one GitHub gives, a path out of the repository or into `.git`, and a revision that git would read
+as an option or a range are refused, as any page can have such a link. In GitHub's links a
+branch's name can have `/` in it, so each split of it and the path is tried against the revisions
+here (`Repo::place_of`); the branch checked out is the work tree, and a revision not here shows
+the work tree's file and says so.
+
+`Workspace::follow_link` opens it in the window from the first folder with a remote of the
+repository: the one shown, those opened lately, then the clone (REVIEW-11). With none the notice
+bar offers to clone it or to open its page; nothing is cloned without that click. OpenLink
+(secondary-k secondary-l) and the command palette list a typed link as `Open o/n#12`. The macOS
+bundle registers the scheme (`CFBundleURLTypes`), and `detente LINK` hands one to the running
+app; both use the window in front (`crates/detente-gui/src/links.rs`,
+`crates/detente-gui/tests/links.rs`).

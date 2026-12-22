@@ -228,7 +228,7 @@ impl Workspace {
             .then(|| cx.global_mut::<Texts>().notice.take())
             .flatten();
         if let Some((notice, more)) = notice {
-            self.notice_more = more.map(|more| (notice.clone(), more));
+            self.notice_more = more.map(|more| (notice.clone(), vec![more]));
             self.notice = Some(notice);
         }
     }

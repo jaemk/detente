@@ -201,7 +201,7 @@ fn a_pull_requests_boxes_are_back_after_a_crash(
     );
     vcx.executor().advance_clock(Duration::from_secs(60));
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("notice-more").is_some(), "Open Log stays");
+    assert!(vcx.debug_bounds("notice-log").is_some(), "Open Log stays");
     assert_eq!(kept(vcx, &next), written, "kept until it is opened");
 
     let diff = open_pull(&ws, vcx, d, pull);

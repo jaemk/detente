@@ -25,6 +25,7 @@ pub mod graph;
 pub mod history;
 #[cfg(unix)]
 pub mod ipc;
+pub mod links;
 pub mod lsp;
 pub mod markdown;
 pub mod mcp;

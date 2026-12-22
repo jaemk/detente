@@ -1,0 +1,392 @@
+//! Links the app opens (WORKSP-17): its own, `detente://`, and GitHub's to a pull request, a
+//! file, or a repository.
+
+use std::path::{Component, Path, PathBuf};
+
+use crate::clones::parse_repository;
+use crate::command::Lines;
+use crate::git::Repo;
+use crate::github::{self, Repository};
+use crate::markdown::unescape;
+
+/// What a link is to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    Pull {
+        /// `None`: of the repository in front (`#12`).
+        repository: Option<Repository>,
+        number: u64,
+    },
+    File {
+        repository: Repository,
+        /// The revision and the path it may be of, the likeliest first: in GitHub's links a
+        /// branch's name can have `/` in it, as the path does.
+        places: Vec<(Option<String>, PathBuf)>,
+        lines: Option<Lines>,
+    },
+    Repository(Repository),
+}
+
+/// The scheme of the app's own links.
+pub const SCHEME: &str = "detente://";
+
+/// How many parts the name of a branch in a GitHub link is taken to have at most.
+const BRANCH_PARTS: usize = 6;
+
+/// Whether `arg` is a link, not a path, on a command line.
+pub fn is_url(arg: &str) -> bool {
+    [SCHEME, "https://", "http://"]
+        .iter()
+        .any(|scheme| (arg.get(..scheme.len())).is_some_and(|s| s.eq_ignore_ascii_case(scheme)))
+}
+
+/// Parses one of
+///
+/// - `detente://pr/OWNER/NAME/N`, with `HOST/` before `OWNER` for an Enterprise host
+/// - `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`N-M` for lines, `rev=REV` for a
+///   revision; without `path`, the repository)
+/// - a GitHub URL of a pull request, a file (`/blob/REV/PATH#L1-L9`), or a repository
+/// - what [`github::parse_pull`] takes, e.g. `OWNER/NAME#N`
+pub fn parse(text: &str) -> Option<Link> {
+    let text = text.trim();
+    match (text.get(..SCHEME.len())).filter(|s| s.eq_ignore_ascii_case(SCHEME)) {
+        Some(scheme) => own(&text[scheme.len()..]),
+        None => github(text),
+    }
+}
+
+fn own(rest: &str) -> Option<Link> {
+    let (what, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (what, path) = what.split_once('/').unwrap_or((what, ""));
+    match what {
+        "pr" => {
+            let (repository, number) = path.trim_end_matches('/').rsplit_once('/')?;
+            Some(Link::Pull {
+                repository: Some(parse_repository(repository)?),
+                number: number.parse().ok().filter(|n| *n > 0)?,
+            })
+        }
+        "open" => {
+            let value = |name: &str| {
+                (query.split('&'))
+                    .find_map(|pair| pair.split_once('=').filter(|(key, _)| *key == name))
+                    .map(|(_, value)| unescape(value))
+                    .filter(|value| !value.is_empty())
+            };
+            let repository = parse_repository(&value("repo")?)?;
+            let Some(path) = value("path") else {
+                return Some(Link::Repository(repository));
+            };
+            let lines = value("line").and_then(|lines| parse_lines(&lines));
+            Some(Link::File {
+                repository,
+                places: vec![(value("rev").filter(|rev| is_rev(rev)), inside(&path)?)],
+                lines,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn github(text: &str) -> Option<Link> {
+    if let Some(pull) = github::parse_pull(text) {
+        let known = |r: &Repository| parse_repository(&r.to_string()).is_some();
+        return (pull.repository.as_ref().is_none_or(known)).then_some(Link::Pull {
+            repository: pull.repository,
+            number: pull.number,
+        });
+    }
+    let repository = parse_repository(text).filter(|_| is_url(text))?;
+    let (url, anchor) = text.split_once('#').unwrap_or((text, ""));
+    let url = url.split('?').next().unwrap_or(url).trim_end_matches('/');
+    // `https:`, ``, HOST, OWNER, NAME, then what of it.
+    let parts: Vec<String> = url.split('/').skip(5).map(unescape).collect();
+    match parts.first().map(String::as_str) {
+        None => Some(Link::Repository(repository)),
+        Some("blob") => {
+            let parts = &parts[1..];
+            let places: Vec<_> = (1..parts.len().min(BRANCH_PARTS + 1))
+                .filter_map(|at| {
+                    let rev = parts[..at].join("/");
+                    Some((
+                        Some(rev).filter(|rev| is_rev(rev)),
+                        inside(&parts[at..].join("/"))?,
+                    ))
+                })
+                .filter(|(rev, _)| rev.is_some())
+                .collect();
+            (!places.is_empty()).then(|| Link::File {
+                repository,
+                places,
+                lines: parse_lines(anchor),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `path` when it is one of a file in a repository, from its root.
+fn inside(path: &str) -> Option<PathBuf> {
+    let path = Path::new(path.trim_start_matches('/'));
+    let plain = |part: Component| matches!(part, Component::Normal(name) if name != ".git");
+    (path.components().next().is_some() && path.components().all(plain)).then(|| path.to_path_buf())
+}
+
+/// Whether `rev` can be given to git as a revision: not an option, a range, or a path of one.
+fn is_rev(rev: &str) -> bool {
+    !rev.starts_with('-')
+        && !rev.contains("..")
+        && !(rev.chars()).any(|c| c.is_whitespace() || c.is_control() || ":^~?*[\\@{".contains(c))
+}
+
+/// Lines `12`, `12-20`, or GitHub's `L12`, `L12-L20`, `L12C3-L20C8`.
+fn parse_lines(text: &str) -> Option<Lines> {
+    let line = |text: &str| {
+        let digits = text.strip_prefix('L').unwrap_or(text);
+        let digits = digits.split('C').next().unwrap_or(digits);
+        digits.parse::<usize>().ok().filter(|line| *line > 0)
+    };
+    let (start, end) = text.split_once('-').unwrap_or((text, text));
+    let (start, end) = (line(start)?, line(end)?);
+    Some(Lines {
+        start: start.min(end),
+        end: start.max(end),
+    })
+}
+
+impl Link {
+    pub fn repository(&self) -> Option<&Repository> {
+        match self {
+            Link::Pull { repository, .. } => repository.as_ref(),
+            Link::File { repository, .. } | Link::Repository(repository) => Some(repository),
+        }
+    }
+
+    /// Its page on GitHub.
+    pub fn page(&self) -> Option<String> {
+        let url = self.repository()?.url();
+        Some(match self {
+            Link::Pull { number, .. } => format!("{url}/pull/{number}"),
+            Link::Repository(_) => url,
+            Link::File {
+                repository,
+                places,
+                lines,
+            } => {
+                let (rev, path) = places.first()?;
+                let rev = rev.as_deref().unwrap_or("HEAD");
+                let lines = lines.map(|lines| (lines.start, lines.end));
+                github::permalink(repository, rev, path, lines)
+            }
+        })
+    }
+
+    /// What it opens, in a few words: `o/n#12`, `src/a.rs in o/n`, `o/n`.
+    pub fn title(&self) -> String {
+        match self {
+            Link::Pull {
+                repository: Some(repository),
+                number,
+            } => format!("{repository}#{number}"),
+            Link::Pull { number, .. } => format!("#{number}"),
+            Link::Repository(repository) => repository.to_string(),
+            Link::File {
+                repository, places, ..
+            } => {
+                let path = places.first().map(|(_, path)| path.display().to_string());
+                format!("{} in {repository}", path.unwrap_or_default())
+            }
+        }
+    }
+}
+
+/// Where a link to a file leads in a repository on disk ([`Repo::place_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The revision, `None` for the work tree.
+    pub rev: Option<String>,
+    pub path: PathBuf,
+    /// The revision the link names, when it is not here and the work tree's file is shown.
+    pub missing: Option<String>,
+}
+
+impl Repo {
+    /// The first of `places` ([`Link::File`]) whose revision is here: a commit, a tag, a
+    /// branch of `repository`'s remote, or a branch here. The one checked out is the work tree.
+    /// With none here, the first of them in the work tree.
+    pub fn place_of(
+        &self,
+        repository: &Repository,
+        places: &[(Option<String>, PathBuf)],
+    ) -> Option<Place> {
+        let remote = self.remote_naming(repository);
+        let branch = (self.git(&["symbolic-ref", "--short", "-q", "HEAD"]).ok())
+            .map(|out| String::from_utf8_lossy(&out).trim().to_owned());
+        let found = places.iter().find_map(|(rev, path)| {
+            let Some(rev) = rev else {
+                return Some((None, path));
+            };
+            if branch.as_ref() == Some(rev) {
+                return Some((None, path));
+            }
+            let tracked = (remote.as_ref()).map(|remote| format!("refs/remotes/{remote}/{rev}"));
+            let known = (tracked.into_iter()).chain([rev.clone()]);
+            (known.into_iter().find(|rev| self.has_commit(rev))).map(|rev| (Some(rev), path))
+        });
+        match found {
+            Some((rev, path)) => Some(Place {
+                rev,
+                path: path.clone(),
+                missing: None,
+            }),
+            None => places.first().map(|(rev, path)| Place {
+                rev: None,
+                path: path.clone(),
+                missing: rev.clone(),
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pull(name: Option<&str>, number: u64) -> Option<Link> {
+        Some(Link::Pull {
+            repository: name.map(|name| parse_repository(name).unwrap()),
+            number,
+        })
+    }
+
+    fn file(places: &[(Option<&str>, &str)], lines: Option<(usize, usize)>) -> Option<Link> {
+        Some(Link::File {
+            repository: Repository::new("o", "n"),
+            places: (places.iter())
+                .map(|(rev, path)| (rev.map(str::to_owned), path.into()))
+                .collect(),
+            lines: lines.map(|(start, end)| Lines { start, end }),
+        })
+    }
+
+    #[test]
+    fn links_to_pull_requests() {
+        for link in [
+            "detente://pr/o/n/12",
+            "DETENTE://pr/o/n/12/",
+            "detente://pr/github.com/o/n/12",
+            "https://github.com/o/n/pull/12",
+            " https://github.com/o/n/pull/12/files#diff-1 ",
+            "o/n#12",
+        ] {
+            assert_eq!(parse(link), pull(Some("o/n"), 12), "{link}");
+        }
+        let on = Some("ghe.example.com/o/n");
+        assert_eq!(parse("detente://pr/ghe.example.com/o/n/3"), pull(on, 3));
+        assert_eq!(parse("#12"), pull(None, 12));
+        for link in [
+            "detente://pr/o/n/0",
+            "detente://pr/o/n",
+            "detente://pr/../n/1",
+            "detente://pr/-o/n/1",
+            "detente://quit",
+            "../n#1",
+            "main.rs",
+            "",
+        ] {
+            assert_eq!(parse(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn links_to_files_and_repositories() {
+        let own = "detente://open?repo=o/n&path=src%2Fa%20b.rs&line=3-9";
+        assert_eq!(parse(own), file(&[(None, "src/a b.rs")], Some((3, 9))));
+        let at = "detente://open?repo=o/n&path=a.rs&rev=v1";
+        assert_eq!(parse(at), file(&[(Some("v1"), "a.rs")], None));
+        assert_eq!(
+            parse("https://github.com/o/n/blob/fix/x/a.rs?plain=1#L12C1-L10"),
+            file(
+                &[(Some("fix"), "x/a.rs"), (Some("fix/x"), "a.rs")],
+                Some((10, 12))
+            )
+        );
+        let repository = Some(Link::Repository(Repository::new("o", "n")));
+        assert_eq!(parse("detente://open?repo=o/n"), repository);
+        assert_eq!(parse("https://github.com/o/n/"), repository);
+        for link in [
+            "detente://open?repo=/etc&path=passwd",
+            "detente://open?repo=o/n&path=../x",
+            "detente://open?repo=o/n&path=/",
+            "detente://open?repo=o/n&path=.git/config",
+            "detente://open?path=a.rs",
+            "https://github.com/o/n/blob/main",
+            "https://github.com/o/n/blob/--help/a.rs",
+            "https://github.com/o/n/issues/3",
+            // A path on disk is no link.
+            "o/n",
+        ] {
+            assert_eq!(parse(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn a_link_has_a_title_and_a_page() {
+        let of = |link: &str| {
+            let link = parse(link).unwrap();
+            (link.title(), link.page())
+        };
+        let page = |rest: &str| Some(format!("https://github.com/o/n{rest}"));
+        assert_eq!(of("o/n#1"), ("o/n#1".into(), page("/pull/1")));
+        assert_eq!(of("#1"), ("#1".into(), None));
+        assert_eq!(
+            of("detente://open?repo=o/n&path=a.rs&line=4"),
+            ("a.rs in o/n".into(), page("/blob/HEAD/a.rs#L4"))
+        );
+        assert_eq!(of("detente://open?repo=o/n"), ("o/n".into(), page("")));
+    }
+
+    #[test]
+    fn a_file_is_shown_at_the_revision_that_is_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["remote", "add", "origin", "https://github.com/o/n"]);
+        git(&["update-ref", "refs/remotes/origin/fix/x", "HEAD"]);
+        git(&["tag", "v1"]);
+        let repo = Repo::discover(dir.path()).unwrap();
+        let place = |link: &str| {
+            let Some(Link::File {
+                repository, places, ..
+            }) = parse(&format!("https://github.com/o/n/blob/{link}"))
+            else {
+                panic!("{link}");
+            };
+            let place = repo.place_of(&repository, &places).unwrap();
+            (place.rev, place.path.display().to_string(), place.missing)
+        };
+        let at = |rev: Option<&str>, path: &str, missing: Option<&str>| {
+            (
+                rev.map(str::to_owned),
+                path.to_owned(),
+                missing.map(str::to_owned),
+            )
+        };
+        assert_eq!(place("main/src/a.rs"), at(None, "src/a.rs", None));
+        assert_eq!(
+            place("fix/x/src/a.rs"),
+            at(Some("refs/remotes/origin/fix/x"), "src/a.rs", None)
+        );
+        assert_eq!(place("v1/a.rs"), at(Some("v1"), "a.rs", None));
+        assert_eq!(place("gone/a.rs"), at(None, "a.rs", Some("gone")));
+    }
+}
