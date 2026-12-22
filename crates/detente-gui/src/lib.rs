@@ -33,6 +33,7 @@ pub mod instance;
 pub mod issue;
 pub mod keys;
 pub mod layout;
+pub mod links;
 pub mod lsp;
 pub mod menu_bar;
 pub mod messages;
@@ -497,6 +498,9 @@ actions!(
         /// Choose a folder in the system's dialog and open its repository as `detente PATH` does,
         /// in this window.
         OpenFolder,
+        /// Open a link to a pull request, a file, or a repository, typed or pasted: GitHub's, or
+        /// detente's own (WORKSP-17).
+        OpenLink,
         /// Open the documentation in the browser.
         OpenDocs,
         /// Open the documentation's list of every default key binding in the browser.
@@ -898,6 +902,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-t", "ctrl-t"), GoToSymbol, w),
         KeyBinding::new(secondary("cmd-o", "ctrl-o"), OpenFile, w),
         KeyBinding::new(secondary("cmd-k cmd-o", "ctrl-k ctrl-o"), OpenFolder, w),
+        KeyBinding::new(secondary("cmd-k cmd-l", "ctrl-k ctrl-l"), OpenLink, w),
         KeyBinding::new(secondary("cmd-shift-m", "ctrl-shift-m"), Problems, w),
         KeyBinding::new("alt-]", NextActivity, w),
         KeyBinding::new("alt-[", PreviousActivity, w),
@@ -1172,6 +1177,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
             .into_iter()
             .chain((!recent.is_empty()).then(|| MenuItem::submenu(menu("Open Recent", recent))))
             .chain([
+                MenuItem::action("Open Link...", OpenLink),
                 MenuItem::separator(),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Close Tab", CloseTab),
@@ -1441,6 +1447,18 @@ pub fn init(cx: &mut App) {
     cx.on_action(|open: &OpenPath, cx| open_elsewhere(open.path.clone(), cx));
     cx.on_action(|_: &OpenFile, cx| choose_elsewhere(false, cx));
     cx.on_action(|_: &OpenFolder, cx| choose_elsewhere(true, cx));
+    cx.on_action(|_: &OpenLink, cx| {
+        cx.spawn(async move |cx| match instance::new_window(cx).await {
+            Ok(window) => {
+                let workspace = window.workspace.clone();
+                let _ = window.handle.update(cx, |_, window, cx| {
+                    workspace.update(cx, |ws, cx| ws.ask_for_link(window, cx))
+                });
+            }
+            Err(error) => log::error!("{error}"),
+        })
+        .detach();
+    });
     // A key press in a workspace window is the user using it (WORKSP-7).
     cx.observe_keystrokes(|_, window, cx| {
         let handle = window.window_handle();
@@ -1648,12 +1666,14 @@ pub fn serve() -> anyhow::Result<()> {
     }
 }
 
-/// What `detente PATH` opens for the repository containing `path` (a directory, or a file to
-/// show): conflicts show in their view; without any, the repository opens as a workspace
+/// What `detente PATH` opens: what a link is to, else for the repository containing `path` (a
+/// directory, or a file to show): conflicts show in their view; without any, the repository opens as a workspace
 /// showing its current state. A session that can't be read is said, not passed over.
 pub enum Start {
     Conflicts(Session, Repo),
     Workspace(Repo, Option<std::path::PathBuf>),
+    /// What a link is to (WORKSP-17), in the window in front.
+    Link(String),
     /// The welcome page (WORKSP-14), with why the path asked for could not be opened.
     Welcome(Option<String>),
 }
@@ -1665,6 +1685,12 @@ impl Start {
     }
 
     pub fn for_path(path: &Path) -> Self {
+        if let Some(link) = path
+            .to_str()
+            .filter(|path| detente_core::links::is_url(path))
+        {
+            return Start::Link(link.to_owned());
+        }
         let (dir, file) = match path.parent() {
             Some(parent) if path.is_file() => (parent, Some(path)),
             _ => (path, None),
@@ -1704,6 +1730,9 @@ impl Start {
                 let opening = start::open_window(repo, file, cx);
                 cx.spawn(async move |_| opening.await.map_err(anyhow::Error::msg))
             }
+            Start::Link(link) => cx.spawn(async move |cx| {
+                (links::open_url(link, cx).await).map_err(anyhow::Error::msg)
+            }),
             Start::Welcome(notice) => cx.spawn(async move |cx| {
                 let target = (instance::new_window(cx).await).map_err(anyhow::Error::msg)?;
                 cx.update(|cx| {
@@ -1722,7 +1751,11 @@ impl Start {
 /// window is closed; without a path, on the welcome page.
 pub fn run(path: Option<&Path>) {
     let start = Start::new(path);
-    application().run(move |cx| {
+    let application = application();
+    // Links to the app (`detente://`), which macOS hands to the one that runs.
+    let (link, links) = async_channel::unbounded();
+    application.on_open_urls(move |urls| drop(link.try_send(urls)));
+    application.run(move |cx| {
         detente_core::ui_thread::claim();
         init(cx);
         watch_settings(cx);
@@ -1753,6 +1786,10 @@ pub fn run(path: Option<&Path>) {
                     cx.quit();
                 }
             });
+            // After its window is there for them to open in.
+            while let Ok(urls) = links.recv().await {
+                cx.update(|cx| links::open_all(urls, cx));
+            }
         })
         .detach();
     });

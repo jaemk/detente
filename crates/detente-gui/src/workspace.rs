@@ -116,6 +116,8 @@ pub enum NoticeMore {
     Page(String),
     /// The crash log.
     Log(std::path::PathBuf),
+    /// What the link is to, once its repository is cloned to the folder named.
+    Clone(detente_core::links::Link, String),
 }
 
 /// What a tab shows (WORKSP-3).
@@ -388,11 +390,11 @@ pub struct Workspace {
     /// What is said in the bar over the panes (e.g. why a folder could not be opened).
     pub notice: Option<String>,
     /// A notice, and what its button opens.
-    pub(crate) notice_more: Option<(String, NoticeMore)>,
+    pub(crate) notice_more: Option<(String, Vec<NoticeMore>)>,
     /// Whether a fetch, pull, or push is under way (`sync`).
     pub(crate) syncing: bool,
     /// Takes a notice away after a while ([`Workspace::tell`]).
-    notice_leaves: Option<gpui::Task<()>>,
+    pub(crate) notice_leaves: Option<gpui::Task<()>>,
     /// The panel signing in to GitHub, when open.
     pub signing_in: Option<crate::sign_in::SignInPanel>,
     /// The panel updating detente, when open.
@@ -753,7 +755,8 @@ impl Workspace {
         let (notice, sign_in) = crate::sign_in::said("notice-sign-in", self.notice.as_ref()?, cx);
         let more = (self.notice_more.as_ref())
             .filter(|(of, _)| self.notice.as_ref() == Some(of))
-            .map(|(_, more)| more.clone());
+            .map(|(_, more)| more.clone())
+            .unwrap_or_default();
         let theme = cx.theme();
         Some(
             h_flex()
@@ -766,20 +769,24 @@ impl Workspace {
                 .border_color(theme.border)
                 .child(div().flex_1().min_w_0().child(notice))
                 .children(sign_in)
-                .children(more.map(|more| {
-                    let label = match more {
-                        NoticeMore::Page(_) => "Open on GitHub",
-                        NoticeMore::Log(_) => "Open Log",
+                .children(more.into_iter().map(|more| {
+                    let (id, label) = match &more {
+                        NoticeMore::Page(_) => ("notice-page", "Open on GitHub".to_owned()),
+                        NoticeMore::Log(_) => ("notice-log", "Open Log".to_owned()),
+                        NoticeMore::Clone(_, to) => ("notice-clone", format!("Clone to {to}")),
                     };
-                    Button::new("notice-more")
-                        .debug_selector(|| "notice-more".into())
-                        .outline()
-                        .xsmall()
-                        .label(label)
-                        .on_click(move |_, _, cx| match &more {
-                            NoticeMore::Page(url) => cx.open_url(url),
-                            NoticeMore::Log(path) => cx.open_with_system(path),
-                        })
+                    let button = Button::new(id).debug_selector(move || id.into());
+                    match more {
+                        NoticeMore::Clone(..) => button.primary(),
+                        _ => button.outline(),
+                    }
+                    .xsmall()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| match &more {
+                        NoticeMore::Page(url) => cx.open_url(url),
+                        NoticeMore::Log(path) => cx.open_with_system(path),
+                        NoticeMore::Clone(link, _) => this.clone_link(link.clone(), window, cx),
+                    }))
                 }))
                 .child(
                     Button::new("dismiss-notice")
@@ -2235,7 +2242,7 @@ impl Workspace {
                     Err(error) => {
                         let error = format!("could not read the log: {error}");
                         this.tell(&error, cx);
-                        this.notice_more = Some((error, NoticeMore::Page(page)));
+                        this.notice_more = Some((error, vec![NoticeMore::Page(page)]));
                     }
                 }
                 cx.notify();
@@ -4715,6 +4722,14 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::OpenFolder, window, cx| {
                 this.choose_and_open(true, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::OpenLink, window, cx| this.ask_for_link(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, follow: &crate::links::FollowLink, window, cx| {
+                    this.follow_link(&follow.link, window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_closed(window, cx)),
             )

@@ -143,6 +143,13 @@ pub fn info_plist() -> Value {
         d.insert(key.into(), value.into());
     }
     d.insert("NSHighResolutionCapable".into(), true.into());
+    // Links to the app: `detente://pr/OWNER/NAME/N`.
+    let mut links = Dictionary::new();
+    links.insert("CFBundleURLName".into(), BUNDLE_ID.into());
+    let schemes = Value::Array(vec!["detente".into()]);
+    links.insert("CFBundleURLSchemes".into(), schemes);
+    let types = Value::Array(vec![links.into()]);
+    d.insert("CFBundleURLTypes".into(), types);
     d.into()
 }
 

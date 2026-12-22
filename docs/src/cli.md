@@ -4,6 +4,8 @@ With no command, `detente [PATH]` opens the GUI on the repository containing PAT
 directory by default): its merge conflicts if it has any, else its uncommitted changes (or its
 README) and, with a GitHub remote, its pull requests. PATH may be a file, which is shown. A directory named like a command (`issues`, `open`) is given as `./issues`.
 
+PATH may also be a link, which opens in the window in front: `detente://pr/OWNER/NAME/N`, `detente://open?repo=OWNER/NAME&path=PATH&line=N` (`line=N-M` for lines, `rev=REV` for a revision, no `path` for the repository), or GitHub's link to a pull request, a file, or a repository. See [links](views.md#links).
+
 ## `detente open [--rev REV] [--window ID | --new-window] PATH[:LINE[-END]]...`
 
 Opens files at a revision in the running app, starting it when none runs: in the most recently focused window, a given one, or a new one. Each file is a tab with the cursor on its first line, and lines get a focus highlight. A file already open at that revision reuses its tab. Prints `PATH: window W, view V` per file, and `, highlight H` after it when lines were given (the id of their focus highlight). Exits 2 when a path is outside a repository, a file is missing at the revision, or no app answers. A started app writes its errors to `serve.log` beside the socket (`detente config socket` prints its path), and an app that exits while starting fails the command with them.

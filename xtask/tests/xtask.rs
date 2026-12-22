@@ -148,6 +148,9 @@ fn info_plist() {
         "public.app-category.developer-tools"
     );
     assert_eq!(d["NSHighResolutionCapable"].as_boolean(), Some(true));
+    let types = d["CFBundleURLTypes"].as_array().unwrap();
+    let schemes = types[0].as_dictionary().unwrap()["CFBundleURLSchemes"].as_array();
+    assert_eq!(schemes.unwrap(), &vec!["detente".into()]);
 }
 
 #[test]

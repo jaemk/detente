@@ -177,6 +177,7 @@ impl Workspace {
         self.palette_show(entries, "Type a command", "no commands match", window, cx);
         if let Some(palette) = self.palette.as_mut() {
             palette.commands = true;
+            palette.typed = Some(Box::new(crate::links::entry));
         }
     }
 
@@ -313,15 +314,15 @@ impl Workspace {
         };
         // The entry run writes its choice, which then shows.
         crate::settings::preview(None, cx);
-        let entry = palette
-            .shown
-            .get(index.unwrap_or(palette.chosen))
-            .map(|&i| &palette.entries[i]);
+        let at = palette.shown.get(index.unwrap_or(palette.chosen)).copied();
+        let entry = at.map(|at| &palette.entries[at]);
+        // A link typed is no command to list again.
+        let made = palette.made && at.is_some_and(|at| at + 1 == palette.entries.len());
         if let Some(focus) = &palette.restore {
             window.focus(focus, cx);
         }
         if let Some(entry) = entry {
-            if palette.commands {
+            if palette.commands && !made {
                 let name = entry.action.name().to_owned();
                 let recent = &mut cx.default_global::<RecentCommands>().0;
                 recent.retain(|r| *r != name);

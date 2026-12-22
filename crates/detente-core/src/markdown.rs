@@ -45,7 +45,7 @@ pub fn target(from: &Path, link: &str) -> Option<(PathBuf, Option<String>)> {
 }
 
 /// `text` with its `%XX` escapes decoded, or as it is when that is not text.
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let Some((&byte, after)) = rest.split_first() {
