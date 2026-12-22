@@ -182,6 +182,8 @@ actions!(
         /// Soft wrap the shown file's lines, or stop wrapping them. Files over 5,000 lines or
         /// 1 MiB are shown unwrapped.
         ToggleWrap,
+        /// Draw the shown Markdown file, or show its text again (WORKSP-3).
+        TogglePreview,
         /// Ask for a line number, or LINE:COLUMN, and go there in the shown file (NAVIGA-3).
         GoToLine,
         /// Write the shown file to the work tree (NAVIGA-9).
@@ -782,6 +784,11 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         ),
         KeyBinding::new(secondary("cmd-s", "ctrl-s"), Save, Some(CODE_CONTEXT)),
         KeyBinding::new("alt-z", ToggleWrap, Some(CODE_CONTEXT)),
+        KeyBinding::new(
+            secondary("cmd-shift-v", "ctrl-shift-v"),
+            TogglePreview,
+            Some(CODE_CONTEXT),
+        ),
         KeyBinding::new("ctrl-g", GoToLine, Some(CODE_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(PICKER_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(PICKER_CONTEXT)),
@@ -1211,6 +1218,7 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Restart Language Server", RestartLanguageServer),
                 MenuItem::action("Outline", Outline),
                 MenuItem::action("Wrap Lines", ToggleWrap),
+                MenuItem::action("Preview Markdown", TogglePreview),
                 MenuItem::action("Blame", ToggleBlame),
                 MenuItem::action("File History...", FileHistory),
                 MenuItem::separator(),

@@ -291,23 +291,27 @@ pub fn web_links(
     view: gpui::component::text::TextView,
     base: Option<String>,
 ) -> gpui::component::text::TextView {
-    view.on_link_click(move |url, event, _, cx| {
-        let opens = match event {
-            gpui::ClickEvent::Mouse(click) => {
-                matches!(
-                    click.up.button,
-                    gpui::MouseButton::Left | gpui::MouseButton::Middle
-                )
-            }
-            gpui::ClickEvent::Keyboard(_) => true,
-            gpui::ClickEvent::Touch(click) => !click.long_press,
-        };
-        match link_target(url, base.as_deref()) {
-            Some(target) if opens => cx.open_url(&target),
+    view.on_link_click(
+        move |url, event, _, cx| match link_target(url, base.as_deref()) {
+            Some(target) if clicked(event) => cx.open_url(&target),
             Some(_) => {}
             None => log::info!("not opened: {url}"),
+        },
+    )
+}
+
+/// Whether `event` on a link follows it: not a right-click or a long press.
+pub(crate) fn clicked(event: &gpui::ClickEvent) -> bool {
+    match event {
+        gpui::ClickEvent::Mouse(click) => {
+            matches!(
+                click.up.button,
+                gpui::MouseButton::Left | gpui::MouseButton::Middle
+            )
         }
-    })
+        gpui::ClickEvent::Keyboard(_) => true,
+        gpui::ClickEvent::Touch(click) => !click.long_press,
+    }
 }
 
 /// Markdown from GitHub page `page` (a pull request's or an issue's URL), its `#N` and `@name`

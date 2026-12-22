@@ -3293,3 +3293,83 @@ fn the_path_bar_names_the_declarations_around_the_cursor(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(around(&view, cx), ["helper"]);
 }
+
+#[gpui::test]
+fn a_markdown_file_is_drawn_and_its_links_followed(cx: &mut TestAppContext) {
+    let (dir, repo) = repo();
+    let d = dir.path();
+    let long: String = (0..200).map(|i| format!("line {i}\n\n")).collect();
+    let readme = format!("# App\n\n[more](docs/more.md#end)\n\n{long}## Last\n");
+    std::fs::write(d.join("README.md"), &readme).unwrap();
+    std::fs::create_dir(d.join("docs")).unwrap();
+    std::fs::write(d.join("docs/more.md"), "# More\n\n## End\n").unwrap();
+    let (view, cx) = open(cx, repo, None, at("README.md", 0, 0));
+    let toggle = |cx: &mut VisualTestContext| {
+        let keys = "secondary-shift-v".replace("secondary", detente_gui::SECONDARY);
+        cx.simulate_keystrokes(&keys);
+        cx.run_until_parked();
+    };
+    let state = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let drawn = cx.debug_bounds("preview").is_some();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.previewing(), drawn);
+            (v.location.path.display().to_string(), drawn)
+        })
+    };
+    let follow = |cx: &mut VisualTestContext, link: &str| {
+        cx.update(|window, cx| view.update(cx, |v, cx| v.follow_link(link, window, cx)));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| v.status.clone())
+    };
+    let text = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.editor.read(cx).text().to_string())
+    };
+    assert_eq!(state(cx), ("README.md".into(), false));
+    toggle(cx);
+    assert_eq!(state(cx), ("README.md".into(), true));
+    // Keys do not reach the text not shown.
+    cx.simulate_input("x");
+    assert_eq!(text(cx), readme);
+
+    // A file taller than the pane scrolls.
+    let top = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let state = v.preview().expect("drawn").read(cx);
+            state.list_state().logical_scroll_top().item_ix
+        })
+    };
+    assert_eq!(top(cx), 0);
+    let bounds = cx.debug_bounds("preview").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: bounds.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-900.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = top(cx);
+    assert!(scrolled > 0);
+
+    assert_eq!(follow(cx, "#last"), "");
+    assert!(top(cx) > scrolled, "at the heading");
+    assert_eq!(follow(cx, "#nowhere"), "no heading #nowhere");
+    assert_eq!(follow(cx, "../out.md"), "not opened: ../out.md");
+    assert_eq!(follow(cx, "docs/more.md#end"), "");
+    assert_eq!(state(cx), ("docs/more.md".into(), true));
+    assert_eq!(text(cx), "# More\n\n## End\n");
+    let missing = follow(cx, "none.md");
+    assert!(!missing.is_empty(), "says why");
+    assert_eq!(state(cx), ("docs/more.md".into(), true));
+
+    // Going back is to the file drawn before; a line of code is shown as text.
+    cx.update(|window, cx| view.update(cx, |v, cx| v.go_back(window, cx)));
+    assert_eq!(state(cx), ("README.md".into(), true));
+    assert_eq!(follow(cx, "main.rs#L2"), "");
+    assert_eq!(state(cx), ("main.rs".into(), false));
+    let line = view.read_with(cx, |v, cx| v.editor.read(cx).cursor_position().line);
+    assert_eq!(line, 1);
+    toggle(cx);
+    assert_eq!(state(cx), ("main.rs".into(), false));
+    let status = view.read_with(cx, |v, _| v.status.clone());
+    assert_eq!(status, "only a Markdown file has a preview");
+}
