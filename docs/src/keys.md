@@ -69,6 +69,7 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `secondary-shift-i` | `FormatDocument` | Lay out the shown work tree file as its language server's formatter does (NAVIGA-11). |
 | `secondary-s` | `Save` | Write the shown file to the work tree (NAVIGA-9). |
 | `alt-z` | `ToggleWrap` | Soft wrap the shown file's lines, or stop wrapping them. |
+| `secondary-shift-v` | `TogglePreview` | Draw the shown Markdown file, or show its text again (WORKSP-3). |
 | `ctrl-g` | `GoToLine` | Ask for a line number, or LINE:COLUMN, and go there in the shown file (NAVIGA-3). |
 
 ## `Code > Input`

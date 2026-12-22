@@ -31,6 +31,7 @@ use lsp_types::{LocationLink, Range, ShowDocumentParams, Uri};
 mod changes;
 pub mod history;
 mod notes;
+mod preview;
 pub mod refactor;
 mod server;
 mod symbols;
@@ -573,6 +574,8 @@ pub struct CodeView {
     pub unreadable: Option<Unreadable>,
     /// The shown SVG file drawn in the editor's place, while asked for.
     pub drawn: Option<Picture>,
+    /// The shown Markdown file drawn in the editor's place, while asked for.
+    preview: Option<preview::Preview>,
     /// The lines changed since `HEAD`.
     changes: changes::Changes,
     symbols: symbols::Symbols,
@@ -805,6 +808,7 @@ impl CodeView {
             kind: Default::default(),
             unreadable: None,
             drawn: None,
+            preview: None,
             changes: Default::default(),
             symbols: Default::default(),
             server: None,
@@ -2901,6 +2905,7 @@ impl CodeView {
         if self.drawn.is_some() {
             self.draw_svg(cx);
         }
+        self.refresh_preview(cx);
     }
 
     /// Whether the shown work tree file was deleted on disk since it was read. Saving writes
@@ -3014,6 +3019,7 @@ impl CodeView {
                 }
             }
         }
+        self.preview_goes_to(&to, !same_file, cx);
         let at = Position::new(to.line as u32, to.column as u32);
         self.editor.update(cx, |state, cx| {
             state.unfold_at(at, cx);
@@ -3581,6 +3587,11 @@ impl Render for CodeView {
                 d.on_action(cx.listener(|this, _: &crate::ToggleBlame, _, cx| {
                     this.toggle_blame(cx);
                 }))
+                .on_action(cx.listener(
+                    |this, _: &crate::TogglePreview, _, cx| {
+                        this.toggle_preview(cx);
+                    },
+                ))
             })
             .on_action(cx.listener(|this, _: &Save, window, cx| {
                 match this.scratch {
@@ -3613,7 +3624,8 @@ impl Render for CodeView {
                         .child(drawn.draw(window, cx))
                         .into_any_element(),
                 )
-            });
+            })
+            .or_else(|| Some(self.draw_preview(self.preview.as_ref()?, cx)));
         let shown = unreadable.is_none();
         let blame = self.blame_column(cx);
         let editor = Editor::new(&self.editor)
@@ -3918,6 +3930,19 @@ impl CodeView {
                     )
                 },
             )
+            .when(self.has_preview(), |d| {
+                d.child(
+                    Button::new("show-preview")
+                        .debug_selector(|| "show-preview".into())
+                        .ghost()
+                        .xsmall()
+                        .label(match self.previewing() {
+                            true => "Show Text",
+                            false => "Preview",
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx))),
+                )
+            })
             .when(self.gone, |d| {
                 d.child(crate::chrome::chip("deleted", cx.theme().danger))
             })

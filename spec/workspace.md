@@ -124,6 +124,13 @@ Every tab is a view with an id unique within its window, a repository root, and 
   Diff (`ShowFileChanges`). `NextChange` and `PreviousChange` (f7, shift-f7) step through the
   marks without adding to the history (`crates/detente-gui/tests/code.rs`).
   The view's path bar names the declarations around the cursor (NAVIGA-6).
+- A Markdown file is text too; `TogglePreview` (`secondary-shift-v`, View > Preview Markdown, and
+  a Preview button) draws it in the editor's place from the line of the cursor, following
+  changes on disk. A link relative to the file opens the file in the view, `#anchor` scrolls to
+  the heading GitHub gives that name, `#L12` goes to a line of code, and other links open as in
+  comments; images relative to the file are read from the work tree (`detente_core::markdown`,
+  `crates/detente-gui/src/code/preview.rs`). Going to a line shows the text again. The README a
+  repository opens on is drawn (`crates/detente-gui/tests/code.rs`).
 - Diff: a file or set of files between two revisions, or a revision and the work tree, split or
   unified (WORKSP-8).
 - Conflicts: the conflict view of CONFLI-*, one per repository: opening a repository with

@@ -874,8 +874,9 @@ const MAX_COUNT: usize = 99_999;
 
 impl CodeView {
     /// Whether the view is modal: the `vim` setting is on.
+    /// Not while the file is drawn in the editor's place: its commands would edit text not seen.
     pub fn vim_on(&self, cx: &App) -> bool {
-        crate::settings::settings(cx).vim
+        crate::settings::settings(cx).vim && self.drawn.is_none() && !self.previewing()
     }
 
     /// Whether keys are commands rather than text: vim mode is on and the view is not in

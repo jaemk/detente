@@ -25,6 +25,7 @@ pub mod history;
 #[cfg(unix)]
 pub mod ipc;
 pub mod lsp;
+pub mod markdown;
 pub mod mcp;
 pub mod merge;
 pub mod navigate;

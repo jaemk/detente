@@ -53,6 +53,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   conversation folds it to its heading, in every pull request and after a restart.
 - The welcome page offers to sign in to GitHub and has the line that connects Claude Code, with
   Copy, until a repository was opened.
+- A preview of Markdown files: `secondary-shift-v` or Preview draws one in place of its text, with
+  its links to other files and headings, and images. The README a repository opens on is drawn.
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from
   GitHub...", "Fetching the commits of #7...", "Posting comment...") at the foot of the
   window while a call to GitHub or a fetch lasts over 150 ms, so a wait does not look like

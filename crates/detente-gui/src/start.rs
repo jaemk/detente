@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use detente_core::git::Repo;
 use gpui::{App, AppContext, Context, Task, Window};
 
-use crate::workspace::Workspace;
+use crate::workspace::{View, Workspace};
 
 /// The repositories shown lately, most recent first, for the welcome page, and the file they are
 /// kept in. Only the app loads and keeps them (`init_recent`); in tests there are none unless a
@@ -122,7 +122,12 @@ impl Workspace {
                         .or_else(|| files.first())
                         .ok_or_else(|| format!("{} has no files", repo.root().display()))?
                         .clone();
+                    let preview = detente_core::markdown::is_markdown(&path);
                     self.open(repo.clone(), None, path, None, None, window, cx)?;
+                    if let Some(code) = self.active_view().and_then(View::code).filter(|_| preview)
+                    {
+                        code.clone().update(cx, |code, cx| code.toggle_preview(cx));
+                    }
                 }
             }
         }
