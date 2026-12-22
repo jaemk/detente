@@ -8,7 +8,7 @@ use std::process::Command as Std;
 
 use detente_core::command::{Command, Lines, Outcome, Request, Style, Target};
 use detente_core::diff::{Change, Row, Status};
-use detente_gui::diff::{ImageSide, Item};
+use detente_gui::diff::{ImageCompare, ImageMode, ImageSide, Item};
 use detente_gui::instance::{Instance, WorkspaceWindow};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -1288,6 +1288,132 @@ fn an_image_is_diffed_as_its_two_versions(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("image-new").is_none());
 }
 
+/// A BMP file, `width` by `height` pixels of `gray`.
+fn bmp(width: u32, height: u32, gray: u8) -> Vec<u8> {
+    let row = (width as usize * 3).next_multiple_of(4);
+    let pixels = vec![gray; row * height as usize];
+    let mut file = b"BM".to_vec();
+    file.extend((54 + pixels.len() as u32).to_le_bytes());
+    file.extend([0; 4]);
+    for field in [54, 40, width, height] {
+        file.extend(field.to_le_bytes());
+    }
+    // One plane, 24 bits a pixel, not compressed.
+    file.extend([1, 0, 24, 0]);
+    file.extend([0; 24]);
+    file.extend(pixels);
+    file
+}
+
+#[gpui::test]
+fn images_are_swiped_and_blended(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    std::fs::write(d.join("a.bmp"), bmp(200, 100, 10)).unwrap();
+    git(d, &["add", "a.bmp"]);
+    git(d, &["commit", "-qm", "image"]);
+    std::fs::write(d.join("a.bmp"), bmp(100, 100, 200)).unwrap();
+    std::fs::write(d.join("b.bmp"), bmp(10, 10, 1)).unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let show = |vcx: &mut VisualTestContext, path: &str| {
+        vcx.update(|window, cx| {
+            view.update(cx, |d, cx| d.show_file(Path::new(path), None, window, cx))
+        })
+        .unwrap();
+        vcx.run_until_parked();
+    };
+    show(vcx, "a.bmp");
+    assert!(vcx.debug_bounds("image-old").is_some());
+    let compare = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| ImageCompare::of(cx))
+    };
+
+    let swipe = vcx.debug_bounds("image-mode-1").unwrap().center();
+    vcx.simulate_click(swipe, gpui::Modifiers::default());
+    assert_eq!(compare(vcx).mode, ImageMode::Swipe);
+    let space = vcx.debug_bounds("image-over").unwrap();
+    assert!(vcx.debug_bounds("image-old").is_none());
+    // The images are 200 wide together, in the middle: a quarter across them.
+    let x = |x: f32| gpui::point(space.center().x + gpui::px(x), space.center().y);
+    vcx.simulate_mouse_down(x(-50.), gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(compare(vcx).at, 0.25);
+    vcx.simulate_mouse_move(x(50.), gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(compare(vcx).at, 0.75);
+    vcx.simulate_mouse_move(x(500.), gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(compare(vcx).at, 1., "past the end");
+    vcx.simulate_mouse_up(x(500.), gpui::MouseButton::Left, gpui::Modifiers::default());
+    vcx.simulate_mouse_move(x(0.), None, gpui::Modifiers::default());
+    assert_eq!(compare(vcx).at, 1., "only while pressed");
+
+    vcx.dispatch_action(detente_gui::NextImageMode);
+    assert_eq!(compare(vcx).mode, ImageMode::Blend);
+    assert!(vcx.debug_bounds("image-over").is_some());
+    // An added image has nothing to compare with.
+    show(vcx, "b.bmp");
+    assert!(vcx.debug_bounds("image-over").is_none());
+    assert!(vcx.debug_bounds("image-mode-0").is_none());
+    assert!(vcx.debug_bounds("image-new").is_some());
+    vcx.dispatch_action(detente_gui::NextImageMode);
+    assert_eq!(compare(vcx).mode, ImageMode::Sides);
+}
+
+#[gpui::test]
+fn images_are_drawn_among_all_the_files(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    for n in 0..20 {
+        std::fs::write(d.join(format!("i{n:02}.bmp")), bmp(20, 20, n)).unwrap();
+    }
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    let view = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_all_files(cx)));
+    let settle = |vcx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            vcx.run_until_parked();
+            vcx.update(|window, _| window.refresh());
+        }
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).images_kept())
+    };
+    let first = settle(vcx);
+    assert!((1..12).contains(&first), "those near the view: {first}");
+    assert!(vcx.debug_bounds("image-new").is_some());
+    for n in 0..20 {
+        let path = format!("i{n:02}.bmp");
+        vcx.update(|window, cx| {
+            view.update(cx, |v, cx| v.show_file(Path::new(&path), None, window, cx))
+        })
+        .unwrap();
+        settle(vcx);
+        let shown = vcx.update(|_, cx| view.read(cx).images().is_some());
+        assert!(shown, "{path}");
+    }
+    assert!(settle(vcx) <= 12);
+
+    // One changed on disk is read again.
+    std::fs::write(d.join("i19.bmp"), bmp(30, 30, 9)).unwrap();
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    settle(vcx);
+    let size = vcx.update(|_, cx| match &view.read(cx).images().unwrap().new {
+        Some(ImageSide::Drawn(picture)) => picture.pixels(),
+        _ => None,
+    });
+    assert_eq!(size, Some((30, 30)));
+
+    // With one file shown, only its images are kept.
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_all_files(cx)));
+    assert_eq!(settle(vcx), 1);
+}
+
 #[gpui::test]
 fn diff_rows_are_selected_read_and_copied(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
@@ -2544,7 +2670,7 @@ fn every_file_of_a_diff_shows_in_one_scroll(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("file-2-item-1").is_some());
 
     // One file at a time again, the same one.
-    vcx.update(|window, cx| view.update(cx, |v, cx| v.toggle_all_files(window, cx)));
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.toggle_all_files(cx)));
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("file-header-0").is_none());
     assert!(vcx.debug_bounds("row-3").is_some());

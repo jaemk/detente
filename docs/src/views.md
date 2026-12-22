@@ -67,7 +67,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 
 - Removed lines are red and added lines green, with word-level changes filled more.
 - `alt-s` (or the side-by-side button over the diff) puts the old version beside the new. Diffs opened after open the same way; `[diff] side_by_side = true` in the settings opens them side by side from the start.
-- `alt-a` (or the all-files button over the diff) shows every file in one scroll, each under a header that stays at the top while its file is there. The file list follows the scroll, and choosing a file goes to it. A selection stays within one file. Images are named, not drawn.
+- `alt-a` (or the all-files button over the diff) shows every file in one scroll, each under a header that stays at the top while its file is there. The file list follows the scroll, and choosing a file goes to it. A selection stays within one file.
 - `alt-w` (or the whitespace button over the diff) leaves out lines that differ only in whitespace, as `git diff -w` does.
 - Unchanged rows more than 3 rows from a change are folded. A fold names the declaration its rows end in; click it to open it, or use its arrows to show 20 rows at a time next to a change.
 - Select rows by clicking or dragging over their line numbers, with `shift-down` and `shift-up`, or with `shift-click`, and copy them with `secondary-c`. Drag over text to select within a line. The line numbers of every selected row are filled.
@@ -80,7 +80,7 @@ The files changed between two revisions, or a revision and the work tree, listed
 - A box over the file list filters it: `*.ext` by extension, `!word` to exclude, anything else matches part of the path.
 - In a diff of the work tree, `alt-v` or a file's check marks it viewed, and `alt-shift-v` marks it and goes to the next one not viewed. A file changed since shows as not viewed, with a dot. The marks last while the app runs.
 
-Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. A file that is not UTF-8 text shows an error in place of its diff.
+Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. Swipe, over them, lays the new one over the old one with a line to drag between them; Onion skin blends them as you drag across. A file that is not UTF-8 text shows an error in place of its diff.
 
 ### Staging and committing
 

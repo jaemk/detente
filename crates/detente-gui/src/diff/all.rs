@@ -155,18 +155,17 @@ impl DiffView {
     }
 
     /// Shows every file in one scroll, or only the shown one again, keeping the cursor's place.
-    pub fn toggle_all_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle_all_files(&mut self, cx: &mut Context<Self>) {
         match self.all.take() {
             None => {
                 self.all = Some(self.no_others());
-                self.release_images(cx);
                 self.sync_all(cx);
                 self.find.all = true;
             }
             Some(_) => {
                 self.lines.reset(self.items.len());
                 self.find.all = false;
-                self.load_images(window, cx);
+                self.load_images(cx);
             }
         }
         self.find_matches(cx);
@@ -327,12 +326,18 @@ impl DiffView {
             all.of = compared;
             all.kept.clear();
             all.asked.clear();
+            self.release_images(|_| false, cx);
         }
+        let Some(all) = &self.all else {
+            return;
+        };
         let same = order.len() == all.order.len()
             && (order.iter().zip(&all.order))
                 .all(|(&i, (was, path))| i == *was && self.files[i].path == *path);
         if moved || !same {
             self.relist(order);
+            let listed: HashSet<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
+            self.release_images(|path| listed.contains(path), cx);
         }
         if self
             .all
@@ -569,6 +574,7 @@ impl DiffView {
                     changed: Some(file.clone()),
                     ..FileState::new()
                 };
+                this.images_changed(&file, cx);
                 this.keep_computed(file, compared, state, computed);
                 cx.notify();
             });
@@ -627,6 +633,19 @@ impl DiffView {
         self.drop_far();
     }
 
+    /// How many files are between `path` and the one at the top of the view, with every file in
+    /// one scroll; the furthest when it is not listed.
+    pub(super) fn distance(&self, path: &Path) -> usize {
+        let Some(all) = &self.all else {
+            return 0;
+        };
+        let top = all.at(self.lines.logical_scroll_top().item_ix);
+        let place = all.order.iter().position(|(_, listed)| listed == path);
+        place.map_or(usize::MAX, |place| {
+            place.abs_diff(top.map_or(0, |(top, _)| top))
+        })
+    }
+
     /// Drops the kept files furthest from the top of the view past [`KEPT`].
     fn drop_far(&mut self) {
         while let Some(all) = self.all.as_mut().filter(|all| all.kept.len() > KEPT) {
@@ -668,7 +687,12 @@ impl DiffView {
     }
 
     /// Item `i` of the list drawn.
-    pub(super) fn list_item(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn list_item(
+        &mut self,
+        i: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(all) = &self.all else {
             return self.item(i, cx);
         };
@@ -679,7 +703,7 @@ impl DiffView {
         let drawn = if local == 0 {
             self.file_header(index, cx)
         } else if index == self.selected {
-            self.file_part(local - 1, cx)
+            self.file_part(local - 1, window, cx)
         } else {
             if !self.kept_fresh(index) {
                 self.compute_later(index, cx);
@@ -689,7 +713,7 @@ impl DiffView {
                 if this.find.open && this.find.found_of != query {
                     this.find_here(query);
                 }
-                this.file_part(local - 1, cx)
+                this.file_part(local - 1, window, cx)
             });
             kept.unwrap_or_else(|| self.loading_card(index, cx))
         };
@@ -708,7 +732,7 @@ impl DiffView {
     }
 
     /// Item `i` of the shown file's, or the card after them.
-    fn file_part(&mut self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn file_part(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if i < self.items.len() {
             return self.item(i, cx);
         }
@@ -723,10 +747,18 @@ impl DiffView {
                 (why.to_owned(), Some(button))
             }
             Some(Card::Image) => {
-                let button = Button::new("show-image")
-                    .label("Show only this file")
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_all_files(window, cx)));
-                ("Image, not shown here".to_owned(), Some(button))
+                self.want_images(cx);
+                let Some(images) = self.images() else {
+                    return self.loading_card(self.selected, cx);
+                };
+                let theme = cx.theme();
+                let (font, size) = (theme.font_family.clone(), theme.font_size);
+                return v_flex()
+                    .h(images::CARD)
+                    .font_family(font)
+                    .text_size(size)
+                    .child(self.draw_images(images, window, cx))
+                    .into_any_element();
             }
         };
         let theme = cx.theme();
@@ -819,8 +851,10 @@ impl DiffView {
             .text_size(theme.font_size)
             .cursor_pointer()
             .child(div().min_w_0().truncate().child(path))
-            .child(count(green, format!("+{}", file.additions)))
-            .child(count(red, format!("-{}", file.deletions)))
+            .when(!file.binary, |d| {
+                d.child(count(green, format!("+{}", file.additions)))
+                    .child(count(red, format!("-{}", file.deletions)))
+            })
             .when(file.generated, |d| {
                 d.child(crate::chrome::chip("gen", muted))
             })
@@ -843,6 +877,9 @@ const PLACEHOLDER_ROW: Pixels = px(20.);
 
 /// About how many rows `file`'s diff has: its changed lines and some around them.
 fn placeholder_rows(file: &Changed) -> usize {
+    if images::is_image(file) {
+        return (images::CARD / PLACEHOLDER_ROW) as usize;
+    }
     match file.binary || file.generated {
         true => 2,
         false => (file.additions + file.deletions).min(LARGE_LINES) + 2 * CONTEXT,

@@ -444,7 +444,7 @@ fn step_through_unresolved_comments(all: bool, cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     if all {
-        vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_all_files(window, cx)));
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.toggle_all_files(cx)));
         vcx.run_until_parked();
     }
     vcx.update(|window, cx| diff.update(cx, |d, cx| d.go_to_thread(2, window, cx)))
@@ -4480,7 +4480,7 @@ fn comment_on_whole_files(all: bool, cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let diff = vcx.update(|_, cx| w.workspace.read(cx).diff(1).unwrap().clone());
     if all {
-        vcx.update(|window, cx| diff.update(cx, |d, cx| d.toggle_all_files(window, cx)));
+        vcx.update(|_, cx| diff.update(cx, |d, cx| d.toggle_all_files(cx)));
         vcx.run_until_parked();
     }
     let items = |vcx: &mut VisualTestContext| vcx.update(|_, cx| diff.read(cx).items.clone());

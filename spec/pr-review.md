@@ -280,7 +280,11 @@ lines, or over 1 MiB on a side (`LARGE_LINES`, `LARGE_BYTES`). A folded file's d
 computed until shown, and an agent going to one of its lines shows it. A binary file (by
 `git diff --numstat`) shows a placeholder with no Show diff, except an image (WORKSP-3's
 formats), shown as its old version beside its new one, or the one it has, labelled added or
-deleted, each read when the file is selected (`diff/images.rs`). A file that is not UTF-8 text
+deleted, each read when the file is selected (`diff/images.rs`). Buttons over the two, and
+`NextImageMode`, lay the new one over the old one instead, at one scale from the same corner:
+swipe shows the old one left of a line and the new one right of it, onion skin blends them, and
+dragging across moves the line or the blend. The choice is every diff's until the app closes
+(`crates/detente-gui/tests/diff.rs`). A file that is not UTF-8 text
 shows an error in place of its diff. Tree, over the list, shows it as a tree of directories, each
 before its files; clicking one collapses or expands it, and showing a file expands the
 directories it is in.
