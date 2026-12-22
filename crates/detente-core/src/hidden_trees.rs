@@ -43,7 +43,18 @@ pub struct HiddenTree {
     repo: Repo,
     root: PathBuf,
     /// Held while the tree is used.
-    lock: File,
+    lock: Lock,
+}
+
+/// A lock file, locked. Dropping it unlocks it for every process: one being started at that
+/// moment has the file too until it runs, and would hold the lock with only this one closed.
+#[derive(Debug)]
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 impl HiddenTree {
@@ -61,7 +72,7 @@ impl HiddenTree {
             };
             // Left by a run that ended.
             remove(Some(repo), &root).map_err(|e| format!("{}: {e}", root.display()))?;
-            (write_owner(&mut lock, repo.root()))
+            (write_owner(&mut lock.0, repo.root()))
                 .map_err(|e| format!("{}: {e}", root.display()))?;
             let tree = HiddenTree {
                 repo: repo.clone(),
@@ -122,7 +133,7 @@ impl HiddenTree {
         }
         remove(Some(&self.repo), &self.root).map_err(|e| not_removed(&self.root, &e))?;
         // Nothing for `clean` to do.
-        self.lock.set_len(0).map_err(|e| e.to_string())
+        self.lock.0.set_len(0).map_err(|e| e.to_string())
     }
 }
 
@@ -144,10 +155,10 @@ pub fn clean(dir: &Path) -> Vec<String> {
             continue;
         };
         // The lock file stays: another process may be opening it.
-        let repo = owner(&mut lock).map(Repo::at);
+        let repo = owner(&mut lock.0).map(Repo::at);
         let root = path.with_extension("");
         match remove(repo.as_ref(), &root) {
-            Ok(()) => drop(lock.set_len(0)),
+            Ok(()) => drop(lock.0.set_len(0)),
             Err(error) => failed.push(not_removed(&root, &error)),
         }
     }
@@ -173,13 +184,13 @@ fn lock_of(root: &Path) -> PathBuf {
 
 /// The lock file at `path`, made when there is none, held from here on; `None` when another
 /// holds it.
-fn take(path: &Path) -> std::io::Result<Option<File>> {
+fn take(path: &Path) -> std::io::Result<Option<Lock>> {
     let file = (OpenOptions::new().read(true).write(true))
         .create(true)
         .truncate(false)
         .open(path)?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(Lock(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => Err(error),
     }

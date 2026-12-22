@@ -212,7 +212,15 @@ mod tests {
         let file = write_script(dir.path(), "echo ran\n").unwrap();
         let other = write_script(dir.path(), "").unwrap();
         assert_ne!(file, other);
-        let done = Command::new(&file).env("TERM", "dumb").output().unwrap();
+        // A process another test starts has the file open for writing too until it runs.
+        let done = loop {
+            match Command::new(&file).env("TERM", "dumb").output() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::yield_now();
+                }
+                done => break done.unwrap(),
+            }
+        };
         assert!(String::from_utf8_lossy(&done.stdout).ends_with("ran\n"));
         assert!(!file.exists());
     }
