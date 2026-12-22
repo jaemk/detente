@@ -2216,7 +2216,7 @@ impl ConflictView {
 }
 
 impl Render for ConflictView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for side in [Side::Ours, Side::Result, Side::Theirs] {
             self.highlight(self.file, side, cx);
         }
@@ -2236,6 +2236,10 @@ impl Render for ConflictView {
                 });
             }
         }
+        // The whole result's editor, and its boxes, are within the view: what is typed there is
+        // not for the view's keys.
+        let whole = self.editing.as_ref().is_some_and(|open| open.whole);
+        let typing = whole && !self.focus.is_focused(window);
         let theme = cx.theme();
         let (bg, fg, border) = (theme.background, theme.foreground, theme.border);
         let updated = |cx: &mut Context<Self>| cx.notify();
@@ -2330,9 +2334,11 @@ impl Render for ConflictView {
                 v_flex()
                     .flex_1()
                     .min_h_0()
-                    .key_context(match crate::settings::settings(cx).vim {
-                        true => concat!("Conflicts", " ", "VimConflicts"),
-                        false => crate::CONFLICTS_CONTEXT,
+                    .when(!typing, |d| {
+                        d.key_context(match crate::settings::settings(cx).vim {
+                            true => concat!("Conflicts", " ", "VimConflicts"),
+                            false => crate::CONFLICTS_CONTEXT,
+                        })
                     })
                     .track_focus(&self.focus)
                     .child(

@@ -579,6 +579,34 @@ fn a_whole_result_with_part_of_a_conflict_s_markers_stays_open(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn what_is_typed_in_the_whole_result_is_not_the_view_s_keys(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, session(), None);
+    cx.simulate_keystrokes("shift-enter");
+    // `shift-n` goes to the next conflict in the view.
+    cx.simulate_keystrokes("shift-n shift-p");
+    cx.simulate_input("NP");
+    cx.run_until_parked();
+    let text = edited_text(&view, cx);
+    assert!(text.contains("NP"), "{text}");
+    view.read_with(cx, |v, _| assert_eq!(v.cursor, at(0, 0)));
+
+    // Nor is what is typed in the editor's own boxes, such as vim's `:`.
+    cx.update(|_, cx| {
+        let settings = detente_core::settings::Settings::parse("vim = true").unwrap();
+        detente_gui::settings::set(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(": u");
+    view.read_with(cx, |v, _| {
+        assert!(v.editing.is_some());
+        assert_eq!(
+            v.status,
+            "editing the result: alt-enter applies, escape cancels"
+        );
+    });
+}
+
+#[gpui::test]
 fn choices_wait_for_the_whole_result_s_edit(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, session(), None);
     cx.dispatch_action(EditWholeResult);
