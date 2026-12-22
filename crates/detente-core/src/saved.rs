@@ -118,6 +118,11 @@ pub fn save(dir: &Path, copy: &SavedPull) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `dir` has a copy of pull request `number` of `repository`.
+pub fn kept(dir: &Path, repository: &Repository, number: u64) -> bool {
+    file(dir, repository, number).is_some_and(|path| path.is_file())
+}
+
 /// Whether the copy in `dir` of pull request `listed` of `repository` is as new as GitHub lists
 /// it, and its commits are in `repo`.
 pub fn current(dir: &Path, repo: &Repo, repository: &Repository, listed: &PullSummary) -> bool {

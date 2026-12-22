@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The next file of a diff is computed while you read one, so `f8` shows it at once.
+- Your own pull requests that you opened before are read ahead when they change, as those asking
+  for your review are.
 - A pull request opens in stages: its header and description, its diff, then its comments and
   timeline, each as soon as it is read. The diff no longer waits for GitHub to list what was
   said on the pull request, and still shows when that cannot be read.

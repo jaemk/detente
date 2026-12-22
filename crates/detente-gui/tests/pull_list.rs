@@ -974,6 +974,17 @@ fn pull_requests_asking_for_review_are_read_ahead(cx: &mut TestAppContext) {
     *fails.lock().unwrap() = Some(1);
     assert_eq!(list(vcx), [1]);
     assert_eq!(list(vcx), [3]);
+
+    // One of the user's own is, once it was opened.
+    *fails.lock().unwrap() = None;
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.open_listed(4, window, cx)))
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.dispatch_action(detente_gui::CloseTab);
+    vcx.run_until_parked();
+    read.lock().unwrap().clear();
+    *updated.lock().unwrap() = "t4";
+    assert_eq!(list(vcx), [1, 3, 4]);
 }
 
 #[test]

@@ -616,8 +616,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Reads the first pull requests listed as asking for the user's review, one after the
-    /// other, and keeps copies of them on disk with their commits fetched, so each opens at
+    /// Reads the first pull requests listed as asking for the user's review, then those of the
+    /// user's own with a copy, one after the other, and keeps copies of them on disk with their commits fetched, so each opens at
     /// once. Those open in a tab, and those whose copy is as new as the list, are passed over,
     /// and one that fails ends it, as the next would likely fail too.
     fn read_ahead(&mut self, cx: &mut Context<Self>) {
@@ -644,6 +644,10 @@ impl Workspace {
         let repo = list.repo.clone();
         let mut pulls = list.lists.review_requested.clone();
         pulls.truncate(AHEAD);
+        // The user's own that they opened before, and that changed since.
+        let mine = list.lists.mine.iter().take(AHEAD).cloned();
+        let opened = |pull: &PullSummary| saved::kept(&dir, &repository, pull.number);
+        pulls.extend(mine.filter(opened));
         list.ahead = Some(cx.spawn(async move |this, cx| {
             for listed in pulls {
                 let pull = PullRequest::unread(repository.clone(), listed.number);

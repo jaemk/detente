@@ -36,7 +36,7 @@ url = "https://detente.kominick.com" # "": none
 [github]
 token = "auto"       # or "gh", "env", "keychain"; see "GitHub token"
 token_env = "GITHUB_TOKEN"
-read_ahead = true    # false: pull requests asking for your review are read only when opened
+read_ahead = true    # false: pull requests asking for your review, and your own you opened before, are read only when opened
 
 [github.hosts."ghe.example.com"]  # a GitHub Enterprise host; see "GitHub token"
 token = "auto"
