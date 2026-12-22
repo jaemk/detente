@@ -98,13 +98,16 @@ impl Workspace {
     /// Fetches, pulls, or pushes the shown repository's branch off the UI thread, one at a time,
     /// and says what that did. A pull that stops for conflicts shows them.
     pub fn sync(&mut self, what: Sync, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(repo) = self.git_repo(cx) {
+            self.sync_of(repo, what, window, cx);
+        }
+    }
+
+    fn sync_of(&mut self, repo: Repo, what: Sync, window: &mut Window, cx: &mut Context<Self>) {
         if self.syncing {
             self.tell("wait for the fetch, pull, or push under way", cx);
             return;
         }
-        let Some(repo) = self.git_repo(cx) else {
-            return;
-        };
         self.syncing = true;
         let shown = repo.clone();
         let done = crate::busy::transfer(what.label(), cx, async move { what.run(&repo) });
@@ -116,7 +119,7 @@ impl Workspace {
                 match done {
                     Ok(Pulled::Done(said)) => this.tell(said, cx),
                     Ok(Pulled::Conflicts) => this.show_conflicts_of(shown, window, cx),
-                    Err(error) => this.tell(error, cx),
+                    Err(error) => this.tell_failed(error, cx),
                 }
             });
         })
@@ -126,6 +129,10 @@ impl Workspace {
 
     /// Asks whether to replace what the remote's branch has, then pushes.
     pub fn ask_force_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Another may be shown by the time it is answered.
+        let Some(repo) = self.git_repo(cx) else {
+            return;
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
             "Replace the remote's branch?",
@@ -138,7 +145,9 @@ impl Workspace {
         );
         cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
-                let _ = this.update_in(cx, |this, window, cx| this.sync(Sync::Force, window, cx));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.sync_of(repo, Sync::Force, window, cx)
+                });
             }
         })
         .detach();

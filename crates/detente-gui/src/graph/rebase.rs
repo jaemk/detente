@@ -88,9 +88,11 @@ fn name(action: &Action) -> &'static str {
 }
 
 impl GraphView {
-    /// Lists the commits from `from` on, or those the branch's upstream does not have.
+    /// Lists the commits from `from` on, or those the branch's upstream does not have. Commits
+    /// listed already stay when they were edited.
     pub fn plan_from(&mut self, from: Option<String>, cx: &mut Context<Self>) {
-        if self.planning.as_ref().is_some_and(|p| p.running) {
+        let kept = |p: &Planning| p.running || p.wording.is_some() || p.plan != p.read;
+        if self.planning.as_ref().is_some_and(kept) {
             return;
         }
         let repo = self.repo.clone();

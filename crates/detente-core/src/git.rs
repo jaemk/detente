@@ -30,7 +30,7 @@ pub const REVIEWED_REF: &str = "refs/worktree/detente/reviewed";
 pub const NOT_TEXT: &str = "not UTF-8 text";
 
 /// A work tree.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
     root: PathBuf,
 }

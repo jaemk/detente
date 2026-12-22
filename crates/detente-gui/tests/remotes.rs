@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Std;
+use std::time::Duration;
 
 use detente_core::command::{Command, Outcome, Request, Target};
 use detente_gui::instance::Instance;
@@ -134,6 +135,10 @@ fn a_forced_push_is_asked_about(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let refused = notice(vcx, &ws);
     assert!(refused.contains("Push with Force"), "{refused}");
+    // What failed stays to be read.
+    vcx.executor().advance_clock(Duration::from_secs(60));
+    vcx.run_until_parked();
+    assert_eq!(notice(vcx, &ws), refused);
     let there = || git(&ours, &["log", "-1", "--format=%s", "origin/main"]);
 
     vcx.dispatch_action(detente_gui::ForcePush);

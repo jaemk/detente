@@ -141,8 +141,8 @@ fn choose(
             found.unwrap_or_else(|| panic!("no {title}")).1
         };
         let choice = action.as_any().downcast_ref::<GitChoice>().unwrap();
-        let choice = choice.0.clone();
-        ws.update(cx, |ws, cx| ws.git_choice(choice, window, cx));
+        let (choice, repo) = (choice.0.clone(), choice.1.clone());
+        ws.update(cx, |ws, cx| ws.git_choice(choice, repo, window, cx));
     });
     vcx.run_until_parked();
 }
@@ -366,6 +366,10 @@ fn commits_are_edited_and_rebased(cx: &mut TestAppContext) {
 
     // One escape does not lose that.
     keys(vcx, "escape");
+    assert_eq!(steps(vcx, &graph), listed);
+    // Nor does asking for the commits again.
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.edit_commits(None, window, cx)));
+    vcx.run_until_parked();
     assert_eq!(steps(vcx, &graph), listed);
     click(vcx, "rebase-start");
     let log = git(d, &["log", "--reverse", "--format=%s"]);
