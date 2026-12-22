@@ -41,6 +41,7 @@ pub mod picture;
 pub mod proposals;
 pub mod pulls;
 pub mod questions;
+pub mod remotes;
 pub mod reopen;
 pub mod restore;
 pub mod settings;
@@ -265,6 +266,17 @@ actions!(
         DiscardFile,
         /// Go to the box the message of a commit is written in (GITOPS-2).
         WriteCommit,
+        /// Fetch from the remote of the shown repository's branch (GITOPS-3).
+        FetchBranch,
+        /// Bring the shown repository's branch up to its upstream, merging or rebasing as git
+        /// is configured (GITOPS-3).
+        PullBranch,
+        /// Push the shown repository's branch to its upstream, or to a new branch of its name
+        /// (GITOPS-3).
+        PushBranch,
+        /// Ask to push the shown repository's branch in place of what its upstream has
+        /// (GITOPS-3).
+        ForcePush,
         /// Read the shown pull request from GitHub again (REVIEW-1).
         RefreshPull,
         /// Show the definitions of the identifier at a diff's caret, or without one the line
@@ -1174,12 +1186,6 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Compare With...", CompareWith),
                 MenuItem::action("Mark Work Tree Reviewed", MarkReviewed),
                 MenuItem::separator(),
-                MenuItem::action("Stage or Unstage Lines", ToggleStaged),
-                MenuItem::action("Stage or Unstage File", ToggleFileStaged),
-                MenuItem::action("Discard Lines...", DiscardLines),
-                MenuItem::action("Discard File...", DiscardFile),
-                MenuItem::action("Write Commit Message", WriteCommit),
-                MenuItem::separator(),
                 MenuItem::action("Next Tour Step", NextStep),
                 MenuItem::action("Previous Tour Step", PreviousStep),
                 MenuItem::action("Next Finding", NextFinding),
@@ -1188,6 +1194,21 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Dismiss Finding", DismissFinding),
                 MenuItem::action("Message the Agent", MessageAgent),
                 MenuItem::action("Dismiss Question", DismissQuestion),
+            ],
+        ),
+        menu(
+            "Git",
+            vec![
+                MenuItem::action("Stage or Unstage Lines", ToggleStaged),
+                MenuItem::action("Stage or Unstage File", ToggleFileStaged),
+                MenuItem::action("Discard Lines...", DiscardLines),
+                MenuItem::action("Discard File...", DiscardFile),
+                MenuItem::action("Write Commit Message", WriteCommit),
+                MenuItem::separator(),
+                MenuItem::action("Fetch", FetchBranch),
+                MenuItem::action("Pull", PullBranch),
+                MenuItem::action("Push", PushBranch),
+                MenuItem::action("Push with Force...", ForcePush),
             ],
         ),
         menu(

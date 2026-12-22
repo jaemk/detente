@@ -220,6 +220,8 @@ scenario_staging() {
   printf 'later\n' >"$own/TODO.md"
   r=$(gui send "$(jq -nc --arg repo "$own" '{command:"open_diff", repo:$repo}')")
   check "open_diff answers with a view" "$r" '.outcome == "opened"'
+  # Drawn before it is clicked: a click on a window not drawn yet does not give it the keys.
+  shot opened "diff of TODO.md, one line added; the list at the left has TODO.md and lib.rs (src), each with an empty box, and an empty box over it; the message box and a pale 'Commit' button under it"
   focus
   key F8
   reaches "F8 shows src/lib.rs" '.views[0].path == "src/lib.rs"'

@@ -29,6 +29,7 @@ pub mod operation;
 pub mod palette;
 pub mod patch;
 pub mod recent;
+pub mod remotes;
 pub mod resolution;
 pub mod saved;
 pub mod settings;
