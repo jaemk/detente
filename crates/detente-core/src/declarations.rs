@@ -1,6 +1,7 @@
 //! The declarations in a file (ARCH-4, NAVIGA-6), read from its syntax tree in the languages
 //! below, and by its lines in others (`navigate::outline_lines`).
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -22,22 +23,175 @@ pub fn outline(path: &Path, text: &str) -> Vec<Symbol> {
     }
 }
 
-/// The declarations of the new version of the file at `path` (the old one's when it is deleted),
-/// each with the rows of `diff` it takes: from its name's to its last line's.
-pub fn in_diff(path: &Path, diff: &Diff) -> Vec<(Range<usize>, Symbol)> {
-    let added = (diff.rows.iter()).any(|row| !matches!(row, Row::Removed { .. }));
-    let rows: Vec<usize> = (0..diff.rows.len())
-        .filter(|&row| !added || !matches!(diff.rows[row], Row::Removed { .. }))
-        .collect();
-    let lines: Vec<&str> = (rows.iter())
-        .map(|&row| &diff.text[diff.spans[row].clone()])
-        .collect();
-    (outline(path, &lines.join("\n")).into_iter())
+/// The declarations of a diff.
+#[derive(Debug, Clone, Default)]
+pub struct InDiff {
+    /// Those of the new version (the old one of a deleted file), each with the rows it takes:
+    /// from its name's to its last line's.
+    pub rows: Vec<(Range<usize>, Symbol)>,
+    /// Those a changed line is in, by their first one. A line is counted for the innermost
+    /// declaration it is in.
+    pub changed: Vec<Edited>,
+}
+
+/// A declaration with changed lines (REVIEW-3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edited {
+    /// The keyword declaring it, as [`Symbol::kind`].
+    pub kind: &'static str,
+    /// Its name.
+    pub name: String,
+    /// The names of those it is in, outermost first.
+    pub within: Vec<String>,
+    pub how: How,
+    /// Its lines added and removed.
+    pub additions: usize,
+    pub deletions: usize,
+    /// The row of the first of them, of the diff read.
+    pub row: usize,
+}
+
+/// What a change did to a declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    Added,
+    Changed,
+    Removed,
+}
+
+/// One version of a diff's text.
+struct Version {
+    /// The row of each line.
+    rows: Vec<usize>,
+    symbols: Vec<Symbol>,
+}
+
+impl Version {
+    fn read(path: &Path, diff: &Diff, has: impl Fn(&Row) -> bool) -> Version {
+        let rows: Vec<usize> = (0..diff.rows.len())
+            .filter(|&row| has(&diff.rows[row]))
+            .collect();
+        let lines: Vec<&str> = (rows.iter())
+            .map(|&row| &diff.text[diff.spans[row].clone()])
+            .collect();
+        let symbols = outline(path, &lines.join("\n"));
+        Version { rows, symbols }
+    }
+
+    /// Each declaration by what tells it from the others: the names it is in, its own, its
+    /// kind, and how many the same come before it.
+    fn keys(&self) -> Vec<Key<'_>> {
+        let mut around: Vec<&str> = Vec::new();
+        let mut before: HashMap<(Vec<&str>, &str, &'static str), usize> = HashMap::new();
+        (self.symbols.iter())
+            .map(|symbol| {
+                around.truncate(symbol.depth);
+                let named = (around.clone(), symbol.name.as_str(), symbol.kind);
+                around.push(&symbol.name);
+                let count = before.entry(named.clone()).or_default();
+                *count += 1;
+                (named, *count)
+            })
+            .collect()
+    }
+
+    /// The innermost declaration of the line `line`.
+    fn holding(&self, line: usize) -> Option<usize> {
+        (self.symbols.iter()).rposition(|s| (s.line..=s.end).contains(&line))
+    }
+}
+
+type Key<'t> = ((Vec<&'t str>, &'t str, &'static str), usize);
+
+/// The declarations of the file at `path` in `diff`, which has all of its lines.
+pub fn in_diff(path: &Path, diff: &Diff) -> InDiff {
+    let (old, new) = std::thread::scope(|scope| {
+        let removes = diff
+            .rows
+            .iter()
+            .any(|row| matches!(row, Row::Removed { .. }));
+        // Nothing removed: what is declared on a line added is new.
+        let old = removes.then(|| {
+            scope.spawn(|| Version::read(path, diff, |row| !matches!(row, Row::Added { .. })))
+        });
+        let new = Version::read(path, diff, |row| !matches!(row, Row::Removed { .. }));
+        (old.and_then(|old| old.join().ok()), new)
+    });
+    let shown = match &old {
+        Some(old) if new.rows.is_empty() => old,
+        _ => &new,
+    };
+    let rows = (shown.symbols.iter())
         .filter_map(|symbol| {
-            let last = rows.get(symbol.end).or(rows.last())?;
-            Some((*rows.get(symbol.line)?..last + 1, symbol))
+            let last = shown.rows.get(symbol.end).or(shown.rows.last())?;
+            let first = *shown.rows.get(symbol.line)?;
+            Some((first..last + 1, symbol.clone()))
         })
-        .collect()
+        .collect();
+    InDiff {
+        rows,
+        changed: changed(diff, old.as_ref(), &new),
+    }
+}
+
+fn changed(diff: &Diff, old: Option<&Version>, new: &Version) -> Vec<Edited> {
+    let keys = new.keys();
+    let by_key: HashMap<&Key, usize> = keys.iter().enumerate().map(|(i, k)| (k, i)).collect();
+    let old_keys = old.map(Version::keys).unwrap_or_default();
+    // Where each of the old version's is in the new.
+    let now: Vec<Option<usize>> = old_keys.iter().map(|k| by_key.get(k).copied()).collect();
+    let kept: HashSet<usize> = now.iter().flatten().copied().collect();
+    let edited = |keys: &[Key], at: usize, how: How, row: usize| {
+        let ((within, name, kind), _) = &keys[at];
+        Edited {
+            kind,
+            name: (*name).to_owned(),
+            within: within.iter().map(|name| (*name).to_owned()).collect(),
+            how,
+            additions: 0,
+            deletions: 0,
+            row,
+        }
+    };
+    let mut found: Vec<Edited> = Vec::new();
+    // The place in `found` of each declaration, by whether it is one removed.
+    let mut places: HashMap<(bool, usize), usize> = HashMap::new();
+    let (mut old_line, mut new_line) = (0, 0);
+    for (row, of) in diff.rows.iter().enumerate() {
+        let holder = match of {
+            Row::Same { .. } => None,
+            Row::Added { .. } => new.holding(new_line).map(|at| (false, at)),
+            Row::Removed { .. } => old.and_then(|old| old.holding(old_line)).map(|at| {
+                let now = now[at].map(|at| (false, at));
+                now.unwrap_or((true, at))
+            }),
+        };
+        old_line += usize::from(!matches!(of, Row::Added { .. }));
+        new_line += usize::from(!matches!(of, Row::Removed { .. }));
+        let Some(holder) = holder else {
+            continue;
+        };
+        let place = *places.entry(holder).or_insert_with(|| {
+            let (gone, at) = holder;
+            let declared_here = || {
+                let row = new.rows.get(new.symbols[at].line);
+                row.is_some_and(|&row| matches!(diff.rows[row], Row::Added { .. }))
+            };
+            found.push(match gone {
+                true => edited(&old_keys, at, How::Removed, row),
+                false if kept.contains(&at) || (old.is_none() && !declared_here()) => {
+                    edited(&keys, at, How::Changed, row)
+                }
+                false => edited(&keys, at, How::Added, row),
+            });
+            found.len() - 1
+        });
+        match of {
+            Row::Added { .. } => found[place].additions += 1,
+            _ => found[place].deletions += 1,
+        }
+    }
+    found
 }
 
 /// Whether the file at `path` is read from its syntax tree, by its name alone.
@@ -659,7 +813,10 @@ using Id = int;
         let new = "fn a() {\n    1;\n    two();\n}\n\nfn b() {}\n";
         let rows = |old, new| {
             let found = in_diff(Path::new("a.rs"), &Diff::lines(old, new));
-            let named = found.into_iter().map(|(rows, symbol)| (rows, symbol.name));
+            let named = found
+                .rows
+                .into_iter()
+                .map(|(rows, symbol)| (rows, symbol.name));
             named.collect::<Vec<_>>()
         };
         // Line 2 is removed and added: two rows of `a`. The row of `gone` is not `b`'s.
@@ -667,5 +824,77 @@ using Id = int;
         // A deleted file has its old version's.
         assert_eq!(rows(old, ""), [(0..4, "a".into()), (5..6, "gone".into())]);
         assert!(rows("", "").is_empty());
+    }
+
+    #[test]
+    fn changed_declarations_are_the_innermost_of_each_changed_line() {
+        let old = "\
+use a;
+struct S {
+    one: u8,
+}
+impl S {
+    fn kept(&self) {
+        one();
+        two();
+    }
+    fn gone(&self) {
+        three();
+    }
+}
+impl S {
+    fn kept(&self) {}
+}
+";
+        let new = "\
+use b;
+struct S {
+    one: u8,
+    two: u8,
+}
+impl S {
+    fn kept(&self) {
+        1;
+        2;
+        two();
+    }
+}
+impl S {
+    fn kept(&self) {}
+    fn new() {
+        four();
+    }
+}
+";
+        let changed = |old, new| -> Vec<String> {
+            let found = in_diff(Path::new("a.rs"), &Diff::lines(old, new)).changed;
+            (found.into_iter())
+                .map(|e| {
+                    let within = e.within.join(" ");
+                    let (added, removed) = (e.additions, e.deletions);
+                    format!(
+                        "{within}>{} {} {:?} +{added} -{removed} @{}",
+                        e.kind, e.name, e.how, e.row
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            changed(old, new),
+            [
+                ">struct S Changed +1 -0 @4",
+                "S>fn kept Changed +2 -1 @8",
+                "S>fn gone Removed +0 -3 @13",
+                "S>fn new Added +3 -0 @19",
+            ]
+        );
+        // Only added to: `fn a` is there before, `fn b` is not.
+        assert_eq!(
+            changed("fn a() {\n}\n", "fn a() {\n    1;\n}\nfn b() {}\n"),
+            [">fn a Changed +1 -0 @1", ">fn b Added +1 -0 @3"]
+        );
+        assert_eq!(changed("fn a() {}\n", ""), [">fn a Removed +0 -1 @0"]);
+        assert_eq!(changed("", "fn a() {}\n"), [">fn a Added +1 -0 @0"]);
+        assert!(changed(old, old).is_empty());
     }
 }

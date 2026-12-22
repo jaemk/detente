@@ -54,7 +54,7 @@ struct FileState {
     skipped: bool,
     highlighter: SyntaxHighlighter,
     kind: crate::chrome::FileKind,
-    declarations: Vec<(Range<usize>, Symbol)>,
+    declarations: InDiff,
     unfolded: Vec<Range<usize>>,
     items: Vec<Item>,
     item_of_row: Vec<usize>,
@@ -82,7 +82,7 @@ impl FileState {
             skipped: false,
             highlighter: SyntaxHighlighter::new("text"),
             kind: Default::default(),
-            declarations: Vec::new(),
+            declarations: InDiff::default(),
             unfolded: Vec::new(),
             items: Vec::new(),
             item_of_row: Vec::new(),
@@ -462,6 +462,7 @@ impl DiffView {
             self.scroll_to_header();
         }
         self.find_arrived(window, cx);
+        self.land(window, cx);
         true
     }
 

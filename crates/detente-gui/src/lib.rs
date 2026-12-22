@@ -247,6 +247,13 @@ actions!(
         NextChange,
         /// Go to the previous change.
         PreviousChange,
+        /// List the functions, types, and other declarations a diff changes, in all of its
+        /// files, in a picker (REVIEW-3).
+        ChangedDeclarations,
+        /// Go to the next declaration a diff changes, across files.
+        NextDeclaration,
+        /// Go to the previous declaration a diff changes, across files.
+        PreviousDeclaration,
         /// Go to a pull request's next unresolved thread, across files (REVIEW-5).
         NextComment,
         /// Go to a pull request's previous unresolved thread, across files.
@@ -853,6 +860,13 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new("alt-down", NextChange, d),
         KeyBinding::new("shift-f7", PreviousChange, d),
         KeyBinding::new("alt-up", PreviousChange, d),
+        KeyBinding::new("alt-shift-down", NextDeclaration, d),
+        KeyBinding::new("alt-shift-up", PreviousDeclaration, d),
+        KeyBinding::new(
+            secondary("cmd-shift-o", "ctrl-shift-o"),
+            ChangedDeclarations,
+            d,
+        ),
         KeyBinding::new("f6", NextComment, d),
         KeyBinding::new("shift-f6", PreviousComment, d),
         KeyBinding::new("down", LineDown, d),
@@ -1243,6 +1257,9 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Next Change", NextChange),
                 MenuItem::action("Previous Change", PreviousChange),
+                MenuItem::action("Changed Declarations...", ChangedDeclarations),
+                MenuItem::action("Next Changed Declaration", NextDeclaration),
+                MenuItem::action("Previous Changed Declaration", PreviousDeclaration),
                 MenuItem::action("Next File", NextFile),
                 MenuItem::action("Previous File", PreviousFile),
                 MenuItem::action("Next Comment", NextComment),

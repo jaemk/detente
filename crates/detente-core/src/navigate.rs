@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::declarations;
 use crate::git::{Error, NOT_TEXT, Repo};
@@ -411,22 +410,11 @@ impl Repo {
             .filter_map(|(path, text)| Some((path, text?)))
             .filter(|(_, text)| !bundled(text))
             .collect();
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-        // Each thread takes the next file: a few are much larger than the rest.
-        let next = AtomicUsize::new(0);
-        let parse = || -> Vec<(PathBuf, Vec<Symbol>)> {
-            let taken = std::iter::from_fn(|| read.get(next.fetch_add(1, Ordering::Relaxed)));
-            taken
-                .map(|(path, text)| (path.clone(), declarations::outline(path, text)))
-                .collect()
+        let parse = |(path, text): &(PathBuf, String)| {
+            let symbols = declarations::outline(path, text);
+            (path.clone(), symbols)
         };
-        Ok(std::thread::scope(|scope| {
-            let running: Vec<_> = (0..threads.min(read.len()))
-                .map(|_| scope.spawn(parse))
-                .collect();
-            let parsed = running.into_iter().filter_map(|part| part.join().ok());
-            parsed.flatten().collect()
-        }))
+        Ok(crate::threads::each(&read, parse).into_iter().collect())
     }
 
     /// Every whole-word occurrence of the identifier `name` in revision `rev`, or in the

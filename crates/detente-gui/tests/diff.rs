@@ -460,6 +460,73 @@ fn folds_open_in_steps_and_name_their_declaration(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn changed_declarations_are_listed_and_stepped_through(cx: &mut TestAppContext) {
+    cx.update(detente_gui::init);
+    let dir = repo();
+    let d = dir.path();
+    let before = "struct A;\nimpl A {\n    fn one() {\n        1;\n    }\n    fn two() {\n        2;\n    }\n}\n";
+    std::fs::write(d.join("a.rs"), before).unwrap();
+    std::fs::write(d.join("b.txt"), "b\n").unwrap();
+    std::fs::write(d.join("c.py"), "def gone():\n    pass\n\n\nx = 1\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "before"]);
+    let after = before.replace("1;", "10;").replace("2;", "2;\n        3;");
+    std::fs::write(d.join("a.rs"), after).unwrap();
+    std::fs::write(d.join("b.txt"), "c\n").unwrap();
+    std::fs::write(d.join("c.py"), "x = 1\n").unwrap();
+    assert_eq!(run(cx, diff(d, "", None, None)), opened(1));
+    let w = window(cx);
+    let view = cx.update(|cx| w.workspace.read(cx).diff(1).unwrap().clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    let at = |vcx: &mut VisualTestContext| -> (String, Row) {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let view = view.read(cx);
+            let path = view.files[view.selected].path.display().to_string();
+            (path, view.cursor_row().unwrap())
+        })
+    };
+    vcx.update(|window, cx| {
+        let focus = gpui::Focusable::focus_handle(view.read(cx), cx);
+        window.focus(&focus, cx)
+    });
+
+    vcx.simulate_keystrokes("secondary-shift-o");
+    vcx.run_until_parked();
+    let listed = vcx.update(|_, cx| {
+        let palette = w.workspace.read(cx).palette.as_ref().expect("a list");
+        (palette.entries.iter())
+            .map(|e| (e.title.clone(), e.doc.clone().unwrap_or_default()))
+            .collect::<Vec<_>>()
+    });
+    let entry = |title: &str, doc: &str| (title.to_owned(), doc.to_owned());
+    assert_eq!(
+        listed,
+        [
+            entry("A > one", "fn in a.rs, +1 -1"),
+            entry("A > two", "fn in a.rs, +1"),
+            entry("gone", "def removed from c.py, -2"),
+        ]
+    );
+    // In a file not shown, at a line only the old version has.
+    vcx.simulate_input("gone");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(at(vcx), ("c.py".into(), Row::Removed { old: 1 }));
+    // Back through a file with none, at its first change, to the last of the one before.
+    vcx.simulate_keystrokes("alt-shift-up");
+    assert_eq!(at(vcx), ("b.txt".into(), Row::Removed { old: 1 }));
+    vcx.simulate_keystrokes("alt-shift-up");
+    assert_eq!(at(vcx), ("a.rs".into(), Row::Added { new: 8 }));
+    vcx.simulate_keystrokes("alt-shift-up");
+    assert_eq!(at(vcx), ("a.rs".into(), Row::Removed { old: 4 }));
+    vcx.simulate_keystrokes("alt-shift-down");
+    assert_eq!(at(vcx), ("a.rs".into(), Row::Added { new: 8 }));
+    vcx.simulate_keystrokes("alt-shift-down alt-shift-down");
+    assert_eq!(at(vcx), ("c.py".into(), Row::Removed { old: 1 }));
+}
+
+#[gpui::test]
 fn a_reload_keeps_the_shown_file_in_its_new_place(cx: &mut TestAppContext) {
     cx.update(detente_gui::init);
     let dir = repo();

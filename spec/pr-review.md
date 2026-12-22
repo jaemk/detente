@@ -272,7 +272,13 @@ it: that one and those after it go back (`diff/flow.rs`). While no box in the di
 (`DIFF_ROWS_CONTEXT`), a review takes one key a step: space and shift-space (NextChange,
 PreviousChange), `v` (MarkViewedAndNext), `c` (NewComment), `r` (ReplyToThread), `e`
 (ResolveThread), `a` (ApprovePull, REVIEW-6), and `?` (the command palette, which lists what
-applies with its keys). Tests: `crates/detente-gui/tests/review_flow.rs`. Files marked `linguist-generated`
+applies with its keys). Tests: `crates/detente-gui/tests/review_flow.rs`.
+`ChangedDeclarations` lists the declarations (ARCH-4) the listed files' changes are in, by file, in
+the palette: each with the names it is in, its kind, whether it was added or removed, and its
+lines added and removed (`declarations::in_diff`, `diff/declarations.rs`). A line counts for the
+innermost declaration it is in, a removed one for the old version's when the new has none of its
+name. Choosing one goes to its first changed line. `NextDeclaration` and `PreviousDeclaration`
+step through them across files (`crates/detente-gui/tests/diff.rs`). Files marked `linguist-generated`
 or `linguist-vendored` in the work tree's attributes, else lock files, `.min.js`/`.min.css`, and
 files under `vendor`, `node_modules`, `third_party`, or `dist`, are tagged `gen` and show a
 placeholder until Show diff; F7 passes over their changes. So do large files: over 5,000 changed

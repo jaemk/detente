@@ -120,7 +120,7 @@ Vim's keys come before the window's: in vim mode `ctrl-w` starts a window comman
 
 ## Diff views
 
-While the view itself has the focus (not its filter or a comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` and `ctrl-f ctrl-b` page, `ctrl-w` the window commands, `gg G` first and last row, `] c [ c` next and previous change, `] f [ f` next and previous file, `] a [ a` through the activity, `gd` go to definition, and `y` copies the selected rows.
+While the view itself has the focus (not its filter or a comment box): `j k` move a row, `h l` the caret, `J K` extend the selection, `ctrl-d ctrl-u` and `ctrl-f ctrl-b` page, `ctrl-w` the window commands, `gg G` first and last row, `] c [ c` next and previous change, `] m [ m` next and previous changed declaration, `] f [ f` next and previous file, `] a [ a` through the activity, `gd` go to definition, and `y` copies the selected rows.
 
 ## Ex commands
 
