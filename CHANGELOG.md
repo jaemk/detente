@@ -20,6 +20,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A commit graph: `secondary-alt-g`, or Git > Commit Graph, with every branch's commits, or only
   those of the one checked out. A click shows what a commit changed, and its right-click menu
   switches to it, makes a branch there, merges, rebases, cherry-picks, or reverts.
+- Interactive rebase: Git > Interactive Rebase..., or a commit's menu in the graph, lists the
+  commits to reorder, reword, squash, fixup, or drop.
 - Git > Merge Branch... and Git > Rebase onto Branch....
 - The agent tools `get_status`, `stage` (files, or the changes at given lines), and `commit`. A
   commit, the agent's or yours, is listed in the activity, where a click shows what it changed.

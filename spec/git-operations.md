@@ -1,7 +1,7 @@
 # Git Operations
 
 Everyday git from the window, all through `git` (ARCH-2). Every operation shows the command's
-error output when it fails. All are built but interactive rebase (GITOPS-5), which is *(planned)*.
+error output when it fails. All are built.
 
 ## GITOPS-1 Status and staging
 
@@ -90,8 +90,8 @@ Tests: `branches.rs` in the core and `crates/detente-gui/tests/branches.rs`.
 
 ## GITOPS-5 Merge, rebase, cherry-pick, revert
 
-Start each from a branch or commit. Interactive rebase *(planned)* edits the todo list in the
-window: reorder, pick, reword, edit, squash, fixup, drop.
+Start each from a branch or commit. Interactive rebase edits the todo list in the window:
+reorder, pick, reword, squash, fixup, drop.
 
 Built (`Repo::start_operation` in `crates/detente-core/src/operation.rs`): MergeBranch and
 RebaseBranch (Git menu) list the branches that are not checked out, and a commit's menu in the
@@ -100,6 +100,32 @@ conflicts opens the conflict view (GITOPS-6). One that fails for another reason,
 cherry-pick that changes nothing, is aborted, so nothing is left in progress, and none starts
 while another is. Of a merge commit, cherry-pick and revert take what it changed in the branch it
 was merged into.
+
+Interactive rebase (`detente_core::rebase`, `crates/detente-gui/src/graph/rebase.rs`): InteractiveRebase
+(Git menu) lists the commits the branch's upstream does not have (without one, the remote's default
+branch), and a commit's menu in the graph those from it on. They are listed in the graph's tab in
+place of the graph, oldest first. Commits with a merge among them are refused.
+
+- A click on what is done with a commit, or a right click, offers the rest: pick, reword, squash,
+  fixup, drop. Reword opens a box with the message; secondary-enter in it takes it.
+- Dragging a commit moves it. One that a remote's branch has is marked, and so are other branches
+  at a commit. Those move along only with `rebase.updateRefs`.
+- Rebase starts it, off the UI thread. git is given the list as its todo (`GIT_SEQUENCE_EDITOR`
+  copies it), with each new message in a file of `.git/detente/rebase/`, read by an `exec` after
+  the commit's `pick`, which does nothing when that commit was skipped at a conflict.
+- It is refused when the branch moved since the commits were listed. When it stops for conflicts
+  the conflict view opens. When it fails otherwise, e.g. a hook refuses a message, the branch is as
+  it was, and the edited list stays with the error over it. The notice of one that is done says the
+  commit the branch was at.
+- Cancel shows the graph again. Escape does when nothing was edited.
+
+| Action | Keys |
+|--------|------|
+| PickCommit, RewordCommit, SquashCommit, FixupCommit, DropCommit | p, r, s, f, d |
+| MoveCommitUp, MoveCommitDown | alt-up, alt-down |
+| StartRebase | secondary-enter |
+
+Tests: `rebase.rs` and `operation.rs` in the core, and `crates/detente-gui/tests/graph.rs`.
 
 ## GITOPS-6 Operations in progress
 

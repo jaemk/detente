@@ -282,7 +282,31 @@ scenario_graph() {
   key Down
   key Return
   sleep 1
-  shot commit "the graph with the second commit selected, and a notice that nothing changed in it, with short hashes"
+  shot empty "the graph with the second commit selected, and a notice that nothing changed in it, with short hashes"
+  # Of the branch at the tip of the topic, which has no merges.
+  graph_git switch -q topic
+  graph_git update-ref refs/remotes/origin/HEAD topic~2
+  graph_git commit -q --allow-empty -m "one more"
+  gui send "$(jq -nc --arg repo "$own" '{command:"open", repo:$repo, path:"README.md"}')" >/dev/null
+  key ctrl+shift+p
+  gui type "interactive rebase"
+  sleep 0.5
+  key Return
+  sleep 1
+  key Down
+  key s
+  key Down
+  key r
+  sleep 0.5
+  shot rebase "three commits, oldest first: 'pick start the topic', 'squash finish the topic' (indented, yellow), and 'one more' selected, with its message in a box at the foot, Cancel and Reword over it; Cancel and a filled Rebase button at the top right"
+  gui type "and "
+  key ctrl+Return
+  key ctrl+Return
+  sleep 2
+  r=$(graph_git log -1 --format=%s | jq -R .)
+  check "the rebase rewords the last commit" "$r" 'test("and ") and test("one more")'
+  r=$(graph_git rev-list --count refs/remotes/origin/HEAD..HEAD)
+  check "the rebase joins the first two" "$r" '. == 2'
 }
 
 scenario_pull() {

@@ -105,6 +105,23 @@ Every default binding, by the key context it applies in. `secondary` is Cmd on m
 | `down` | `SelectNext` | Highlight the next item of a picker or list. |
 | `enter` | `Confirm` | Take the highlighted item of a picker or list. |
 
+## `Rebase`
+
+| Keys | Action | Does |
+|------|--------|------|
+| `up` | `SelectPrevious` | Highlight the previous item of a picker or list. |
+| `down` | `SelectNext` | Highlight the next item of a picker or list. |
+| `enter` | `Confirm` | Take the highlighted item of a picker or list. |
+| `escape` | `Cancel` | Close a picker, or leave a list. |
+| `p` | `PickCommit` | Take the selected commit of a rebase as it is. |
+| `r` | `RewordCommit` | Write another message for the selected commit of a rebase. |
+| `s` | `SquashCommit` | Add the selected commit of a rebase to the one before, with both messages. |
+| `f` | `FixupCommit` | Add the selected commit of a rebase to the one before, dropping its message. |
+| `d` | `DropCommit` | Leave the selected commit out of a rebase. |
+| `alt-up` | `MoveCommitUp` | Move the selected commit of a rebase before the one over it. |
+| `alt-down` | `MoveCommitDown` | Move the selected commit of a rebase after the one under it. |
+| `secondary-enter` | `StartRebase` | Rebase the commits as they are listed. |
+
 ## `Diff`
 
 | Keys | Action | Does |

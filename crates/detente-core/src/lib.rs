@@ -30,6 +30,7 @@ pub mod navigate;
 pub mod operation;
 pub mod palette;
 pub mod patch;
+pub mod rebase;
 pub mod recent;
 pub mod remotes;
 pub mod resolution;

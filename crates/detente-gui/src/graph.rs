@@ -2,6 +2,9 @@
 //! to its parents and what points at it. Its rows show what a commit changed, and their menu
 //! starts what git does with one (GITOPS-4, GITOPS-5).
 
+mod rebase;
+
+use std::collections::HashSet;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -15,9 +18,11 @@ use gpui::component::checkbox::Checkbox;
 use gpui::component::native_menu::NativeMenu;
 use gpui::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui::{
-    AnyElement, Context, FocusHandle, Hsla, MouseButton, MouseDownEvent, PathBuilder,
+    AnyElement, Context, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, PathBuilder,
     ScrollStrategy, UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
 };
+
+pub use rebase::{Planning, Rebased};
 
 use crate::branches::{Choice, GitChoice};
 use crate::workspace::{View, Workspace};
@@ -39,6 +44,10 @@ pub struct GraphView {
     pub all: bool,
     pub commits: Vec<Commit>,
     lanes: Vec<Lanes>,
+    /// Those of them in what is checked out, when its commit is one.
+    in_branch: Option<HashSet<String>>,
+    /// The commits being edited to rebase, shown in place of the graph.
+    pub planning: Option<Planning>,
     /// How many commits are asked for, and whether there are more.
     count: usize,
     more: bool,
@@ -76,6 +85,8 @@ impl GraphView {
             all: true,
             commits: Vec::new(),
             lanes: Vec::new(),
+            in_branch: None,
+            planning: None,
             count: PAGE,
             more: false,
             selected: None,
@@ -133,15 +144,17 @@ impl GraphView {
             let more = commits.len() > count;
             commits.truncate(count);
             let lanes = lanes(&commits);
-            Ok::<_, String>((state, commits, lanes, more))
+            let in_branch = in_branch(&commits);
+            Ok::<_, String>((state, commits, lanes, in_branch, more))
         });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
                 match read {
-                    Ok((state, commits, lanes, more)) => {
+                    Ok((state, commits, lanes, in_branch, more)) => {
                         this.state = Some(state);
+                        this.in_branch = in_branch;
                         (this.commits, this.lanes, this.more) = (commits, lanes, more);
                         this.error = None;
                         if this.selected_row().is_none() {
@@ -213,10 +226,9 @@ impl GraphView {
             )),
             None,
         ];
-        let current = commit
-            .labels
-            .iter()
-            .any(|label| matches!(label, Label::Head | Label::Branch(_, true)));
+        let current = commit.labels.iter().any(checked_out);
+        // Not known when what is checked out is further back than the commits listed.
+        let has = self.in_branch.as_ref().map(|all| all.contains(&hash));
         // A branch here, which git names the commit by in what it says of a merge.
         let mut named = None;
         for label in &commit.labels {
@@ -254,7 +266,7 @@ impl GraphView {
             Choice::NameAt(hash.clone()),
         ));
         items.push(None);
-        if let (Some(branch), false) = (self.branch(), current) {
+        if let (Some(branch), Some(false)) = (self.branch(), has) {
             let rev = named.unwrap_or_else(|| hash.clone());
             let shown = crate::short_rev(&rev);
             items.push(choice(
@@ -266,14 +278,16 @@ impl GraphView {
                 Choice::Start(Operation::Rebase, rev),
             ));
         }
-        if !current {
+        if has != Some(true) {
             let pick = Choice::Start(Operation::CherryPick, hash.clone());
             items.push(choice("Cherry-Pick".into(), pick));
         }
-        items.push(choice(
-            "Revert".into(),
-            Choice::Start(Operation::Revert, hash),
-        ));
+        if has != Some(false) {
+            let revert = Choice::Start(Operation::Revert, hash.clone());
+            items.push(choice("Revert".into(), revert));
+            let edit = Choice::Edit(hash);
+            items.push(choice("Interactive Rebase from Here...".into(), edit));
+        }
         items
     }
 
@@ -381,6 +395,23 @@ impl GraphView {
     }
 }
 
+/// Whether `label` says that its commit is the one checked out.
+fn checked_out(label: &Label) -> bool {
+    matches!(label, Label::Head | Label::Branch(_, true))
+}
+
+/// The hashes of those of `commits`, each before its parents, in what is checked out.
+fn in_branch(commits: &[Commit]) -> Option<HashSet<String>> {
+    let head = commits.iter().find(|c| c.labels.iter().any(checked_out))?;
+    let mut all = HashSet::from([head.hash.clone()]);
+    for commit in commits {
+        if all.contains(&commit.hash) {
+            all.extend(commit.parents.iter().cloned());
+        }
+    }
+    Some(all)
+}
+
 /// The lanes' colors, by turns.
 fn colors(cx: &gpui::App) -> [Hsla; 6] {
     let theme = cx.theme();
@@ -438,6 +469,9 @@ fn drawn(lanes: Lanes, colors: [Hsla; 6]) -> impl IntoElement {
 
 impl Render for GraphView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(planning) = self.planning_view(cx) {
+            return planning;
+        }
         let (muted, danger, border) = {
             let theme = cx.theme();
             (theme.muted_foreground, theme.danger, theme.border)
@@ -508,33 +542,57 @@ impl Render for GraphView {
                     .map(|error| div().px_3().py_1().text_color(danger).child(error)),
             )
             .child(rows)
+            .into_any_element()
     }
 }
 
 impl Workspace {
     /// Shows the shown repository's commit graph, in its tab when it has one.
-    pub fn show_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(repo) = self.git_repo(cx) else {
-            return;
-        };
+    pub fn show_graph(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<GraphView>> {
+        let repo = self.git_repo(cx)?;
         let found = self.panes().into_iter().find_map(|pane| {
-            let of = |view: &View| {
-                view.graph()
-                    .is_some_and(|graph| graph.read(cx).repo().root() == repo.root())
-            };
-            let index = pane.tabs.iter().position(|tab| of(&tab.view))?;
-            Some((pane.id, index))
+            pane.tabs.iter().enumerate().find_map(|(index, tab)| {
+                let graph = tab.view.graph()?;
+                let same = graph.read(cx).repo().root() == repo.root();
+                same.then(|| (pane.id, index, graph.clone()))
+            })
         });
-        let (pane, index) = match found {
+        let (pane, index, graph) = match found {
             Some(at) => at,
             None => {
-                let view = View::Graph(cx.new(|cx| GraphView::new(repo, cx)));
-                match self.add_tab(self.focused, view) {
-                    Ok((pane, index, _)) => (pane, index),
-                    Err(error) => return self.tell(error, cx),
+                let graph = cx.new(|cx| GraphView::new(repo, cx));
+                cx.subscribe_in(&graph, window, |this, graph, done: &Rebased, window, cx| {
+                    let repo = graph.read(cx).repo().clone();
+                    this.started(done.0.clone(), repo, window, cx)
+                })
+                .detach();
+                match self.add_tab(self.focused, View::Graph(graph.clone())) {
+                    Ok((pane, index, _)) => (pane, index, graph),
+                    Err(error) => {
+                        self.tell(error, cx);
+                        return None;
+                    }
                 }
             }
         };
         self.activate(pane, index, window, cx);
+        Some(graph)
+    }
+
+    /// Lists the commits from `from` on, or those the branch's upstream does not have, in the
+    /// commit graph's tab, to rebase them as they are edited there.
+    pub fn edit_commits(
+        &mut self,
+        from: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(graph) = self.show_graph(window, cx) {
+            graph.update(cx, |graph, cx| graph.plan_from(from, cx));
+        }
     }
 }
