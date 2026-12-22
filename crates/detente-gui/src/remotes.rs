@@ -41,7 +41,7 @@ impl Sync {
 }
 
 /// `1 commit`, `2 commits`.
-fn commits(count: usize) -> String {
+pub(crate) fn commits(count: usize) -> String {
     match count {
         1 => "1 commit".into(),
         count => format!("{count} commits"),
@@ -102,8 +102,7 @@ impl Workspace {
             self.tell("wait for the fetch, pull, or push under way", cx);
             return;
         }
-        let Some(repo) = self.shown_repo(cx).or_else(|| self.tree_repo()) else {
-            self.tell("no repository is shown", cx);
+        let Some(repo) = self.git_repo(cx) else {
             return;
         };
         self.syncing = true;

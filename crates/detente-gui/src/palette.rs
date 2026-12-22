@@ -41,9 +41,16 @@ pub struct Palette {
     preview: bool,
     /// What it says when nothing matches.
     empty: &'static str,
+    /// Makes an entry of what is typed, listed after those that match.
+    typed: Option<Typed>,
+    /// Whether the last of `entries` is one it made.
+    made: bool,
     scroll: ScrollHandle,
     _typed: gpui::Subscription,
 }
+
+/// Makes an entry of the text typed, when it is one that can be chosen.
+pub type Typed = Box<dyn Fn(&str) -> Option<Entry>>;
 
 pub struct Entry {
     pub action: Box<dyn Action>,
@@ -56,6 +63,20 @@ pub struct Entry {
     pub recent: bool,
     /// The font its title is drawn in while it is highlighted: a font's own.
     pub font: Option<gpui::SharedString>,
+}
+
+impl Entry {
+    /// One that runs `action`, titled `title` with `doc` under it.
+    pub fn new(action: impl Action, title: impl Into<String>, doc: Option<String>) -> Self {
+        Entry {
+            action: Box::new(action),
+            title: title.into(),
+            doc,
+            keys: None,
+            recent: false,
+            font: None,
+        }
+    }
 }
 
 impl Palette {
@@ -195,6 +216,8 @@ impl Workspace {
             restore,
             commands: false,
             empty,
+            typed: None,
+            made: false,
             scroll: ScrollHandle::new(),
             _typed: typed,
         });
@@ -207,12 +230,40 @@ impl Workspace {
             return;
         };
         let query = palette.input.read(cx).value().to_string();
+        if std::mem::take(&mut palette.made) {
+            palette.entries.pop();
+        }
         let titles: Vec<String> = palette.entries.iter().map(|e| e.title.clone()).collect();
         palette.shown = palette::rank(&query, &titles);
+        let text = query.trim();
+        let made =
+            (palette.typed.as_ref().filter(|_| !text.is_empty())).and_then(|make| make(text));
+        if let Some(entry) = made {
+            palette.shown.push(palette.entries.len());
+            palette.entries.push(entry);
+            palette.made = true;
+        }
         palette.chosen = 0;
         palette.scroll.scroll_to_item(0);
         self.palette_preview(cx);
         cx.notify();
+    }
+
+    /// Lists what `typed` makes of the text typed after the entries matching it, with `text`
+    /// typed already.
+    pub(crate) fn palette_types(
+        &mut self,
+        text: &str,
+        typed: Typed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(palette) = self.palette.as_mut() {
+            palette.typed = Some(typed);
+            let input = palette.input.clone();
+            input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+            self.palette_filter(cx);
+        }
     }
 
     /// Shows what the highlighted entry would give, in a list that previews.

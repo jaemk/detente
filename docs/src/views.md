@@ -95,6 +95,12 @@ The Git menu fetches, pulls, and pushes the shown repository's branch. The file 
 
 A pull merges or rebases as git is configured (`pull.rebase`), and opens the [conflicts](conflicts.md) when it stops for some. Git > Push with Force... asks first, and is refused when the remote has commits you have not fetched. git uses its own credentials (`gh auth setup-git` sets up GitHub's).
 
+### Branches and stashes
+
+`secondary-alt-s`, or a click on the branch in the file tree's header, lists the branches to switch to, by last commit. Typing a name no branch has offers to make it. Changes in the work tree come along; when some would be overwritten, detente asks to stash them first. The Git menu also makes, renames, and deletes branches. Deleting one with commits no other branch has asks first.
+
+Git > Stash Changes... sets the work tree's changes aside, untracked files too. Git > Stashes... lists what was stashed: choose one to see what it changes, apply it, or drop it.
+
 Generated and vendored files (`linguist-generated` and `linguist-vendored` in `.gitattributes`, lock files, `.min.js`, and files under `vendor`, `node_modules`, `third_party`, or `dist`) are collapsed until you choose Show diff. So are large files: over 5,000 changed lines, or over 1 MiB on a side. Binary files are never diffed. A binary image (png, jpg, gif, webp, bmp, tiff, ico) is shown as its old version beside its new one, or the one it has when added or deleted. A file that is not UTF-8 text shows an error in place of its diff.
 
 ## Highlights and annotations

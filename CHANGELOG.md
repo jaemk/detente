@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Back), and a commit message under the file list with Amend and Sign off.
 - A Git menu, with Fetch, Pull, Push, and Push with Force. The counts of commits ahead and behind
   in the file tree's header push and pull.
+- Branches: `secondary-alt-s`, or a click on the branch in the file tree's header, lists them to
+  switch to one or make one. The Git menu makes, renames, and deletes them too.
+- Stashes: Git > Stash Changes... and Git > Stashes..., and an offer to stash changes that stand in
+  the way of a switch.
 - `get_layout` says what the side panel shows (`side`: the section in front, whether it is
   hidden, and the pull request list's row at the keys).
 - An activity indicator: a spinner with what is being waited for ("Reading o/r#7 from

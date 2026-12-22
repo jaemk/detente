@@ -18,6 +18,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 
+use crate::branches::{GitChoice, Pick};
 use crate::code::CodeView;
 use crate::conflicts::ConflictView;
 use crate::diff::{ChecksFinished, DiffView};
@@ -4853,6 +4854,29 @@ impl Render for Workspace {
                     this.ask_force_push(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::SwitchBranch, window, cx| {
+                this.pick_branch(Pick::Switch, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::NewBranch, window, cx| {
+                this.name_branch(None, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::RenameBranch, window, cx| {
+                this.pick_branch(Pick::Rename, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::DeleteBranch, window, cx| {
+                this.pick_branch(Pick::Delete, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::StashChanges, window, cx| this.ask_stash(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ListStashes, window, cx| {
+                    this.list_stashes(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, chosen: &GitChoice, window, cx| {
+                this.git_choice(chosen.0.clone(), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::ShowChanges, window, cx| {
                 this.show_changes(Some("HEAD".into()), window, cx)
             }))

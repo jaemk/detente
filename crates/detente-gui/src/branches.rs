@@ -1,0 +1,375 @@
+//! Branches (GITOPS-4) and stashes (GITOPS-7) of the shown repository, picked, named, and acted
+//! on in the palette's list.
+
+use detente_core::branches::{Applied, Branch, Deleted, Stash, Switched};
+use detente_core::git::Repo;
+use gpui::{AppContext as _, Context, PromptLevel, Window};
+
+use crate::palette::Entry;
+use crate::workspace::Workspace;
+
+/// What to do with the shown repository's branches or stashes: the choice made in a list.
+#[derive(Debug, Clone, PartialEq, gpui::Action)]
+#[action(namespace = detente, no_json, no_register)]
+pub struct GitChoice(pub Choice);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Choice {
+    /// Check it out.
+    Switch(Branch),
+    /// Make a branch of this name at a revision, or `HEAD`, and check it out.
+    Create(String, Option<String>),
+    /// Ask for a new name for this branch.
+    AskRename(String),
+    Rename(String, String),
+    /// Delete this branch, also with commits no other has when `true`.
+    Delete(String, bool),
+    /// Set the changes aside, as this message.
+    Stash(String),
+    /// [`Choice::Stash`], then another.
+    StashThen(String, Box<Choice>),
+    /// List what can be done with it.
+    Stashed(Stash),
+    ShowStash(Stash),
+    /// Make its changes again, dropping it then when `true`.
+    ApplyStash(Stash, bool),
+    DropStash(Stash),
+}
+
+/// The entry that makes `choice`.
+fn entry(choice: Choice, title: impl Into<String>, doc: impl Into<String>) -> Entry {
+    Entry::new(
+        GitChoice(choice),
+        title,
+        Some(doc.into()).filter(|d| !d.is_empty()),
+    )
+}
+
+fn about(branch: &Branch) -> String {
+    let current = if branch.current { "checked out, " } else { "" };
+    format!("{current}{}: {}", branch.age, branch.subject)
+}
+
+/// Which branches are listed, and for what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Switch,
+    Rename,
+    Delete,
+}
+
+impl Workspace {
+    /// The repository git commands act on: that of the shown view, else the one listed.
+    pub(crate) fn git_repo(&mut self, cx: &mut Context<Self>) -> Option<Repo> {
+        let repo = self.shown_repo(cx).or_else(|| self.tree_repo());
+        if repo.is_none() {
+            self.tell("no repository is shown", cx);
+        }
+        repo
+    }
+
+    /// Runs `work` on the shown repository off the UI thread, then `done` with what it made.
+    fn with_repo<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Repo) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, Repo, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(repo) = self.git_repo(cx) else {
+            return;
+        };
+        let working = cx.background_spawn(async move {
+            let made = work(&repo);
+            (made, repo)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (made, repo) = working.await;
+            let _ = this.update_in(cx, |this, window, cx| match made {
+                Ok(made) => done(this, made, repo, window, cx),
+                Err(error) => this.tell(error, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Lists the shown repository's branches to do `pick` with the one chosen. When switching,
+    /// a name typed that no branch has makes one.
+    pub fn pick_branch(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let list = |repo: &Repo| repo.branch_list().map_err(|e| e.to_string());
+        self.with_repo(window, cx, list, move |this, all, _, window, cx| {
+            let names: Vec<String> = all.iter().map(|b| b.name.clone()).collect();
+            let entries = (all.into_iter())
+                .filter(|b| match pick {
+                    Pick::Switch => true,
+                    Pick::Rename => b.remote.is_none(),
+                    Pick::Delete => b.remote.is_none() && !b.current,
+                })
+                .map(|b| {
+                    let (rev, doc) = (b.rev(), about(&b));
+                    let choice = match pick {
+                        Pick::Switch => Choice::Switch(b),
+                        Pick::Rename => Choice::AskRename(b.name),
+                        Pick::Delete => Choice::Delete(b.name, false),
+                    };
+                    entry(choice, rev, doc)
+                })
+                .collect();
+            let placeholder = match pick {
+                Pick::Switch => "Switch to a branch, or type a new one's name",
+                Pick::Rename => "The branch to rename",
+                Pick::Delete => "The branch to delete",
+            };
+            this.palette_show(entries, placeholder, "no branches match", window, cx);
+            if pick == Pick::Switch {
+                let make = move |name: &str| {
+                    let new = !names.iter().any(|n| n == name);
+                    new.then(|| {
+                        let create = Choice::Create(name.into(), None);
+                        entry(
+                            create,
+                            format!("New branch {name}"),
+                            "from what is checked out",
+                        )
+                    })
+                };
+                this.palette_types("", Box::new(make), window, cx);
+            }
+        });
+    }
+
+    /// Asks for the name of a branch to make at `from`, or `HEAD`.
+    pub fn name_branch(
+        &mut self,
+        from: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = match &from {
+            None => "from what is checked out".to_owned(),
+            Some(from) => format!("at {}", from.get(..8).unwrap_or(from)),
+        };
+        let make = move |name: &str| {
+            let create = Choice::Create(name.into(), from.clone());
+            Some(entry(create, format!("New branch {name}"), at.clone()))
+        };
+        self.palette_show(
+            Vec::new(),
+            "The new branch's name",
+            "type a name",
+            window,
+            cx,
+        );
+        self.palette_types("", Box::new(make), window, cx);
+    }
+
+    /// Asks what to stash the changes as.
+    pub fn ask_stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = vec![entry(
+            Choice::Stash(String::new()),
+            "Stash without a message",
+            "staged changes and untracked files too",
+        )];
+        let make = |message: &str| {
+            let stash = Choice::Stash(message.into());
+            Some(entry(
+                stash,
+                format!("Stash as \"{message}\""),
+                "staged changes and untracked files too",
+            ))
+        };
+        self.palette_show(entries, "A message for the stash", "", window, cx);
+        self.palette_types("", Box::new(make), window, cx);
+    }
+
+    /// Lists the stashes.
+    pub fn list_stashes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = |repo: &Repo| match repo.stashes() {
+            Ok(all) if all.is_empty() => Err("there are no stashes".into()),
+            all => all.map_err(|e| e.to_string()),
+        };
+        self.with_repo(window, cx, list, |this, all, _, window, cx| {
+            let entries = (all.into_iter())
+                .map(|stash| {
+                    let (title, age) = (stash.message.clone(), stash.age.clone());
+                    entry(Choice::Stashed(stash), title, age)
+                })
+                .collect();
+            this.palette_show(entries, "A stash", "no stashes match", window, cx);
+        });
+    }
+
+    /// Does what was chosen in one of the lists.
+    pub fn git_choice(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        match choice {
+            Choice::Switch(branch) if branch.current => {
+                self.tell(format!("{} is checked out", branch.name), cx)
+            }
+            Choice::Switch(ref branch) => {
+                let branch = branch.clone();
+                let work = move |repo: &Repo| repo.switch_to(&branch);
+                self.with_repo(window, cx, work, |this, done, _, window, cx| {
+                    this.switched(done, choice, window, cx)
+                });
+            }
+            Choice::Create(ref name, ref from) => {
+                let (name, from) = (name.clone(), from.clone());
+                let work = move |repo: &Repo| repo.create_branch(&name, from.as_deref());
+                self.with_repo(window, cx, work, |this, done, _, window, cx| {
+                    this.switched(done, choice, window, cx)
+                });
+            }
+            Choice::AskRename(from) => {
+                self.palette_show(
+                    Vec::new(),
+                    "The branch's new name",
+                    "type a name",
+                    window,
+                    cx,
+                );
+                let text = from.clone();
+                let make = move |to: &str| {
+                    let rename = Choice::Rename(from.clone(), to.into());
+                    (to != from).then(|| entry(rename, format!("Rename {from} to {to}"), ""))
+                };
+                self.palette_types(&text, Box::new(make), window, cx);
+            }
+            Choice::Rename(from, to) => {
+                let work = move |repo: &Repo| repo.rename_branch(&from, &to);
+                self.with_repo(window, cx, work, Self::did);
+            }
+            Choice::Delete(name, force) => {
+                let work = {
+                    let name = name.clone();
+                    move |repo: &Repo| repo.delete_branch(&name, force)
+                };
+                self.with_repo(
+                    window,
+                    cx,
+                    work,
+                    move |this, done, repo, window, cx| match done {
+                        Deleted::Done(said) => this.did(said, repo, window, cx),
+                        Deleted::Unmerged(count) => {
+                            let commits = crate::remotes::commits(count);
+                            this.ask_choice(
+                                format!("Delete {name}?"),
+                                format!("It has {commits} no other branch has."),
+                                "Delete",
+                                Choice::Delete(name, true),
+                                window,
+                                cx,
+                            )
+                        }
+                    },
+                );
+            }
+            Choice::Stash(message) => {
+                let work = move |repo: &Repo| repo.stash(&message);
+                self.with_repo(window, cx, work, Self::did);
+            }
+            Choice::StashThen(message, next) => {
+                let work = move |repo: &Repo| repo.stash(&message);
+                self.with_repo(window, cx, work, move |this, _, _, window, cx| {
+                    this.git_choice(*next, window, cx)
+                });
+            }
+            Choice::Stashed(stash) => {
+                let entries = vec![
+                    entry(
+                        Choice::ShowStash(stash.clone()),
+                        "Show what it changes",
+                        "without its untracked files",
+                    ),
+                    entry(
+                        Choice::ApplyStash(stash.clone(), true),
+                        "Apply and drop it",
+                        "kept when it conflicts",
+                    ),
+                    entry(
+                        Choice::ApplyStash(stash.clone(), false),
+                        "Apply it",
+                        "and keep it",
+                    ),
+                    entry(Choice::DropStash(stash), "Drop it", "its changes are lost"),
+                ];
+                self.palette_show(entries, "What to do with the stash", "", window, cx);
+            }
+            // From the commit they were made on, its first parent.
+            Choice::ShowStash(stash) => self.show_commit(stash.oid, None, window, cx),
+            Choice::ApplyStash(stash, drop) => {
+                let work = move |repo: &Repo| repo.apply_stash(&stash.oid, drop);
+                self.with_repo(
+                    window,
+                    cx,
+                    work,
+                    |this, done, repo, window, cx| match done {
+                        Applied::Done(said) => this.did(said, repo, window, cx),
+                        Applied::Conflicts => this.show_conflicts_of(repo, window, cx),
+                    },
+                );
+            }
+            Choice::DropStash(stash) => {
+                let work = move |repo: &Repo| repo.drop_stash(&stash.oid);
+                self.with_repo(window, cx, work, Self::did);
+            }
+        }
+    }
+
+    /// Asks `title`, and does `choice` when `yes` is the answer.
+    fn ask_choice(
+        &mut self,
+        title: String,
+        detail: String,
+        yes: &'static str,
+        choice: Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answers = [yes, "Cancel"];
+        let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &answers, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update_in(cx, |this, window, cx| this.git_choice(choice, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Says what was done, and reads what is checked out again.
+    fn did(&mut self, said: String, _: Repo, _: &mut Window, cx: &mut Context<Self>) {
+        self.read_marks_now(cx);
+        self.tell(said, cx);
+    }
+
+    /// Says what a switch did, or when changes stand in its way, offers to stash them first.
+    fn switched(
+        &mut self,
+        done: Switched,
+        choice: Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match done {
+            Switched::Done(said) => {
+                self.read_marks_now(cx);
+                self.tell(said, cx)
+            }
+            Switched::WouldLose => {
+                let to = match &choice {
+                    Choice::Switch(branch) => branch.name.clone(),
+                    Choice::Create(name, _) => name.clone(),
+                    _ => String::new(),
+                };
+                self.ask_choice(
+                    format!("Stash your changes and switch to {to}?"),
+                    "Switching would overwrite some of them. Git > Stashes... brings them back."
+                        .into(),
+                    "Stash and Switch",
+                    Choice::StashThen(format!("before switching to {to}"), Box::new(choice)),
+                    window,
+                    cx,
+                )
+            }
+        }
+    }
+}

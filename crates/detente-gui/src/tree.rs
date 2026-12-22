@@ -19,6 +19,7 @@ use gpui::{
     Window, div, prelude::*, px, uniform_list,
 };
 
+use crate::branches::Pick;
 use crate::workspace::{View, Workspace};
 
 /// The most files tried to find one to start a search from.
@@ -990,7 +991,8 @@ impl Workspace {
                                     }
                                     (full, _) => full.clone(),
                                 };
-                                let busy = cx.theme().warning;
+                                let (busy, foreground) =
+                                    (cx.theme().warning, cx.theme().foreground);
                                 h_flex()
                                     .id("tree-heading")
                                     .min_w_0()
@@ -1005,9 +1007,16 @@ impl Workspace {
                                     .children(rev.map(|rev| div().flex_none().text_xs().child(rev)))
                                     .children(checkout.map(|checkout| {
                                         h_flex()
+                                            .id("tree-branch")
+                                            .debug_selector(|| "tree-branch".into())
                                             .min_w_0()
                                             .gap_0p5()
                                             .text_xs()
+                                            .cursor_pointer()
+                                            .hover(|d| d.text_color(foreground))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.pick_branch(Pick::Switch, window, cx)
+                                            }))
                                             .child(Icon::new(IconName::GitBranch).xsmall())
                                             .child(
                                                 div().min_w_0().truncate().child(checkout.label()),

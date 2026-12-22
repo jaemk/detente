@@ -1,0 +1,208 @@
+//! Branches (GITOPS-4) and stashes (GITOPS-7), in gpui's headless test platform.
+
+use std::path::Path;
+use std::process::Command as Std;
+
+use detente_core::command::{Command, Outcome, Request, Target};
+use detente_gui::instance::Instance;
+use detente_gui::workspace::Workspace;
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Std::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn commit(dir: &Path, text: &str) {
+    std::fs::write(dir.join("a.rs"), text).unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-qm", text.trim()]);
+}
+
+/// A repository on `main` with two commits, and a branch `old` at the first.
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    git(d, &["init", "-q", "-b", "main"]);
+    for (name, value) in [
+        ("user.name", "Me"),
+        ("user.email", "me@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(d, &["config", name, value]);
+    }
+    commit(d, "one\n");
+    git(d, &["branch", "old"]);
+    commit(d, "two\n");
+    dir
+}
+
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    d: &Path,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    cx.update(detente_gui::init);
+    let request = Request {
+        id: 1,
+        target: Target::Focused,
+        session: None,
+        named: false,
+        command: Command::Open {
+            repo: d.to_path_buf(),
+            path: "a.rs".into(),
+            rev: None,
+            lines: None,
+            pane: None,
+        },
+    };
+    let running = cx
+        .update(|cx| cx.spawn(async move |cx| detente_gui::instance::run(None, request, cx).await));
+    let opened = cx.foreground_executor().block_test(running);
+    assert!(matches!(opened, Ok(Outcome::Opened { .. })), "{opened:?}");
+    cx.run_until_parked();
+    let w = cx.update(|cx| cx.global::<Instance>().windows[0].clone());
+    let vcx = VisualTestContext::from_window(w.handle, cx).into_mut();
+    vcx.run_until_parked();
+    (w.workspace.clone(), vcx)
+}
+
+fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = vcx
+        .debug_bounds(name)
+        .unwrap_or_else(|| panic!("no {name}"));
+    vcx.simulate_click(at.center(), gpui::Modifiers::default());
+    vcx.run_until_parked();
+}
+
+fn notice(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> String {
+    vcx.update(|_, cx| ws.read(cx).notice.clone())
+        .unwrap_or_default()
+}
+
+/// The titles listed in the palette.
+fn listed(vcx: &mut VisualTestContext, ws: &Entity<Workspace>) -> Vec<String> {
+    vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let palette = ws.palette.as_ref().expect("a list");
+        let title = |&at: &usize| palette.entries[at].title.clone();
+        palette.shown.iter().map(title).collect()
+    })
+}
+
+/// Chooses the entry titled `title`.
+fn choose(vcx: &mut VisualTestContext, ws: &Entity<Workspace>, title: &str) {
+    let titles = listed(vcx, ws);
+    let at = titles.iter().position(|t| t == title);
+    let at = at.unwrap_or_else(|| panic!("no {title:?} in {titles:?}"));
+    vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.palette_run(Some(at), window, cx)));
+    vcx.run_until_parked();
+}
+
+fn list(vcx: &mut VisualTestContext, action: impl gpui::Action) {
+    vcx.dispatch_action(action);
+    vcx.run_until_parked();
+}
+
+fn head(d: &Path) -> String {
+    git(d, &["branch", "--show-current"])
+}
+
+#[gpui::test]
+fn branches_are_switched_made_renamed_and_deleted(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, vcx) = open(cx, d);
+    click(vcx, "tree-branch");
+    assert_eq!(listed(vcx, &ws), ["main", "old"]);
+    choose(vcx, &ws, "old");
+    assert_eq!(
+        (notice(vcx, &ws).as_str(), head(d).as_str()),
+        ("switched to old", "old")
+    );
+
+    // A name no branch has makes one.
+    list(vcx, detente_gui::SwitchBranch);
+    vcx.simulate_input("mai");
+    assert_eq!(listed(vcx, &ws), ["main", "New branch mai"]);
+    vcx.simulate_input("n");
+    assert_eq!(listed(vcx, &ws), ["main"]);
+    vcx.simulate_input("-fix");
+    assert_eq!(listed(vcx, &ws), ["New branch main-fix"]);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(head(d), "main-fix");
+    commit(d, "three\n");
+
+    list(vcx, detente_gui::RenameBranch);
+    choose(vcx, &ws, "main-fix");
+    vcx.simulate_input("-2");
+    choose(vcx, &ws, "Rename main-fix to main-fix-2");
+    assert_eq!(head(d), "main-fix-2");
+
+    // The one checked out is not offered; one whose commits are elsewhere goes at once.
+    list(vcx, detente_gui::DeleteBranch);
+    assert_eq!(listed(vcx, &ws), ["main", "old"]);
+    choose(vcx, &ws, "old");
+    assert!(notice(vcx, &ws).starts_with("deleted branch old"));
+    git(d, &["switch", "-q", "main"]);
+    list(vcx, detente_gui::DeleteBranch);
+    choose(vcx, &ws, "main-fix-2");
+    let branches = || git(d, &["branch", "--format=%(refname:short)"]);
+    assert_eq!(branches(), "main\nmain-fix-2");
+    let (title, detail) = vcx.pending_prompt().unwrap();
+    assert_eq!(title, "Delete main-fix-2?");
+    assert_eq!(detail, "It has 1 commit no other branch has.");
+    vcx.simulate_prompt_answer("Delete");
+    vcx.run_until_parked();
+    assert_eq!(branches(), "main");
+}
+
+#[gpui::test]
+fn changes_in_the_way_are_stashed_and_brought_back(cx: &mut TestAppContext) {
+    let dir = repo();
+    let d = dir.path();
+    let (ws, vcx) = open(cx, d);
+    let read = || std::fs::read_to_string(d.join("a.rs")).unwrap();
+    std::fs::write(d.join("a.rs"), "mine\n").unwrap();
+    list(vcx, detente_gui::SwitchBranch);
+    choose(vcx, &ws, "old");
+    assert_eq!(head(d), "main");
+    vcx.simulate_prompt_answer("Stash and Switch");
+    vcx.run_until_parked();
+    assert_eq!((head(d), read()), ("old".into(), "one\n".into()));
+
+    git(d, &["switch", "-q", "main"]);
+    list(vcx, detente_gui::ListStashes);
+    let stash = "On main: before switching to old";
+    choose(vcx, &ws, stash);
+    choose(vcx, &ws, "Show what it changes");
+    let shown = vcx.update(|_, cx| {
+        let ws = ws.read(cx);
+        let diff = ws.active_view().and_then(|v| v.diff()).unwrap().read(cx);
+        diff.files.len()
+    });
+    assert_eq!(shown, 1);
+    list(vcx, detente_gui::ListStashes);
+    choose(vcx, &ws, stash);
+    choose(vcx, &ws, "Apply and drop it");
+    assert_eq!(read(), "mine\n");
+    list(vcx, detente_gui::ListStashes);
+    assert_eq!(notice(vcx, &ws), "there are no stashes");
+
+    list(vcx, detente_gui::StashChanges);
+    assert_eq!(listed(vcx, &ws), ["Stash without a message"]);
+    vcx.simulate_input("for later");
+    choose(vcx, &ws, "Stash as \"for later\"");
+    assert_eq!(read(), "two\n");
+    list(vcx, detente_gui::ListStashes);
+    choose(vcx, &ws, "On main: for later");
+    choose(vcx, &ws, "Drop it");
+    assert_eq!(git(d, &["stash", "list"]), "");
+}

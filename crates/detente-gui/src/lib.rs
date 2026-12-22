@@ -14,6 +14,7 @@
 pub mod activity;
 pub mod appearance;
 pub mod assets;
+pub mod branches;
 pub mod busy;
 pub mod chrome;
 pub mod code;
@@ -277,6 +278,19 @@ actions!(
         /// Ask to push the shown repository's branch in place of what its upstream has
         /// (GITOPS-3).
         ForcePush,
+        /// List the shown repository's branches to switch to one, or make one of the name typed
+        /// (GITOPS-4).
+        SwitchBranch,
+        /// Ask for the name of a branch to make from what is checked out (GITOPS-4).
+        NewBranch,
+        /// List the shown repository's branches to rename one (GITOPS-4).
+        RenameBranch,
+        /// List the shown repository's branches to delete one (GITOPS-4).
+        DeleteBranch,
+        /// Ask for a message and set the work tree's changes aside (GITOPS-7).
+        StashChanges,
+        /// List what was stashed, to look at, apply, or drop (GITOPS-7).
+        ListStashes,
         /// Read the shown pull request from GitHub again (REVIEW-1).
         RefreshPull,
         /// Show the definitions of the identifier at a diff's caret, or without one the line
@@ -802,6 +816,7 @@ pub fn key_bindings_for(mac: bool) -> Vec<KeyBinding> {
         KeyBinding::new(secondary("cmd-alt-p", "ctrl-alt-p"), ListPulls, w),
         KeyBinding::new(secondary("cmd-alt-o", "ctrl-alt-o"), ListIssues, w),
         KeyBinding::new(secondary("cmd-alt-r", "ctrl-alt-r"), MarkReviewed, w),
+        KeyBinding::new(secondary("cmd-alt-s", "ctrl-alt-s"), SwitchBranch, w),
         KeyBinding::new("alt-h", ToggleHighlight, w),
         KeyBinding::new("alt-g", GoToAgent, w),
         KeyBinding::new(secondary("cmd-[", "ctrl-["), GoBack, w),
@@ -1209,6 +1224,14 @@ pub fn menus(cx: &App) -> Vec<Menu> {
                 MenuItem::action("Pull", PullBranch),
                 MenuItem::action("Push", PushBranch),
                 MenuItem::action("Push with Force...", ForcePush),
+                MenuItem::separator(),
+                MenuItem::action("Switch Branch...", SwitchBranch),
+                MenuItem::action("New Branch...", NewBranch),
+                MenuItem::action("Rename Branch...", RenameBranch),
+                MenuItem::action("Delete Branch...", DeleteBranch),
+                MenuItem::separator(),
+                MenuItem::action("Stash Changes...", StashChanges),
+                MenuItem::action("Stashes...", ListStashes),
             ],
         ),
         menu(
